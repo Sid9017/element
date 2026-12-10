@@ -1,6 +1,6 @@
 [package]
 name = "element"
-description = "Elements (元素): a wordless, LocoRoco-inspired fluid physics puzzle-platformer with Water, Wind, Fire, Earth & clay shaping for Gizlet OS."
+description = "Elements (元素): a wordless 2D fluid physics puzzle-platformer mechanics prototype with Water, Wind, Fire, Earth & clay shaping for Gizlet OS."
 version = "0.1.0"
 edition = "2021"
 license = "MIT"

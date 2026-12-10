@@ -1,26 +1,19 @@
 # Elements
 
-**Elements** is a completely wordless, squishy physics puzzle-platformer inspired by *LocoRoco*.
+**Elements** is a wordless 2D fluid physics puzzle-platformer prototype built around elemental combinations and clay shaping.
 
-Control a playful fluid creature across six colorful worlds. In the first four stages you discover **Water**, **Wind**, **Fire**, and **Earth**—and learn how to combine them and mold clay into helpful shapes for the charming creatures you meet along the way.
+Control a fluid entity across six progressive stages. In the first four stages you unlock **Water**, **Wind**, **Fire**, and **Earth**, combine them into new physical states, and mold learned shapes to help NPCs overcome terrain hazards.
 
-## Features
+## Core Mechanics
 
-- **Zero Text, Pure Visual Storytelling**: Animated cave murals, expressive faces, thought bubbles, and musical cues teach every rule without a single word.
-- **Four Elements & Living Combinations**:
-  - **Water**: Slip through narrow pipes, ride fast streams, and extinguish flames.
-  - **Wind**: Glide across chasms on updrafts and carry lightweight friends.
-  - **Fire + Wind (Blaze)**: Supercharge your flame to burn through wet giant brambles.
-  - **Water + Earth (Mud)**: Fill stone molds to learn shapes like stairs, bridges, ramps, blocks, and gears—then sculpt them wherever needed.
-  - **Fire + Earth (Ceramic)**: Bake fragile mud shapes into waterproof, rock-solid ceramic strong enough to support heavy friends and spinning machinery.
-- **Six Hand-Crafted Stages**: Journey from Drip Creek, Breeze Meadow, Crackle Thicket, and Clay Terraces to the clockwork Symphony Workshop and the musical Rainbow Peak finale.
-
-## Tips
-
-- Watch the animated murals on background walls and the bubbles above NPCs whenever you reach a new obstacle.
-- Soft mud bridges feel bouncy, but heavy friends and waterfalls will ruin them—fire them with **B** to harden them into gleaming red ceramic!
-- Press **Select** anytime to reset a stage instantly.
+- **Wordless Visual Prompts**: Functional icons, formula diagrams, and NPC bubbles communicate puzzle rules without text.
+- **Four Elements & Fusions**:
+  - **Water**: Shrink through narrow pipes, ride fast streams, spin waterwheels, and extinguish embers.
+  - **Wind**: Ride updrafts across chasms and lift light NPCs.
+  - **Fire + Wind (Blaze)**: Supercharge flame to burn through wet giant brambles.
+  - **Water + Earth (Mud)**: Fill molds to learn shapes (stairs, bridge, ramp, block, gear) and sculpt them in the level.
+  - **Fire + Earth (Ceramic)**: Bake fragile mud structures into waterproof, load-bearing ceramic strong enough for heavy NPCs and gear sockets.
 
 ## Credits
 
-Created by Sid9017. Procedural art and synthesized sound effects. Built with Rust, raylib, and `gizlet-device-input`. Licensed under MIT.
+Created by Sid9017. Built with Rust, raylib, and `gizlet-device-input`. Licensed under MIT.

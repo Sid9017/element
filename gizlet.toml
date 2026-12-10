@@ -3,7 +3,7 @@ version = "0.1.0"
 name = "Elements"
 kind = "app"
 category = "game"
-description = "Guide a squishy, wordless fluid creature across six colorful worlds—mastering Water, Wind, Fire, Earth, and clay-fired shapes to rescue adorable friends."
+description = "Control a fluid creature across six puzzle stages—mastering Water, Wind, Fire, Earth, elemental fusions, and clay-fired shapes to help NPCs reach the goal."
 subcategories = ["puzzle", "platformer"]
 color = "#2EC4F1"
 license = "MIT"
@@ -28,7 +28,7 @@ en = "store/about.en.md"
 zh-CN = "store/about.zh-CN.md"
 
 [descriptions]
-zh-CN = "化身 Q 弹可爱的流体小生物，在全程无文字的六大奇幻世界里习得水、风、火、土与泥塑烧陶形状，用视觉与音乐解谜闯关、解救伙伴！"
+zh-CN = "控制流体主角闯过六大解谜关卡，依次习得水、风、火、土元素融合与泥塑烧陶形状，全程无文字通过图形引导帮助 NPC 通关。"
 
 [[packages]]
 target = "aarch64-unknown-linux-gnu"

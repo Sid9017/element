@@ -118,6 +118,7 @@ pub enum PlatformStyle {
 #[derive(Clone, Debug)]
 pub struct Platform {
     pub rect: Rect,
+    #[allow(dead_code)]
     pub style: PlatformStyle,
     pub one_way: bool,
 }
