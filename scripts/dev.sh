@@ -5,6 +5,7 @@ command=${1:-run}
 if (($#)); then shift; fi
 case "$command" in
   run) exec cargo run --locked --release -- "$@" ;;
+  hero) exec cargo run --locked --release --bin hero_lab -- "$@" ;;
   test) exec cargo test --locked "$@" ;;
   build) exec cargo build --locked --release "$@" ;;
   package)

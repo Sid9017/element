@@ -6,10 +6,15 @@ edition = "2021"
 license = "MIT"
 rust-version = "1.88"
 publish = false
+default-run = "element"
 
 [[bin]]
 name = "element"
 path = "src/main.rs"
+
+[[bin]]
+name = "hero_lab"
+path = "src/bin/hero_lab.rs"
 
 [features]
 # Gizlet OS: link Gizlet runtime 1's libraylib.so.600 (DRM, OpenGL ES 3)
