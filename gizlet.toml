@@ -1,0 +1,101 @@
+id = "io.gizlet.element"
+version = "0.1.0"
+name = "Elements"
+kind = "app"
+category = "game"
+description = "Control a fluid creature across six puzzle stages—mastering Water, Wind, Fire, Earth, elemental fusions, and clay-fired shapes to help NPCs reach the goal."
+subcategories = ["puzzle", "platformer"]
+color = "#2EC4F1"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+web_play = true
+screenshots = [
+  "store/stage1_water.png",
+  "store/stage2_wind.png",
+  "store/stage3_fire.png",
+  "store/stage4_clay.png",
+  "store/stage5_workshop.png",
+  "store/stage6_rainbow.png",
+]
+
+[names]
+zh-CN = "元素"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[descriptions]
+zh-CN = "控制流体主角闯过六大解谜关卡，依次习得水、风、火、土元素融合与泥塑烧陶形状，全程无文字通过图形引导帮助 NPC 通关。"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/element"
+
+[[packages]]
+target = "aarch64-apple-darwin"
+tier = "full"
+entry = "bin/element"
+
+[[packages]]
+target = "x86_64-apple-darwin"
+tier = "full"
+entry = "bin/element"
+
+[[packages]]
+target = "x86_64-pc-windows-msvc"
+tier = "full"
+entry = "bin/element.exe"
+
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
+
+[[controls]]
+button = "dpad"
+action = "Roll, flow through pipes, glide on wind, or aim"
+actions = { zh-CN = "滚动流动 / 钻管道 / 乘风滑翔" }
+
+[[controls]]
+button = "a"
+action = "Squish-jump / Confirm"
+actions = { zh-CN = "蓄力弹跳 / 确认" }
+
+[[controls]]
+button = "b"
+action = "Fuse elements (Blaze, Mud, Ceramic, Bubble)"
+actions = { zh-CN = "元素融合（烈焰 / 泥巴 / 烧陶 / 水泡）" }
+
+[[controls]]
+button = "x"
+action = "Mold or recall a learned clay shape"
+actions = { zh-CN = "泥巴塑形放置 / 收回形状" }
+
+[[controls]]
+button = "y"
+action = "Cycle learned shapes (Stairs, Bridge, Ramp, Block, Gear)"
+actions = { zh-CN = "切换已学形状（阶梯/拱桥/斜坡/重块/齿轮）" }
+
+[[controls]]
+button = "l"
+action = "Previous learned element"
+actions = { zh-CN = "切换上一个元素" }
+
+[[controls]]
+button = "r"
+action = "Next learned element"
+actions = { zh-CN = "切换下一个元素" }
+
+[[controls]]
+button = "start"
+action = "Pause menu (icon-only)"
+actions = { zh-CN = "暂停菜单（纯图形）" }
+
+[[controls]]
+button = "select"
+action = "Restart current stage"
+actions = { zh-CN = "快速重开当前关卡" }
