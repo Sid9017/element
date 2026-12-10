@@ -32,6 +32,7 @@ All input is read through [`gizlet/device-input`](https://github.com/gizlet/devi
 
 ```bash
 ./scripts/dev.sh run                        # Run desktop greybox build
+./scripts/dev.sh hero                       # Run interactive viscoelastic fluid hero lab
 ./scripts/dev.sh test                       # Run unit & 6-stage headless verification tests
 ./scripts/dev.sh build                      # Release build
 ./scripts/dev.sh package                    # Package for Gizlet OS
@@ -46,6 +47,9 @@ All input is read through [`gizlet/device-input`](https://github.com/gizlet/devi
 - `src/model.rs` — Elements, fused forms, learned shapes, NPC types, and world entities
 - `src/levels.rs` — Layouts, molds, switches, and puzzles for all 6 stages
 - `src/world.rs` — Pure physics & puzzle simulation (tested headlessly)
+- `src/fluid_hero.rs` — XPBD viscoelastic fluid protagonist physics (area pressure, XSPH viscosity, B-spline contour, double jump, 2.5D gaze)
+- `src/vector_aa.rs` — 256-level GPU analytical anti-aliased vector primitives & 2.5D spherical Grok eyes
+- `src/bin/hero_lab.rs` — Standalone Gizlet-standard interactive fluid hero playground (`./scripts/dev.sh hero`)
 - `src/render.rs` & `src/gfx.rs` — Minimal greybox geometric renderer & wordless icons
 - `src/sound.rs` — Procedural synthesized audio feedback
 - `src/input.rs` — `gizlet-device-input` integration
