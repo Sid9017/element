@@ -61,6 +61,7 @@ pub struct Controls {
     held: [f32; 4],
     repeat: [bool; 4],
     stick: (f32, f32),
+    right_stick: (f32, f32),
     #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
     evdev_mtime: Option<std::time::SystemTime>,
     #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
@@ -82,6 +83,7 @@ impl Controls {
             held: [0.0; 4],
             repeat: [false; 4],
             stick: (0.0, 0.0),
+            right_stick: (0.0, 0.0),
             #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
             evdev_mtime: None,
             #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
@@ -115,6 +117,7 @@ impl Controls {
     fn update(&mut self, frame: &Frame, dt: f32) {
         let mut buttons = frame.mapped.buttons;
         self.stick = frame.mapped.sticks[0];
+        self.right_stick = frame.mapped.sticks[1];
         let steer = STEER.max(self.input.config.deadzone[0]);
         let raw = frame.mapped.raw[0];
         for (b, on) in [
@@ -171,6 +174,13 @@ impl Controls {
             y += 1.0;
         }
         y
+    }
+
+    pub fn right_stick(&self) -> (f32, f32) {
+        (
+            self.right_stick.0.clamp(-1.0, 1.0),
+            self.right_stick.1.clamp(-1.0, 1.0),
+        )
     }
 
     pub fn sample_action(&self) -> ActionInput {

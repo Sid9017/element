@@ -6,6 +6,8 @@ if (($#)); then shift; fi
 case "$command" in
   run) exec cargo run --locked --release -- "$@" ;;
   hero) exec cargo run --locked --release --bin hero_lab -- "$@" ;;
+  fire) exec cargo run --locked --release --bin fire_lab -- "$@" ;;
+  water) exec cargo run --locked --release --bin water_lab -- "$@" ;;
   test) exec cargo test --locked "$@" ;;
   build) exec cargo build --locked --release "$@" ;;
   package)

@@ -46,6 +46,7 @@ pub struct FluidMaterial {
     pub bend_compliance: f32,
     pub gravity_scale: f32,
     pub contact_curvature: f32,
+    pub wetting_adhesion: f32,
     pub floor_grip: f32,
     pub max_speed: f32,
     pub jump_speed: f32,
@@ -62,6 +63,7 @@ impl FluidMaterial {
         bend_compliance: 0.009,
         gravity_scale: 1.05,
         contact_curvature: 0.0022,
+        wetting_adhesion: 0.0,
         floor_grip: 0.42,
         max_speed: 330.0,
         jump_speed: 590.0,
@@ -71,17 +73,18 @@ impl FluidMaterial {
 
     pub const WATER: FluidMaterial = FluidMaterial {
         name: "Water",
-        viscosity: 0.05,
+        viscosity: 0.014,
         surface_tension: 0.24,
-        shape_memory: 0.022,
-        bend_compliance: 0.026,
-        gravity_scale: 0.92,
-        contact_curvature: 0.0032,
-        floor_grip: 0.16,
-        max_speed: 380.0,
+        shape_memory: 0.015,
+        bend_compliance: 0.055,
+        gravity_scale: 1.32,
+        contact_curvature: 0.0,
+        wetting_adhesion: 1.0,
+        floor_grip: 0.10,
+        max_speed: 405.0,
         jump_speed: 625.0,
-        rest_oblate: 1.14,
-        sprint_lean: 1.15,
+        rest_oblate: 1.88,
+        sprint_lean: 1.45,
     };
 
     pub const MUD: FluidMaterial = FluidMaterial {
@@ -92,6 +95,7 @@ impl FluidMaterial {
         bend_compliance: 0.015,
         gravity_scale: 1.58,
         contact_curvature: 0.0014,
+        wetting_adhesion: 0.0,
         floor_grip: 0.84,
         max_speed: 245.0,
         jump_speed: 450.0,
@@ -107,6 +111,7 @@ impl FluidMaterial {
         bend_compliance: 0.00015,
         gravity_scale: 1.65,
         contact_curvature: 0.0045,
+        wetting_adhesion: 0.0,
         floor_grip: 0.55,
         max_speed: 290.0,
         jump_speed: 480.0,
@@ -137,6 +142,20 @@ pub struct FluidHero {
     pub idle_gaze_yaw: f32,
     pub idle_gaze_pitch: f32,
     pub idle_gaze_timer: f32,
+    // Organic slow random idle squirm springs for wetting fluids (C2 smooth, ZERO high-freq tremble!)
+    pub idle_squirm_timer: f32,
+    pub idle_squirm_shift: f32,
+    pub idle_squirm_shift_vel: f32,
+    pub idle_squirm_shift_target: f32,
+    pub idle_squirm_spread: f32,
+    pub idle_squirm_spread_vel: f32,
+    pub idle_squirm_spread_target: f32,
+    pub idle_squirm_lobe: f32,
+    pub idle_squirm_lobe_vel: f32,
+    pub idle_squirm_lobe_target: f32,
+    pub idle_squirm_phase: f32,
+    pub puddle_theta: f32,
+    pub puddle_theta_init: bool,
     // Smoothly filtered eye-anchor frame (eliminates discrete-vertex micro-jitter!)
     pub eye_half_w: f32,
     pub eye_half_h: f32,
@@ -145,6 +164,7 @@ pub struct FluidHero {
     pub rng_state: u32,
     pub coyote_timer: f32,
     pub jump_buffer: f32,
+    pub jump_launch_timer: f32,
     pub air_jumps_left: u8,
     pub double_jump_pop: f32,
     pub was_airborne: bool,
@@ -199,6 +219,19 @@ impl FluidHero {
             idle_gaze_yaw: 0.0,
             idle_gaze_pitch: -0.25,
             idle_gaze_timer: 1.4,
+            idle_squirm_timer: 0.6,
+            idle_squirm_shift: 0.0,
+            idle_squirm_shift_vel: 0.0,
+            idle_squirm_shift_target: 0.0,
+            idle_squirm_spread: 0.0,
+            idle_squirm_spread_vel: 0.0,
+            idle_squirm_spread_target: 0.0,
+            idle_squirm_lobe: 0.0,
+            idle_squirm_lobe_vel: 0.0,
+            idle_squirm_lobe_target: 0.0,
+            idle_squirm_phase: 0.0,
+            puddle_theta: 0.0,
+            puddle_theta_init: false,
             eye_half_w: radius * mat.rest_oblate,
             eye_half_h: radius / mat.rest_oblate,
             eye_lean: 0.0,
@@ -206,6 +239,7 @@ impl FluidHero {
             rng_state: 0x9E37_79B9,
             coyote_timer: 0.0,
             jump_buffer: 0.0,
+            jump_launch_timer: 0.0,
             air_jumps_left: 1,
             double_jump_pop: 0.0,
             was_airborne: false,
@@ -293,9 +327,10 @@ impl FluidHero {
         self.time += dt;
 
         // Ground detection & coyote/jump-buffer/double-jump timers
-        // Ignore floor proximity while actively launching upward (prevents coyote re-arm right after 1st jump!)
+        // Ignore floor proximity only right after an explicit jump launch (never fooled by fluid slosh/rebound!)
+        self.jump_launch_timer = (self.jump_launch_timer - dt).max(0.0);
         let (_, _, _, max_y) = self.bounds();
-        let on_ground_now = max_y >= floor_y - 6.0 && self.mean_vel().y >= -80.0;
+        let on_ground_now = max_y >= floor_y - 6.0 && self.jump_launch_timer <= 0.0;
         if on_ground_now {
             self.coyote_timer = 0.10;
             self.air_jumps_left = 1;
@@ -325,6 +360,7 @@ impl FluidHero {
         if self.jump_buffer > 0.0 && self.coyote_timer > 0.0 {
             self.jump_buffer = 0.0;
             self.coyote_timer = 0.0;
+            self.jump_launch_timer = 0.16;
             self.air_jumps_left = 1;
             let c = self.centroid();
             let dir_x = ctrl.move_x;
@@ -339,6 +375,7 @@ impl FluidHero {
         } else if self.jump_buffer > 0.0 && self.air_jumps_left > 0 {
             // Mid-air double jump! Crisp vertical pop + elastic fluid pinch-stretch + instant direction turn!
             self.jump_buffer = 0.0;
+            self.jump_launch_timer = 0.16;
             self.air_jumps_left -= 1;
             self.double_jump_pop = 1.0;
             let c = self.centroid();
@@ -381,10 +418,50 @@ impl FluidHero {
             0.0
         };
 
+        // Update slow organic random idle squirm springs (critically damped C2 motion: gentle squirm, ZERO tremble!)
+        let is_wet_idle =
+            self.mat.wetting_adhesion > 0.01 && on_ground_now && !has_move_input && self.mean_vel().x.abs() < 28.0;
+        if is_wet_idle {
+            self.idle_squirm_phase += dt * 0.72;
+            self.idle_squirm_timer -= dt;
+            if self.idle_squirm_timer <= 0.0 {
+                let r1 = self.next_rand_f32();
+                let r2 = self.next_rand_f32();
+                let r3 = self.next_rand_f32();
+                let r4 = self.next_rand_f32();
+                // Lazy organic liquid weight-shift, gentle stretch/gather, and slow peristaltic surface undulation
+                self.idle_squirm_shift_target = (r1 * 2.0 - 1.0) * 0.22;
+                self.idle_squirm_spread_target = (r2 * 2.0 - 1.0) * 0.072;
+                self.idle_squirm_lobe_target = (r3 * 2.0 - 1.0) * 0.088;
+                self.idle_squirm_timer = 1.45 + r4 * 1.95;
+            }
+        } else {
+            self.idle_squirm_shift_target = 0.0;
+            self.idle_squirm_spread_target = 0.0;
+            self.idle_squirm_lobe_target = 0.0;
+            self.idle_squirm_timer = self.idle_squirm_timer.min(0.65);
+        }
+        let sq_stiff: f32 = if is_wet_idle { 6.8 } else { 22.0 };
+        let sq_damp = 2.0 * sq_stiff.sqrt();
+        let acc_s = (self.idle_squirm_shift_target - self.idle_squirm_shift) * sq_stiff
+            - self.idle_squirm_shift_vel * sq_damp;
+        self.idle_squirm_shift_vel += acc_s * dt;
+        self.idle_squirm_shift += self.idle_squirm_shift_vel * dt;
+
+        let acc_w = (self.idle_squirm_spread_target - self.idle_squirm_spread) * sq_stiff
+            - self.idle_squirm_spread_vel * sq_damp;
+        self.idle_squirm_spread_vel += acc_w * dt;
+        self.idle_squirm_spread += self.idle_squirm_spread_vel * dt;
+
+        let acc_l = (self.idle_squirm_lobe_target - self.idle_squirm_lobe) * sq_stiff
+            - self.idle_squirm_lobe_vel * sq_damp;
+        self.idle_squirm_lobe_vel += acc_l * dt;
+        self.idle_squirm_lobe += self.idle_squirm_lobe_vel * dt;
+
         for _ in 0..SUBSTEPS {
             let center = self.centroid();
             let avg_vx: f32 = self.vel.iter().map(|v| v.x).sum::<f32>() / N_VERTS as f32;
-            let on_ground = self.pos.iter().any(|p| p.y >= floor_y - 4.5);
+            let on_ground = self.jump_launch_timer <= 0.0 && self.pos.iter().any(|p| p.y >= floor_y - 4.5);
 
             // Accumulate rolling phase from horizontal motion
             self.roll_phase += (avg_vx * h) / (self.radius * 0.88);
@@ -401,12 +478,28 @@ impl FluidHero {
                 let weight_bias = 0.86 + 0.28 * (ny + 1.0) * 0.5;
                 self.vel[i].y += gravity * weight_bias * h;
 
+                // Hydrophilic wetting: gently settles near-floor vertices onto the contact plane without chatter
+                if self.mat.wetting_adhesion > 0.01 && on_ground {
+                    let wet = self.mat.wetting_adhesion;
+                    let dist_floor = (floor_y - self.pos[i].y).max(0.0);
+                    if dist_floor > 0.4 && dist_floor < 10.0 && self.vel[i].y > -40.0 {
+                        let adh = (1.0 - dist_floor / 10.0) * 320.0 * wet;
+                        self.vel[i].y += adh * h;
+                    }
+                }
+
                 // Hold-to-roll, release-to-stop:
                 let upper_w = (1.0 - ny).clamp(0.0, 2.0) * 0.5;
                 if on_ground {
                     if has_move_input {
-                        let top_drive = 0.56 + 0.88 * upper_w;
-                        self.vel[i].x += (target_vx - avg_vx) * 14.5 * top_drive * h;
+                        if self.mat.wetting_adhesion > 0.01 {
+                            // Smooth laminar puddle glide (gentle top-over-bottom roll, ZERO banana-shear!)
+                            let laminar = 0.94 + 0.12 * upper_w;
+                            self.vel[i].x += (target_vx - avg_vx) * 16.0 * laminar * h;
+                        } else {
+                            let top_drive = 0.56 + 0.88 * upper_w;
+                            self.vel[i].x += (target_vx - avg_vx) * 14.5 * top_drive * h;
+                        }
                     } else {
                         // Crisp symmetric braking on release so it stops cleanly with zero ratchet drift!
                         let decay = (-22.0 * h).exp();
@@ -419,7 +512,9 @@ impl FluidHero {
                 }
 
                 // Eager forward-leaning sprint posture & traveling rolling wave ONLY while actively holding direction
-                if on_ground && has_move_input && move_mag > 0.10 {
+                // (Skipped for flat wetting puddles, which use laminar glide + smooth sessile crest wave
+                //  so bottom vertices are never lifted off floor_y or hit by radial-ripple speed oscillation!)
+                if on_ground && has_move_input && move_mag > 0.10 && self.mat.wetting_adhesion <= 0.01 {
                     let lean_force = 380.0 * self.mat.sprint_lean * ctrl.move_x * move_mag * (upper_w - 0.48);
                     self.vel[i].x += lean_force * h;
 
@@ -430,44 +525,107 @@ impl FluidHero {
                     self.vel[i].y += ny * ripple * wave_amp * h;
                 }
 
-                // Physical rolling torque: spins briskly while holding direction, stops cleanly when released
-                let omega_target = if has_move_input {
-                    target_vx / (self.radius * 0.86)
-                } else {
-                    0.0
-                };
-                let tang = Vec2::new(-rel.y, rel.x);
-                let r2 = rel.dot(rel).max(16.0);
-                let tang_v = self.vel[i].dot(tang) / r2;
-                let torque_k = if on_ground {
-                    if has_move_input { 16.0 } else { 26.0 }
-                } else {
-                    4.5
-                };
-                self.vel[i] = self.vel[i].add(tang.scale((omega_target - tang_v) * torque_k * h));
+                // Physical rolling torque: applies to round elastic gels/balls; skipped on flat wetting puddles
+                // (where circular torque at rel.x = +/-85 would slam the front edge into the floor and cause stutter!)
+                if self.mat.wetting_adhesion <= 0.01 || !on_ground {
+                    let omega_target = if has_move_input {
+                        target_vx / (self.radius * 0.86)
+                    } else {
+                        0.0
+                    };
+                    let tang = Vec2::new(-rel.y, rel.x);
+                    let r2 = rel.dot(rel).max(16.0);
+                    let tang_v = self.vel[i].dot(tang) / r2;
+                    let torque_k = if on_ground {
+                        if has_move_input { 16.0 } else { 26.0 }
+                    } else {
+                        4.5
+                    };
+                    self.vel[i] = self.vel[i].add(tang.scale((omega_target - tang_v) * torque_k * h));
+                }
 
                 // Gentle air drag
                 self.vel[i] = self.vel[i].scale(1.0 - 0.20 * h);
                 self.pos[i] = self.pos[i].add(self.vel[i].scale(h));
             }
 
+            // Precompute current puddle target ring (for wetting fluids) aligned to continuous Procrustes `theta`
+            // so vertices NEVER lag or snap around meniscus corners -> 100% butter-smooth continuous rolling!
+            let wet_ground = if on_ground { self.mat.wetting_adhesion } else { 0.0 };
+            let idle_calm = if wet_ground > 0.01 && !has_move_input {
+                (1.0 - (move_mag / 0.14)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let puddle_ring = if wet_ground > 0.01 {
+                let raw_theta = self.shape_match_angle(center);
+                if !self.puddle_theta_init {
+                    self.puddle_theta = raw_theta;
+                    self.puddle_theta_init = true;
+                } else if idle_calm < 0.85 {
+                    // Smoothly follow Procrustes angle when rolling/settling; lock gently at idle so corners NEVER jitter!
+                    let mut dth = raw_theta - self.puddle_theta;
+                    while dth > std::f32::consts::PI {
+                        dth -= TAU;
+                    }
+                    while dth < -std::f32::consts::PI {
+                        dth += TAU;
+                    }
+                    let follow = (1.0 - idle_calm).clamp(0.0, 1.0);
+                    self.puddle_theta += dth * (0.25 * follow);
+                }
+                let spread = (self.mat.rest_oblate + move_mag.min(1.0) * 0.16)
+                    * (1.0 + self.idle_squirm_spread);
+                let half_w = self.radius * spread;
+                let peak_h = (self.rest_area / (1.64 * half_w)).clamp(self.radius * 0.68, self.radius * 1.42);
+                let slide_dir = if has_move_input {
+                    ctrl.move_x
+                } else {
+                    (avg_vx / self.mat.max_speed.max(1.0)).clamp(-1.0, 1.0)
+                };
+                let adv_tilt = slide_dir * move_mag.min(1.0) * 0.34 + self.idle_squirm_shift;
+                let roll_wave = if has_move_input { move_mag.min(1.0) } else { move_mag.min(1.0) * 0.45 };
+                Some(sample_sessile_puddle_ring(
+                    center.x,
+                    floor_y,
+                    half_w,
+                    peak_h,
+                    self.rest_area,
+                    adv_tilt,
+                    self.puddle_theta,
+                    self.roll_phase,
+                    roll_wave,
+                    self.idle_squirm_lobe,
+                    self.idle_squirm_phase,
+                ))
+            } else {
+                self.puddle_theta_init = false;
+                None
+            };
+
             // 2. XPBD Constraint Projection Loop
             let stretch_alpha = 0.00024 / (h * h);
             let bend_alpha = self.mat.bend_compliance / (h * h);
             let area_alpha = 0.000012 / (h * h);
+            let (eff_edge, eff_skip2) = if let Some((_, perim)) = puddle_ring {
+                let e = perim / N_VERTS as f32;
+                (e, e * 1.94)
+            } else {
+                (self.rest_edge, self.rest_skip2)
+            };
 
             for _ in 0..4 {
                 for i in 0..N_VERTS {
                     let j = (i + 1) % N_VERTS;
-                    project_distance(&mut self.pos, i, j, self.rest_edge, stretch_alpha);
+                    project_distance(&mut self.pos, i, j, eff_edge, stretch_alpha);
                 }
                 for i in 0..N_VERTS {
                     let j = (i + 2) % N_VERTS;
-                    project_distance(&mut self.pos, i, j, self.rest_skip2, bend_alpha);
+                    project_distance(&mut self.pos, i, j, eff_skip2, bend_alpha);
                 }
                 project_area(&mut self.pos, self.rest_area, area_alpha);
 
-                // Curved hydrophobic floor + curved side walls (zero straight edges even on wall bounce!)
+                // Curved hydrophobic floor (or flat wetted floor when contact_curvature == 0) + side walls
                 let c_now = self.centroid();
                 for i in 0..N_VERTS {
                     let dx = self.pos[i].x - c_now.x;
@@ -486,57 +644,92 @@ impl FluidHero {
                 }
             }
 
-            // 3. Once-per-substep surface tension & gentle shape matching
+            // 3. Once-per-substep Young-Laplace surface tension & equilibrium shape matching
             let k_st = self.mat.surface_tension * 0.16;
             let snap = self.pos;
             for i in 0..N_VERTS {
                 let prev_p = snap[(i + N_VERTS - 1) % N_VERTS];
                 let next_p = snap[(i + 1) % N_VERTS];
                 let mid = prev_p.add(next_p).scale(0.5);
-                self.pos[i] = self.pos[i].add(mid.sub(snap[i]).scale(k_st));
+                let delta = mid.sub(snap[i]).scale(k_st);
+                if wet_ground > 0.01 && snap[i].y >= floor_y - 2.0 {
+                    // Wetted bottom vertices stay flush on the contact plane
+                    self.pos[i].x += delta.x;
+                } else {
+                    self.pos[i] = self.pos[i].add(delta);
+                }
             }
             project_area(&mut self.pos, self.rest_area, area_alpha);
 
             let c = self.centroid();
             let theta = self.shape_match_angle(c);
-            // Slightly rounder when idle, noticeably slightly flattened when rolling!
-            let roll_oblate = if on_ground {
-                let idle_ob = 1.0 + (self.mat.rest_oblate - 1.0) * 0.55;
-                idle_ob + (self.mat.rest_oblate - idle_ob) * move_mag.min(1.0)
-            } else {
-                1.0
-            };
-            // Gentle alive idle breathing when standing still
-            let breath = if on_ground && move_mag < 0.1 {
-                1.0 + (self.time * 3.0).sin() * 0.025
-            } else {
-                1.0
-            };
-            let ob_x = roll_oblate * breath;
-            let ob_y = 1.0 / ob_x;
 
-            for i in 0..N_VERTS {
-                let rot_r = self.rest_local[i].rot(theta);
-                // CRITICAL: Forward sprint lean ONLY when actively holding direction (prevents perpetual-motion ratchet!)
-                let lean_dx = if on_ground && has_move_input {
-                    -rot_r.y * 0.11 * self.mat.sprint_lean * ctrl.move_x * move_mag.min(1.0)
-                } else {
-                    0.0
-                };
-                let target = Vec2::new(c.x + rot_r.x * ob_x + lean_dx, c.y + rot_r.y * ob_y);
-                self.pos[i] = self.pos[i].lerp(target, self.mat.shape_memory);
-
-                let dx = self.pos[i].x - c.x;
-                let local_floor = floor_y - (self.mat.contact_curvature * dx * dx).min(11.5);
-                if self.pos[i].y > local_floor {
-                    self.pos[i].y = local_floor;
+            if let Some((ring_targets, _)) = puddle_ring {
+                // Smooth rolling tank-tread puddle equilibrium (constant arc-length -> ZERO edge jitter!)
+                let mut sum_dx = 0.0f32;
+                let shift_x = c.x - center.x;
+                for i in 0..N_VERTS {
+                    sum_dx += (ring_targets[i].x + shift_x) - self.pos[i].x;
                 }
-                let dy = self.pos[i].y - c.y;
-                let wall_arch = (self.mat.contact_curvature * dy * dy).min(10.0);
-                if self.pos[i].x < min_x_wall + wall_arch {
-                    self.pos[i].x = min_x_wall + wall_arch;
-                } else if self.pos[i].x > max_x_wall - wall_arch {
-                    self.pos[i].x = max_x_wall - wall_arch;
+                let mean_dx = sum_dx / N_VERTS as f32;
+                // Responsive equilibrium tracking keeps the puddle plump, flat-bottomed, and silky calm while rolling
+                let k_shape = (self.mat.shape_memory * 6.0).clamp(0.06, 0.095);
+                let jumping_up = self.jump_launch_timer > 0.0;
+                for i in 0..N_VERTS {
+                    let target = Vec2::new(ring_targets[i].x + shift_x - mean_dx, ring_targets[i].y);
+                    self.pos[i] = self.pos[i].lerp(target, k_shape);
+
+                    // Keep ALL wetted bottom contact vertices firmly anchored to floor_y (zero arch or gap!)
+                    if !jumping_up && target.y >= floor_y - 0.5 {
+                        self.pos[i].y += (floor_y - self.pos[i].y) * 0.72;
+                    }
+                    if self.pos[i].y > floor_y {
+                        self.pos[i].y = floor_y;
+                    }
+                    if self.pos[i].x < min_x_wall {
+                        self.pos[i].x = min_x_wall;
+                    } else if self.pos[i].x > max_x_wall {
+                        self.pos[i].x = max_x_wall;
+                    }
+                }
+            } else {
+                // Non-wetting elastic gel / airborne water globule: smooth oblate/spherical equilibrium
+                let roll_oblate = if on_ground {
+                    let idle_ob = 1.0 + (self.mat.rest_oblate - 1.0) * 0.55;
+                    idle_ob + (self.mat.rest_oblate - idle_ob) * move_mag.min(1.0)
+                } else {
+                    1.0
+                };
+                let breath = if on_ground && move_mag < 0.1 {
+                    1.0 + (self.time * 3.0).sin() * 0.025
+                } else {
+                    1.0
+                };
+                let ob_x = roll_oblate * breath;
+                let ob_y = 1.0 / ob_x;
+
+                for i in 0..N_VERTS {
+                    let rot_r = self.rest_local[i].rot(theta);
+                    let lean_dx = if on_ground && has_move_input {
+                        -rot_r.y * 0.11 * self.mat.sprint_lean * ctrl.move_x * move_mag.min(1.0)
+                    } else {
+                        0.0
+                    };
+                    let target = Vec2::new(c.x + rot_r.x * ob_x + lean_dx, c.y + rot_r.y * ob_y);
+                    self.pos[i] = self.pos[i].lerp(target, self.mat.shape_memory);
+
+                    let dx = self.pos[i].x - c.x;
+                    let local_floor = floor_y - (self.mat.contact_curvature * dx * dx).min(11.5);
+                    if self.pos[i].y > local_floor {
+                        self.pos[i].y = local_floor;
+                    }
+                    let dy = self.pos[i].y - c.y;
+                    let wall_arch = (self.mat.contact_curvature * dy * dy).min(10.0);
+                    if self.pos[i].x < min_x_wall + wall_arch {
+                        self.pos[i].x = min_x_wall + wall_arch;
+                    } else if self.pos[i].x > max_x_wall - wall_arch {
+                        self.pos[i].x = max_x_wall - wall_arch;
+                    }
                 }
             }
 
@@ -547,11 +740,18 @@ impl FluidHero {
                 let dx = self.pos[i].x - c.x;
                 let local_floor = floor_y - (self.mat.contact_curvature * dx * dx).min(11.5);
                 if self.pos[i].y >= local_floor - 1.0 {
-                    if has_move_input {
+                    // For non-wetting gels, apply per-vertex floor traction; flat wetting puddles use continuous
+                    // laminar boundary-layer drive instead so discrete contact-vertex entry/exit never causes speed stutter!
+                    if has_move_input && self.mat.wetting_adhesion <= 0.01 {
                         self.vel[i].x *= 1.0 - self.mat.floor_grip * 0.28;
                     }
                     if self.vel[i].y > 0.0 {
-                        let bounce = (1.0 - self.mat.viscosity).powf(1.2) * 0.20;
+                        // Wetted liquid contact has zero elastic floor bounce (eliminates bottom buzz/jitter!)
+                        let bounce = if self.mat.wetting_adhesion > 0.01 {
+                            0.0
+                        } else {
+                            (1.0 - self.mat.viscosity).powf(1.2) * 0.20
+                        };
                         self.vel[i].y = -self.vel[i].y * bounce;
                     }
                 }
@@ -578,10 +778,17 @@ impl FluidHero {
                 }
             }
 
-            // 5. XSPH Viscosity Pass
+                // 5. XSPH Viscosity Pass (overdamps 480Hz XPBD micro-tremble at idle while preserving silky slow squirm!)
             let v_old = self.vel;
-            let xsph = self.mat.viscosity * 0.38;
-            let internal_damp = self.mat.viscosity * 0.038;
+            let xsph = (self.mat.viscosity * 0.38)
+                .max(if wet_ground > 0.01 { 0.14 + idle_calm * 0.30 } else { 0.0 });
+            let internal_damp = (self.mat.viscosity * 0.038)
+                .max(if wet_ground > 0.01 { 0.014 + idle_calm * 0.28 } else { 0.0 });
+            let idle_v_decay = if idle_calm > 0.01 {
+                (-28.0 * idle_calm * h).exp()
+            } else {
+                1.0
+            };
             let mean_v = {
                 let mut s = Vec2::default();
                 for v in &v_old {
@@ -595,7 +802,7 @@ impl FluidHero {
                 let v_nbr = vl.add(vr).scale(0.5);
                 let mut v = v_old[i].add(v_nbr.sub(v_old[i]).scale(xsph));
                 v = mean_v.add(v.sub(mean_v).scale(1.0 - internal_damp));
-                self.vel[i] = v;
+                self.vel[i] = v.scale(idle_v_decay);
             }
         }
 
@@ -648,9 +855,10 @@ impl FluidHero {
             (speed_mag * 1.4).clamp(0.0, 1.0)
         };
         let move_yaw = if has_move_input {
-            (ctrl.move_x * 0.56 + stride_cos * ctrl.move_x.signum()).clamp(-0.60, 0.60)
+            // Lean eyes eagerly further toward the movement direction while holding Left/Right!
+            (ctrl.move_x * 0.80 + stride_cos * ctrl.move_x.signum()).clamp(-0.84, 0.84)
         } else {
-            (self.eye_speed * 0.48).clamp(-0.55, 0.55)
+            (self.eye_speed * 0.62).clamp(-0.68, 0.68)
         };
         let target_yaw = self.idle_gaze_yaw * (1.0 - active_blend) + move_yaw * active_blend;
 
@@ -711,8 +919,9 @@ impl FluidHero {
         // Subtle vertical kiss-alignment so lowest B-spline tangent cleanly kisses floor_y when grounded
         let max_y = pts.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
         let (_, _, _, raw_max_y) = self.bounds();
-        let dy_kiss = if floor_y - raw_max_y < 4.0 && max_y.is_finite() {
-            (floor_y - max_y).clamp(-2.0, 4.5)
+        let grounded_kiss = floor_y - raw_max_y < 8.0 && self.jump_launch_timer <= 0.0;
+        let dy_kiss = if grounded_kiss && max_y.is_finite() {
+            (floor_y - max_y).clamp(-2.0, 8.0)
         } else {
             0.0
         };
@@ -723,8 +932,115 @@ impl FluidHero {
         }
         let mut center = self.centroid();
         center.y += dy_kiss;
+        // For hydrophilic wetting fluids (Water puddle), seat the ENTIRE lower right-to-left wetted footprint
+        // dead-flush onto floor_y (+0.4px sub-pixel kiss) using C2-smooth weights so corners stay plump & zero-tremble!
+        if self.mat.wetting_adhesion > 0.01 && grounded_kiss {
+            let m = pts.len();
+            let orig = pts.clone();
+            let low_span = ((floor_y - center.y).max(6.0)) * 0.62;
+            for i in 0..m {
+                let prev = orig[(i + m - 1) % m];
+                let next = orig[(i + 1) % m];
+                let tx = next.x - prev.x;
+                let p = &mut pts[i];
+                // Smoothly blend to floor_y+0.4 along the lower right-to-left base (ZERO threshold cliff!)
+                if tx < 0.0 && p.y > center.y {
+                    let len = (tx * tx + (next.y - prev.y).powi(2)).sqrt().max(1e-4);
+                    let u_dir = (-tx / len).clamp(0.0, 1.0);
+                    let dir_w = u_dir * u_dir * (3.0 - 2.0 * u_dir);
+                    let u_low = ((p.y - center.y) / low_span).clamp(0.0, 1.0);
+                    let low_w = u_low * u_low * (3.0 - 2.0 * u_low);
+                    let flat_w = dir_w * low_w;
+                    p.y += (floor_y + 0.4 - p.y) * flat_w;
+                }
+                if p.y > floor_y + 0.4 {
+                    p.y = floor_y + 0.4;
+                }
+            }
+        }
         (pts, center, dy_kiss)
     }
+}
+
+/// Builds `N_VERTS` uniformly arc-length spaced points around the flat-bottomed Young-Laplace
+/// sessile puddle, smoothly rolling/advancing along the closed perimeter by `roll_phase`!
+/// Returns `(ring_points, total_perimeter)` so XPBD edge constraints match to sub-pixel precision.
+#[allow(clippy::too_many_arguments)]
+fn sample_sessile_puddle_ring(
+    cx: f32,
+    floor_y: f32,
+    half_w: f32,
+    peak_h: f32,
+    target_area: f32,
+    adv_tilt: f32,
+    fit_theta: f32,
+    wave_phase: f32,
+    roll_wave: f32,
+    squirm_lobe: f32,
+    squirm_phase: f32,
+) -> ([Vec2; N_VERTS], f32) {
+    const DENSE: usize = 96;
+    let mut dense = [Vec2::default(); DENSE];
+    let mut cum = [0.0f32; DENSE + 1];
+
+    // Parameterize closed clockwise loop:
+    //   0..56: upper free surface from left (-half_w) -> crown -> right (+half_w)
+    //   56..96: flat wetted bottom from right (+half_w) -> left (-half_w) on floor_y
+    const TOP_N: usize = 56;
+    const BOT_N: usize = DENSE - TOP_N;
+    for k in 0..TOP_N {
+        let s = k as f32 / TOP_N as f32; // 0..1 left -> right
+        let u = -(s * std::f32::consts::PI).cos(); // -1..+1
+        let x = cx + half_w * u;
+        let dome = (1.0 - u.abs().powf(2.40)).max(0.0).powf(0.56);
+        let asym = (1.0 + adv_tilt * u).clamp(0.68, 1.38);
+        // Smooth rolling surface wave crest while moving + gentle slow organic squirm lobe while idle!
+        let crest = 1.0
+            + (wave_phase * 2.2 - u * 2.8).sin() * 0.11 * roll_wave * dome
+            + (u * std::f32::consts::PI * 1.15 + squirm_phase).sin() * squirm_lobe * dome;
+        let y = floor_y - peak_h * dome * asym * crest;
+        dense[k] = Vec2::new(x, y);
+    }
+    for k in 0..BOT_N {
+        let s = k as f32 / BOT_N as f32; // 0..1 right -> left
+        let x = cx + half_w * (1.0 - 2.0 * s);
+        dense[TOP_N + k] = Vec2::new(x, floor_y);
+    }
+
+    // Exact area normalization so `ring_targets` matches `rest_area` -> `project_area` NEVER lifts the flat bottom!
+    let raw_area = signed_area(&dense).abs();
+    if raw_area > 10.0 {
+        let h_scale = (target_area / raw_area).clamp(0.75, 1.25);
+        for k in 0..TOP_N {
+            dense[k].y = floor_y - (floor_y - dense[k].y) * h_scale;
+        }
+    }
+
+    for k in 0..DENSE {
+        let a = dense[k];
+        let b = dense[(k + 1) % DENSE];
+        cum[k + 1] = cum[k] + b.sub(a).len();
+    }
+    let total = cum[DENSE].max(1.0);
+
+    // Align vertex 0 seamlessly to continuous Procrustes `fit_theta` (ZERO corner hitch/snap!)
+    let right_frac = cum[TOP_N] / total;
+    let phase_frac = (fit_theta / std::f32::consts::TAU).rem_euclid(1.0);
+
+    let mut out = [Vec2::default(); N_VERTS];
+    for i in 0..N_VERTS {
+        let u = (right_frac + (i as f32 / N_VERTS as f32) + phase_frac).rem_euclid(1.0);
+        let target_s = u * total;
+        // Binary/linear search in cumulative arc table
+        let mut lo = 0usize;
+        while lo + 1 < DENSE && cum[lo + 1] < target_s {
+            lo += 1;
+        }
+        let seg_len = (cum[lo + 1] - cum[lo]).max(1e-5);
+        let t = ((target_s - cum[lo]) / seg_len).clamp(0.0, 1.0);
+        out[i] = dense[lo].lerp(dense[(lo + 1) % DENSE], t);
+    }
+    (out, total)
 }
 
 #[inline]
@@ -1009,5 +1325,120 @@ mod tests {
             );
         }
         assert_eq!(hero.air_jumps_left, 1, "landing must restore double jump");
+    }
+
+    #[test]
+    fn water_continuous_walk_has_zero_stutter() {
+        let dt = 1.0 / 60.0;
+        let mut hero = FluidHero::new(FluidMaterial::WATER, 120.0, 392.0, 44.0);
+        let idle = HeroControl { move_x: 0.0, jump_pressed: false, jump_held: false };
+        let walk = HeroControl { move_x: 1.0, jump_pressed: false, jump_held: false };
+        for _ in 0..45 {
+            hero.step(dt, idle, 392.0, 0.0, 4000.0);
+        }
+        // Ramp up to cruising speed (30 frames)
+        for _ in 0..30 {
+            hero.step(dt, walk, 392.0, 0.0, 4000.0);
+        }
+        // Measure 90 consecutive frames (1.5s) of continuous walking for silky velocity consistency
+        let mut prev_x = hero.centroid().x;
+        let mut min_dx = f32::INFINITY;
+        let mut max_dx = f32::NEG_INFINITY;
+        for _ in 0..90 {
+            hero.step(dt, walk, 392.0, 0.0, 4000.0);
+            let x = hero.centroid().x;
+            let dx = x - prev_x;
+            min_dx = min_dx.min(dx);
+            max_dx = max_dx.max(dx);
+            prev_x = x;
+        }
+        let ratio = max_dx / min_dx.max(1e-4);
+        assert!(
+            min_dx > 4.0 && ratio < 1.08,
+            "Water continuous walk stuttered! min_dx={min_dx:.3}, max_dx={max_dx:.3}, ratio={ratio:.3}"
+        );
+        // Also verify zero floor contact gap across the ENTIRE wetted base while walking!
+        let (contour, c_out, _) = hero.sample_bspline_contour(392.0, 6);
+        let (min_x, max_x, _, _) = hero.bounds();
+        let m = contour.len();
+        let mut max_base_gap = 0.0f32;
+        let mut worst_pt = Vec2::default();
+        for i in 0..m {
+            let p = contour[i];
+            let prev = contour[(i + m - 1) % m];
+            let next = contour[(i + 1) % m];
+            // Interior 75% of horizontal footprint on the lower (right-to-left) base must sit DEAD FLUSH on floor_y!
+            let frac_x = (p.x - min_x) / (max_x - min_x).max(1.0);
+            if next.x < prev.x && frac_x > 0.12 && frac_x < 0.88 {
+                let gap = (392.0 - p.y).max(0.0);
+                if gap > max_base_gap {
+                    max_base_gap = gap;
+                    worst_pt = p;
+                }
+            }
+        }
+        assert!(
+            max_base_gap < 1.2,
+            "Water puddle has floor gap while walking! max_base_gap={max_base_gap:.2}px at ({:.1},{:.1}), center=({:.1},{:.1}), span=[{min_x:.1},{max_x:.1}]",
+            worst_pt.x,
+            worst_pt.y,
+            c_out.x,
+            c_out.y
+        );
+    }
+
+    #[test]
+    fn water_idle_has_zero_tremble_and_gentle_squirm() {
+        let dt = 1.0 / 60.0;
+        let mut hero = FluidHero::new(FluidMaterial::WATER, 320.0, 392.0, 44.0);
+        let idle = HeroControl { move_x: 0.0, jump_pressed: false, jump_held: false };
+        // Settle into calm idle puddle for 90 frames (1.5s)
+        for _ in 0..90 {
+            hero.step(dt, idle, 392.0, 16.0, 624.0);
+        }
+
+        let mut prev2 = hero.pos;
+        hero.step(dt, idle, 392.0, 16.0, 624.0);
+        let mut prev1 = hero.pos;
+
+        let mut max_accel = 0.0f32;
+        let mut min_width = f32::INFINITY;
+        let mut max_width = f32::NEG_INFINITY;
+        let mut min_top = f32::INFINITY;
+        let mut max_top = f32::NEG_INFINITY;
+        let x0 = hero.centroid().x;
+
+        // Observe 300 frames (5.0s) of idle: measure high-frequency tremble (2nd diff) AND organic slow squirm range
+        for _ in 0..300 {
+            hero.step(dt, idle, 392.0, 16.0, 624.0);
+            for i in 0..N_VERTS {
+                let ax = hero.pos[i].x - 2.0 * prev1[i].x + prev2[i].x;
+                let ay = hero.pos[i].y - 2.0 * prev1[i].y + prev2[i].y;
+                let accel = (ax * ax + ay * ay).sqrt();
+                max_accel = max_accel.max(accel);
+            }
+            let (lx, rx, ty, _) = hero.bounds();
+            min_width = min_width.min(rx - lx);
+            max_width = max_width.max(rx - lx);
+            min_top = min_top.min(ty);
+            max_top = max_top.max(ty);
+            prev2 = prev1;
+            prev1 = hero.pos;
+        }
+        let drift = (hero.centroid().x - x0).abs();
+        let width_squirm = max_width - min_width;
+        let height_squirm = max_top - min_top;
+        assert!(
+            max_accel < 0.12,
+            "Idle water puddle trembled! max vertex 2nd-diff accel={max_accel:.4} px/frame^2"
+        );
+        assert!(
+            width_squirm > 3.0 || height_squirm > 1.8,
+            "Idle water puddle should gently squirm organically! width_squirm={width_squirm:.2}, height_squirm={height_squirm:.2}"
+        );
+        assert!(
+            drift < 1.5,
+            "Idle water puddle drifted horizontally during squirm! drift={drift:.2}px"
+        );
     }
 }

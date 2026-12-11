@@ -16,6 +16,18 @@ path = "src/main.rs"
 name = "hero_lab"
 path = "src/bin/hero_lab.rs"
 
+[[bin]]
+name = "fire_lab"
+path = "src/bin/fire_lab.rs"
+
+[[bin]]
+name = "water_lab"
+path = "src/bin/water_lab.rs"
+
+[[bin]]
+name = "spirit_lab"
+path = "src/bin/spirit_lab.rs"
+
 [features]
 # Gizlet OS: link Gizlet runtime 1's libraylib.so.600 (DRM, OpenGL ES 3)
 # instead of letting raylib-sys build a desktop raylib. See build.rs.

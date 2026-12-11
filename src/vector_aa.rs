@@ -270,30 +270,49 @@ fn project_25d_eye_point(
     let px = p3.x * persp;
     let py = p3.y * persp;
 
-    let rx = half_w * 0.88;
+    let rx = half_w.min(half_h * 1.48) * 0.88;
     let ry = half_h * 0.88;
-    let shear_x = -py * lean_x * half_w * 0.22;
+    let shear_x = -py * lean_x * rx * 0.24;
 
     Vec2::new(center.x + px * rx + shear_x, center.y + py * ry)
 }
 
 /// Render big 2.5D spherical-perspective Grok eyes projected geodesically onto the live fluid orb.
 pub fn draw_25d_grok_eyes_gpu(hero: &FluidHero, center: Vec2, floor_y: f32, aa_px: f32) {
+    draw_25d_grok_eyes_ex(hero, center, floor_y, 0.0, aa_px);
+}
+
+/// Extended 2.5D Grok eyes with `daze` (0..1) for the extinguished-charcoal blank stupor expression:
+/// heavy flat-top drooping eyelids with slight comical asymmetry and vacant downward gaze.
+pub fn draw_25d_grok_eyes_ex(hero: &FluidHero, center: Vec2, floor_y: f32, daze: f32, aa_px: f32) {
+    let daze = daze.clamp(0.0, 1.0);
     let (_, _, _, max_y) = hero.bounds();
     let half_w = hero.eye_half_w;
     let half_h = hero.eye_half_h;
-    let lean_x = hero.eye_lean;
+    let lean_x = hero.eye_lean * (1.0 - daze * 0.85);
     let mv = hero.mean_vel();
     let airborne = ((floor_y - max_y) / 24.0).clamp(0.0, 1.0);
-    let speed_signed = hero.eye_speed;
+    let speed_signed = hero.eye_speed * (1.0 - daze * 0.85);
     let vy_norm = (mv.y / 650.0).clamp(-0.34, 0.28);
 
-    let roll_z = 0.08 * speed_signed * (1.0 - airborne)
-        + vy_norm * 0.28 * speed_signed.clamp(-1.0, 1.0) * airborne;
+    let roll_z = (0.08 * speed_signed * (1.0 - airborne)
+        + vy_norm * 0.28 * speed_signed.clamp(-1.0, 1.0) * airborne)
+        * (1.0 - daze * 0.8);
+
+    // Shift eye center eagerly toward the movement direction (especially expressive in wide Water puddle!)
+    let eye_rx = half_w.min(half_h * 1.48) * 0.88;
+    let lead_shift = speed_signed.clamp(-1.0, 1.0)
+        * ((half_w - eye_rx).max(0.0) * 0.72 + eye_rx * 0.18)
+        * (1.0 - daze * 0.85);
+    let center = Vec2::new(center.x + lead_shift, center.y);
+
+    // During daze, gaze freezes vacantly straight ahead & slightly drooped downward
+    let eff_yaw = hero.face_yaw * (1.0 - daze * 0.82);
+    let eff_pitch = hero.face_pitch * (1.0 - daze * 0.85) + 0.10 * daze;
 
     let eye_specs = [
-        (hero.face_yaw - 0.31, hero.face_pitch),
-        (hero.face_yaw + 0.31, hero.face_pitch),
+        (eff_yaw - 0.31, eff_pitch),
+        (eff_yaw + 0.31, eff_pitch),
     ];
 
     let r_scale = hero.radius / 54.0;
@@ -359,11 +378,25 @@ pub fn draw_25d_grok_eyes_gpu(hero: &FluidHero, center: Vec2, floor_y: f32, aa_p
             );
         } else {
             let cur_hh = (hh * (1.0 - hero.blink_amount * 0.85)).max(0.055);
-            let cur_hw = hw * (1.0 + hero.blink_amount * 0.14);
+            let cur_hw = hw * (1.0 + hero.blink_amount * 0.14 + daze * 0.06);
             let focus_slant = 0.08 * (1.0 - hero.blink_amount) * speed_signed;
 
+            // Heavy flat-top drooping eyelids during daze (slight left/right asymmetry for deadpan comedy!)
+            let asym = if idx == 0 { 0.06 } else { -0.05 };
+            let lid_drop = daze * (0.56 + asym); // slices top ~56% of the eye flat when dazed
+            let lid_slope = daze * if idx == 0 { -0.10 } else { 0.10 }; // gentle exhausted outward droop
+            let lid_v_base = -cur_hh + 2.0 * cur_hh * lid_drop;
+
             let eye_c = project_25d_eye_point(
-                center, half_w, half_h, lean_x, eyaw, epitch, 0.0, 0.0, roll_z,
+                center,
+                half_w,
+                half_h,
+                lean_x,
+                eyaw,
+                epitch,
+                0.0,
+                daze * cur_hh * 0.34,
+                roll_z,
             );
             let samples = 36;
             let mut poly = Vec::with_capacity(samples);
@@ -374,9 +407,15 @@ pub fn draw_25d_grok_eyes_gpu(hero: &FluidHero, center: Vec2, floor_y: f32, aa_p
                 let sx = ca.signum() * ca.abs().powf(0.74);
                 let sy = sa.signum() * sa.abs().powf(0.74);
                 let mut u = sx * cur_hw;
-                let v = sy * cur_hh;
+                let mut v = sy * cur_hh;
                 if sy < 0.0 {
                     u += (-sy) * cur_hw * focus_slant;
+                }
+                if daze > 0.005 {
+                    let lid_here = lid_v_base + sx * cur_hw * lid_slope;
+                    if v < lid_here {
+                        v = lid_here;
+                    }
                 }
                 poly.push(project_25d_eye_point(
                     center, half_w, half_h, lean_x, eyaw, epitch, u, v, roll_z,
