@@ -123,13 +123,16 @@ impl ComboHud {
             self.hovered_dir = None;
         }
 
-        // Pure opacity fade-in / fade-out (zero sliding)
-        if r1_held {
+        // Pure opacity fade-in / fade-out (zero sliding):
+        // R1 + R SKILL only prompts when in Origin; holding R1 while transformed cues Hold-B ORIGIN instead!
+        let want_r1 = r1_held && !is_transformed;
+        if want_r1 {
             self.r1_linger = 0.25;
             self.r1_alpha = (self.r1_alpha + dt * 7.2).min(1.0);
-        } else if self.r1_linger > 0.0 {
+        } else if self.r1_linger > 0.0 && !is_transformed {
             self.r1_linger = (self.r1_linger - dt).max(0.0);
         } else {
+            self.r1_linger = 0.0;
             self.r1_alpha = (self.r1_alpha - dt * 4.5).max(0.0);
         }
 
@@ -137,7 +140,7 @@ impl ComboHud {
             self.b_hint_linger = (self.b_hint_linger - dt).max(0.0);
         }
 
-        let want_b = (b_held && is_transformed) || (self.b_hint_linger > 0.0 && is_transformed);
+        let want_b = is_transformed && (b_held || r1_held || self.b_hint_linger > 0.0);
         if want_b {
             self.b_alpha = (self.b_alpha + dt * 7.5).min(1.0);
         } else {
@@ -212,6 +215,7 @@ impl ComboHud {
 
 /// Renders every flat R36S hardware button icon (translucent grey + pure white Monospaced text,
 /// no borders, solid triangles) on both Light (top) and Dark (bottom) backdrops for visual audit.
+#[allow(dead_code)]
 pub fn draw_r36s_icon_showcase(vw: f32, vh: f32, aa_px: f32) {
     let split_y = vh * 0.5;
     rect_fill(-4.0, -4.0, vw + 8.0, split_y + 4.0, rgb(244, 245, 248));

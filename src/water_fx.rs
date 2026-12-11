@@ -106,7 +106,7 @@ struct FlatBubble {
     r_mult: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WaterState {
     Off,
     Straining,
@@ -247,14 +247,17 @@ impl WaterFx {
         }
         self.state = WaterState::Condensing;
         self.condense_t = 0.0;
+        self.splash_energy = 0.85;
         hero.mat = FluidMaterial::ORIGIN_GEL;
-        // Gather the wide flat puddle briskly back into a compact upright Origin Gel orb
+        // Gather the wide flat puddle smoothly inward along the ground into the upright black Origin orb + splash droplets!
         let c = hero.centroid();
+        let r = hero.radius;
         for i in 0..N_VERTS {
             let rel = hero.pos[i].sub(c);
-            hero.vel[i].x -= rel.x * 4.8;
-            hero.vel[i].y -= rel.y * 2.2 + 55.0;
+            hero.vel[i].x = hero.vel[i].x * 0.35 - rel.x * 4.2;
+            hero.vel[i].y = hero.vel[i].y * 0.35 - 24.0;
         }
+        self.spawn_splash_drops(c, r, 8, 1.12);
     }
 
     pub fn cancel_instant(&mut self) {
@@ -272,7 +275,7 @@ impl WaterFx {
             let ang = rand_range(&mut self.rng, -2.84, -0.30);
             let dist = r * rand_range(&mut self.rng, 0.78, 1.15);
             let spd = rand_range(&mut self.rng, 135.0, 265.0) * intensity;
-            let radius = rand_range(&mut self.rng, 3.2, 6.8) * (0.75 + 0.25 * intensity);
+            let radius = rand_range(&mut self.rng, 4.0, 8.2) * (0.78 + 0.25 * intensity);
             self.drops.push(WaterDrop {
                 pos: c.add(Vec2::new(ang.cos() * dist, ang.sin() * dist * 0.78)),
                 vel: Vec2::new(
@@ -317,7 +320,7 @@ impl WaterFx {
                 self.prev_airborne = airborne;
             }
             WaterState::Condensing => {
-                self.condense_t += dt / 0.42;
+                self.condense_t += dt / 0.62;
                 if self.condense_t >= 1.0 {
                     self.state = WaterState::Off;
                     self.condense_t = 0.0;

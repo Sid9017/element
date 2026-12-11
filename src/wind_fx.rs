@@ -250,8 +250,8 @@ impl WindFx {
         hero.mat = FluidMaterial::ORIGIN_GEL;
         let c = hero.centroid();
         let r = hero.radius;
-        // Release 6 soft dispersing cloudlets drifting outward as the black orb condenses back
-        self.spawn_pop_cloudlets(c, r, 6, 0.72);
+        // Release 9 clear dispersing cloudlets drifting outward as the black orb condenses back
+        self.spawn_pop_cloudlets(c, r, 9, 1.05);
         for i in 0..N_VERTS {
             let rel = hero.pos[i].sub(c);
             hero.vel[i].x = hero.vel[i].x * 0.55 - rel.x * 3.4;
@@ -366,7 +366,7 @@ impl WindFx {
                 }
             }
             WindState::Deflating => {
-                self.deflate_t += dt / 0.38;
+                self.deflate_t += dt / 0.65;
                 self.ring_alpha = (self.ring_alpha - dt * 4.5).max(0.0);
                 if self.deflate_t >= 1.0 {
                     self.state = WindState::Off;
@@ -434,17 +434,28 @@ impl WindFx {
             rgba(232, 245, 255, 182)
         };
 
+        let cloudlet_core = if dark_bg {
+            rgba(244, 250, 255, 212)
+        } else {
+            rgba(142, 194, 236, 220)
+        };
+        let cloudlet_edge = if dark_bg {
+            rgba(186, 222, 250, 152)
+        } else {
+            rgba(116, 174, 224, 160)
+        };
+
         for cl in &self.cloudlets {
             let p = (cl.age / cl.max_age).clamp(0.0, 1.0);
-            let fade = (1.0 - smoothstep(p)).powf(1.2);
+            let fade = (1.0 - smoothstep(p)).powf(1.15);
             let rad = cl.r0 + (cl.r1 - cl.r0) * smoothstep(p);
             draw_soft_puff(
                 cl.pos,
                 rad,
                 rad * 0.94,
-                with_a_scale(core_glow_raw, fade * 0.90),
-                with_a_scale(puff_edge_raw, fade * 0.85),
-                0.48,
+                with_a_scale(cloudlet_core, fade * 0.95),
+                with_a_scale(cloudlet_edge, fade * 0.90),
+                0.52,
             );
         }
 

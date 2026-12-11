@@ -134,6 +134,23 @@ impl FluidMaterial {
         rest_oblate: 1.03,
         sprint_lean: 0.15,
     };
+
+    /// Heavy hardened stone boulder: massive gravity for Kirby-Stone slams, weighty rolling momentum, zero bounce.
+    pub const STONE_BLOCK: FluidMaterial = FluidMaterial {
+        name: "Stone Block",
+        viscosity: 0.94,
+        surface_tension: 0.06,
+        shape_memory: 0.42,
+        bend_compliance: 0.00012,
+        gravity_scale: 2.55,
+        contact_curvature: 0.0,
+        wetting_adhesion: 0.0,
+        floor_grip: 0.58,
+        max_speed: 225.0,
+        jump_speed: 520.0,
+        rest_oblate: 1.04,
+        sprint_lean: 0.14,
+    };
 }
 
 pub const N_VERTS: usize = 24;

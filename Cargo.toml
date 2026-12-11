@@ -32,6 +32,10 @@ path = "src/bin/spirit_lab.rs"
 name = "wind_lab"
 path = "src/bin/wind_lab.rs"
 
+[[bin]]
+name = "earth_lab"
+path = "src/bin/earth_lab.rs"
+
 [features]
 # Gizlet OS: link Gizlet runtime 1's libraylib.so.600 (DRM, OpenGL ES 3)
 # instead of letting raylib-sys build a desktop raylib. See build.rs.
