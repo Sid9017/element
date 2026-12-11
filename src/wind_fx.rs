@@ -190,6 +190,15 @@ impl WindFx {
         }
     }
 
+    /// Smooth fade-in (0 -> 1) for the re-condensing black Origin orb during Wind Deflating (ZERO 1-frame snap!).
+    pub fn origin_reveal(&self) -> f32 {
+        match self.state {
+            WindState::Deflating => smoothstep((self.deflate_t / 0.52).clamp(0.0, 1.0)),
+            WindState::Off | WindState::Straining => 1.0,
+            _ => 0.0,
+        }
+    }
+
     /// Popcorn-pop scale envelope: sudden radial pop (`~1.48x`) -> playful elastic settle to `1.0x`!
     pub fn pop_scale(&self) -> f32 {
         match self.state {

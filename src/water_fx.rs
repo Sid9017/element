@@ -254,8 +254,8 @@ impl WaterFx {
         let r = hero.radius;
         for i in 0..N_VERTS {
             let rel = hero.pos[i].sub(c);
-            hero.vel[i].x = hero.vel[i].x * 0.35 - rel.x * 4.2;
-            hero.vel[i].y = hero.vel[i].y * 0.35 - 24.0;
+            hero.vel[i].x = -rel.x * 2.6;
+            hero.vel[i].y = 0.0;
         }
         self.spawn_splash_drops(c, r, 8, 1.12);
     }
@@ -321,6 +321,14 @@ impl WaterFx {
             }
             WaterState::Condensing => {
                 self.condense_t += dt / 0.62;
+                // Keep condensing puddle grounded smoothly instead of popping high into the air from shape-match rebound!
+                if self.condense_t < 0.45 {
+                    for v in &mut hero.vel {
+                        if v.y < -45.0 {
+                            v.y = -45.0;
+                        }
+                    }
+                }
                 if self.condense_t >= 1.0 {
                     self.state = WaterState::Off;
                     self.condense_t = 0.0;

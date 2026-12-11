@@ -195,7 +195,16 @@ impl EarthFx {
             EarthState::Off | EarthState::Straining => 0.0,
             EarthState::Petrifying => smoothstep((self.petrify_t * 5.5).min(1.0)),
             EarthState::Solid => 1.0,
-            EarthState::Crumbling => (1.0 - smoothstep((self.crumble_t * 2.2).min(1.0))).max(0.0),
+            EarthState::Crumbling => (1.0 - smoothstep((self.crumble_t * 1.9).min(1.0))).max(0.0),
+        }
+    }
+
+    /// Smooth reveal (0 -> 1) of the matte-black Origin orb inside the shattering stone shell (ZERO 1-frame snap!).
+    pub fn origin_reveal(&self) -> f32 {
+        match self.state {
+            EarthState::Crumbling => smoothstep((self.crumble_t / 0.44).clamp(0.0, 1.0)),
+            EarthState::Off | EarthState::Straining => 1.0,
+            _ => 0.0,
         }
     }
 
@@ -565,8 +574,13 @@ impl EarthFx {
             0.0
         };
         let sq = self.impact_squash * self.impact_squash;
-        let sx = (1.0 + sq * 0.22 + pet_snap).clamp(0.86, 1.28);
-        let sy = (1.0 - sq * 0.20 - pet_snap * 0.85).clamp(0.76, 1.18);
+        let crumble_pop = if self.state == EarthState::Crumbling {
+            smoothstep((self.crumble_t * 2.0).min(1.0)) * 0.16
+        } else {
+            0.0
+        };
+        let sx = (1.0 + sq * 0.22 + pet_snap + crumble_pop).clamp(0.86, 1.32);
+        let sy = (1.0 - sq * 0.20 - pet_snap * 0.85 + crumble_pop).clamp(0.76, 1.24);
 
         // Irregular 7-sided chunky hand-chiseled round boulder (fewer, bolder, asymmetric facets — zero gem-bezel regularity!)
         const N: usize = 7;

@@ -1131,16 +1131,35 @@ fn main() {
 
         let mut title_dirty = false;
         if act.restart_pressed {
-            hero.reset(v.virtual_w * 0.5, FLOOR_Y);
-            active_form = HeroForm::Origin;
-            hero.mat = material_for_form(active_form);
-            fire = FireFx::new();
-            water = WaterFx::new();
-            wind = WindFx::new();
-            earth = EarthFx::new();
-            hud = ComboHud::new();
-            b_hold_t = 0.0;
-            title_dirty = true;
+            if active_form != HeroForm::Origin {
+                // Pressing O while transformed triggers the proper revert-to-Origin animation (NEVER snaps!)
+                match active_form {
+                    HeroForm::Fire => fire.extinguish(&mut hero),
+                    HeroForm::Water => water.condense_to_origin(&mut hero),
+                    HeroForm::Wind => wind.deflate_to_origin(&mut hero),
+                    HeroForm::Earth => earth.crumble_to_origin(&mut hero),
+                    HeroForm::Origin => {}
+                }
+                active_form = HeroForm::Origin;
+                hero.mat = material_for_form(active_form);
+                b_hold_t = 0.0;
+                title_dirty = true;
+            } else {
+                let any_reverting = fire.state == FireState::Cooling
+                    || water.state == water_fx::WaterState::Condensing
+                    || wind.state == WindState::Deflating
+                    || earth.state == EarthState::Crumbling;
+                if !any_reverting {
+                    hero.reset(v.virtual_w * 0.5, FLOOR_Y);
+                    fire = FireFx::new();
+                    water = WaterFx::new();
+                    wind = WindFx::new();
+                    earth = EarthFx::new();
+                    hud = ComboHud::new();
+                    b_hold_t = 0.0;
+                    title_dirty = true;
+                }
+            }
         }
         if key_v_pressed {
             fire.auto_demo = !fire.auto_demo;
@@ -1413,13 +1432,33 @@ fn main() {
                 draw_25d_grok_eyes_ex(&hero, center, FLOOR_Y, daze, aa_px);
             } else {
                 // Pure smooth body (zero surface texture!): when Fire cools, Wind deflates, or Earth crumbles,
-                // the solid matte black Origin orb emerges cleanly beneath the fading element!
-                let (body_col, rim_col) = (
-                    BLACK,
-                    if dark_bg { rgba(255, 255, 255, 70) } else { WHITE },
-                );
-                draw_aa_expanded_polygon(center, &shifted, 1.3 / v.scale.max(1.0) + 0.5, rim_col, aa_px);
-                draw_aa_polygon(center, &shifted, body_col, aa_px);
+                // the solid matte black Origin orb emerges smoothly (scaled & faded in — ZERO 1-frame snap!)
+                let origin_rev = if wind.state == WindState::Deflating {
+                    wind.origin_reveal()
+                } else if earth.state == EarthState::Crumbling {
+                    earth.origin_reveal()
+                } else {
+                    1.0
+                };
+                let origin_scale = 0.68 + 0.32 * origin_rev;
+                let reveal_poly: Vec<Vec2> = if origin_scale < 0.995 {
+                    shifted.iter().map(|p| center.lerp(*p, origin_scale)).collect()
+                } else {
+                    shifted.clone()
+                };
+                let body_col = Color {
+                    a: (origin_rev * 255.0).round() as u8,
+                    ..BLACK
+                };
+                let rim_col = if dark_bg {
+                    rgba(255, 255, 255, (origin_rev * 70.0).round() as u8)
+                } else {
+                    rgba(255, 255, 255, (origin_rev * 255.0).round() as u8)
+                };
+                if origin_rev > 0.01 {
+                    draw_aa_expanded_polygon(center, &reveal_poly, 1.3 / v.scale.max(1.0) + 0.5, rim_col, aa_px);
+                    draw_aa_polygon(center, &reveal_poly, body_col, aa_px);
+                }
 
                 if cool_p > 0.001 && flame_mix > 0.01 {
                     draw_gradient_flame(
@@ -1436,14 +1475,19 @@ fn main() {
                         aa_px,
                     );
                 }
-                    if wind.state == WindState::Deflating || wind_mix > 0.01 {
-                        wind.draw_body(center, mv, hero.radius, hero.time, dark_bg);
-                    }
-                    if earth.state == EarthState::Crumbling && stone_mix > 0.01 {
-                        earth.draw_body(&hero, center, FLOOR_Y, aa_px);
-                    }
-                    draw_25d_grok_eyes_ex(&hero, center, FLOOR_Y, daze, aa_px);
+                if wind.state == WindState::Deflating || wind_mix > 0.01 {
+                    wind.draw_body(center, mv, hero.radius, hero.time, dark_bg);
                 }
+                if earth.state == EarthState::Crumbling && stone_mix > 0.01 {
+                    earth.draw_body(&hero, center, FLOOR_Y, aa_px);
+                }
+                let eye_col = if wind.state == WindState::Deflating {
+                    lerp_c(wind_eye_dark, WHITE, origin_rev)
+                } else {
+                    WHITE
+                };
+                draw_25d_grok_eyes_colored(&hero, center, FLOOR_Y, daze, eye_col, aa_px);
+            }
 
                 // Condensing/splashing water drops, stone impact dust & crumbling rock chunks
                 if water_mix <= 0.01 {
