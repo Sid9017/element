@@ -285,6 +285,19 @@ pub fn draw_25d_grok_eyes_gpu(hero: &FluidHero, center: Vec2, floor_y: f32, aa_p
 /// Extended 2.5D Grok eyes with `daze` (0..1) for the extinguished-charcoal blank stupor expression:
 /// heavy flat-top drooping eyelids with slight comical asymmetry and vacant downward gaze.
 pub fn draw_25d_grok_eyes_ex(hero: &FluidHero, center: Vec2, floor_y: f32, daze: f32, aa_px: f32) {
+    draw_25d_grok_eyes_colored(hero, center, floor_y, daze, WHITE, aa_px);
+}
+
+/// Extended 2.5D Grok eyes with customizable eye ink color (e.g. WHITE for Origin/Fire/Water,
+/// deep charcoal-slate for translucent pale Wind/Cloud form!).
+pub fn draw_25d_grok_eyes_colored(
+    hero: &FluidHero,
+    center: Vec2,
+    floor_y: f32,
+    daze: f32,
+    eye_col: Color,
+    aa_px: f32,
+) {
     let daze = daze.clamp(0.0, 1.0);
     let (_, _, _, max_y) = hero.bounds();
     let half_w = hero.eye_half_w;
@@ -322,7 +335,14 @@ pub fn draw_25d_grok_eyes_ex(hero: &FluidHero, center: Vec2, floor_y: f32, daze:
         let hw = 0.215;
         let hh = 0.380;
 
-        if airborne > 0.35 {
+        // Buoyant floating clouds stay open-eyed while gliding, only arching into `^ ^` on strong upward pop/boost!
+        let happy_air_eyes = if hero.mat.gravity_scale < 0.35 {
+            mv.y < -175.0
+        } else {
+            airborne > 0.35
+        };
+
+        if happy_air_eyes {
             let segs = 24;
             let pop = 1.0 + hero.double_jump_pop * 0.22;
             let mut pts = Vec::with_capacity(segs + 1);
@@ -342,7 +362,7 @@ pub fn draw_25d_grok_eyes_ex(hero: &FluidHero, center: Vec2, floor_y: f32, daze:
                     let crest = (t * PI).sin().powf(0.85);
                     (2.5 + 6.1 * crest) * w_scale
                 },
-                WHITE,
+                eye_col,
                 aa_px,
             );
         } else if hero.impact_squint > 0.30 {
@@ -373,7 +393,7 @@ pub fn draw_25d_grok_eyes_ex(hero: &FluidHero, center: Vec2, floor_y: f32, daze:
                     let crest = (t * PI).sin().powf(0.75);
                     (2.6 + 4.9 * crest) * w_scale
                 },
-                WHITE,
+                eye_col,
                 aa_px,
             );
         } else {
@@ -421,7 +441,7 @@ pub fn draw_25d_grok_eyes_ex(hero: &FluidHero, center: Vec2, floor_y: f32, daze:
                     center, half_w, half_h, lean_x, eyaw, epitch, u, v, roll_z,
                 ));
             }
-            draw_aa_polygon(eye_c, &poly, WHITE, aa_px);
+            draw_aa_polygon(eye_c, &poly, eye_col, aa_px);
         }
     }
 }

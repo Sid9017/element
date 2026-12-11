@@ -23,6 +23,8 @@ mod input;
 mod vector_aa;
 #[path = "../water_fx.rs"]
 mod water_fx;
+#[path = "../wind_fx.rs"]
+mod wind_fx;
 
 use combo_hud::{draw_r36s_icon_showcase, ComboHud, HeroForm, StickDir};
 use fluid_hero::{FluidHero, FluidMaterial, HeroControl, Vec2, N_VERTS};
@@ -30,10 +32,11 @@ use input::Button;
 use raylib_sys::{self as ffi, Color, ConfigFlags as F, KeyboardKey as K};
 use std::ffi::CString;
 use vector_aa::{
-    camera_for_screen, draw_25d_grok_eyes_ex, draw_aa_circle, draw_aa_expanded_polygon,
-    draw_aa_polygon, draw_aa_var_curve, rect_fill, viewport, BLACK, WHITE,
+    camera_for_screen, draw_25d_grok_eyes_colored, draw_25d_grok_eyes_ex, draw_aa_circle,
+    draw_aa_expanded_polygon, draw_aa_polygon, draw_aa_var_curve, rect_fill, viewport, BLACK, WHITE,
 };
 use water_fx::WaterFx;
+use wind_fx::{WindFx, WindState};
 
 const KMS: bool = cfg!(feature = "gizlet-os");
 const FLOOR_Y: f32 = 392.0;
@@ -892,11 +895,7 @@ fn material_for_form(form: HeroForm) -> FluidMaterial {
     match form {
         HeroForm::Origin | HeroForm::Fire => FluidMaterial::ORIGIN_GEL,
         HeroForm::Water => FluidMaterial::WATER,
-        HeroForm::Wind => FluidMaterial {
-            name: "Wind",
-            viscosity: 0.14,
-            ..FluidMaterial::ORIGIN_GEL
-        },
+        HeroForm::Wind => FluidMaterial::WIND_CLOUD,
         HeroForm::Earth => FluidMaterial::CERAMIC,
     }
 }
@@ -1011,6 +1010,7 @@ fn main() {
     let mut hero = FluidHero::new(material_for_form(active_form), v0.virtual_w * 0.5, FLOOR_Y, 44.0);
     let mut fire = FireFx::new();
     let mut water = WaterFx::new();
+    let mut wind = WindFx::new();
     let mut hud = ComboHud::new();
     let mut b_hold_t: f32 = 0.0;
     let mut b_was_down = false;
@@ -1019,6 +1019,7 @@ fn main() {
     let mut show_icons_sheet = std::env::var("HERO_SHOW_ICONS").is_ok_and(|v| v == "1");
     let capture_hud = std::env::var("HERO_CAPTURE_HUD").ok();
     let capture_water = std::env::var("HERO_CAPTURE_WATER").is_ok_and(|v| v == "1");
+    let capture_wind = std::env::var("HERO_CAPTURE_WIND").is_ok_and(|v| v == "1");
     if capture_hud.as_deref() == Some("icons") {
         show_icons_sheet = true;
     }
@@ -1028,6 +1029,9 @@ fn main() {
         if capture_water {
             active_form = HeroForm::Water;
             water.start_morph_to_water(&mut hero);
+        } else if capture_wind {
+            active_form = HeroForm::Wind;
+            wind.start_morph_to_wind(&mut hero);
         } else {
             fire.auto_demo = true;
         }
@@ -1039,6 +1043,9 @@ fn main() {
         for step_i in 0..steps {
             fire.update(1.0 / 60.0, &mut hero);
             water.update(1.0 / 60.0, &mut hero, FLOOR_Y);
+            if wind.update(1.0 / 60.0, &mut hero, FLOOR_Y) {
+                active_form = HeroForm::Origin;
+            }
             let mx = if step_i > 70 { capture_move } else { 0.0 };
             hero.step(
                 1.0 / 60.0,
@@ -1052,7 +1059,7 @@ fn main() {
                 v0.virtual_w - 16.0,
             );
         }
-        if !capture_water && fire.flame_mix() > 0.05 {
+        if !capture_water && !capture_wind && fire.flame_mix() > 0.05 {
             active_form = HeroForm::Fire;
         }
         if let Some(mode) = capture_hud.as_deref() {
@@ -1106,6 +1113,7 @@ fn main() {
             hero.mat = material_for_form(active_form);
             fire = FireFx::new();
             water = WaterFx::new();
+            wind = WindFx::new();
             hud = ComboHud::new();
             b_hold_t = 0.0;
             title_dirty = true;
@@ -1115,6 +1123,7 @@ fn main() {
             fire.auto_timer = 0.0;
             if fire.auto_demo {
                 water.cancel_instant();
+                wind.cancel_instant();
                 active_form = HeroForm::Fire;
                 hero.mat = material_for_form(HeroForm::Fire);
             }
@@ -1167,16 +1176,24 @@ fn main() {
                         match active_form {
                             HeroForm::Fire => {
                                 water.cancel_instant();
+                                wind.cancel_instant();
                                 hero.mat = material_for_form(HeroForm::Fire);
                                 fire.start_morph_to_fire();
                             }
                             HeroForm::Water => {
                                 fire.cancel_instant();
+                                wind.cancel_instant();
                                 water.start_morph_to_water(&mut hero);
+                            }
+                            HeroForm::Wind => {
+                                fire.cancel_instant();
+                                water.cancel_instant();
+                                wind.start_morph_to_wind(&mut hero);
                             }
                             _ => {
                                 fire.cancel_instant();
                                 water.cancel_instant();
+                                wind.cancel_instant();
                                 hero.mat = material_for_form(active_form);
                             }
                         }
@@ -1185,6 +1202,8 @@ fn main() {
                         fire.start_morph_to_fire();
                     } else if active_form == HeroForm::Water && water.state == water_fx::WaterState::Off {
                         water.start_morph_to_water(&mut hero);
+                    } else if active_form == HeroForm::Wind && wind.state == WindState::Off {
+                        wind.start_morph_to_wind(&mut hero);
                     }
                 }
             }
@@ -1201,9 +1220,11 @@ fn main() {
                             match active_form {
                                 HeroForm::Fire => fire.extinguish(&mut hero),
                                 HeroForm::Water => water.condense_to_origin(&mut hero),
+                                HeroForm::Wind => wind.deflate_to_origin(&mut hero),
                                 _ => {
                                     fire.cancel_instant();
                                     water.cancel_instant();
+                                    wind.cancel_instant();
                                 }
                             }
                             active_form = HeroForm::Origin;
@@ -1243,6 +1264,10 @@ fn main() {
 
             fire.update(dt, &mut hero);
             water.update(dt, &mut hero, FLOOR_Y);
+            if wind.update(dt, &mut hero, FLOOR_Y) {
+                active_form = HeroForm::Origin;
+                title_dirty = true;
+            }
             // Suppress arrow-key walking only while using keyboard D-pad as R1 combo fallback
             let suppress_kb_move = r1_held && kb_combo_dir.is_some();
             let ctrl = HeroControl {
@@ -1271,6 +1296,8 @@ fn main() {
         let strain_jitter = if fire.state == FireState::Straining {
             let a = (0.35 + fire.strain * fire.strain) * 2.6;
             Vec2::new((hero.time * 78.0).sin() * a, (hero.time * 96.0).cos() * a * 0.45)
+        } else if wind.state == WindState::Straining {
+            wind.strain_jitter(hero.time)
         } else {
             water.strain_jitter(hero.time)
         };
@@ -1296,8 +1323,15 @@ fn main() {
                 let cool_p = fire.cool_progress();
                 let daze = fire.daze_amount();
                 let water_mix = water.water_mix();
+                let wind_mix = wind.wind_mix();
+                let wind_eye_dark = rgb(24, 34, 46);
 
-                if water_mix > 0.01 {
+                if wind_mix > 0.01 && wind.state != WindState::Deflating {
+                    // Style #3 Popcorn Puff Cloud + dark-charcoal 2.5D Grok eyes + BotW stamina ring
+                    wind.draw_body(center, mv, hero.radius, hero.time, dark_bg);
+                    let eye_col = lerp_c(WHITE, wind_eye_dark, wind_mix);
+                    draw_25d_grok_eyes_colored(&hero, center, FLOOR_Y, daze, eye_col, aa_px);
+                } else if water_mix > 0.01 {
                     water.draw_drops(aa_px);
                     water.draw_body(
                         &shifted,
@@ -1328,14 +1362,13 @@ fn main() {
                     );
                     draw_25d_grok_eyes_ex(&hero, center, FLOOR_Y, daze, aa_px);
                 } else {
-                    // Pure smooth body (zero surface texture!): when Fire is cooling/extinguishing,
-                    // the solid matte charcoal-black lump emerges smoothly beneath the guttering flame!
+                    // Pure smooth body (zero surface texture!): when Fire is cooling or Wind is deflating,
+                    // the solid matte black Origin orb emerges smoothly beneath the fading element!
                     let (body_col, rim_col) = match active_form {
-                        HeroForm::Origin | HeroForm::Fire | HeroForm::Water => (
+                        HeroForm::Origin | HeroForm::Fire | HeroForm::Water | HeroForm::Wind => (
                             BLACK,
                             if dark_bg { rgba(255, 255, 255, 70) } else { WHITE },
                         ),
-                        HeroForm::Wind => (rgb(142, 224, 214), rgba(220, 252, 248, 175)),
                         HeroForm::Earth => (rgb(174, 112, 62), rgba(235, 192, 146, 150)),
                     };
                     draw_aa_expanded_polygon(center, &shifted, 1.3 / v.scale.max(1.0) + 0.5, rim_col, aa_px);
@@ -1356,8 +1389,14 @@ fn main() {
                             aa_px,
                         );
                     }
+                    if wind.state == WindState::Deflating || wind_mix > 0.01 {
+                        wind.draw_body(center, mv, hero.radius, hero.time, dark_bg);
+                    }
                     draw_25d_grok_eyes_ex(&hero, center, FLOOR_Y, daze, aa_px);
                 }
+
+                // Zelda: Breath of the Wild circular stamina countdown ring beside the hero!
+                wind.draw_stamina_ring(center, hero.radius, hero.time, v.virtual_w, dark_bg, aa_px);
 
                 // Soft billowing snuff-out smoke puffs drift cleanly in front of the extinguishing body
                 for sf in &fire.smoke_puffs {
@@ -1472,5 +1511,47 @@ mod hero_lab_tests {
             max_contour_accel < 0.12,
             "Water puddle contour trembled at idle after walking! max_contour_accel={max_contour_accel:.4} px/frame^2"
         );
+    }
+
+    #[test]
+    fn wind_pop_morph_floats_and_expires_to_origin() {
+        let mut hero = FluidHero::new(FluidMaterial::ORIGIN_GEL, 320.0, FLOOR_Y, 44.0);
+        let mut wind = WindFx::new();
+        wind.start_morph_to_wind(&mut hero);
+        let dt = 1.0 / 60.0;
+        let idle = HeroControl { move_x: 0.0, jump_pressed: false, jump_held: false };
+
+        // 1. Strain phase (0.30s -> still compact straining black orb)
+        for _ in 0..18 {
+            assert!(!wind.update(dt, &mut hero, FLOOR_Y));
+            hero.step(dt, idle, FLOOR_Y, 16.0, 624.0);
+        }
+        assert_eq!(wind.state, WindState::Straining);
+
+        // 2. Pop! (0.50s -> popcorn pop launches upward off floor into Wind Cloud!)
+        for _ in 0..16 {
+            wind.update(dt, &mut hero, FLOOR_Y);
+            hero.step(dt, idle, FLOOR_Y, 16.0, 624.0);
+        }
+        assert!(matches!(wind.state, WindState::Popping | WindState::Floating));
+        assert!(
+            hero.centroid().y < FLOOR_Y - 60.0,
+            "Popcorn pop should launch Wind cloud buoyantly upward, got y={:.1}",
+            hero.centroid().y
+        );
+        assert!(wind.stamina > 0.80 && wind.stamina < 1.0);
+
+        // 3. Drain full BotW stamina ring (~6.8s) -> must auto-deflate back to Origin Gel!
+        let mut expired = false;
+        for _ in 0..420 {
+            if wind.update(dt, &mut hero, FLOOR_Y) {
+                expired = true;
+                break;
+            }
+            hero.step(dt, idle, FLOOR_Y, 16.0, 624.0);
+        }
+        assert!(expired, "Wind form stamina countdown must expire back to Origin");
+        assert_eq!(wind.state, WindState::Deflating);
+        assert!(hero.mat.gravity_scale > 0.8, "Expired Wind must restore Origin gravity");
     }
 }

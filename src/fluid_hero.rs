@@ -87,6 +87,22 @@ impl FluidMaterial {
         sprint_lean: 1.45,
     };
 
+    pub const WIND_CLOUD: FluidMaterial = FluidMaterial {
+        name: "Wind Cloud",
+        viscosity: 0.18,
+        surface_tension: 0.18,
+        shape_memory: 0.048,
+        bend_compliance: 0.018,
+        gravity_scale: 0.10,
+        contact_curvature: 0.0022,
+        wetting_adhesion: 0.0,
+        floor_grip: 0.18,
+        max_speed: 350.0,
+        jump_speed: 355.0,
+        rest_oblate: 1.16,
+        sprint_lean: 0.85,
+    };
+
     pub const MUD: FluidMaterial = FluidMaterial {
         name: "Mud",
         viscosity: 0.90,
@@ -410,6 +426,7 @@ impl FluidHero {
         // Sub-stepped XPBD physics (8 substeps @ 60fps = 480Hz super-stable simulation!)
         const SUBSTEPS: usize = 8;
         let h = dt / SUBSTEPS as f32;
+        let is_buoyant = self.mat.gravity_scale < 0.35;
         let gravity = 1320.0 * self.mat.gravity_scale;
         let has_move_input = ctrl.move_x.abs() > 0.06;
         let target_vx = if has_move_input {
@@ -506,9 +523,25 @@ impl FluidHero {
                         self.vel[i].x *= decay;
                     }
                 } else if has_move_input {
-                    self.vel[i].x += (target_vx - avg_vx) * 6.0 * h;
+                    let air_accel = if is_buoyant { 11.5 } else { 6.0 };
+                    self.vel[i].x += (target_vx - avg_vx) * air_accel * h;
                 } else {
-                    self.vel[i].x *= (-4.0 * h).exp();
+                    let air_brake = if is_buoyant { -7.5 } else { -4.0 };
+                    self.vel[i].x *= (air_brake * h).exp();
+                }
+
+                // Buoyant cloud flight: holding Jump/Up gently floats upward; releasing drifts down like a feather!
+                if is_buoyant {
+                    if ctrl.jump_held {
+                        if self.vel[i].y > -210.0 {
+                            self.vel[i].y -= 640.0 * h;
+                        }
+                    } else if self.vel[i].y > 76.0 {
+                        // Gentle feather-like terminal descent for cloud/gas form
+                        self.vel[i].y *= (-6.0 * h).exp();
+                    }
+                    // Gentle vertical air cushion so floating feels smooth and velvety
+                    self.vel[i].y *= (-1.8 * h).exp();
                 }
 
                 // Eager forward-leaning sprint posture & traveling rolling wave ONLY while actively holding direction
@@ -634,6 +667,9 @@ impl FluidHero {
                     if self.pos[i].y > local_floor {
                         self.pos[i].y = local_floor;
                     }
+                    if is_buoyant && self.pos[i].y < 52.0 {
+                        self.pos[i].y = 52.0;
+                    }
                     let dy = self.pos[i].y - c_now.y;
                     let wall_arch = (self.mat.contact_curvature * dy * dy).min(10.0);
                     if self.pos[i].x < min_x_wall + wall_arch {
@@ -722,6 +758,9 @@ impl FluidHero {
                     let local_floor = floor_y - (self.mat.contact_curvature * dx * dx).min(11.5);
                     if self.pos[i].y > local_floor {
                         self.pos[i].y = local_floor;
+                    }
+                    if is_buoyant && self.pos[i].y < 52.0 {
+                        self.pos[i].y = 52.0;
                     }
                     let dy = self.pos[i].y - c.y;
                     let wall_arch = (self.mat.contact_curvature * dy * dy).min(10.0);

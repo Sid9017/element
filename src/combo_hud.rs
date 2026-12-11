@@ -700,6 +700,110 @@ fn draw_mono_glyph(c: Vec2, ch: char, h: f32, sw: f32, col: Color, aa_px: f32) {
             draw_aa_var_curve(&[pt(-0.48, -1.0), pt(0.0, 0.04), pt(0.48, -1.0)], |_| sw, col, aa_px);
             draw_aa_var_curve(&[pt(0.0, 0.02), pt(0.0, 1.0)], |_| sw, col, aa_px);
         }
+        'C' => {
+            let mut pts = Vec::with_capacity(14);
+            for i in 0..=12 {
+                let a = -0.58 - (i as f32 / 12.0) * (TAU - 1.16);
+                pts.push(pt(a.cos() * 0.46, a.sin() * 1.0));
+            }
+            draw_aa_var_curve(&pts, |_| sw, col, aa_px);
+        }
+        'J' => {
+            let mut pts = Vec::with_capacity(14);
+            pts.push(pt(0.34, -1.0));
+            pts.push(pt(0.34, 0.48));
+            for i in 0..=8 {
+                let a = (i as f32 / 8.0) * PI;
+                pts.push(pt(-0.06 + a.cos() * 0.40, 0.48 + a.sin() * 0.52));
+            }
+            draw_aa_var_curve(&pts, |_| sw, col, aa_px);
+        }
+        'M' => {
+            draw_aa_var_curve(
+                &[
+                    pt(-0.48, 1.0),
+                    pt(-0.48, -1.0),
+                    pt(0.0, 0.12),
+                    pt(0.48, -1.0),
+                    pt(0.48, 1.0),
+                ],
+                |_| sw,
+                col,
+                aa_px,
+            );
+        }
+        'P' => {
+            draw_aa_var_curve(&[pt(-0.42, -1.0), pt(-0.42, 1.0)], |_| sw, col, aa_px);
+            let mut pts = Vec::with_capacity(14);
+            pts.push(pt(-0.42, -1.0));
+            for i in 0..=10 {
+                let a = -FRAC_PI_2 + (i as f32 / 10.0) * PI;
+                pts.push(pt(0.02 + a.cos() * 0.44, -0.46 + a.sin() * 0.54));
+            }
+            pts.push(pt(-0.42, 0.08));
+            draw_aa_var_curve(&pts, |_| sw, col, aa_px);
+        }
+        'Q' => {
+            let mut pts = Vec::with_capacity(22);
+            for i in 0..=20 {
+                let a = (i as f32 / 20.0) * TAU;
+                pts.push(pt(a.cos() * 0.48, a.sin() * 1.0));
+            }
+            draw_aa_var_curve(&pts, |_| sw, col, aa_px);
+            draw_aa_var_curve(&[pt(0.10, 0.42), pt(0.52, 1.08)], |_| sw, col, aa_px);
+        }
+        'U' => {
+            let mut pts = Vec::with_capacity(16);
+            pts.push(pt(-0.46, -1.0));
+            pts.push(pt(-0.46, 0.44));
+            for i in 0..=10 {
+                let a = PI - (i as f32 / 10.0) * PI;
+                pts.push(pt(a.cos() * 0.46, 0.44 + a.sin() * 0.56));
+            }
+            pts.push(pt(0.46, -1.0));
+            draw_aa_var_curve(&pts, |_| sw, col, aa_px);
+        }
+        'V' => {
+            draw_aa_var_curve(&[pt(-0.48, -1.0), pt(0.0, 1.0), pt(0.48, -1.0)], |_| sw, col, aa_px);
+        }
+        'Z' => {
+            draw_aa_var_curve(
+                &[pt(-0.46, -1.0), pt(0.46, -1.0), pt(-0.46, 1.0), pt(0.46, 1.0)],
+                |_| sw,
+                col,
+                aa_px,
+            );
+        }
+        '0' => {
+            let mut pts = Vec::with_capacity(22);
+            for i in 0..=20 {
+                let a = (i as f32 / 20.0) * TAU;
+                pts.push(pt(a.cos() * 0.45, a.sin() * 1.0));
+            }
+            draw_aa_var_curve(&pts, |_| sw, col, aa_px);
+        }
+        '9' => {
+            let mut bowl = Vec::with_capacity(18);
+            for i in 0..=16 {
+                let a = (i as f32 / 16.0) * TAU;
+                bowl.push(pt(a.cos() * 0.45, -0.44 + a.sin() * 0.56));
+            }
+            draw_aa_var_curve(&bowl, |_| sw, col, aa_px);
+            let mut tail = Vec::with_capacity(12);
+            tail.push(pt(0.45, -0.44));
+            for i in 0..=10 {
+                let a = (i as f32 / 10.0) * (PI * 0.85);
+                tail.push(pt(a.cos() * 0.45, 0.25 + a.sin() * 0.75));
+            }
+            draw_aa_var_curve(&tail, |_| sw, col, aa_px);
+        }
+        '.' => {
+            draw_aa_circle(pt(0.0, 0.88), sw * 0.65, col, aa_px);
+        }
+        '!' => {
+            draw_aa_var_curve(&[pt(0.0, -1.0), pt(0.0, 0.34)], |_| sw, col, aa_px);
+            draw_aa_circle(pt(0.0, 0.88), sw * 0.65, col, aa_px);
+        }
         '1' => {
             // Strict monospaced '1' with crisp angled flag + full-width bottom bar
             draw_aa_var_curve(&[pt(-0.36, -0.52), pt(0.04, -1.0), pt(0.04, 1.0)], |_| sw, col, aa_px);
