@@ -29,9 +29,9 @@ if [ "$target" = aarch64-unknown-linux-gnu ]; then
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$root/scripts/zig-cc"
   export CC_aarch64_unknown_linux_gnu="$root/scripts/zig-cc"
   export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="-isystem $inc/aarch64-linux-gnu -isystem $inc/generic-glibc -isystem $inc/any-linux-any"
-  cargo build --release --locked --target "$target" --features gizlet-os
+  cargo build --release --locked --target "$target" --features gizlet-os --bin element
 else
-  cargo build --release --locked --target "$target"
+  cargo build --release --locked --target "$target" --bin element
 fi
 
 rm -rf "$out"

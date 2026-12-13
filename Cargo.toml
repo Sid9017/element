@@ -10,11 +10,11 @@ default-run = "element"
 
 [[bin]]
 name = "element"
-path = "src/main.rs"
+path = "src/bin/hero_lab.rs"
 
 [[bin]]
-name = "hero_lab"
-path = "src/bin/hero_lab.rs"
+name = "prototype"
+path = "src/main.rs"
 
 [[bin]]
 name = "fire_lab"

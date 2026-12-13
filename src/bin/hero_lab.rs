@@ -920,6 +920,14 @@ fn stick_dir_from_vec(x: f32, y: f32, deadzone: f32) -> Option<StickDir> {
     }
 }
 
+#[cfg(target_os = "emscripten")]
+fn browser_framebuffer() -> (i32, i32) {
+    unsafe extern "C" {
+        fn el_screen_pixels(axis: i32) -> i32;
+    }
+    unsafe { (el_screen_pixels(0), el_screen_pixels(1)) }
+}
+
 fn env_size(name: &str) -> Option<(i32, i32)> {
     let v = std::env::var(name).ok()?;
     let (w, h) = v.split_once('x')?;
@@ -927,7 +935,7 @@ fn env_size(name: &str) -> Option<(i32, i32)> {
 }
 
 fn update_window_title(form: HeroForm, fire: &FireFx, dark_bg: bool) {
-    if KMS {
+    if KMS || cfg!(target_os = "emscripten") {
         return;
     }
     let mode = if fire.auto_demo { "Auto Demo" } else { "Interactive" };
@@ -963,6 +971,11 @@ fn main() {
         println!("hero_lab check passed: rolled to x={:.0}.", hero.centroid().x);
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        let version = option_env!("GIZLET_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        println!("element {version}");
+        return;
+    }
 
     let capture = std::env::var("ELEMENT_CAPTURE").ok();
     let capture_t: f32 = std::env::var("HERO_CAPTURE_TIME")
@@ -971,7 +984,7 @@ fn main() {
         .unwrap_or(3.0);
     let asked = env_size("ELEMENT_WINDOW");
     let mut flags = F::FLAG_VSYNC_HINT as u32;
-    if !KMS {
+    if !KMS && !cfg!(target_os = "emscripten") {
         flags |= F::FLAG_MSAA_4X_HINT as u32
             | F::FLAG_WINDOW_RESIZABLE as u32
             | F::FLAG_WINDOW_HIGHDPI as u32;
@@ -987,21 +1000,24 @@ fn main() {
             ffi::TraceLogLevel::LOG_ERROR
         } as i32);
         ffi::SetConfigFlags(flags);
+        #[cfg(not(target_os = "emscripten"))]
         let (w, h) = if KMS {
             (0, 0)
         } else {
             asked.unwrap_or((960, 720))
         };
-        ffi::InitWindow(w, h, c"Elements Hero Lab".as_ptr());
+        #[cfg(target_os = "emscripten")]
+        let (w, h) = browser_framebuffer();
+        ffi::InitWindow(w, h, c"Elements".as_ptr());
         if !ffi::IsWindowReady() || ffi::rlGetShaderIdDefault() == 0 {
-            eprintln!("hero_lab: failed to open graphics window");
+            eprintln!("element: failed to open graphics window");
             std::process::exit(1);
         }
         let mut batch = Box::new(ffi::rlLoadRenderBatch(32, 8192));
         ffi::rlSetRenderBatchActive(batch.as_mut());
         ffi::SetExitKey(0);
         ffi::SetTargetFPS(60);
-        if !KMS {
+        if !KMS && !cfg!(target_os = "emscripten") {
             ffi::SetWindowMinSize(320, 240);
         }
         batch
@@ -1105,8 +1121,27 @@ fn main() {
     }
     let mut frames_left = capture.as_ref().map(|_| 3usize);
     let start = unsafe { ffi::GetTime() };
+    #[cfg(target_os = "emscripten")]
+    let mut framebuffer = unsafe { (ffi::GetScreenWidth(), ffi::GetScreenHeight()) };
+    #[cfg(target_os = "emscripten")]
+    let mut reported_screen = false;
 
     while !unsafe { ffi::WindowShouldClose() } {
+        #[cfg(target_os = "emscripten")]
+        {
+            let next = browser_framebuffer();
+            if next != framebuffer {
+                unsafe { ffi::SetWindowSize(next.0, next.1) };
+                framebuffer = next;
+            }
+            if !reported_screen {
+                unsafe extern "C" {
+                    fn emscripten_run_script(script: *const std::ffi::c_char);
+                }
+                unsafe { emscripten_run_script(c"globalThis.elScreen('Playing', false)".as_ptr()) };
+                reported_screen = true;
+            }
+        }
         let dt = if capture.is_some() {
             1.0 / 60.0
         } else {
