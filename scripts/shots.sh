@@ -4,8 +4,8 @@
 # dedicated 512x512 icon asset and is not overwritten by this script.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --release --locked
-bin=./target/release/element
+cargo build --release --locked --bin prototype
+bin=./target/release/prototype
 mkdir -p store
 
 ELEMENT_WINDOW=1920x1080 ELEMENT_SCENE=cover            ELEMENT_CAPTURE=store/cover.png "$bin"
