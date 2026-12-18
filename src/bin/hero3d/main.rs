@@ -1,5 +1,6 @@
 //! Fixed-angle 3D fluid character study for Elements. Run with scripts/dev.sh hero3d.
 mod actor;
+mod cinema;
 mod garden;
 mod gpu;
 mod hud;
@@ -125,6 +126,10 @@ fn demo_input(frame: usize) -> ActionInput {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--film") {
+        cinema::run();
+        return;
+    }
     let capture = std::env::var("ELEMENT_CAPTURE").ok();
     let frame = std::env::var("HERO_FRAME")
         .ok()

@@ -31,6 +31,19 @@ impl Actor {
             skin: Material::new(include_str!("actor.vert"), include_str!("actor.frag")),
         }
     }
+    pub fn film(&self, pose: &super::cinema::Ink, cam: &super::cinema::Camera, shadow: bool, t: f32) {
+        let p = pose.base;
+        let view = cam.position - cam.target;
+        self.skin.set(c"filmView", [view.x, view.y, view.z, cam.focus]);
+        self.skin.set(c"positionTime", [p.x, p.y, p.z, t]);
+        self.skin.set(c"motion", [pose.vel, 0., pose.lift, pose.altitude]);
+        self.skin.set(c"forms", [0.; 4]);
+        self.skin.set(c"face", [pose.yaw, pose.pitch, pose.blink, 0.]);
+        self.skin
+            .set(c"sizeAlpha", [pose.size, 1., if shadow { 1. } else { 0. }, 0.]);
+        self.skin.draw(&self.shell);
+    }
+
     pub fn draw(&self, hero: &Hero, env: &super::physics::Environment) {
         let buoyancy = if hero.wet() {
             env.surface(hero.x, hero.z) * 0.65

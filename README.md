@@ -6,7 +6,15 @@ This repository currently focuses on **core gameplay mechanics, elemental intera
 
 ## 3D campaign design
 
-Open [一碗春水 · the interactive valley atlas](docs/spring.html) locally to explore the six proposed chapters, optional paths, story beats and before/after maps. [Campaign rules](docs/SPRING.md) cover progression and recovery. This design uses the physical interactions in the desktop playground. Each chapter targets ten minutes of active play. The [wordless animatic](docs/animatic.html) previews the opening, story transitions and ending. The campaign itself has not been implemented.
+Open [一碗春水 · the interactive valley atlas](docs/spring.html) locally to explore the six proposed chapters, optional paths, story beats and before/after maps. [Campaign rules](docs/SPRING.md) cover progression and recovery. This design uses the physical interactions in the desktop playground. Each chapter targets ten minutes of active play. The campaign itself has not been implemented.
+
+### 一碗春水 · story film
+
+Run `./scripts/dev.sh hero3d --film` to play all 22 shots in sequence. The 100-second film runs independently of the interactive playground. Space or P pauses and resumes. O restarts. A silent machine can still play the picture. The [early animatic](docs/animatic.html) remains a reference for the original shot plan.
+
+The film uses perspective cameras, three-dimensional character rigs, a painted horizon, stepped lighting, cast shadows, reflections and depth-sensitive contour lines. The camera returns to the fixed gameplay view when you run the ordinary playground. All materials and sound are bundled.
+
+To export the film on a desktop with OpenGL and FFmpeg, run `./scripts/render-spring.sh` with an optional output directory. It exports a stereo score and a 1920 × 816 H.264 film at 24 fps. For individual stills, use `./scripts/dev.sh hero3d --film --stills DIRECTORY 14.7 69.5 77.5` with an existing directory and timestamps in seconds.
 
 ## 3D hero demo
 

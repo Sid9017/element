@@ -5,6 +5,7 @@ uniform vec4 positionTime;
 uniform vec4 sizeAlpha;
 uniform vec4 motion; // vx, vz, lift spring, height
 uniform vec4 forms;  // water, wind, flame, stone
+out float distanceToEye;
 out vec3 local;
 out vec3 normal;
 out vec3 shell;
@@ -51,4 +52,5 @@ void main() {
     local = n;
     shell = surface(n);
     gl_Position = mvp*vec4(positionTime.xyz + sizeAlpha.x*shell,1.);
+    distanceToEye=gl_Position.w;
 }

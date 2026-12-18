@@ -21,6 +21,11 @@ impl Triangles {
         self.uv.push(uv);
     }
 
+    pub fn lit(&mut self, point: Vector3, normal: Vector3, color: Color, uv: [f32; 2]) {
+        self.roots.push(normal);
+        self.vertex(point, color, uv);
+    }
+
     pub fn stem(&mut self, point: Vector3, color: Color, root: Vector3, flex: f32) {
         self.roots.push(root);
         self.vertex(point, color, [flex, -1.]);
@@ -96,6 +101,21 @@ impl Material {
         }
     }
 
+    /// Material map 2 holds the painted scenery, owned by the film material.
+    pub fn with_horizon(self, png: &[u8]) -> Self {
+        unsafe {
+            let image = rl::LoadImageFromMemory(c".png".as_ptr(), png.as_ptr(), png.len() as i32);
+            assert!(rl::IsImageValid(image), "failed to load landscape");
+            let texture = rl::LoadTextureFromImage(image);
+            rl::UnloadImage(image);
+            assert!(texture.id > 0);
+            rl::SetTextureFilter(texture, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+            rl::SetTextureWrap(texture, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+            (*self.0.maps.add(2)).texture = texture;
+        }
+        self
+    }
+
     // The float buffer carries computed simulation values, not artwork.
     // The material owns this texture and releases it in UnloadMaterial.
     pub fn with_fields(self, side: usize) -> Self {
@@ -133,6 +153,28 @@ impl Material {
                 values.as_ptr().cast(),
                 rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32,
             );
+        }
+    }
+
+    // Render targets are borrowed for one draw. The material still owns
+    // only the original albedo texture when it is dropped.
+    pub fn sample(&mut self, mesh: &Mesh, texture: rl::Texture2D) {
+        unsafe {
+            let map = self.0.maps;
+            let saved = (*map).texture;
+            (*map).texture = texture;
+            self.draw(mesh);
+            (*map).texture = saved;
+        }
+    }
+
+    pub fn with_reflections(&mut self, mesh: &Mesh, shadow: rl::Texture2D, reflection: rl::Texture2D) {
+        unsafe {
+            let map = self.0.maps.add(1);
+            let saved = (*map).texture;
+            (*map).texture = reflection;
+            self.sample(mesh, shadow);
+            (*map).texture = saved;
         }
     }
 
