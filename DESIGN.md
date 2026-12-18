@@ -1,6 +1,6 @@
 # 《元素》设计索引
 
-固定俯视 3D 主线采用《一碗春水》。[打开关卡图册](docs/spring.html) 查看全谷、六幕地图与分镜。[剧情与地图规则](docs/SPRING.md) 说明同伴、机制、永久变化和验收方法。[物理试玩说明](src/bin/hero3d/PHYSICS.md) 记录当前能直接运行的部分。
+固定俯视 3D 主线采用《一碗春水》。[打开关卡图册](docs/spring.html) 查看六幕地图、十分钟推演和隐藏区。[无字动态分镜](docs/animatic.html) 可预览片头、剧情和尾声。[剧情与地图规则](docs/SPRING.md) 说明同伴、机制、永久变化和验收方法。[物理试玩说明](src/bin/hero3d/PHYSICS.md) 记录当前能直接运行的部分。
 
 以下保留 2D 原型的关卡和机制，供现有 `prototype` 构建与测试对照。
 

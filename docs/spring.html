@@ -53,20 +53,48 @@ footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-
 @media(max-width:540px){.pin{padding-right:4px;gap:3px;min-height:23px}.pin b{width:18px}.pin span{letter-spacing:0}.legend{gap:10px}.layer{width:100%;justify-content:space-between}.layer button{padding:5px 15px}.pin.side span{display:none}.pin.side{padding:0}.pin.side b{width:23px}nav button{font-size:12px}.row strong{font-size:18px}}
 @media(prefers-color-scheme:dark){:root{--paper:#172f2c;--ink:#f0ead6;--muted:#c3c8b5;--line:#536660;--red:#ff9f7d}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.storybar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;background:var(--paper);border-bottom:1px solid var(--line);font-size:14px}
+.storybar a,.storybar button{font-weight:650;text-decoration:none;color:var(--red);border-bottom:1px solid currentColor}
+.storybar .actions{display:flex;gap:21px;white-space:nowrap}
+.storybar span{font-size:13px;color:var(--muted)}
+.time{font:500 14px Georgia,serif;font-variant-numeric:tabular-nums;color:var(--red)}
+.score .row{grid-template-columns:54px 1fr auto;padding:7px 0}
+.score .row strong{font-size:17px}
+.score .row span:last-child{font-size:12px}
+.score .row.current{background:color-mix(in srgb,var(--red) 7%,transparent)}
+.score h1{font-size:clamp(34px,3.2vw,50px)}
+.score .summary{font-size:16px;margin-bottom:12px}
+#beatCard{margin:16px 0 4px}
+#beatCard h3{font:700 22px/1.4 var(--serif);margin-bottom:10px}
+#beatCard p{display:grid;grid-template-columns:66px 1fr;font-size:15px;line-height:1.62;margin:5px 0}
+#beatCard b{color:var(--red);font-size:13px;margin-top:2px}
+#beatCard:empty{display:none}
+.phase{display:flex;gap:3px;margin:10px 0 14px;font-size:12px;color:var(--muted)}
+.phase span{min-width:0;padding-top:5px;white-space:nowrap;border-top:4px solid var(--line)}
+.phase span.now{color:var(--red);border-color:var(--red)}
+#rules{padding:20px 0 30px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:42px}
+#rules b{font:700 20px var(--serif);display:block;margin-bottom:7px}
+#rules p{color:var(--muted)}
+#rules a{color:var(--red)}
+@media(min-width:1050px){.layout.score figure{position:static}}
+@media(max-width:820px){.storybar{flex-wrap:wrap;gap:6px}.storybar span{white-space:normal}.storybar .actions{width:100%;justify-content:space-between}.score .row span:last-child{display:none}.score .row{grid-template-columns:52px 1fr}.score .row strong{font-size:16px}#rules{grid-template-columns:1fr;gap:19px}#beatCard p{grid-template-columns:56px 1fr;font-size:14px}.layout.score{gap:12px}.phase{font-size:11px}}
+@media(max-width:410px){.kicker{font-size:12px;letter-spacing:0;gap:0}.kicker:after{display:none}.pin.side{min-width:23px}.num{white-space:nowrap;font-size:15px}}
 </style>
 </head>
 <body>
 <header><button class="wordmark" onclick="go(0)" aria-label="返回世界地图"><canvas id="mark" width="144" height="126"></canvas>ELEMENTS <i>山谷图册</i></button><nav id="nav" aria-label="章节"></nav></header>
 <main>
+<div class="storybar"><span id="budget"></span><div class="actions"><button id="mode" onclick="flipMode()"></button><a id="film" href="animatic.html">片头与剧情分镜 ↗</a></div></div>
 <div class="layout">
 <figure>
 <div class="map"><canvas id="art" width="1600" height="1280" role="img"></canvas><div id="pins"></div></div>
 <figcaption><div class="legend"><span><i class="leg"></i>行进</span><span><i class="leg blue"></i>水路</span><span><i class="leg dot"></i>支路</span></div>
-<div class="layer"><button id="early" onclick="state(false)">初见</button><button id="late" onclick="state(true)">复苏后</button><button id="clear" onclick="clean()">隐藏标注</button></div></figcaption>
+<div class="layer"><button id="early" onclick="state(false)">初见</button><button id="late" onclick="state(true)">复苏后</button><button id="clear" onclick="clean()">隐藏标注</button></div></figcaption><div id="beatCard" aria-live="polite"></div>
 </figure>
 <aside><div id="meta" class="kicker"></div><h1 id="name"></h1><p class="summary" id="lead"></p><div id="entries"></div><div id="focus" aria-live="polite"></div><div class="pager"><button id="back" onclick="prev()"></button><button id="next" onclick="next()"></button></div></aside>
 </div>
 <section id="notes"><h2 id="noteTitle"></h2><div class="notes" id="notesBody"></div></section>
+<section id="rules"><div><b>学会以后，随时可用</b><p>前四幕依次学水、风、火、土。先遇到过不去的地方，再由玩家触发变形，立即永久保存。重试、读档和回访都保留。最后两幕自由组合已有能力。</p></div><div><b>十分钟留给玩家</b><p>预算含观察、试错与操作。动画、暂停、支路另算。每段无操作移动目标不超过 8 秒。第五幕东、西槽可对调，图中按西侧优先演示。</p></div></section>
 </main>
 <footer><span>Elements · 3D 主线设计稿　图上距离为示意，时长为首玩目标</span><span>方向键可逐步浏览　·　按 M 返回总图</span></footer>
 <script>
@@ -81,10 +109,10 @@ ponds:[[597,58,163,93],[825,624,121,61]],ridge:[[105,133,125,139],[440,108,128,1
 notes:[['一粒稻种','开场给陶碗三个特写。芽仔拨正缺口，把稻种放进去，指尖沿釉纹描出一条河。主角从墨线末端醒来。每次修复水路，碗上就多一道湿润的蓝线。'],['逆流去，顺流回','前五幕从田边走到山顶。末幕沿同一条河反向经过五处旧地，曾经的障碍会帮忙分洪。坐在碗里的稻种第一次越过村口的石坎。'],['收尾留给玩家','最后一小段没有机关。水只差一点便能托起陶碗，玩家要主动回到黑胶，跳进浅水。微小的波峰把碗送进田里，芽仔亲手种下稻种。']]
 },
 {
-name:'滴泉谷',title:'把水带回来',meta:'水　·　芽仔　·　6–8 分钟',size:'48 × 36 米',form:'水',gain:'水闸浮起，第一条支渠复流',
+name:'滴泉谷',title:'把水带回来',meta:'水　·　芽仔　·　约 10 分钟',size:'48 × 36 米',form:'水',gain:'水闸浮起，第一条支渠复流',
 lead:'一滴水从闸缝落下。芽仔把碗推过去，水却从碗的缺口漏走。沿着湿苔，找到藏在高处的泉眼。',
 nodes:[
-['干涸的闸',395,590,'gate',0,'让芽仔再推一次碗。闸门纹丝不动，背面的陶管传来空响。','水面刻痕与门底浮筒同时入镜，缺口对准西侧低沟。'],
+['干涸的闸',395,590,'gate',0,'让芽仔推碗接水，调整缺口方向，看着水沿西沟渗下去。','水面刻痕与门底浮筒同时入镜，缺口对准西侧低沟。'],
 ['苔下泉',163,432,'pool',-1.2,'沿西坡滚下，跳进浅池。落水波撞响水边的空竹筒，主角第一次化水。','水滴印记亮起。跳错岸可沿短坡返回，水池不会耗尽。'],
 ['倒流井',331,195,'wheel',0.6,'水形态钻入低拱，压下井底翻板。上游水压把主角托到井口。','流速沿管道方向变化。离开水柱即恢复重力，跌落有回水湾。'],
 ['上游泉碗',686,204,'bowl',2.8,'从岩唇跳进泉碗，把水推过最低的缺口。落差带动翻斗，翻斗拔出木塞。','冲量不够时水退回泉碗，竹筒依次敲出更高的音，引向高跳台。'],
@@ -96,8 +124,8 @@ secret:['回声陶片',839,642,3,'溢流后站上翻斗的空桶，从东侧石�
 notes:[['无字开场','芽仔的脚跨不过闸槛，主角能轻松越过。若玩家独自跑到出口，碗在画面边缘轻敲两次，提示回头看。'],['地形与判定','下层去、上层回，井口和低拱错开半个屏宽。闸的判定来自翻斗蓄水量，瞬时波峰只负责把水送进斗内。'],['留给终章','低沟、溢水口、浮桥在同一视野中连接。终章水从相反方向抵达，卡榫保证芽仔不用再扶桥。']]
 },
 {
-name:'风铃峡',title:'让风拐个弯',meta:'风　·　绒仔　·　7–9 分钟',size:'56 × 42 米',form:'风',gain:'风轮转向，芦苇荡有了泄洪通道',
-lead:'河水刚够转动一架旧水轮。对岸的绒仔努力飞向陶碗，每次都被横风吹回去。它拴在脚上的红绳，先比风铃动了起来。',
+name:'风铃峡',title:'让风拐个弯',meta:'风　·　绒仔　·　约 10 分钟',size:'56 × 42 米',form:'风',gain:'风轮转向，芦苇荡有了泄洪通道',
+lead:'河水刚够转动一架旧水轮。对岸的绒仔努力飞向陶碗，每次都被横风吹回去。它脚上的红绳先动了，第三只铃却始终没响。',
 nodes:[
 ['断栈道',189,611,'bridge',0,'先看草浪。跳过第一条窄沟，落进有软苔的低湾。','失足沿水湾回到起点，风向由草尖和红绳共同指示。'],
 ['水轮脚',338,365,'wheel',-1.4,'化水穿过轮下的旁路，冲开卡住叶片的竹枝。','水轮带起风铃，主角学会风。叶片的转速决定上升气流。'],
@@ -107,15 +135,15 @@ nodes:[
 route:[[189,611],[316,548],[338,365],[180,302],[196,169],[444,143],[664,238],[714,403],[783,576]],
 river:[[416,-30],[485,156],[422,298],[338,365],[422,522],[510,716],[533,830]],ponds:[[407,546,115,75]],ridge:[[99,316,76,122],[612,84,105,70],[586,427,113,151]],
 secret:['断铃',851,364,3,'从背风面往下滑到半山鸟巢。断铃里的小陶珠和河岸水位标尺一模一样。'],
-notes:[['先听后看','峡谷入口只有一声乱响。竹帆锁正以后，三只风铃从左到右依次响起，给出起跳方向和节奏。'],['风场判定','风轮给气流供能，石脊衰减风速。绒仔按所在位置的风速移动，失速时落在芦苇上，不会坠入深谷。'],['留给终章','帆门保留转向。洪水抵达时，芦苇荡能先蓄一部分水，给村口留下开闸时间。']]
+notes:[['先听后看','峡谷入口只有一声乱响。竹帆锁正以后，前两只风铃从左到右依次响起，最后一声从绒仔脚下传来。'],['风场判定','风轮给气流供能，石脊衰减风速。绒仔按所在位置的风速移动，失速时落在芦苇上，不会坠入深谷。'],['留给终章','帆门保留转向。洪水抵达时，芦苇荡能先蓄一部分水，给村口留下开闸时间。']]
 },
 {
-name:'萤火原',title:'留一条青路',meta:'火　·　绒仔　·　7–9 分钟',size:'52 × 40 米',form:'火',gain:'茅障烧开，湿草带保住护堤的根',
+name:'萤火原',title:'留一条青路',meta:'火　·　绒仔　·　约 10 分钟',size:'52 × 40 米',form:'火',gain:'茅障烧开，湿草带保住护堤的根',
 lead:'山火熄灭后，萤火虫只停在绿草上。绒仔不肯踏过发红的草根。要把路烧开，也要给它留一条不会燃烧的路。',
 nodes:[
 ['余烬灯',145,595,'lamp',0,'碰触石灯下的炭芯学会火，贴着短茅走过，看到焦痕沿脚印留下。','热亮点消失后只剩灰黑炭茬。绒仔遇热后退，面向最近的水洼。'],
 ['泄水沟',289,302,'pool',-0.5,'取水沿草根走出连续湿带，把旧堤和待烧的茅障隔开。','湿草色深、叶尖挂水。若中途断开，萤火虫会聚在干燥缺口。'],
-['干茅结',522,199,'reed',1.2,'从下风侧点燃枯茅，短促送风把火引向绑住闸柄的草结。','只有干茅能传火。火被湿带截住，草结断开，红绳落下。'],
+['干茅结',522,199,'reed',1.2,'从上风侧点燃枯茅，短促送风把火引向绑住闸柄的草结。','只有干茅能传火。火被湿带截住，草结断开，红绳落下。'],
 ['萤火坡',812,366,'lamp',2.2,'切水浇凉余烬，沿绿带带绒仔上坡。','误烧青路时从沟口补水，草根恢复后可再走。已经断开的绳结不会复原。'],
 ['堤顶',636,630,'gate',2.7,'绒仔拉住悬空的红绳，主角从另一端借力，掀开通往旧窑的闸板。','闸板翻成踏板。焦地长回新芽，泥里露出一只印着龟甲纹的陶瓦。']],
 route:[[145,595],[155,433],[289,302],[394,205],[522,199],[720,211],[812,366],[753,524],[636,630]],
@@ -124,36 +152,36 @@ secret:['萤巢',420,491,1,'保住沟内的五丛草，萤火会照亮暗洞。�
 notes:[['一个可以犯的错','入口的小片短茅先让玩家安全地烧错一次。几秒后灼痕变冷、水珠落下、新叶钻出，先教会恢复，再让绒仔靠近。'],['两种草根','普通草按现有湿度、余热与恢复状态响应。枯茅结增加顺风相邻传热。只在指定茅障内传火，避免全图起火。'],['留给终章','完整的草根抓住堤坝。回程洪峰经过时，原先的青路变成绒仔和村民的高处避水线。']]
 },
 {
-name:'千瓦窑',title:'一座会漏水的桥',meta:'土　·　团仔与陶匠　·　8–10 分钟',size:'56 × 44 米',form:'土',gain:'双孔陶桥承重，旧泄洪槽重新接通',
+name:'千瓦窑',title:'一座会漏水的桥',meta:'土　·　团仔与陶匠　·　约 10 分钟',size:'56 × 44 米',form:'土',gain:'双孔陶桥承重，旧泄洪槽重新接通',
 lead:'团仔驮着一筐旧瓦，试着过河。泥桥能托住主角，却被它一脚踩塌。陶匠捡起一块弧瓦，倒扣在两块石头之间。',
 nodes:[
 ['采土阶',164,613,'ridge',0,'踩进陶匠留下的深脚印，学会土形态。压低翘板，把一斗陶土送到水边。','翘板按总重量转动。黑胶踩不动时，团仔会在另一边作示范。'],
-['和泥塘',302,378,'pool',-0.8,'用水润土，依着半圆木模压出桥拱。先让自己跳上去试走。','桥面下陷，团仔试步时拱顶开裂，落入下方浅滩。泥料被水轮送回。'],
+['和泥塘',302,378,'pool',-0.8,'用水润土，依着半圆木模压出桥拱。先让自己跳上去试走。','桥面下陷，团仔卸下旧瓦试步时拱顶开裂，团仔落入下方浅滩。泥料被水轮送回。'],
 ['坡窑',503,127,'kiln',2.4,'找回弧瓦模，在窑前压出两片拱。沿火道均匀烘烤，风箱把热气送到背面。','干燥完成后敲击声由闷转清。窑过热会断火，开风门后重试当前一片。'],
 ['双孔桥',686,378,'bridge',0.9,'把两片陶拱顺流送进桥座。留出两个通水孔，让团仔驮瓦过河。','拱脚对准凹槽就自动落座。桥面承重，水从脚下通过。'],
-['旧水尺',835,590,'gate',2.6,'团仔把旧瓦铺入山壁水槽，陶匠把量水的碗递还给芽仔。','碗的缺口恰好贴合旧水尺。最高那道泥印，远远超过村口屋檐。']],
+['旧水尺',835,590,'gate',2.6,'团仔把旧瓦铺入山壁水槽，陶匠把缺口碗递还给芽仔。','碗的缺口恰好贴合旧水尺。最高那道泥印，远远超过村口屋檐。']],
 route:[[164,613],[254,532],[302,378],[340,211],[503,127],[611,203],[686,378],[737,489],[835,590]],
 river:[[-20,249],[183,279],[302,378],[472,447],[686,378],[779,250],[1030,179]],ponds:[[302,379,123,85]],ridge:[[106,126,91,95],[524,636,142,110],[862,127,87,91]],
 secret:['空心瓦',491,579,2,'把一片未烧的湿瓦留在排气孔前，蒸汽托起主角。窑顶壁画里，巨龟背上坐着四个孩子。'],
-notes:[['桥为何有孔','第一次失败让玩家看到封死的水路冲毁泥桥。陶匠没有配方气泡，只把两块瓦倒扣起来，水从下面流过。'],['承重与烧制','模具上的含水率、受热时长和桥拱形状共同决定强度。只给制好的拱片吸附辅助，人物移动仍按坡度、台阶和碰撞处理。'],['留给终章','新桥同时托人和泄水。过桥的伙伴把旧瓦运上山，它们正是堰顶泄洪槽缺失的那一段。']]
+notes:[['桥为何有孔','第一次试载时泥桥塌了，第二次要同时验承重和泄水。陶匠没有配方气泡，只把两块瓦倒扣起来，水从下面流过。'],['承重与烧制','模具上的含水率、受热时长和桥拱形状共同决定强度。只给制好的拱片吸附辅助，人物移动仍按坡度、台阶和碰撞处理。'],['留给终章','新桥同时托人和泄水。过桥的伙伴把旧瓦运上山，它们正是堰顶泄洪槽缺失的那一段。']]
 },
 {
-name:'伏龟堰',title:'谁把河堵住了',meta:'四元素协作　·　陶龟　·　9–12 分钟',size:'60 × 48 米',form:'协作',gain:'修好分洪槽，陶龟卸下背上的水压',
+name:'伏龟堰',title:'谁把河堵住了',meta:'四元素协作　·　陶龟　·　约 10 分钟',size:'60 × 48 米',form:'协作',gain:'修好分洪槽，陶龟卸下背上的水压',
 lead:'一只巨大的陶龟伏在泉口。主角刚踩下踏板，它立刻把缺口按住。镜头沿着漏出的水走过山壁，停在正下方的村子。',
 nodes:[
 ['试开的闸',501,629,'gate',0,'用土压下踏板试开闸门。水只冲出一小股，陶龟就伸爪把它堵住。','下方木屋模型被打翻。缩回的龟爪上，露出和陶碗一致的三叉河纹。'],
 ['西泄槽',169,377,'wheel',1.2,'化水穿过西侧小孔清走沉砂。绒仔送风，带动露出的叶轮。','水位下降一格，龟壳左侧裂纹不再冒水。西槽可先于东槽完成。'],
 ['东泄槽',791,383,'kiln',1.4,'团仔把弧瓦推到裂口，用土压实接缝，再用火烘干。','水从接缝改走槽内。任一侧先修好都会锁存，另一路保持可达。'],
 ['堰顶水尺',752,150,'bowl',3.4,'把碗的缺口对准水尺。交替踩两侧配重，直到水从两个支槽同时流出。','两股水稳定后，龟背慢慢露出水面。放错一侧会让浮标偏斜，松开即可回正。'],
-['陶龟背',474,260,'turtle',2.1,'收回黑胶，沿龟背走到额前，把陶碗推到它能看见的位置。','陶龟睁眼，让开主槽。它曾用身体堵住破堰，等待下游重新接好水路。']],
+['陶龟背',474,260,'turtle',2.1,'回到黑胶，沿龟背走到额前，把陶碗推到它能看见的位置。','陶龟睁眼，让开主槽。它曾用身体堵住破堰，等待下游重新接好水路。']],
 route:[[501,629],[277,574],[169,377],[288,471],[493,487],[660,473],[791,383],[829,246],[752,150],[580,151],[474,260]],
 river:[[518,-35],[483,109],[474,260],[501,629],[441,824]],ponds:[[485,100,270,145],[474,260,160,108]],ridge:[[104,142,83,101],[880,571,100,145],[166,610,100,86]],
 secret:['旧爪印',332,145,1,'放低西池水位，露出四排深浅不一的爪印。最旧的一排陷进石里，说明它在这里守了很多年。'],
 notes:[['转折如何被看懂','第一次开闸时固定相机只沿水流平移。木屋歪倒、龟爪合拢、木屋扶正。等玩家看清风险，才露出两条可以修的侧槽。'],['两条路都成立','东西两槽可交换顺序，均可绕回中央踏板。侧槽修复是永久状态。平衡失败只重置浮标，陶龟始终会替玩家挡住过量来水。'],['留给终章','陶龟把陶碗送入主槽，在出水口垫住最后一块瓦。玩家可以从它的背上出发，跟随第一股春水下山。']]
 },
 {
-name:'归田渡',title:'送一碗水回家',meta:'返程　·　全员　·　8–11 分钟',size:'五段旧河道串联',form:'归流',gain:'陶碗越过田埂，第一株秧苗立起来',
-lead:'水要回家了。芽仔解开碗边的红绳，把载着稻种的碗轻轻推向水心。这一次，玩家跟在碗后面，沿着亲手修好的水路下山。',
+name:'归田渡',title:'送一碗水回家',meta:'返程　·　全员　·　约 10 分钟',size:'五段旧河道串联',form:'归流',gain:'陶碗越过田埂，第一株秧苗立起来',
+lead:'水要回家了。芽仔解开碗边的红绳，把载着稻种的碗交给墨团。这一次，玩家跟在碗后面，沿着亲手修好的水路下山。',
 nodes:[
 ['龟背放流',591,111,'turtle',13,'跳到主槽内侧，化水推碗离开龟背，把第一股水引入东槽。','陶龟低头接住偏离的碗。主槽水量稳定后才放行。'],
 ['桥下分水',721,343,'bridge',9,'从桥面赶到下游，用土压住桥闸，让碗走慢流孔，洪峰走快流孔。','团仔接手配重。错过开闸点，碗会被回水池送回桥头。'],
@@ -167,6 +195,98 @@ ponds:[[597,58,163,93],[825,624,121,61]],ridge:[[105,133,125,139],[440,108,128,1
 secret:['旧河滩',557,524,4,'让陶碗在浅坎前等一会，走到支渠尽头。四位伙伴留下的脚印汇在同一处，水漫过时开出一排白花。'],
 notes:[['同一条河的第二次读法','河道与去程共用地形和机关存档。高处有可超越陶碗的短路，低处能观察水位和流速。每段开头都能同时看见碗和下一个落脚点。'],['温和的时间压力','水会先到，碗不会丢。每段出口前都有回水湾，失误时只退回当前段。最后一次拍水必须由玩家触发，环境的小波浪无法替它完成。'],['回到第一个镜头','第一幕的漏水缺口，此时成了播种的出口。片尾仍用开场构图，四季缩时只发生在田里，主角和芽仔一直留在画面前景。']]
 }];
+// [budget in seconds, map node, interaction, discovery, consequence, recovery]
+const journeys=[null,{
+unlock:'水', movement:49, hook:'陶碗漏水，缺口却总能留下同样深的一层水。', save:'翻斗拔塞、浮桥锁住，芽仔与碗抵达风轮脚。',
+side:['根下暗渠',509,348,2,'先踩住倒流井的回水板，再从榕根下露出的窄缝潜行。两根竹槽一高一低，堵低槽让水翻过根须。回到倒流井上沿，顺手打开落脚捷径。','55 秒'],
+beats:[
+[35,0,'追一滴漏水','推碗接住闸缝落水，转动碗让缺口朝向两条浅沟中的一条。','西沟的干苔逐段变深，东沟只通向一只空桶。芽仔追着湿痕跑。','转回碗即可换沟，下一滴自动接上。'],
+[55,1,'让竹筒开口','踩沉树根旁的浮叶，露出高低两块跳石。从高石跃入浅池，把波峰推向空竹筒。','水填满竹节，竹筒倒扣，把清泉浇到墨团头上。身体摊开再聚拢，永久学会水。','低跳只让竹筒晃一下。浮叶回弹，镜头留在两块跳石之间。'],
+[40,1,'同一个洞，两种身体','在干岸切回黑胶试探低拱，再切水贴着沟底挤过，钻进亮斑。','拱顶有两道湿印。水态收束，出拱后张开，把浮叶从背面推起来。','倒退就能出洞。水态解锁已写入存档。'],
+[50,2,'用水给自己搭台','借浮叶进入井底。先堵侧漏，再踏下翻板，随水柱越过第一圈井沿。','侧漏喷出的细线缩回，主井的浮木随水面升高。','落到回水湾，从下方斜坡马上再试。'],
+[68,2,'让压力换个方向','半腰有两个竹嘴。先顶开朝向石墙的短嘴，把反弹水流送到长嘴的挡片，再钻长嘴。','原本冲人的水柱横过井壁，打出一条通向高渠的水路。','选错会被送到半腰木台，井底翻板保持开启。'],
+[77,3,'让空桶上山','将高渠分给木桶与泄口。把水灌进低桶，借绳索拉起载着自己的空桶，半程跳上岩脊。','空桶的影子扫过泉碗缺口，指出下一次落水的方向。','错过岩脊可用桶底放水孔降回原台。'],
+[86,3,'选出最低的岩唇','三个出水口分别连着回流槽、漏斗和闸背。沿墙追踪水痕，用可移动小石挡住回流口。','水位贴近缺口，底部陶片的三叉纹第一次与碗底纹样重合。','石块只沿槽移动，可从另一侧推回。'],
+[69,3,'把波送进翻斗','从两级岩脊试落点。先让水冲开挡片，再从对岸落水，把第二股水送进翻斗。','翻斗倾倒拔出木塞。大水先冲向镜头，随后沿开场的小沟流回闸背。','翻斗保留第一格水量，低台弹回岩脊。'],
+[76,4,'赶在浮桥转走前','沿水道回到闸背，先踩住转桥中轴，再顺水推碗，让芽仔踩住岸侧卡榫。','浮桥旋正，芽仔把红绳系在碗沿。玩家第一次靠同伴替自己固定机关。','错过卡榫，桥绕半圈停在近岸，不必重走高渠。'],
+[44,4,'把一小股水送出去','切回黑胶跃上桥头，松开中轴，使碗和芽仔过闸。把剩下的水拨向峡谷。','碗浮起来了，却仍旧漏水。远处的木轮只转了半圈，缠在轮轴上的枝条绷紧。','碗漂偏会碰到两侧导木，重新靠岸。']
+]},
+{
+unlock:'风',movement:56,hook:'失踪的铃舌被绒仔系在脚上，它一直在替人试风。',save:'绒仔绕桩扣绳，芦苇侧门打开，踏上东岸。',
+side:['竹帆背面',384,632,1,'把水轮分水板拨到背流一侧，在水帘断开的瞬间钻入磨坊。转动窗扇，让灰尘显出风道，顺风从屋顶滑到风口。','60 秒'],
+beats:[
+[38,0,'捡回飞走的绳头','绒仔一靠近便被吹走。贴着矮墙绕过直吹的缺口，在芦苇窝接住红绳。','脚下草尖先倒，下一排再倒，绳头指向轮下的水洞。','落入窄沟从缓坡爬回，绳头挂在最近的芦苇。'],
+[52,1,'让木轮走完一圈','沿上一关引来的水钻到轮底，反向冲开缠轴的竹枝，再从叶片空隙跃起。','水轮把空气压进竹管，前两只铃响了，第三只只晃不响。绒仔从风口把墨团吹成一朵云，永久学会风。','转速过慢就顺流回到竹枝一侧，已松开的枝条不会缠回。'],
+[44,1,'学会降落','在低矮风口起跳，长按滑翔越过水槽，松开落到布兜里。','布兜受力下沉，红绳从远端升起。第一次只练起飞与收风。','布兜下是浅水，能直接从轮边重飞。'],
+[46,2,'进风和背风','顺风越过竹墙，切回黑胶落在背风窝，再用风态从窝底升上竹台。','同一面墙的两侧，铃穗一边横飞，一边垂直。','偏离竹台会落回窝底。'],
+[74,2,'转帆不要正推','从竹帆偏心一侧送风，让它转进斜槽，再踩住止逆销。','正推时帆弯而不转。偏推时草浪沿斜坡爬到第二架帆。','失手只退一格，止逆销可用落地冲击重新弹开。'],
+[81,2,'给另一架帆借力','风口直吹会把第二架帆压死。利用第一架帆的回风把它从背面撑开。','两股气流相遇，夹道里原本贴地的草穗同时抬起，出现纵向上升带。','两架帆都能从中央环台复位，水轮不停。'],
+[65,3,'绕到山石背后','从上升带跃起，借树冠边缘的叶流侧滑，提前收风落入石脊凹口。','绒仔藏在凹口下方，脚上叮的一声与第三只哑铃音色相同。','山腹的竹网接住失足者，风囊把人送回起跳台。'],
+[80,3,'把风让给绒仔','先从迎风面飞过去撑开布帘，让它进入静风区。再从低处掠过，把绒仔托到绳桩。','太强的风反会把它吹离。布帘后露出被风磨亮的弧形扣槽。','绒仔停回上一只芦苇窝，不会掉进深谷。'],
+[72,4,'穿两根绳桩','一段顺风送它绕过近桩，一段逆风刹住它，把红绳扣上远桩。','两个绳圈共同抬起帆门，水分成两支。铃舌从绒仔脚上脱落。','近桩锁存，第二次只需调短风。'],
+[48,4,'装回第三声','托起铃舌送回空铃，朝下游拨帆，听见三声完整的铃响。','最后一声惊起萤群。镜头顺着分流掠过山脚，火光中有一条绿色的线。','铃舌掉下会滚回桩脚，风口就在旁边。']
+]},
+{
+unlock:'火',movement:45,hook:'最先阻止你点火的绒仔，最后会自己牵起那根穿过火场的绳。',save:'茅结解开，绒仔越过冷却带，翻板搭到旧窑。',
+side:['灯影井',838,557,3,'让上坡的灯火照向倒木的孔洞，三道树影在石壁上叠成一只龟爪。拨开影子落点的苇帘，沿井中石阶直达堤后。','70 秒'],
+beats:[
+[42,0,'救一星火','风把余烬灯吹得快熄了。先用风态把歪倒的树皮挡片送回灯后，避开过强横风。','绒仔怕火，却伸出红绳把最后一颗炭芯拖到石台边。','挡片沿地上弧槽移动，转错方向可从背面拨回。'],
+[48,0,'碰一下炭芯','化水从侧沟把湿叶带走，回黑胶跃上干石，贴住炭芯。','石灯熄灭一瞬，橙色从黑胶脚下升起，永久学会火。绒仔躲到墙后。','若带水过多，捂在灰里的炭芯会重新露出。'],
+[42,0,'只烧一束草','让火沿短茅走到绳结，越过石缝时观察热量断开。','断开的绳子放下木梯，焦茬上方仍有余热。','石圈将第一次燃烧限制在灯脚。'],
+[48,1,'给绒仔一条凉路','切水浇熄焦茬，让绒仔从水沟岸边走到小梯下。','焦痕仍黑，绒仔却敢走了。萤火虫停在最先冷却的草尖。','它停下时会望向最近的水洼，补浇一处即可。'],
+[70,1,'分出一条湿带','搬动沟口浮木，引水绕过老树，先润湿靠堤的草根。','地上显出三段湿色，断口处的萤火聚成一簇。','堵错出口可从树洞反向冲出浮木。'],
+[74,2,'先认风再点火','看树梢和草浪，选择能把火送往枯茅结的上风端。用一小段火试燃。','顺风端火线向外跑，逆风端只剩一小块焦茬。湿草挡住横向热量。','试燃区有石墙围挡，切水可提前终止。'],
+[88,2,'让火转弯','第一段草结脱落后，倒下的竹墙改变风向。绕到背面补湿一道缺口，再送风偏转第二段火线。','二结断开，原本困住绒仔的红绳落成一座绳梯。','已断草结保留。误烧堤根时就近浇水，受热带恢复后继续。'],
+[68,3,'找到冷却的脚印','循萤火上坡，在两处仍发热的落脚点带水掠过，给绒仔留出连续通道。','它越过焦地，主动叼起红绳。一个带龟甲纹的边角从灰里露出。','落脚点太烫，绒仔就停在上一个树根边。'],
+[75,4,'换手拉闸','让绒仔飞过高杆挂绳，主角从树桩跃下牵紧另一头，在闸板平衡时切风托住它。','闸板翻成踏板。堤外的水压推开暗格，露出一片被烧得发亮的弧瓦。','闸板会落回止挡，绒仔不必再次穿过火场。'],
+[45,4,'试一试这块瓦','把弧瓦倒扣在水沟上，送一股水穿过瓦底，再踩着它走向旧窑。','绒仔踩过去安然无恙。团仔刚把一只脚搁上去，瓦边就往泥里沉。','瓦滑回岸边的浅槽，换一侧便能推正。']
+]},
+{
+unlock:'土',movement:51,hook:'同一座桥先后要通过两次考验。先让重物过桥，再让洪水从桥下通过。',save:'双孔均通水，团仔驮瓦过桥，水尺图样显露。',
+side:['瓦猫屋脊',716,145,2,'两只风箱交替送气时，火道上方的瓦猫会朝背墙转头。借余风落进瓦猫身后的夹层，把碎瓦沿弧槽拼成陶龟背上的第一片甲。修堰时这道纹样会亮起。','65 秒'],
+beats:[
+[39,0,'一片瓦承不住','用上关的弧瓦搭一段浅沟。自己能过，团仔试踏时窑前的翘板反而抬起来。','陶匠踩出一串深脚印，指向翘板铰链外侧的黏土。','瓦滑进回料槽，翘板落回原位。'],
+[51,0,'给翘板加重量','用水和开干土，回黑胶压进陶匠的脚印。等脚印边缘合拢后跃上翘板远端。','土壳贴着身体成形，永久学会土。翘板终于把第一斗陶土送到水边。','若跳到内侧，支点只轻响，外侧的铜钉随之晃动。'],
+[45,0,'学会收放重量','以土态压住低板让木箱滑过，及时切回黑胶，借回摆登上采土阶。','木箱落下成为新台阶，翘板被卡在方便团仔使用的位置。','滑过头会被软泥接住，箱子沿短槽退回。'],
+[45,1,'捏出第一道拱','先用水灌模，再切土顺着弧面压实，回到黑胶从模底出来。','成形的泥拱会保留脚印，滴水后边缘轻轻下垂。','太干有裂纹，太湿会塌边。池边有进水与排水两扇木片。'],
+[69,1,'让团仔试桥','让团仔先卸下旧瓦。把泥拱推到两个近桥座上，自己过桥后引它迈出第一步。','泥拱弯折，团仔掉进浅泥潭，头顶的空筐还在过桥。陶匠敲了敲硬瓦，示意该把泥送进窑里。','这次坍塌直接开启坡窑，材料随水轮回收。'],
+[81,2,'把热送到背面','调整窑底进气孔，先用缓火烘干。听到正面清响后，拨动风箱让背面也受热。','敲击两侧音色一致时，第一片陶拱从窑口滑出。','过热会闭合风门，只需重新均热当前一面。'],
+[85,2,'窑墙也是模具','第二个拱座更窄。观察窗洞负形，翻转木模贴上窑墙，利用刚才的回风烧出窄拱。','弧面和宽拱刚好互补。墙内两条烟道的分叉，与碗底釉纹相同。','朝向错误时模具无法贴合，沿转轴翻面，第一片继续保留。'],
+[65,3,'给水留一扇门','按水流将窄拱放进内槽，宽拱顺外槽推入。灌水检查漂叶能否从两孔出来。','封死一孔虽能站人，另一孔却会喷出过急的水流，漂叶被卷回。','先开旁路卸压，就能把错位的拱脚退回一格。'],
+[71,3,'谁来压最后一脚','跳到上游踏板分流，再让团仔站在桥心。松开踏板，用两孔同时泄水。','桥在满载下仍然稳固，团仔把旧瓦送到陶匠手里。','错过分流，木闸自动关闭，团仔停在上一个稳固的桥座。'],
+[49,4,'对一对旧水尺','把缺口碗靠上墙上的旧水尺，沿着水线把弧瓦转到合适的高度。','缺口严丝合缝。最高泥印比村屋还高，陶匠抱起屋顶形状的木模，朝山上走去。','木模落在窑车上，推车就能重新对位。']
+]},
+{
+unlock:'协作',movement:55,hook:'陶龟每挡一次水，自己的壳就多裂一道。它在用身体给下游争时间。',save:'两条泄槽都接通，水尺平衡，陶龟让开主槽。',
+side:['模型屋底',734,631,0,'试闸后把倒下的小屋扶正，再从背面推开一块松木板。缩进模型底座，从排水口看见与村里一样排列的屋顶，钻出后直达东槽。','55 秒'],
+beats:[
+[46,0,'扳开第一道闸','切土踏下中央压板，看到水刚冲过试槽，陶龟就伸爪堵住出水口。','龟爪把玩家也推回岸上。它的爪尖一直按在一片即将碎裂的瓦上。','试槽容量有限，放水过多自动合爪，交出控制后可重试。'],
+[44,0,'把小屋扶起来','将被冲倒的木屋翻正，再转动底座，让屋顶和山谷远处重合。','刚才那一小股水就能冲垮村子。双侧泄槽的护盖弹起，东西两路都能先走。','小屋沿弧槽归位，错过对位时山下屋顶会反光。'],
+[65,1,'沿墙听水','切水潜入西墙低孔，从沉砂下面挤到高管。先开排砂口再回冲弯管。','堵口的砂从低处流出，叶轮现身。石壁露出四道爪痕。','冲反会回到观察窗，捅开的小孔一直保留。'],
+[65,1,'让绒仔踩刹车','把气流引到西侧叶轮，等绒仔牵住小帆时滑入背风口，切土压住止逆销。','西槽持续出水。若先修这侧，龟壳只有半边停漏。','轮子空转时环台安全，止逆销能多次踩。'],
+[62,2,'接住最后一片瓦','团仔从桥上放出窑车。用土压低转台，在岔道前卸重，让车靠到破口上方。','瓦背印着陶龟的甲纹。团仔留下压住车尾，玩家腾出手修缝。','车被末端木挡接住，踩近端踏板退回道岔。'],
+[68,2,'先排水再封缝','拨动东侧旁通槽，把持续漏水引到侧池。切土抹合黏土，再用火沿干面烧结。','渗水转入东槽。两边都完成后，浮起的栈桥把两侧直接连到水尺台。','潮湿时只冒蒸汽，提醒先改水路。已修好的另一侧不会回退。'],
+[70,3,'读懂碗的缺口','靠水尺摆碗，调近端闸使水恰好流出缺口，再将等高线投到远端浮标上。','陶碗原来是量具。缺口确定安全水位，三叉纹对应主槽与两个分流口。','超高时水从碗口漏回池中，浮标留下一圈湿痕。'],
+[60,3,'给水压找平衡','先压水急一侧的配重，再短开另一侧。两浮标同时落入湿痕范围，走完一次自然摆动。','两道水声由一高一低变成同一音高。龟爪松动，已经扣紧的闸柄自行弹开。','偏载只复位当前浮标，陶龟接住过量来水。'],
+[75,4,'替它托住一角','切土顶在龟爪原来的位置，让团仔把最后一片瓦送进底座，再用水测试新接缝。','新瓦没有渗漏。龟爪第一次能完全离开裂口，爪底露出被压扁的旧草编绳。','接缝仍漏时龟爪会接手，退回当前瓦座重新压紧。'],
+[45,4,'让它自己走开','回到黑胶，把碗推到龟眼前，退下最后一块压板。','陶龟迟疑，轻轻抬爪，再抬起整个身体。芽仔把手放在绳结上，主槽第一次向下游放水。','碗在背甲凹槽中滚动，无法滚出场景。']
+]},
+{
+unlock:'归流',movement:57,hook:'上山时每个人都在等你帮忙。下山时，他们一人替你守住一道闸。',save:'碗越过浅坎，种子落入田泥，恢复自由活动。',
+side:['铃下旧渡',170,608,3,'在铃声反向奏完后让碗停在岸窝，切水穿过倒转的轮叶。旧渡的红绳牵着一排纸船，松手后它们会出现在片尾。','60 秒'],
+beats:[
+[38,0,'让碗先走','在龟背上选慢槽，把种子收进碗底，用水从碗后推第一下。','碗沿旧瓦进入缓流。原本挡路的龟爪这次垫住了摇晃的槽口。','偏入快槽时陶龟把碗托回发船口。'],
+[52,0,'抄近路超过它','从龟背跃到上层屋瓦，借风滑过下弯道，先到桥面。','脚下的水线展示碗的位置，岸边的落叶比碗更快到达。','错过桥面可从浮台上岸，碗在桥前回水湾打转。'],
+[66,1,'两孔分谁先过','让漂叶先走一趟，判断洪峰正冲向哪一孔。切土压闸，送碗走另一孔。','窄孔流速变快、宽孔水面变稳。团仔放下空筐赶来。','木栅只拦碗不拦水，撞栅后就地重新分流。'],
+[64,1,'把位置交给团仔','用木筐垫住压板一角，等团仔站上另一角，借板的回摆跳上堤顶。','团仔学会了当初把它摔进泥里的承重动作，背着空筐守在桥心。','提前离开会让筐滑到近岸，团仔等在桥边。'],
+[72,2,'从湿地送一盏火','沿未烧毁的草根穿过漫水堤，切风跃上干树根，从避水侧点亮陶灯。','水面照出两盏灯影。绒仔开始往真正的灯座飞，脚上的铃发出回应。','落水后火态退回黑胶，岸边浮木可直接送人回干树根。'],
+[68,2,'这一次让绒仔来拉','以湿带保护红绳，转动灯罩照向上游泄口。绒仔挂绳，玩家在下方松掉保险销。','一块熟悉的踏板重新竖起挡洪，碗从它背面的浅湾漂出。','射错方向只照亮水面，绒仔留在门栓旁。'],
+[66,3,'倒着听三声铃','从下游逆着风铃次序拨回竹帆，把碗从横风区送到芦苇岸。','帆门吸走大半侧流，三声铃按返程方向响完，村口水轮应声转动。','碗被苇窝兜住，重拨最后一面帆即可。'],
+[54,4,'给最后一跳备水','化水穿过第一关的低拱，从背面拨开细阀，让水面只差一点就漫过村坎。','水位停在碗的缺口线，芽仔轻拍水面。第一关的空竹筒又响了一声。','阀门有安全溢流，水不能自己冲走种子。'],
+[73,4,'用最初的身体','回到黑胶，先从低石试跳，再从高石选落点，让波峰从碗后赶上它。','碗越过浅坎。镜头保持俯角，控制权留在玩家手里。','没托起时碗回到石边。芽仔拍出小波，水纹示范落点与方向。'],
+[47,5,'亲手播种','推碗靠岸，绕到背后轻碰碗沿，和芽仔一起把缺口转向湿泥。','稻种从曾经一直漏水的缺口落进田里。芽仔在空碗里找墨团，稻苗旁忽然多出一双白眼睛。','偏转时种子仍留在碗内。播种后取消赶路目标，可自由补探索。']
+]}];
+
 </script>
 <script>
 let ctx=$('art').getContext('2d'),stage=0,step=0,late=false,plain=false,seed=55;
@@ -401,6 +521,37 @@ function landscape(d){
 }
 </script>
 <script>
+let score=false,beat=0;
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+const branches=()=>stage?[chapters[stage].secret,journeys[stage].side]:[];
+const numbers=['支壹','支贰'];
+function remember(){
+ const hash='#'+stage+(score?'-play':'');
+ if(location.hash!==hash)history.replaceState(null,'',hash)
+}
+function flipMode(){
+ if(!stage){go(1);score=true;beat=0;render();return}
+ score=!score;late=false;plain=false;
+ if(score){beat=Math.max(0,journeys[stage].beats.findIndex(b=>b[1]===step));step=journeys[stage].beats[beat][1]}
+ render()
+}
+function setBeat(i){
+ beat=i;step=journeys[stage].beats[i][1];late=false;plain=false;render();
+ if(innerWidth<=820)$('beatCard').scrollIntoView({block:'nearest'});
+}
+function renderScore(){
+ const j=journeys[stage],d=chapters[stage],timing=j.beats;
+ const at=i=>timing.slice(0,i).reduce((n,b)=>n+b[0],0);
+ const labels=stage<=4?['发现','练习','组合解谜','收束']:['辨局','分段','协作解谜','回收'];
+ const group=beat<2?0:beat<4&&stage<=4?1:beat<8?2:3;
+ const [duration,k,title,action,effect,retry]=timing[beat];
+ $('lead').textContent=j.hook;
+ $('entries').innerHTML=timing.map(([s,n,t],i)=>'<button class="row'+(i===beat?' current':'')+'" onclick="setBeat('+i+')" aria-pressed="'+(i===beat)+'"><em class="time">'+clock(at(i))+'</em><strong>'+t+'</strong><span>'+d.nodes[n][0]+'</span></button>').join('');
+ const segments=stage<=4?[[15,0],[15,1],[50,2],[20,3]]:[[15,0],[65,2],[20,3]];
+ $('focus').innerHTML='<div class="phase">'+segments.map(([w,i])=>'<span style="flex:'+w+'" class="'+(group===i?'now':'')+'">'+labels[i]+'</span>').join('')+'</div><div class="box"><p>'+(stage<=4?'约 1:30 学会'+j.unlock+'，立即保存。':'沿用四元素，无新增形态。')+'</p><small>通关条件　'+j.save+'</small></div>';
+ $('beatCard').innerHTML='<h3><em class="time">'+clock(at(beat))+' – '+clock(at(beat+1))+'</em>　'+title+'</h3><p><b>动作</b><span>'+action+'</span></p><p><b>反馈</b><span>'+effect+'</span></p><p><b>失手后</b><span>'+retry+'</span></p>';
+ $('back').textContent=beat?'上一段':'查看地图';$('next').textContent=beat===9?(stage===6?'回到全谷':'下一幕'):'下一段';
+}
 function renderMap(){
  const d=chapters[stage];
  ctx.setTransform(1.6,0,0,1.6,0,0);ctx.lineCap='round';ctx.lineJoin='round';
@@ -419,8 +570,7 @@ function renderMap(){
     drawAt(...mid,1,()=>path([[-7,-8],[10,0],[-7,8],[-3,0]],red,rice,1.6),Math.atan2(end[1]-start[1],end[0]-start[0]))
   }
  }
- if(d.secret){
- const [name,x,y,k]=d.secret;const pts=[stops[k],[(x+stops[k][0])/2+28,(y+stops[k][1])/2], [x,y]];
+ for(const [name,x,y,k] of branches()){const pts=[stops[k],[(x+stops[k][0])/2+28,(y+stops[k][1])/2], [x,y]];
  curve(pts,'#fff3ce',6);curve(pts,wood,3,[1,7]);
  drawAt(x,y,.62,()=>{ell(0,0,20,20,'#715b40',rice,4);ell(0,0,8,8,sun)})
  }}
@@ -436,16 +586,16 @@ function renderMap(){
  landmark(kind,x,y,stage?1.18:1.27,late,theta);
  });
  if(stage&&!plain&&!late){
- const node=step<d.nodes.length?d.nodes[step]:d.secret;
+ const node=step<d.nodes.length?d.nodes[step]:branches()[step-d.nodes.length];
  const x=node[1],y=node[2];
  drawAt(x-51,y+16,.84,()=>{ell(0,0,27,27,'#fff6dd',red,3);droplet()})
  }
  $('pins').replaceChildren();
- if(!plain)[...d.nodes,...(d.secret?[d.secret]:[])].forEach(([name,x,y],i)=>{
- const extra=i===d.nodes.length;
+ if(!plain)[...d.nodes,...branches()].forEach(([name,x,y],i)=>{
+ const extra=i>=d.nodes.length;
  const b=document.createElement('button');b.className='pin'+(extra?' side':'')+(step===i&&stage&&!late?' current':'');
  b.style.left=x/10+'%';b.style.top=(y+(extra?30:49))/8+'%';
- b.innerHTML='<b>'+(extra?'支':numerals[i])+'</b><span>'+name+'</span>';
+ b.innerHTML='<b>'+(extra?['甲','乙'][i-d.nodes.length]:numerals[i])+'</b><span>'+name+'</span>';
  b.setAttribute('aria-label',(extra?'探索支路':stage?'查看步骤':'进入关卡')+name);
  b.onclick=()=>stage?pick(i):go(i+1);$('pins').append(b)
  });
@@ -453,43 +603,54 @@ function renderMap(){
  $('clear').textContent=plain?'显示标注':'隐藏标注';$('clear').setAttribute('aria-pressed',plain);
 }
 function render(){
+ remember();
  const d=chapters[stage];
+ document.querySelector('.layout').classList.toggle('score',score);
+ $('budget').textContent=stage?'主线目标 10:00　·　纯移动 '+journeys[stage].movement+' 秒　·　2 处隐藏区':'主线目标约 60 分钟　·　60 段互动　·　12 处隐藏区';
+ $('film').href='animatic.html#'+stage;
+ $('film').textContent=stage?'本幕剧情分镜 ↗':'片头与剧情分镜 ↗';
+ $('mode').textContent=score?'返回地点图':'十分钟推演';
+ $('beatCard').replaceChildren();
  $('nav').innerHTML=chapters.map((a,i)=>'<button onclick="go('+i+')" '+(i===stage?'class="on" aria-current="page"':'')+'>'+(i?a.name:'全谷')+'</button>').join('');
  $('meta').textContent=stage?'第'+numerals[stage-1]+'幕　·　'+d.meta:d.meta;
  $('name').textContent=d.name;$('lead').textContent=d.lead;
  $('noteTitle').textContent=stage?d.title:'这只碗的三次出场';
  $('notesBody').innerHTML=d.notes.map(([n,t],i)=>'<div><h3><em>'+numerals[i]+'</em>'+n+'</h3><p>'+t+'</p></div>').join('');
- $('entries').innerHTML=[...d.nodes,...(d.secret?[d.secret]:[])].map((n,i)=>{
- const extra=i===d.nodes.length;
- const caption=stage?extra?'可选':(n[4]>0?'+':'')+n[4]+' m':chapters[i+1].title;
- return '<button class="row'+(stage&&step===i&&!late?' current':'')+'" onclick="'+(stage?'pick('+i+')':'go('+(i+1)+')')+'" '+(stage?'aria-pressed="'+(step===i&&!late)+'"':'')+'><span class="num">'+(extra?'支':'0'+(i+1))+'</span><strong>'+n[0]+'</strong><span>'+caption+'</span></button>'
+ $('entries').innerHTML=[...d.nodes,...branches()].map((n,i)=>{
+ const extra=i>=d.nodes.length;
+ const caption=stage?extra?(n[5]||'约 1 分钟'):(n[4]>0?'+':'')+n[4]+' m':chapters[i+1].title;
+ return '<button class="row'+(stage&&step===i&&!late?' current':'')+'" onclick="'+(stage?'pick('+i+')':'go('+(i+1)+')')+'" '+(stage?'aria-pressed="'+(step===i&&!late)+'"':'')+'><span class="num">'+(extra?numbers[i-d.nodes.length]:'0'+(i+1))+'</span><strong>'+n[0]+'</strong><span>'+caption+'</span></button>'
  }).join('');
  if(stage){
  const n=d.nodes[step];
- $('focus').innerHTML='<div class="box">'+(late?'<h3>'+d.gain+'</h3><p>'+d.nodes.at(-1)[6]+'</p>':n?'<p>'+n[5]+'</p><p class="answer">'+n[6]+'</p>':'<h3>'+d.secret[0]+'</h3><p>'+d.secret[4]+'</p>')+'<small>'+d.size+'　·　'+(stage===6?'相对村田水位':'相对入口标高')+'</small></div>'
+ $('focus').innerHTML='<div class="box">'+(late?'<h3>'+d.gain+'</h3><p>'+d.nodes.at(-1)[6]+'</p>':n?'<p>'+n[5]+'</p><p class="answer">'+n[6]+'</p>':'<h3>'+branches()[step-d.nodes.length][0]+'</h3><p>'+branches()[step-d.nodes.length][4]+'</p>')+'<small>'+d.size+'　·　'+(stage===6?'相对村田水位':'相对入口标高')+'</small></div>'
  }else{
  $('focus').innerHTML='<p class="footline">'+(late?'水经过双孔陶桥和青堤，从风铃峡分流，最后漫进村前的稻田。':'点地图或关名查看局部路线。前五幕逆流上山，最后一幕顺流归田。')+'</p>'
  }
  $('back').textContent=stage?(step?'上一步':'返回全谷'):'查看结局';
  $('next').textContent=stage===0?'从滴泉谷出发':step<d.nodes.length-1&&!late?'下一步':stage===6?'回看复苏的山谷':'进入'+chapters[stage+1].name;
+ if(score)renderScore();
  renderMap();
 }
 function go(n,done=false){
- stage=n;step=0;late=done;plain=false;render();
- if(location.hash!=='#'+n)history.replaceState(null,'','#'+n);
+ stage=n;score=false;beat=0;step=0;late=done;plain=false;render();
+
  window.scrollTo({top:0,behavior:'instant'})
 }
 function pick(i){
- step=i;late=false;plain=false;render();
+ if(score&&i<chapters[stage].nodes.length){setBeat(journeys[stage].beats.findIndex(b=>b[1]===i));return}
+ score=false;step=i;late=false;plain=false;render();
  if(innerWidth<820)$('focus').scrollIntoView({block:'nearest'})
 }
-function state(b){late=b;render()}
+function state(b){score=false;late=b;render()}
 function clean(){plain=!plain;renderMap()}
-function next(){if(!stage)go(1);else if(!late&&step<chapters[stage].nodes.length-1)pick(step+1);else if(stage===6)go(0,true);else go(stage+1)}
-function prev(){if(!stage)go(6,true);else if(step)pick(Math.min(step-1,chapters[stage].nodes.length-1));else go(0)}
+function next(){if(score){if(beat<9)setBeat(beat+1);else if(stage===6)go(0,true);else{go(stage+1);flipMode()}return}if(!stage)go(1);else if(!late&&step<chapters[stage].nodes.length-1)pick(step+1);else if(stage===6)go(0,true);else go(stage+1)}
+function prev(){if(score){if(beat)setBeat(beat-1);else flipMode();return}if(!stage)go(6,true);else if(step)pick(Math.min(step-1,chapters[stage].nodes.length-1));else go(0)}
 addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='ArrowRight')next();else if(e.key==='ArrowLeft')prev();else if(e.key.toLowerCase()==='m')go(0);else return;e.preventDefault()});
 const art=ctx;ctx=$('mark').getContext('2d');drawAt(75,62,2.7,droplet);ctx=art;
-go(Math.min(6,Math.max(0,parseInt(location.hash.slice(1))||0)))
+const initial=location.hash;
+go(Math.min(6,Math.max(0,parseInt(initial.slice(1))||0)));
+if(initial.endsWith('-play'))flipMode()
 </script>
 </body>
 </html>

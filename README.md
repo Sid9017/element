@@ -6,7 +6,7 @@ This repository currently focuses on **core gameplay mechanics, elemental intera
 
 ## 3D campaign design
 
-Open [一碗春水 · the interactive valley atlas](docs/spring.html) locally to explore the six proposed chapters, optional paths, story beats and before/after maps. [Campaign rules](docs/SPRING.md) cover progression and recovery. This design uses the physical interactions in the desktop playground. The campaign itself has not been implemented.
+Open [一碗春水 · the interactive valley atlas](docs/spring.html) locally to explore the six proposed chapters, optional paths, story beats and before/after maps. [Campaign rules](docs/SPRING.md) cover progression and recovery. This design uses the physical interactions in the desktop playground. Each chapter targets ten minutes of active play. The [wordless animatic](docs/animatic.html) previews the opening, story transitions and ending. The campaign itself has not been implemented.
 
 ## 3D hero demo
 
