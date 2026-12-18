@@ -55,6 +55,8 @@ target = "wasm32-unknown-emscripten"
 tier = "full"
 entry = "index.html"
 
+# The separate desktop hero3d lab remaps B to ink and X to close-up.
+# The packaged 2D entry keeps the following controls.
 [[controls]]
 button = "dpad"
 action = "Roll, flow through pipes, glide on wind, or aim"

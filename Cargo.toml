@@ -13,6 +13,10 @@ name = "element"
 path = "src/bin/hero_lab.rs"
 
 [[bin]]
+name = "hero3d"
+path = "src/bin/hero3d/main.rs"
+
+[[bin]]
 name = "prototype"
 path = "src/main.rs"
 

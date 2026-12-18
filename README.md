@@ -4,6 +4,25 @@ A wordless 2D fluid physics puzzle-platformer mechanics prototype built for **Gi
 
 This repository currently focuses on **core gameplay mechanics, elemental interactions, clay shaping/hardening, NPC physics, and six playable stages** using clean greybox visuals (art pass intentionally deferred). See [DESIGN.md](DESIGN.md) for the full mechanics specification.
 
+## 3D hero demo
+
+Run `./scripts/dev.sh hero3d` for a desktop character playground. Use `./scripts/dev.sh hero3d --tour` for a short automatic demonstration. Input returns control to you at any time. The six puzzle stages and the default `element` entry stay in 2D.
+
+The orthographic camera follows the hero at a fixed 48.7° downward angle. A spring drives the squash and stretch of a 3D surface. Its shader blends matte black ink, water, cloud, flame and rounded stone. The garden, grass, water and wordless HUD are procedural. No external asset directory is required.
+
+| Desktop | Gizlet control | 3D demo |
+| --- | --- | --- |
+| WASD or arrow keys | D-pad / left stick | Move across the meadow and shallow creek |
+| Space | A | Jump, press again for a second jump, hold to glide in wind form |
+| Q / E | L1 / R1 | Cycle forms in either direction |
+| J | B | Return to black ink |
+| I | X | Toggle close-up while keeping the camera angle |
+| P / O | Start / Select | Pause or resume / reset |
+
+Use `./scripts/dev.sh hero3d --field` to replay the gate crossing, water entry and grass recovery. [Scene interactions and simulation notes](src/bin/hero3d/PHYSICS.md) describe how the wind, wave surface, moisture and heat interact. The character is scaled to 45% of the original study. Each prop receives a seeded rotation at placement, shared by the renderer and collision simulation.
+
+The gold circle marks the active form. The two diamonds below it show jumps remaining. Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a deterministic still, set `ELEMENT_CAPTURE` to a PNG path and `HERO_FRAME` to the desired 60 Hz tick with `--tour`. A literal `{frame}` in the path exports a numbered sequence at 30 fps through that tick.
+
 ## Six Stages
 
 1. **Stage 1 (Water)**: Shrink into droplets to pass narrow pipes, ride water streams, and flush boulder plugs for Sprout.
@@ -13,7 +32,7 @@ This repository currently focuses on **core gameplay mechanics, elemental intera
 5. **Stage 5 (Workshop Pipeline)**: Pipe into the gear chamber, mold and fire a **Ceramic Gear**, ignite the forge with **Blaze**, and coordinate all four NPC types.
 6. **Stage 6 (Final Gauntlet & 4-Core Boss)**: Chain all elements through a rising-hazard escape and purify four elemental cores to unlock the goal.
 
-## Controls
+## 2D stage controls
 
 All input is read through [`gizlet/device-input`](https://github.com/gizlet/device-input).
 
@@ -43,6 +62,7 @@ All input is read through [`gizlet/device-input`](https://github.com/gizlet/devi
 
 ## Key Files
 
+- `src/bin/hero3d/` — Desktop 3D demo, movement simulation, mesh generation and embedded GLSL shaders
 - `DESIGN.md` — Mechanics-only game design specification (elements, fusions, shapes, 6 stages, NPCs, wordless prompts)
 - `src/model.rs` — Elements, fused forms, learned shapes, NPC types, and world entities
 - `src/levels.rs` — Layouts, molds, switches, and puzzles for all 6 stages
