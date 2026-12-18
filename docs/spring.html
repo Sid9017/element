@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一碗春水 · Elements 山谷图册</title>
+<style>
+:root{--paper:#f6f2e6;--ink:#163b36;--muted:#586960;--red:#aa3926;--line:#c7c6b3;--white:#fffaf0;--serif:"Songti SC","STSong","Noto Serif CJK SC",serif;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+body:before{content:"";display:block;border-top:5px solid var(--ink)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+button:focus-visible,a:focus-visible{outline:3px solid #cf7839;outline-offset:4px}
+button:active{transform:translateY(1px)}button:disabled{opacity:.45;cursor:default}
+a{color:inherit;text-underline-offset:5px}h1,h2,h3,p{margin:0}
+main,header,footer{width:min(94%,1480px);margin:auto}
+header{display:flex;justify-content:space-between;align-items:center;min-height:70px;gap:20px;border-bottom:1px solid var(--line)}
+.wordmark{display:flex;align-items:center;gap:12px;letter-spacing:.06em;font-size:15px;font-weight:700}
+.wordmark canvas{display:block;width:48px;height:42px}.wordmark i{font:500 14px var(--serif);border-left:1px solid var(--line);padding-left:14px}
+nav{display:flex;gap:clamp(16px,2.6vw,40px);white-space:nowrap}nav button{font-weight:600;font-size:14px;padding:21px 0 18px;border-bottom:3px solid transparent}
+nav button.on,nav button:hover{color:var(--red);border-color:currentColor}
+.layout{display:grid;grid-template-columns:minmax(0,1.95fr) minmax(310px,1fr);gap:clamp(24px,3.2vw,52px);align-items:start;margin:28px auto 42px}
+figure{margin:0;position:relative}.map{position:relative;overflow:hidden;isolation:isolate;aspect-ratio:5/4;background:#a2c6af;box-shadow:inset 0 0 0 1px #0001}
+#art{width:100%;height:100%;display:block}
+.map:after{content:"";position:absolute;inset:8px;pointer-events:none;border:1px solid #fff8d899}
+.pin{position:absolute;font-size:clamp(12px,1.22vw,18px);display:flex;align-items:center;translate:-50% -50%;background:#fffbeb;color:#1c403b;box-shadow:0 3px 7px #22312b2b;white-space:nowrap;line-height:1.1;min-height:2.1em;padding-right:.74em;gap:.54em;z-index:1;transition:background .18s}
+.pin b{background:#29483e;color:#fff3d1;display:grid;place-items:center;align-self:stretch;width:2em;font:600 1em var(--serif)}.pin span{font-weight:650;letter-spacing:.045em}
+.pin:is(.current,:hover,:focus-visible){z-index:2;background:#fff6d9}.pin:is(.current,:hover,:focus-visible) b{background:#af3b28}.pin.current{outline:2px solid #aa3926;outline-offset:1px}
+.pin.side b{background:#795129}.pin.side{background:#ffe3ac}
+figcaption{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0 14px;gap:10px;flex-wrap:wrap;font-size:13px}
+.legend{display:flex;gap:18px;color:var(--muted)}.legend span{display:flex;align-items:center;gap:7px}.leg{display:inline-block;width:26px;border-top:3px dashed #b34529}.leg.blue{border-top:4px solid #389b9d}.leg.dot{border-top:3px dotted #a77539}
+.layer{display:flex;gap:3px}.layer button{padding:5px 11px}.layer button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+aside{min-width:0}.kicker{font-weight:600;color:var(--red);display:flex;align-items:center;gap:12px;letter-spacing:.08em;font-size:13px}
+.kicker:after{content:"";height:1px;width:38px;background:currentColor}
+h1{font:700 clamp(42px,4.2vw,67px)/1.17 var(--serif);letter-spacing:.045em;margin:9px 0 12px}
+.summary{font:500 clamp(16px,1.25vw,20px)/1.68 var(--serif);margin-bottom:18px}
+#entries{border-top:1px solid var(--line)}
+.row{width:100%;display:grid;grid-template-columns:2.1em 1fr auto;align-items:center;text-align:left;gap:10px;border-bottom:1px solid var(--line);padding:11px 1px}
+.row:is(:hover,.current){color:var(--red)}
+.num{font:italic 18px Georgia,serif;letter-spacing:.035em;color:var(--red)}
+.row strong{font:700 19px/1.4 var(--serif);letter-spacing:.025em}.row span:last-child{font-size:13px;color:var(--muted)}.row:hover span:last-child{color:var(--red)}
+.footline{color:var(--muted);font-size:13px;margin-top:16px}
+.box{padding:14px 0 4px;display:grid;gap:8px}
+.box h3{font:700 22px/1.45 var(--serif)}.box p{font-size:15px}
+.box .answer{color:var(--red)}.box small{font-size:13px;color:var(--muted)}
+.pager{display:flex;justify-content:space-between;gap:14px;margin-top:17px}.pager button{padding:8px 0;font-size:14px;white-space:nowrap;min-height:40px}
+.pager button:last-child{background:var(--ink);color:var(--paper);padding:8px 21px}.pager button:last-child:hover{background:var(--red)}
+#notes{border-top:2px solid var(--ink);padding-top:22px}.notes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4vw;margin:23px 0 40px}
+h2{font:700 31px var(--serif)}.notes h3{font:700 21px var(--serif);margin-bottom:10px}
+.notes p{color:var(--muted);font-size:15px}.notes em{font:600 14px var(--serif);color:var(--red);margin-right:12px}
+footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding:18px 0 26px;color:var(--muted);font-size:13px}
+@media(min-width:1050px){figure{position:sticky;top:18px}}
+@media(max-width:1020px){.layout{grid-template-columns:minmax(0,1.62fr) minmax(270px,1fr);gap:22px}.row strong{font-size:17px}.row{padding:8px 0;gap:6px}.legend{gap:11px}.leg{width:18px}nav{gap:19px}.wordmark i{display:none}.summary{font-size:16px}}
+@media(max-width:820px){header{display:block;padding:9px 0 0}.wordmark i{display:block}nav{justify-content:space-between;gap:8px}nav button{font-size:13px;padding:10px 0}.layout{display:flex;flex-direction:column;margin:16px auto 32px;gap:22px}figure,aside{width:100%}.notes{grid-template-columns:1fr;gap:22px}.row strong{font-size:19px}.row{padding:10px 0}.pin{font-size:clamp(11px,2.2vw,16px)}figcaption{padding:9px 0}.layer button{padding:5px}.legend{font-size:12px}h1{font-size:40px}.summary{font-size:18px}.wordmark canvas{width:41px;height:35px}}
+@media(max-width:540px){.pin{padding-right:4px;gap:3px;min-height:23px}.pin b{width:18px}.pin span{letter-spacing:0}.legend{gap:10px}.layer{width:100%;justify-content:space-between}.layer button{padding:5px 15px}.pin.side span{display:none}.pin.side{padding:0}.pin.side b{width:23px}nav button{font-size:12px}.row strong{font-size:18px}}
+@media(prefers-color-scheme:dark){:root{--paper:#172f2c;--ink:#f0ead6;--muted:#c3c8b5;--line:#536660;--red:#ff9f7d}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><button class="wordmark" onclick="go(0)" aria-label="返回世界地图"><canvas id="mark" width="144" height="126"></canvas>ELEMENTS <i>山谷图册</i></button><nav id="nav" aria-label="章节"></nav></header>
+<main>
+<div class="layout">
+<figure>
+<div class="map"><canvas id="art" width="1600" height="1280" role="img"></canvas><div id="pins"></div></div>
+<figcaption><div class="legend"><span><i class="leg"></i>行进</span><span><i class="leg blue"></i>水路</span><span><i class="leg dot"></i>支路</span></div>
+<div class="layer"><button id="early" onclick="state(false)">初见</button><button id="late" onclick="state(true)">复苏后</button><button id="clear" onclick="clean()">隐藏标注</button></div></figcaption>
+</figure>
+<aside><div id="meta" class="kicker"></div><h1 id="name"></h1><p class="summary" id="lead"></p><div id="entries"></div><div id="focus" aria-live="polite"></div><div class="pager"><button id="back" onclick="prev()"></button><button id="next" onclick="next()"></button></div></aside>
+</div>
+<section id="notes"><h2 id="noteTitle"></h2><div class="notes" id="notesBody"></div></section>
+</main>
+<footer><span>Elements · 3D 主线设计稿　图上距离为示意，时长为首玩目标</span><span>方向键可逐步浏览　·　按 M 返回总图</span></footer>
+<script>
+const $=id=>document.getElementById(id), numerals='一二三四五六';
+const chapters=[
+{
+name:'一碗春水',meta:'春汐谷　·　全六幕',
+lead:'插秧前夜，村里的泉眼干了。芽仔把最后一粒稻种放进一只缺了口的陶碗。碗底的墨点睁开眼，跳进空荡荡的河床。',
+nodes:[['滴泉谷',428,655,'bowl'],['风铃峡',182,472,'mill'],['萤火原',344,298,'reed'],['千瓦窑',721,343,'kiln'],['伏龟堰',591,111,'turtle'],['归田渡',798,600,'field']],
+river:[[585,-30],[591,111],[818,205],[721,343],[518,370],[344,298],[190,370],[182,472],[300,580],[428,655],[630,685],[798,600],[1005,682]],
+ponds:[[597,58,163,93],[825,624,121,61]],ridge:[[105,133,125,139],[440,108,128,140],[902,404,111,118],[574,498,127,80]],
+notes:[['一粒稻种','开场给陶碗三个特写。芽仔拨正缺口，把稻种放进去，指尖沿釉纹描出一条河。主角从墨线末端醒来。每次修复水路，碗上就多一道湿润的蓝线。'],['逆流去，顺流回','前五幕从田边走到山顶。末幕沿同一条河反向经过五处旧地，曾经的障碍会帮忙分洪。坐在碗里的稻种第一次越过村口的石坎。'],['收尾留给玩家','最后一小段没有机关。水只差一点便能托起陶碗，玩家要主动回到黑胶，跳进浅水。微小的波峰把碗送进田里，芽仔亲手种下稻种。']]
+},
+{
+name:'滴泉谷',title:'把水带回来',meta:'水　·　芽仔　·　6–8 分钟',size:'48 × 36 米',form:'水',gain:'水闸浮起，第一条支渠复流',
+lead:'一滴水从闸缝落下。芽仔把碗推过去，水却从碗的缺口漏走。沿着湿苔，找到藏在高处的泉眼。',
+nodes:[
+['干涸的闸',395,590,'gate',0,'让芽仔再推一次碗。闸门纹丝不动，背面的陶管传来空响。','水面刻痕与门底浮筒同时入镜，缺口对准西侧低沟。'],
+['苔下泉',163,432,'pool',-1.2,'沿西坡滚下，跳进浅池。落水波撞响水边的空竹筒，主角第一次化水。','水滴印记亮起。跳错岸可沿短坡返回，水池不会耗尽。'],
+['倒流井',331,195,'wheel',0.6,'水形态钻入低拱，压下井底翻板。上游水压把主角托到井口。','流速沿管道方向变化。离开水柱即恢复重力，跌落有回水湾。'],
+['上游泉碗',686,204,'bowl',2.8,'从岩唇跳进泉碗，把水推过最低的缺口。落差带动翻斗，翻斗拔出木塞。','冲量不够时水退回泉碗，竹筒依次敲出更高的音，引向高跳台。'],
+['浮桥回到闸前',687,521,'bridge',0.4,'沿新水路滑回闸背。踩稳桥头卡榫，让芽仔推着陶碗走向风铃峡。','闸门抬起后永久卡住。镜头回到第一幕的机位，碗第一次浮起来。']],
+route:[[395,590],[240,623],[163,432],[205,262],[331,195],[510,126],[686,204],[780,362],[687,521],[527,587],[395,590]],
+river:[[674,-30],[686,204],[734,337],[687,521],[552,570],[395,590],[309,730],[324,830]],
+ponds:[[163,432,108,77],[686,204,113,70]],ridge:[[128,153,106,90],[482,369,151,123],[887,258,89,162]],
+secret:['回声陶片',839,642,3,'溢流后站上翻斗的空桶，从东侧石隙跳进旧茶棚。第二只同样缺口的碗，暗示这座村子一直在用它量水。'],
+notes:[['无字开场','芽仔的脚跨不过闸槛，主角能轻松越过。若玩家独自跑到出口，碗在画面边缘轻敲两次，提示回头看。'],['地形与判定','下层去、上层回，井口和低拱错开半个屏宽。闸的判定来自翻斗蓄水量，瞬时波峰只负责把水送进斗内。'],['留给终章','低沟、溢水口、浮桥在同一视野中连接。终章水从相反方向抵达，卡榫保证芽仔不用再扶桥。']]
+},
+{
+name:'风铃峡',title:'让风拐个弯',meta:'风　·　绒仔　·　7–9 分钟',size:'56 × 42 米',form:'风',gain:'风轮转向，芦苇荡有了泄洪通道',
+lead:'河水刚够转动一架旧水轮。对岸的绒仔努力飞向陶碗，每次都被横风吹回去。它拴在脚上的红绳，先比风铃动了起来。',
+nodes:[
+['断栈道',189,611,'bridge',0,'先看草浪。跳过第一条窄沟，落进有软苔的低湾。','失足沿水湾回到起点，风向由草尖和红绳共同指示。'],
+['水轮脚',338,365,'wheel',-1.4,'化水穿过轮下的旁路，冲开卡住叶片的竹枝。','水轮带起风铃，主角学会风。叶片的转速决定上升气流。'],
+['竹叶风口',196,169,'mill',1.8,'借上升气流登台，身体掠过竖起的竹帆，推它转向另一条谷道。','帆面受风力矩，到凹槽后锁住。错误方向只把人送回低湾。'],
+['背风脊',664,238,'ridge',3.6,'等两面风铃顺次摆向东岸，二段跳后切风滑翔。绕到石脊背风面接住绒仔。','迎风面吹离，背面风弱。落脚处的长草先伏倒再弹回。'],
+['芦苇口',783,576,'reed',0.5,'从绒仔身后持续送风，让它带红绳绕过木桩，拉开支渠帆门。','绒仔停在最近的安全桩。门开后河水第一次分出第二股。']],
+route:[[189,611],[316,548],[338,365],[180,302],[196,169],[444,143],[664,238],[714,403],[783,576]],
+river:[[416,-30],[485,156],[422,298],[338,365],[422,522],[510,716],[533,830]],ponds:[[407,546,115,75]],ridge:[[99,316,76,122],[612,84,105,70],[586,427,113,151]],
+secret:['断铃',851,364,3,'从背风面往下滑到半山鸟巢。断铃里的小陶珠和河岸水位标尺一模一样。'],
+notes:[['先听后看','峡谷入口只有一声乱响。竹帆锁正以后，三只风铃从左到右依次响起，给出起跳方向和节奏。'],['风场判定','风轮给气流供能，石脊衰减风速。绒仔按所在位置的风速移动，失速时落在芦苇上，不会坠入深谷。'],['留给终章','帆门保留转向。洪水抵达时，芦苇荡能先蓄一部分水，给村口留下开闸时间。']]
+},
+{
+name:'萤火原',title:'留一条青路',meta:'火　·　绒仔　·　7–9 分钟',size:'52 × 40 米',form:'火',gain:'茅障烧开，湿草带保住护堤的根',
+lead:'山火熄灭后，萤火虫只停在绿草上。绒仔不肯踏过发红的草根。要把路烧开，也要给它留一条不会燃烧的路。',
+nodes:[
+['余烬灯',145,595,'lamp',0,'碰触石灯下的炭芯学会火，贴着短茅走过，看到焦痕沿脚印留下。','热亮点消失后只剩灰黑炭茬。绒仔遇热后退，面向最近的水洼。'],
+['泄水沟',289,302,'pool',-0.5,'取水沿草根走出连续湿带，把旧堤和待烧的茅障隔开。','湿草色深、叶尖挂水。若中途断开，萤火虫会聚在干燥缺口。'],
+['干茅结',522,199,'reed',1.2,'从下风侧点燃枯茅，短促送风把火引向绑住闸柄的草结。','只有干茅能传火。火被湿带截住，草结断开，红绳落下。'],
+['萤火坡',812,366,'lamp',2.2,'切水浇凉余烬，沿绿带带绒仔上坡。','误烧青路时从沟口补水，草根恢复后可再走。已经断开的绳结不会复原。'],
+['堤顶',636,630,'gate',2.7,'绒仔拉住悬空的红绳，主角从另一端借力，掀开通往旧窑的闸板。','闸板翻成踏板。焦地长回新芽，泥里露出一只印着龟甲纹的陶瓦。']],
+route:[[145,595],[155,433],[289,302],[394,205],[522,199],[720,211],[812,366],[753,524],[636,630]],
+river:[[-20,394],[168,333],[289,302],[439,375],[580,486],[636,630],[751,823]],ponds:[[289,302,104,76]],ridge:[[147,119,105,75],[854,107,85,103],[395,617,121,113]],
+secret:['萤巢',420,491,1,'保住沟内的五丛草，萤火会照亮暗洞。洞壁刻着一排向山下奔逃的小脚印。'],
+notes:[['一个可以犯的错','入口的小片短茅先让玩家安全地烧错一次。几秒后灼痕变冷、水珠落下、新叶钻出，先教会恢复，再让绒仔靠近。'],['两种草根','普通草按现有湿度、余热与恢复状态响应。枯茅结增加顺风相邻传热。只在指定茅障内传火，避免全图起火。'],['留给终章','完整的草根抓住堤坝。回程洪峰经过时，原先的青路变成绒仔和村民的高处避水线。']]
+},
+{
+name:'千瓦窑',title:'一座会漏水的桥',meta:'土　·　团仔与陶匠　·　8–10 分钟',size:'56 × 44 米',form:'土',gain:'双孔陶桥承重，旧泄洪槽重新接通',
+lead:'团仔驮着一筐旧瓦，试着过河。泥桥能托住主角，却被它一脚踩塌。陶匠捡起一块弧瓦，倒扣在两块石头之间。',
+nodes:[
+['采土阶',164,613,'ridge',0,'踩进陶匠留下的深脚印，学会土形态。压低翘板，把一斗陶土送到水边。','翘板按总重量转动。黑胶踩不动时，团仔会在另一边作示范。'],
+['和泥塘',302,378,'pool',-0.8,'用水润土，依着半圆木模压出桥拱。先让自己跳上去试走。','桥面下陷，团仔试步时拱顶开裂，落入下方浅滩。泥料被水轮送回。'],
+['坡窑',503,127,'kiln',2.4,'找回弧瓦模，在窑前压出两片拱。沿火道均匀烘烤，风箱把热气送到背面。','干燥完成后敲击声由闷转清。窑过热会断火，开风门后重试当前一片。'],
+['双孔桥',686,378,'bridge',0.9,'把两片陶拱顺流送进桥座。留出两个通水孔，让团仔驮瓦过河。','拱脚对准凹槽就自动落座。桥面承重，水从脚下通过。'],
+['旧水尺',835,590,'gate',2.6,'团仔把旧瓦铺入山壁水槽，陶匠把量水的碗递还给芽仔。','碗的缺口恰好贴合旧水尺。最高那道泥印，远远超过村口屋檐。']],
+route:[[164,613],[254,532],[302,378],[340,211],[503,127],[611,203],[686,378],[737,489],[835,590]],
+river:[[-20,249],[183,279],[302,378],[472,447],[686,378],[779,250],[1030,179]],ponds:[[302,379,123,85]],ridge:[[106,126,91,95],[524,636,142,110],[862,127,87,91]],
+secret:['空心瓦',491,579,2,'把一片未烧的湿瓦留在排气孔前，蒸汽托起主角。窑顶壁画里，巨龟背上坐着四个孩子。'],
+notes:[['桥为何有孔','第一次失败让玩家看到封死的水路冲毁泥桥。陶匠没有配方气泡，只把两块瓦倒扣起来，水从下面流过。'],['承重与烧制','模具上的含水率、受热时长和桥拱形状共同决定强度。只给制好的拱片吸附辅助，人物移动仍按坡度、台阶和碰撞处理。'],['留给终章','新桥同时托人和泄水。过桥的伙伴把旧瓦运上山，它们正是堰顶泄洪槽缺失的那一段。']]
+},
+{
+name:'伏龟堰',title:'谁把河堵住了',meta:'四元素协作　·　陶龟　·　9–12 分钟',size:'60 × 48 米',form:'协作',gain:'修好分洪槽，陶龟卸下背上的水压',
+lead:'一只巨大的陶龟伏在泉口。主角刚踩下踏板，它立刻把缺口按住。镜头沿着漏出的水走过山壁，停在正下方的村子。',
+nodes:[
+['试开的闸',501,629,'gate',0,'用土压下踏板试开闸门。水只冲出一小股，陶龟就伸爪把它堵住。','下方木屋模型被打翻。缩回的龟爪上，露出和陶碗一致的三叉河纹。'],
+['西泄槽',169,377,'wheel',1.2,'化水穿过西侧小孔清走沉砂。绒仔送风，带动露出的叶轮。','水位下降一格，龟壳左侧裂纹不再冒水。西槽可先于东槽完成。'],
+['东泄槽',791,383,'kiln',1.4,'团仔把弧瓦推到裂口，用土压实接缝，再用火烘干。','水从接缝改走槽内。任一侧先修好都会锁存，另一路保持可达。'],
+['堰顶水尺',752,150,'bowl',3.4,'把碗的缺口对准水尺。交替踩两侧配重，直到水从两个支槽同时流出。','两股水稳定后，龟背慢慢露出水面。放错一侧会让浮标偏斜，松开即可回正。'],
+['陶龟背',474,260,'turtle',2.1,'收回黑胶，沿龟背走到额前，把陶碗推到它能看见的位置。','陶龟睁眼，让开主槽。它曾用身体堵住破堰，等待下游重新接好水路。']],
+route:[[501,629],[277,574],[169,377],[288,471],[493,487],[660,473],[791,383],[829,246],[752,150],[580,151],[474,260]],
+river:[[518,-35],[483,109],[474,260],[501,629],[441,824]],ponds:[[485,100,270,145],[474,260,160,108]],ridge:[[104,142,83,101],[880,571,100,145],[166,610,100,86]],
+secret:['旧爪印',332,145,1,'放低西池水位，露出四排深浅不一的爪印。最旧的一排陷进石里，说明它在这里守了很多年。'],
+notes:[['转折如何被看懂','第一次开闸时固定相机只沿水流平移。木屋歪倒、龟爪合拢、木屋扶正。等玩家看清风险，才露出两条可以修的侧槽。'],['两条路都成立','东西两槽可交换顺序，均可绕回中央踏板。侧槽修复是永久状态。平衡失败只重置浮标，陶龟始终会替玩家挡住过量来水。'],['留给终章','陶龟把陶碗送入主槽，在出水口垫住最后一块瓦。玩家可以从它的背上出发，跟随第一股春水下山。']]
+},
+{
+name:'归田渡',title:'送一碗水回家',meta:'返程　·　全员　·　8–11 分钟',size:'五段旧河道串联',form:'归流',gain:'陶碗越过田埂，第一株秧苗立起来',
+lead:'水要回家了。芽仔解开碗边的红绳，把载着稻种的碗轻轻推向水心。这一次，玩家跟在碗后面，沿着亲手修好的水路下山。',
+nodes:[
+['龟背放流',591,111,'turtle',13,'跳到主槽内侧，化水推碗离开龟背，把第一股水引入东槽。','陶龟低头接住偏离的碗。主槽水量稳定后才放行。'],
+['桥下分水',721,343,'bridge',9,'从桥面赶到下游，用土压住桥闸，让碗走慢流孔，洪峰走快流孔。','团仔接手配重。错过开闸点，碗会被回水池送回桥头。'],
+['青堤引路',344,298,'reed',6,'顺着熟悉的绿带飞奔，跨过支渠，点亮陶灯。绒仔看到火光就会拉开泄水板。','火只需点灯，湿润的堤根保护河岸。错过一次可从岸边近路再到灯旁。'],
+['风铃转向',182,472,'mill',3,'切风推动竹帆，将侧风送向芦苇荡，让陶碗靠近缓流岸。','三只风铃按下山方向奏响，开场乱响的铃声终于连成一整句。'],
+['村前浅坎',428,655,'bowl',0.4,'浮桥已锁，村口只剩一道浅坎。退回黑胶，从小石头上跳入水里，用波峰把碗托过最后几厘米。','若没赶上波峰，碗在回水湾停住。芽仔用手轻拍水面示范，玩家可立刻再跳。'],
+['第一株秧',798,600,'field',0,'陶碗在田边搁浅。玩家把它推上湿土，芽仔扶住缺口，稻种顺着缺口滚进泥里。','碗底墨痕还留着两只白眼睛。芽仔抬头，主角已经从稻苗旁探出头来。镜头停下，仍可自由走动。']],
+route:[[591,111],[818,205],[721,343],[518,370],[344,298],[190,370],[182,472],[300,580],[428,655],[630,685],[798,600]],
+river:[[585,-30],[591,111],[818,205],[721,343],[518,370],[344,298],[190,370],[182,472],[300,580],[428,655],[630,685],[798,600],[1005,682]],
+ponds:[[597,58,163,93],[825,624,121,61]],ridge:[[105,133,125,139],[440,108,128,140],[902,404,111,118],[574,498,127,80]],
+secret:['旧河滩',557,524,4,'让陶碗在浅坎前等一会，走到支渠尽头。四位伙伴留下的脚印汇在同一处，水漫过时开出一排白花。'],
+notes:[['同一条河的第二次读法','河道与去程共用地形和机关存档。高处有可超越陶碗的短路，低处能观察水位和流速。每段开头都能同时看见碗和下一个落脚点。'],['温和的时间压力','水会先到，碗不会丢。每段出口前都有回水湾，失误时只退回当前段。最后一次拍水必须由玩家触发，环境的小波浪无法替它完成。'],['回到第一个镜头','第一幕的漏水缺口，此时成了播种的出口。片尾仍用开场构图，四季缩时只发生在田里，主角和芽仔一直留在画面前景。']]
+}];
+</script>
+<script>
+let ctx=$('art').getContext('2d'),stage=0,step=0,late=false,plain=false,seed=55;
+const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+const ink='#183f38',rice='#fff5d4',red='#b33e27',sun='#f5bb50',blue='#259499',wood='#814627',slate='#234742';
+function ell(x,y,rx,ry,c,stroke='',w=1,angle=0){
+ ctx.beginPath();ctx.ellipse(x,y,rx,ry,angle,0,Math.PI*2);ctx.fillStyle=c;ctx.fill();
+ if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=w;ctx.stroke()}
+}
+function path(pts,fill,stroke,w=1,dash=[]){
+ ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+ if(fill){ctx.closePath();ctx.fillStyle=fill;ctx.fill()}
+ if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=w;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([])}
+}
+function line(pts,c,w=2,dash=[]){path(pts,null,c,w,dash)}
+function drawAt(x,y,k,draw,rot=0){ctx.save();ctx.translate(x,y);ctx.rotate(rot);ctx.scale(k,k);draw();ctx.restore()}
+function droplet(){
+ ctx.fillStyle='#101e25';ctx.beginPath();ctx.moveTo(-24,15);ctx.bezierCurveTo(-10,1,-20,-18,4,-19);
+ ctx.bezierCurveTo(30,-21,30,15,6,16);ctx.quadraticCurveTo(-5,15,-24,15);ctx.fill();
+ ell(-26,19,2.3,2.3,'#101e25');ell(-1,-3,2.7,5.2,rice);ell(10,-3,2.7,5.2,rice)
+}
+function pine(x,y,k,tone){
+ drawAt(x,y,k,()=>{
+ ell(6,1,13,4,'#143b3038');line([[0,2],[0,-32]],wood,3);
+ for(let j=0;j<3;j++){
+ const v=-5-j*8,r=15-j*3;
+ path([[-r,v+1],[-r*.45,v-7],[-r*.7,v-7],[0,v-22+j*2],[r*.59,v-7],[r*.41,v-7],[r,v],[r*.31,v+1],[r*.46,v+4],[0,v+2],[-r*.36,v+4]],tone);
+ path([[0,v-22+j*2],[-r*.64,v-8],[-r*.4,v-8],[-r,v+1],[-2,v-3]],'#fff9b736')
+ }
+ },(rnd()-.5)*.23)
+}
+function tree(x,y,k,bloom){
+ drawAt(x,y,k,()=>{
+ ell(6,-1,19,6,'#25433040');line([[0,0],[2,-17],[-7,-30]],wood,4);
+ const col=bloom?['#b65745','#d7856b','#f1b7a2','#ffe1bb']:['#376853','#68914c','#9fb955','#d7cd70'];
+ for(let [u,v,r,j] of [[-10,-19,11,0],[10,-20,13,1],[1,-27,15,1],[-10,-27,10,2],[8,-30,10,2],[0,-37,8,3]]){
+ ell(u,v,r,r*.86,col[j]);ell(u+2,v-2,r*.83,r*.6,col[Math.min(3,j+1)])}
+ })
+}
+function peak(x,y,k){
+ drawAt(x,y,k,()=>{
+ path([[-105,30],[-80,9],[-54,-29],[-39,-33],[-5,-108],[8,-102],[34,-49],[53,-29],[92,15],[116,35],[40,24],[7,31]],'#708779',ink,2);
+ path([[-101,28],[-77,7],[-39,-32],[-6,-106],[-11,-46],[-30,-18],[-9,-24],[-27,4],[-3,19]],'#c8c594');
+ path([[-45,-23],[-6,-107],[7,-102],[35,-46],[53,-29],[16,-51],[23,-31],[-3,-57],[-20,-32],[-16,-48]],'#f3efd8');
+ path([[7,-99],[29,-54],[15,-59],[23,-31],[-3,-57]],'#cadbd0');
+ for(let i=0;i<13;i++){const x=rnd()*55;line([[x,x-47],[x+15+rnd()*12,x-19]],'#264f4770',1.5)}
+ })
+}
+function cloud(x,y,k){
+ drawAt(x,y,k,()=>{
+ for(const [x,y,w] of [[0,0,129],[-49,8,77],[25,-8,84],[46,9,89],[104,17,50]]){
+ line([[x-w*.5,y],[x+w*.5,y]],'#fff2cfb0',7)}
+ })
+}
+function bridge(){
+ path([[-58,8],[-19,-9],[55,-4],[36,15],[-39,21]],'#143e3f85');
+ for(let y of [-10,10]){
+ line([[-49,y+9],[-29,y-4],[0,y-10],[27,y-5],[51,y+9]],wood,9);
+ for(let x of [-42,-22,0,22,42])line([[x,y+Math.abs(x)*.35-6],[x,y+Math.abs(x)*.35-27]],red,4);
+ line([[-44,y-11],[-21,y-21],[0,y-24],[22,y-20],[44,y-10]],red,4)}
+ for(let i=-7;i<=7;i++){let x=i*6,y=x*x*.008;line([[x,y-18],[x,y-1]],'#f8cd87',5)}
+ line([[-44,0],[-22,-10],[0,-14],[22,-10],[44,0]],red,4)
+}
+function gate(){
+ for(let x of [-26,26]){line([[x,7],[x,-54]],'#923923',8);line([[x-1,-8],[x-1,-54]],'#ec6538',4);line([[x,8],[x,-2]],ink,10)}
+ line([[-37,-34],[37,-34]],red,6);line([[0,-50],[0,-33]],wood,7);
+ line([[-43,-55],[-31,-51],[0,-50],[31,-51],[43,-55]],red,10);
+ line([[-47,-58],[-27,-55],[27,-55],[47,-58]],ink,8);
+ line([[-25,-28],[0,-22],[26,-28]],'#f5bd55',2.3);
+ for(let x of [-14,0,14])line([[x,-24],[x+1,-18],[x-2,-14]],rice,3.5)
+}
+function hut(x,y,k,c){
+ drawAt(x,y,k,()=>{
+ path([[-32,-27],[27,-27],[27,1],[-32,1]],'#f6d398',wood,2);
+ path([[11,-26],[28,-26],[28,0],[11,0]],'#b97744');line([[-27,-12],[25,-12]],wood,2);
+ for(let a of [-27,-7,10,24])line([[a,0],[a,-24]],wood,3);
+ path([[-43,-16],[-15,-47],[21,-47],[40,-15],[15,-19]],c,ink,2);
+ path([[21,-47],[40,-15],[16,-17]],ink);
+ for(let a=-11;a<17;a+=6)line([[a,-46],[a-20,-20]],'#ffffff35',2)
+ })
+}
+function wheel(){
+ ell(0,-17,27,27,'#9a603f',ink,4);ell(0,-17,21,21,'#4a9296',rice,2);
+ for(let i=0;i<10;i++){
+ let a=i*Math.PI/5+.15;line([[0,-17],[27*Math.cos(a),27*Math.sin(a)-17]],'#6f412c',4)}
+ ell(0,-17,6,6,sun,wood,2)
+}
+function landmark(type,x,y,k,done,rot=0){
+ drawAt(x,y,k,()=>{
+ ell(2,7,45,12,'#12392845');
+ switch(type){
+ case 'gate':gate();break;
+ case 'bridge':bridge();break;
+ case 'mill':
+ hut(-14,7,.93,slate);line([[6,3],[6,-52]],wood,6);
+ drawAt(6,-44,1,()=>{for(let i=0;i<4;i++)drawAt(0,0,1,()=>{path([[0,0],[-4,-33],[9,-41],[12,-11]],i%2?'#f8e5b9':'#ef8955',wood,1.7)},i*Math.PI/2);ell(0,0,5,5,wood)},done?.7:.38);break;
+ case 'wheel':hut(-11,-3,.84,slate);drawAt(14,5,.8,wheel);break;
+ case 'bowl':
+ ell(0,7,34,7,'#25323044');path([[-36,-22],[-26,0],[-12,6],[13,6],[26,-1],[36,-22]],'#f5e0ae',wood,2);
+ ell(0,-22,36,11,rice,wood,2);ell(0,-21,29,7,done?'#4fa5a9':'#af7745');
+ line([[-25,-5],[0,-1],[24,-7]],'#388186',3);path([[11,-14],[19,-7],[24,-15]],'#8e5737');
+ if(done)line([[19,-10],[23,-1],[30,7],[45,10]],'#6fd0c7',5);
+ drawAt(-12,-25,.66,droplet);break;
+ case 'pool':
+ for(let i=0;i<4;i++)ell(0,3,41-i*9,15-i*3,'#5ebcb2','#cce9cd',2);
+ for(let i=-2;i<=2;i++){let y=Math.abs(i)*8-42;ell(i*15,y,9,10,'#27747b');line([[i*15,y],[i*14,1]],'#f8f2d6',3)}break;
+ case 'kiln':
+ for(let i of [-1,0,1]){
+ let t=Math.abs(i);drawAt(i*30,-13+t*21,1-t*.23,()=>{
+ line([[0,-28],[0,-55]],ink,13);line([[-7,-55],[7,-55]],wood,4);
+ ell(0,-17,28,26,'#c46b40',wood,2);ell(2,-9,13,16,ink);
+ ell(2,-7,9,12,done?sun:'#8f4233');
+ if(done){ell(2,-5,5,7,rice);ell(6,-66,8,5,'#fff0c999');ell(13,-74,10,5,'#fff0c988')}}
+ )}
+ break;
+ case 'lamp':
+ for(let u of [-21,15])drawAt(u,0,u>0?1:.72,()=>{
+ line([[0,0],[0,-22]],ink,8);line([[-11,0],[11,0]],slate,8);
+ path([[-14,-21],[-14,-44],[14,-44],[14,-21]],done?sun:'#f58342',ink,4);
+ path([[-24,-42],[0,-59],[24,-42]],slate,ink,3);ell(0,-59,4,5,ink);
+ line([[0,-42],[0,-23]],slate,2)
+ });break;
+ case 'reed':
+ for(let i=-4;i<=4;i++){
+ let h=24+(i*5+43)%17;
+ line([[i*7,3],[i*6-3,-h]],ink,2);
+ ell(i*6-5,-h,4,12,done?'#f4edb1':'#cf7135',wood,1,-.27)}
+ for(let j=0;j<7;j++)ell(8*Math.cos(j*7)+28*Math.sin(j*3),-15+j*-6,2.6,2.6,'#fff697');break;
+ case 'turtle':
+ for(let j of [-1,1])for(let i of [-1,1])ell(i*29,j*17,14,6,ink,null,1,i*j*.5);
+ ell(0,0,43,25,'#a36a3e',ink,3);ell(0,-8,37,25,done?'#518475':'#59847a',ink,3);
+ for(let i=0;i<6;i++)drawAt(0,-8,1,()=>line([[10,0],[34,0]],'#f4ce7a',2),i*Math.PI/3);
+ ell(0,-8,13,10,ink,'#efc66f',2);ell(5,17,15,12,'#447466',ink,3);
+ for(let i of [-1,1])ell(5+i*7,18,2.5,done?4:1,rice);
+ drawAt(0,-25,.51,gate);break;
+ case 'field':
+ for(let i=0;i<3;i++)path([[-42,-3+i*10],[-10,-17+i*10],[42,-9+i*10],[9,4+i*10]],done?'#78b895':'#dbad5e',rice,2);
+ hut(2,-10,.84,slate);if(done)for(let i=0;i<6;i++)line([[i*10-27,11],[i*10-32,1]],'#34704e',3);break;
+ case 'ridge':peak(0,-5,.58);break;
+ }
+ },rot)
+}
+function curve(points,col,width,dashes=[]){
+ ctx.beginPath();ctx.moveTo(...points[0]);
+ for(let i=1;i<points.length;i++){
+ const a=points[Math.max(0,i-2)],b=points[i-1],c=points[i],d=points[Math.min(points.length-1,i+1)];
+ ctx.bezierCurveTo(b[0]+(c[0]-a[0])*.16,b[1]+(c[1]-a[1])*.16,c[0]-(d[0]-b[0])*.16,c[1]-(d[1]-b[1])*.16,...c)
+ }
+ ctx.strokeStyle=col;ctx.lineWidth=width;ctx.setLineDash(dashes);ctx.stroke();ctx.setLineDash([])
+}
+function relief(d){
+ const W=1000,H=800,img=ctx.createImageData(W,H),buf=img.data;
+ const col=['#5c998e','#6ea99b','#8eb9a0','#99c4a5','#e3d09c','#c4c688','#a8bb72','#99af68','#839f63','#66905d','#4e7b5a','#376d59','#2b5a4e','#5e806c','#839080','#c1b996','#faf1db'];
+ if(stage===3)col.splice(5,6,'#dac07e','#d4ab5c','#c59855','#ac8549','#a46740','#805538');
+ if(stage===4)col.splice(5,5,'#cdbe8b','#b4b47a','#a2a36e','#a88a62','#a77950');
+ const palette=col.map(x=>[1,3,5].map(i=>parseInt(x.slice(i,i+2),16)));
+ const bits=Array.from({length:1024},rnd);
+ const n=(x,y)=>{
+ let i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;u=u*u*(3-2*u);v=v*v*(3-2*v);
+ const a=(i+31*j+512)&1023;
+ return (bits[a]*(1-u)+bits[(a+1)&1023]*u)*(1-v)+(bits[(a+31)&1023]*(1-u)+bits[(a+32)&1023]*u)*v
+ };
+ const heights=new Float32Array(W*H);
+ for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+ let i=y*W+x;
+ let base=4.9+3.4*n(x*.0054+stage*2,y*.006)+1.25*n(x*.019,y*.019)+.56*n(x*.052,y*.052);
+ let coast=Math.max(0,Math.hypot((x-500)/549,(y-398)/460)-.82);
+ let h=base-23*coast;
+ for(const [a,b,w,t] of d.ridge){let r=(x-a)*(x-a)/(w*w)+(y-b)*(y-b)/(t*t);h+=Math.max(0,6.7-r*3.9)}
+ h=Math.max(.22,Math.min(16.9,h));
+ heights[i]=h;
+ let level=Math.floor(h),edge=h-level<.085,shade=(heights[i-3]||h)-h+((heights[i-3*W]||h)-h)*1.3;
+ let light=4*(rnd()-.5)+Math.min(13,Math.max(-22,-shade*33))-(edge?13:0);
+ const rgb=palette[level];for(let b=0;b<3;b++)buf[i*4+b]=rgb[b]+light;buf[i*4+3]=255
+ }
+ const block=document.createElement('canvas');block.width=W;block.height=H;block.getContext('2d').putImageData(img,0,0);ctx.drawImage(block,0,0)
+}
+function river(pts,wet,width=34){
+ curve(pts,'#345d4f7a',width+19);curve(pts,'#f1d79b',width+12);curve(pts,'#fff0bc',width+4);
+ curve(pts,wet?'#328b8a':'#ad9564',width);curve(pts,wet?'#51b5ab':'#d4ba86',width*.69);
+ curve(pts,wet?'#b7edcd':'#b1935c',2,[12,15,4,11])
+}
+const layers={};
+function landscape(d){
+ const key=stage+'-'+late;if(layers[key]){ctx.drawImage(layers[key],0,0,1000,800);return}
+ seed=27543+stage*517;relief(d);
+ for(let j=0;j<1780;j++){
+ const x=rnd()*1000,y=rnd()*800;
+ if(Math.hypot((x-500)/550,(y-400)/460)>1){line([[x,y],[x+12*rnd(),y]],'#ecffff75',1.6);continue}
+ for(let i=0;i<3;i++)line([[x+4*i,y],[x+4*i-3,y-2-rnd()*6]],j%3?'#f6edac88':'#204c4255',1.4)
+ }
+ for(let [x,y,w,h] of d.ridge){
+ peak(x-22,y+37,w/109);peak(x+38,y+46,w/155);
+ cloud(x-16,y+44,.79)
+ }
+ let wet=late||[2,3,4,6].includes(stage);
+ if(stage===1&&!late){river(d.river.slice(1),false);river(d.river.slice(0,2),true)}
+ else if(!stage&&!late){river(d.river.slice(2),false,36);river(d.river.slice(0,3),true,42)}
+ else river(d.river,wet,stage===6?47:35);
+ if(stage===6&&late)river([[721,343],[655,405],[506,414],[344,298]],true,15);
+ if(stage===5){for(let x of [169,791])river([[481,109],[x,191],[x,377],[501,629]],late,22)}
+ if(stage===2)river([[422,522],[633,493],[783,576],[1010,521]],late,20);
+ if(stage===6||!stage)river([[182,472],[102,578],[100,688],[-5,699]],late,19)
+ for(let [x,y,w,h] of d.ponds){
+ const full=late||y!==624;
+ for(let i=0;i<4;i++)ell(x,y,w-i*6,h-i*5,[rice,full?'#78c3b5':'#cdb680',full?'#319b9e':'#ad9462',full?'#51b5ab':'#cbab6c'][i]);
+ for(let j=0;j<35;j++){let a=rnd()*6.28,r=rnd()*.8,px=x+w*r*Math.cos(a),py=y+h*r*Math.sin(a);line([[px,py],[px+rnd()*18,py]],'#fff1c9aa',2)}
+ }
+ const grove=[];const terrainPixels=ctx.getImageData(0,0,1600,1280).data;
+ for(let n=0;n<84;n++){
+ let a=rnd()*932+32,b=rnd()*720+47;
+ for(let j=0;j<6;j++){
+ let x=a+(rnd()-.5)*97,y=b+(rnd()-.5)*72;
+ if(Math.hypot((x-500)/550,(y-400)/460)>.97||d.nodes.some(t=>Math.hypot(x-t[1],y-t[2])<72)||d.ponds.some(([a,b,w,h])=>Math.hypot((x-a)/w,(y-b)/h)<1.1))continue;
+ const idx=4*(Math.floor(x*1.6)+1600*Math.floor(y*1.6));
+ if(terrainPixels[idx+2]>terrainPixels[idx]+16||terrainPixels[idx]>209)continue;
+ grove.push([x,y,.39+.59*rnd(),rnd()])
+ }}
+ grove.sort((a,b)=>a[1]-b[1]);for(let [x,y,k,r] of grove){if(r<.34)tree(x,y,k,(stage===1||late)&&r<.14);else pine(x,y,k,r>.67?'#214e40':'#45704c')}
+ if(stage===3){
+  let bank=[[278,324],[414,278],[603,313],[734,379],[799,424]];
+  curve(bank,late?'#47815d':'#93613c',45);
+  curve(bank,late?'#80b764':'#cc853f',31);
+  if(late)for(let j=0;j<64;j++)ell(285+j*7.8,312+Math.sin(j*.45)*8+Math.max(0,j-42)*4,2,2,'#fff897')
+ }
+ if(stage===4){
+  if(late)river([[566,392],[646,329],[759,321],[792,242]],true,15);
+  else {for(let j=0;j<8;j++)ell(643+rnd()*83,384+rnd()*24,9,4,'#ad7652')}
+ }
+ for(let [x,y,k] of [[102,82,.84],[847,74,1.05],[95,723,1],[856,702,.96]])cloud(x,y,k);
+ const cache=document.createElement('canvas');cache.width=1600;cache.height=1280;cache.getContext('2d').drawImage($('art'),0,0);if(Object.keys(layers).length>3)delete layers[Object.keys(layers)[0]];layers[key]=cache
+}
+</script>
+<script>
+function renderMap(){
+ const d=chapters[stage];
+ ctx.setTransform(1.6,0,0,1.6,0,0);ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.clearRect(0,0,1000,800);
+ landscape(d);$('art').setAttribute('aria-label',d.name+'地形与路线。'+d.nodes.map(n=>n[0]).join('、'));
+ const stops=d.nodes.map(n=>[n[1],n[2]]);
+ const routes=stage===0?(late?[chapters[6].route]:[[stops[0],[281,631],stops[1],[194,358],stops[2],[530,234],stops[3],[753,206],stops[4]]]):
+ stage===5?[[stops[0],[347,576],stops[1],[234,244],[411,179],stops[3],stops[4]],[stops[0],[691,560],stops[2],stops[3]]]:[d.route];
+ if(!plain){
+ for(const pts of routes){
+  curve(pts,'#76582d66',12);curve(pts,'#fff2c5',8);curve(pts,red,3.5,[9,10]);
+  for(let a=0;a<pts.length-1;a++){
+   let start=pts[a],end=pts[a+1],prev=pts[Math.max(0,a-1)],next=pts[Math.min(pts.length-1,a+2)];
+   let mid=[0,1].map(i=>(start[i]+end[i])*.5+.06*(end[i]-prev[i]+start[i]-next[i]));
+   if(Math.hypot(start[0]-end[0],start[1]-end[1])>122)
+    drawAt(...mid,1,()=>path([[-7,-8],[10,0],[-7,8],[-3,0]],red,rice,1.6),Math.atan2(end[1]-start[1],end[0]-start[0]))
+  }
+ }
+ if(d.secret){
+ const [name,x,y,k]=d.secret;const pts=[stops[k],[(x+stops[k][0])/2+28,(y+stops[k][1])/2], [x,y]];
+ curve(pts,'#fff3ce',6);curve(pts,wood,3,[1,7]);
+ drawAt(x,y,.62,()=>{ell(0,0,20,20,'#715b40',rice,4);ell(0,0,8,8,sun)})
+ }}
+ d.nodes.forEach(([name,x,y,kind],i)=>{
+ if(stage===3&&late&&kind==='reed'){for(let j=0;j<7;j++)ell(x-37+j*12,y+7,12,7,'#92543e')}
+ if(!stage&&i===0)hut(x-57,y-11,.65,slate);
+ if(!stage&&i===5)hut(x+56,y-42,.72,red);
+ if((stage===1||stage===4)&&kind==='bridge'&&!late){
+   for(let side of [-1,1]){line([[x+side*64,y-4],[x+side*23,y+5]],wood,10);line([[x+side*29,y-16],[x+side*29,y+9]],ink,5)}
+   return;
+ }
+ const theta=[-.06,.09,-.07,.05,-.08,.08][i];
+ landmark(kind,x,y,stage?1.18:1.27,late,theta);
+ });
+ if(stage&&!plain&&!late){
+ const node=step<d.nodes.length?d.nodes[step]:d.secret;
+ const x=node[1],y=node[2];
+ drawAt(x-51,y+16,.84,()=>{ell(0,0,27,27,'#fff6dd',red,3);droplet()})
+ }
+ $('pins').replaceChildren();
+ if(!plain)[...d.nodes,...(d.secret?[d.secret]:[])].forEach(([name,x,y],i)=>{
+ const extra=i===d.nodes.length;
+ const b=document.createElement('button');b.className='pin'+(extra?' side':'')+(step===i&&stage&&!late?' current':'');
+ b.style.left=x/10+'%';b.style.top=(y+(extra?30:49))/8+'%';
+ b.innerHTML='<b>'+(extra?'支':numerals[i])+'</b><span>'+name+'</span>';
+ b.setAttribute('aria-label',(extra?'探索支路':stage?'查看步骤':'进入关卡')+name);
+ b.onclick=()=>stage?pick(i):go(i+1);$('pins').append(b)
+ });
+ $('early').setAttribute('aria-pressed',!late);$('late').setAttribute('aria-pressed',late);
+ $('clear').textContent=plain?'显示标注':'隐藏标注';$('clear').setAttribute('aria-pressed',plain);
+}
+function render(){
+ const d=chapters[stage];
+ $('nav').innerHTML=chapters.map((a,i)=>'<button onclick="go('+i+')" '+(i===stage?'class="on" aria-current="page"':'')+'>'+(i?a.name:'全谷')+'</button>').join('');
+ $('meta').textContent=stage?'第'+numerals[stage-1]+'幕　·　'+d.meta:d.meta;
+ $('name').textContent=d.name;$('lead').textContent=d.lead;
+ $('noteTitle').textContent=stage?d.title:'这只碗的三次出场';
+ $('notesBody').innerHTML=d.notes.map(([n,t],i)=>'<div><h3><em>'+numerals[i]+'</em>'+n+'</h3><p>'+t+'</p></div>').join('');
+ $('entries').innerHTML=[...d.nodes,...(d.secret?[d.secret]:[])].map((n,i)=>{
+ const extra=i===d.nodes.length;
+ const caption=stage?extra?'可选':(n[4]>0?'+':'')+n[4]+' m':chapters[i+1].title;
+ return '<button class="row'+(stage&&step===i&&!late?' current':'')+'" onclick="'+(stage?'pick('+i+')':'go('+(i+1)+')')+'" '+(stage?'aria-pressed="'+(step===i&&!late)+'"':'')+'><span class="num">'+(extra?'支':'0'+(i+1))+'</span><strong>'+n[0]+'</strong><span>'+caption+'</span></button>'
+ }).join('');
+ if(stage){
+ const n=d.nodes[step];
+ $('focus').innerHTML='<div class="box">'+(late?'<h3>'+d.gain+'</h3><p>'+d.nodes.at(-1)[6]+'</p>':n?'<p>'+n[5]+'</p><p class="answer">'+n[6]+'</p>':'<h3>'+d.secret[0]+'</h3><p>'+d.secret[4]+'</p>')+'<small>'+d.size+'　·　'+(stage===6?'相对村田水位':'相对入口标高')+'</small></div>'
+ }else{
+ $('focus').innerHTML='<p class="footline">'+(late?'水经过双孔陶桥和青堤，从风铃峡分流，最后漫进村前的稻田。':'点地图或关名查看局部路线。前五幕逆流上山，最后一幕顺流归田。')+'</p>'
+ }
+ $('back').textContent=stage?(step?'上一步':'返回全谷'):'查看结局';
+ $('next').textContent=stage===0?'从滴泉谷出发':step<d.nodes.length-1&&!late?'下一步':stage===6?'回看复苏的山谷':'进入'+chapters[stage+1].name;
+ renderMap();
+}
+function go(n,done=false){
+ stage=n;step=0;late=done;plain=false;render();
+ if(location.hash!=='#'+n)history.replaceState(null,'','#'+n);
+ window.scrollTo({top:0,behavior:'instant'})
+}
+function pick(i){
+ step=i;late=false;plain=false;render();
+ if(innerWidth<820)$('focus').scrollIntoView({block:'nearest'})
+}
+function state(b){late=b;render()}
+function clean(){plain=!plain;renderMap()}
+function next(){if(!stage)go(1);else if(!late&&step<chapters[stage].nodes.length-1)pick(step+1);else if(stage===6)go(0,true);else go(stage+1)}
+function prev(){if(!stage)go(6,true);else if(step)pick(Math.min(step-1,chapters[stage].nodes.length-1));else go(0)}
+addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='ArrowRight')next();else if(e.key==='ArrowLeft')prev();else if(e.key.toLowerCase()==='m')go(0);else return;e.preventDefault()});
+const art=ctx;ctx=$('mark').getContext('2d');drawAt(75,62,2.7,droplet);ctx=art;
+go(Math.min(6,Math.max(0,parseInt(location.hash.slice(1))||0)))
+</script>
+</body>
+</html>

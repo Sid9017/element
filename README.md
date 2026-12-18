@@ -4,6 +4,10 @@ A wordless 2D fluid physics puzzle-platformer mechanics prototype built for **Gi
 
 This repository currently focuses on **core gameplay mechanics, elemental interactions, clay shaping/hardening, NPC physics, and six playable stages** using clean greybox visuals (art pass intentionally deferred). See [DESIGN.md](DESIGN.md) for the full mechanics specification.
 
+## 3D campaign design
+
+Open [一碗春水 · the interactive valley atlas](docs/spring.html) locally to explore the six proposed chapters, optional paths, story beats and before/after maps. [Campaign rules](docs/SPRING.md) cover progression and recovery. This design uses the physical interactions in the desktop playground. The campaign itself has not been implemented.
+
 ## 3D hero demo
 
 Run `./scripts/dev.sh hero3d` for a desktop character playground. Use `./scripts/dev.sh hero3d --tour` for a short automatic demonstration. Input returns control to you at any time. The six puzzle stages and the default `element` entry stay in 2D.
