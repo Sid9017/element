@@ -1,7 +1,7 @@
 use super::garden::rgb;
 use super::{
     gpu::{Material, Mesh, Triangles},
-    scene::scene,
+    scene::{scene, water_tier_at, WATER_LEVEL},
     sim::{Hero, SCALE},
 };
 use raylib_sys::{self as rl, Color, Vector3 as V};
@@ -31,6 +31,7 @@ impl Actor {
             skin: Material::new(include_str!("actor.vert"), include_str!("actor.frag")),
         }
     }
+
     pub fn film(&self, pose: &super::cinema::Ink, cam: &super::cinema::Camera, shadow: bool, t: f32) {
         let p = pose.base;
         let view = cam.position - cam.target;
@@ -38,32 +39,50 @@ impl Actor {
         self.skin.set(c"positionTime", [p.x, p.y, p.z, t]);
         self.skin.set(c"motion", [pose.vel, 0., pose.lift, pose.altitude]);
         self.skin.set(c"forms", [0.; 4]);
+        self.skin.set(c"waterMerge", [0.; 4]);
         self.skin.set(c"face", [pose.yaw, pose.pitch, pose.blink, 0.]);
         self.skin
             .set(c"sizeAlpha", [pose.size, 1., if shadow { 1. } else { 0. }, 0.]);
         self.skin.draw(&self.shell);
     }
 
-    pub fn draw(&self, hero: &Hero, env: &super::physics::Environment) {
-        let buoyancy = if hero.wet() {
-            env.surface(hero.x, hero.z) * 0.65
-        } else {
-            0.
-        };
+    pub fn draw(&self, hero: &Hero, env: &super::physics::Environment, cam_pos: V) {
+        let wave_h = if hero.wet() { env.surface(hero.x, hero.z) } else { 0. };
+        let wl = hero.water_level().unwrap_or(WATER_LEVEL);
+        let live_water_y = wl + wave_h;
+        let buoyancy = if hero.wet() { wave_h * (0.65 + 0.35 * hero.water_merge) } else { 0. };
         let base = V::new(hero.x, hero.floor() + hero.height + buoyancy, hero.z);
+
+        let tier = water_tier_at(hero.x, hero.z).max(1);
+        let edge_dist = scene().water_edge_dist(hero.x, hero.z, tier);
+        let speed = hero.vx.hypot(hero.vz);
+
+        self.skin.set(c"filmView", [0.; 4]);
+        self.skin.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
         self.skin.set(c"positionTime", [base.x, base.y, base.z, hero.time]);
         self.skin.set(c"motion", [hero.vx, hero.vz, hero.lift, hero.height]);
         self.skin.set(c"forms", hero.weights);
         self.skin
+            .set(c"waterMerge", [hero.water_merge, live_water_y, edge_dist, speed]);
+        self.skin
             .set(c"face", [hero.gaze[0], hero.gaze[1], hero.blink, hero.turn]);
-        // Keep every foreground surface intact. Under the gate or behind
-        // a lamp, blend the front of the actor once, then let the ordinary
-        // depth-tested pass replace every unoccluded pixel.
+
+        // Perspective-accurate silhouette check: test if prop sits near the hero -> camera ray!
         let map = scene();
-        let behind = |p: super::scene::Placement, width: f32| {
-            (hero.x - p.x).abs() < width && (p.z - hero.z) > -0.68 && (p.z - hero.z) < 3.4
+        let hero_center = base + V::new(0., SCALE * 0.55, 0.);
+        let to_cam = cam_pos - hero_center;
+        let cam_dist = to_cam.length().max(0.01);
+        let ray_dir = to_cam * (1. / cam_dist);
+        let behind = |p: super::scene::Placement, y_off: f32, width: f32| {
+            let prop = V::new(p.x, map.terrain(p.x, p.z) + y_off, p.z) - hero_center;
+            let along = prop.dot(ray_dir);
+            if along < -0.5 || along > 4.2 {
+                return false;
+            }
+            let perp = (prop - ray_dir * along).length();
+            perp < width
         };
-        if behind(map.gate, 2.23) || map.lamps.iter().any(|&p| behind(p, 0.98)) {
+        if behind(map.gate, 1.35, 1.85) || map.lamps.iter().any(|&p| behind(p, 0.9, 0.88)) {
             unsafe {
                 rl::rlDisableDepthTest();
                 rl::rlDisableDepthMask();
@@ -75,8 +94,21 @@ impl Actor {
                 rl::rlEnableDepthTest();
             }
         }
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            // Enable backface culling when merged so the concave liquid skirt never double-blends over itself!
+            if hero.water_merge > 0.02 {
+                rl::rlEnableBackfaceCulling();
+            }
+        }
         self.skin.set(c"sizeAlpha", [SCALE, 1., 0., 0.]);
         self.skin.draw(&self.shell);
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::rlDisableBackfaceCulling();
+            rl::EndBlendMode();
+        }
         for d in &hero.drops {
             let p = V::new(d.x, d.y, d.z);
             let r = d.remaining * 0.52 * SCALE;
@@ -91,7 +123,6 @@ impl Actor {
     }
 }
 
-// Two tapered currents orbit the cloud in world space, occluded by the body.
 fn wind(base: V, hero: &Hero) {
     for phase in [0., PI] {
         let edge = |u: f32, side: f32| {

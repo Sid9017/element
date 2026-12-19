@@ -6,7 +6,9 @@ in vec2 vertexTexCoord;
 in vec3 vertexNormal; // stalk root for vegetation
 uniform mat4 mvp;
 uniform sampler2D texture0;
-uniform vec4 grid; // size, spacing, contact radius, surface elevation
+uniform vec4 grid;      // size, spacing, contact radius, surface elevation
+uniform vec4 player;    // hero.x, hero.z, hero.height, hero.time
+uniform vec4 mergeInfo; // water_merge, vx, vz, radius
 out vec3 world;
 out vec3 pigment;
 out float stream;
@@ -28,10 +30,21 @@ void main() {
     if (stream>0.) {
         vec2 texel = vec2(1.,.5)/grid.x;
         float h = texture(texture0,low).x;
-        p.y+=h;
         float sx=texture(texture0,low+vec2(texel.x,0.)).x-texture(texture0,low-vec2(texel.x,0.)).x;
         float sz=texture(texture0,low+vec2(0.,texel.y)).x-texture(texture0,low-vec2(0.,texel.y)).x;
-        wave=vec3(vec2(sx,sz)/(2.*grid.y),h);
+        vec2 grad = vec2(sx,sz)/(2.*grid.y);
+        // Subtle upward capillary dome on the creek surface right around the merged water hero!
+        float m = mergeInfo.x;
+        if (m > 0.001) {
+            vec2 delta = p.xz - player.xy;
+            float r = max(0.2, mergeInfo.w * 1.25);
+            float d2 = dot(delta, delta);
+            float swell = 0.032 * m * exp(-d2 / (r * r));
+            h += swell;
+            grad += (-2.0 * swell / (r * r)) * delta;
+        }
+        p.y+=h;
+        wave=vec3(grad,h);
     } else if (flex<0.) {
         p.y+=texture(texture0,low).x;
     } else if (stream<0.) {
@@ -50,7 +63,6 @@ void main() {
             p.xz-=v.xz*state.z*.55;
             p.xz+=direction*reach*sin(angle);
             p.y=vertexNormal.y+reach*cos(angle)*(1.-.83*surface.z);
-            // The bright side of a moving blade catches the afternoon light.
             float glint=sin(angle)*(.49-.42*direction.x);
             pigment*=.91+.32*glint*flex+.06*flex;
         }
