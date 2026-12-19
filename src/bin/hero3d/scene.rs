@@ -1,19 +1,58 @@
 //! The renderer and the simulation use the same seeded placements, stone
-//! footprints and triangulated height field. Local +z points out of the shrine.
+//! footprints, multi-tier water pools and triangulated height field.
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 pub const WATER_LEVEL: f32 = -0.15;
+pub const UPPER_WATER_LEVEL: f32 = 0.72;
 pub const POST: f32 = 1.13;
-pub const POST_BASE: f32 = 0.28;
+pub const POST_BASE: f32 = 0.34;
 pub const LAMP_BASE: f32 = 0.44;
-pub const BEAM_BOTTOM: f32 = 1.59 - 0.145 * 0.5;
+pub const BEAM_BOTTOM: f32 = 1.56;
 pub const GRID: f32 = 0.1;
-pub const GRID_X: std::ops::Range<i32> = -60..210;
-pub const GRID_Z: std::ops::Range<i32> = -165..165;
+pub const GRID_X: std::ops::Range<i32> = -100..170;
+pub const GRID_Z: std::ops::Range<i32> = -180..150;
+
+// Upper cliff spring pool center & semi-axes.
+pub const UPPER_POOL_X: f32 = -2.45;
+pub const UPPER_POOL_Z: f32 = -3.75;
+// Waterfall & log-trough plunge targets in the lower creek.
+pub const CASCADE_PLUNGE: (f32, f32) = (-4.55, -2.05);
+pub const WHEEL_PLUNGE: (f32, f32) = (-3.62, -0.42);
 
 pub fn bank(z: f32) -> f32 {
-    -3.8 + 0.7 * (0.9 * z + 1.2).cos() + 0.28 * (1.63 * z - 0.8).sin()
+    -3.35 + 0.72 * (0.78 * z + 1.05).cos() + 0.32 * (1.48 * z - 0.65).sin()
+}
+
+/// Signed distance to the upper spring pool rim (negative inside the water).
+pub fn upper_pool_sdf(x: f32, z: f32) -> f32 {
+    let dx = (x - UPPER_POOL_X) / 1.48;
+    let dz = (z - UPPER_POOL_Z) / 1.12;
+    let angle = dz.atan2(dx);
+    let wobble = 0.08 * (angle * 3.0 + 0.6).sin() + 0.05 * (angle * 5.0 - 1.1).cos();
+    (dx.hypot(dz) - (1.0 + wobble)) * 1.26
+}
+
+/// Returns the water surface elevation at `(x, z)` if that point lies in a water tier.
+pub fn water_level_at(x: f32, z: f32) -> Option<f32> {
+    if upper_pool_sdf(x, z) < 0.08 {
+        Some(UPPER_WATER_LEVEL)
+    } else if x < bank(z) + 0.12 {
+        Some(WATER_LEVEL)
+    } else {
+        None
+    }
+}
+
+/// Water tier ID (`0` dry, `1` lower creek, `2` upper cliff pool) for isolated 2D waves.
+pub fn water_tier_at(x: f32, z: f32) -> u8 {
+    if upper_pool_sdf(x, z) < 0.0 && terrain(x, z) < UPPER_WATER_LEVEL - 0.01 {
+        2
+    } else if x < bank(z) + 0.1 && terrain(x, z) < WATER_LEVEL - 0.01 {
+        1
+    } else {
+        0
+    }
 }
 
 pub fn smooth(lo: f32, hi: f32, v: f32) -> f32 {
@@ -38,13 +77,11 @@ impl Rng {
 pub struct Placement {
     pub x: f32,
     pub z: f32,
-    sin: f32,
-    cos: f32,
+    pub sin: f32,
+    pub cos: f32,
 }
 
 impl Placement {
-    // Sample yaw once, never on a render frame. New props must declare a
-    // variation range; orientation is part of the placement, including physics.
     fn scatter(rng: &mut Rng, x: f32, z: f32, yaw: std::ops::Range<f32>) -> Self {
         let (sin, cos) = rng.range(yaw.start, yaw.end).sin_cos();
         Self { x, z, sin, cos }
@@ -64,7 +101,7 @@ impl Placement {
 }
 
 pub fn path_center(v: f32) -> f32 {
-    0.28 * (1.32 * v).sin() + 0.11 * v
+    0.26 * (1.28 * v).sin() + 0.09 * v
 }
 
 pub struct Stone {
@@ -95,8 +132,6 @@ impl Stone {
         }
     }
 
-    // Signed distance to the convex top polygon. A small sole bridges the
-    // joints between adjacent treads, without hovering beside a stone.
     fn support(&self, x: f32, z: f32, base: f32) -> f32 {
         let (u, v) = self.pose.local(x, z);
         if u.abs() > self.size[0] + 0.13 || v.abs() > self.size[1] + 0.13 || base >= self.top {
@@ -128,28 +163,44 @@ pub fn scene() -> &'static Scene {
 
 fn elevation(gate: Placement, x: f32, z: f32) -> f32 {
     let (u, v) = gate.local(x, z);
-    let rough = 0.046 * (1.2 * z + 0.7 * x).sin() + 0.04 * (1.6 * x - 0.4 * z).sin();
-    let roll = 0.39 * (-((x + 2.12).powi(2) + (z + 3.5).powi(2)) * 0.49).exp()
-        + 0.44 * (-((x - 3.9).powi(2) + (z - 3.62).powi(2)) * 0.28).exp();
-    // A raised terrace with a passable central ramp. The west and south
-    // lips form a ledge high enough to jump onto, or drop off.
-    let lip = (v - 0.93 + 0.39 * smooth(0.92, 1.6, -u) + 0.11 * (x * 3.8).sin() + 0.06 * (x * 8.1).cos())
-        .max(0.99 - x + 0.16 * (z * 2.7).sin() + 0.06 * (z * 7.5).sin());
-    let shelf = 1. - smooth(-0.16, 0.18, lip);
-    let ramp = 1. - smooth(0.34, 2.97, v);
+    let rough = 0.042 * (1.2 * z + 0.7 * x).sin() + 0.036 * (1.6 * x - 0.4 * z).sin();
+    let roll = 0.36 * (-((x - 3.6).powi(2) + (z - 3.4).powi(2)) * 0.25).exp();
+
+    // Raised north-east boulder-gate terrace.
+    let lip = (v - 0.95 + 0.36 * smooth(0.9, 1.55, -u) + 0.09 * (x * 3.8).sin())
+        .max(1.15 - x + 0.14 * (z * 2.7).sin());
+    let shelf = 1. - smooth(-0.18, 0.2, lip);
+    let ramp = 1. - smooth(0.32, 2.85, v);
     let sides = smooth(0.63, 1.24, (u - path_center(v)).abs());
-    let rise = 0.82 * (ramp + (shelf - ramp) * sides);
-    let turf = 0.05 + rough + roll + rise;
-    -0.32 + (turf + 0.32) * smooth(-0.21, 0.42, x - bank(z))
+    let east_rise = 0.80 * (ramp + (shelf - ramp) * sides);
+
+    // Upper cliff spring plateau on north-west side cradling the upper spring pool.
+    let pool_d = upper_pool_sdf(x, z);
+    let cliff_plateau = 1. - smooth(0.45, 1.45, pool_d);
+    let north_bridge = (1. - smooth(-2.1, -0.7, z)) * smooth(-4.6, -2.6, x) * (1. - smooth(0.2, 1.9, x));
+    let upper_shelf = cliff_plateau.max(north_bridge * 0.92);
+    let plateau_y = 0.92 * upper_shelf;
+    // Carve the upper spring basin down to y ≈ 0.42 so UPPER_WATER_LEVEL (0.72) fills it.
+    let basin_carve = (1. - smooth(-0.32, 0.14, pool_d)) * 0.56;
+
+    // Gentle stepped slope on the east side of the upper plateau so hero can walk/jump up.
+    let base_turf = (0.06 + rough + roll + east_rise).max(plateau_y + 0.04 * rough) - basin_carve;
+
+    // Carve the lower curving creek channel west of bank(z), except where the upper cliff sits!
+    let creek_mask = smooth(-0.26, 0.38, x - bank(z));
+    let cliff_protect = smooth(0.15, 0.55, upper_shelf);
+    let land_factor = creek_mask.max(cliff_protect);
+    let bed = -0.44 + 0.03 * (x * 1.4 + z * 1.1).sin();
+    bed + (base_turf - bed) * land_factor
 }
 
 impl Scene {
     fn new() -> Self {
         let mut rng = Rng(0x3521a80d);
-        let gate = Placement::scatter(&mut rng, 2.72, -1.98, -0.40..-0.28);
+        let gate = Placement::scatter(&mut rng, 2.65, -1.75, -0.36..-0.24);
         let lamps = [
-            Placement::scatter(&mut rng, 4.89, -0.87, 0.34..0.63),
-            Placement::scatter(&mut rng, -2.1, -3.56, -0.69..-0.36),
+            Placement::scatter(&mut rng, 4.65, -0.65, 0.34..0.63),
+            Placement::scatter(&mut rng, -0.45, -2.95, -0.69..-0.36),
         ];
         let mut map = Self {
             gate,
@@ -163,25 +214,71 @@ impl Scene {
             }
         }
         let yaw = gate.sin.atan2(gate.cos);
-        for i in -12..=8 {
-            let v = i as f32 * 0.435;
-            let (x, z) = gate.world(path_center(v) + rng.range(-0.064, 0.064), v);
-            let pose = Placement::scatter(&mut rng, x, z, yaw - 0.24..yaw + 0.23);
-            let top = map.terrain(x, z) + 0.084;
+        // Stepping stones through the natural boulder archway.
+        for i in -9..=8 {
+            let v = i as f32 * 0.44;
+            let (x, z) = gate.world(path_center(v) + rng.range(-0.05, 0.05), v);
+            let pose = Placement::scatter(&mut rng, x, z, yaw - 0.22..yaw + 0.22);
+            let top = map.terrain(x, z) + 0.075;
             map.stones
-                .push(Stone::new(&mut rng, pose, top, [0.61, 0.30], 0.17, true));
+                .push(Stone::new(&mut rng, pose, top, [0.58, 0.29], 0.16, true));
         }
-        for center in [-8.2, -5.8, -3.77, -1.64, 0.36, 2.55, 5.2, 7.5] {
-            for i in 0..6 {
-                let z = center + rng.range(-0.49, 0.49);
-                let x = bank(z) + rng.range(-0.35, 0.2);
-                let size = if i == 0 { 0.44 } else { rng.range(0.08, 0.22) };
+        // Stepping stones climbing from the meadow toward the upper cliff spring rim.
+        for i in 0..7 {
+            let u = i as f32 / 6.;
+            let x = -0.3 - u * 0.85;
+            let z = 0.2 - u * 2.45;
+            let pose = Placement::scatter(&mut rng, x, z, -0.5..0.5);
+            let top = map.terrain(x, z) + 0.07;
+            map.stones
+                .push(Stone::new(&mut rng, pose, top, [0.46, 0.28], 0.15, true));
+        }
+        // River boulders along the lower curving bank (foam wraps around these!).
+        for center in [-6.8, -4.6, -2.55, -0.95, 0.72, 2.35, 4.25, 6.2] {
+            for i in 0..4 {
+                let z = center + rng.range(-0.42, 0.42);
+                let x = bank(z) + rng.range(-0.32, 0.18);
+                if (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1) < 0.85
+                    || (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1) < 0.85
+                {
+                    continue;
+                }
+                let size = if i == 0 { 0.42 } else { rng.range(0.12, 0.24) };
                 let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
-                let height = size * 0.84;
-                let top = WATER_LEVEL - 0.058 + height;
+                let height = size * 0.82;
+                let top = WATER_LEVEL - 0.055 + height;
                 map.stones
-                    .push(Stone::new(&mut rng, pose, top, [size, size * 1.13], height, false));
+                    .push(Stone::new(&mut rng, pose, top, [size, size * 1.08], height, false));
             }
+        }
+        // Mid-stream creek boulders so player can swim around them and see foam rings.
+        for &(x, z, size) in &[
+            (-5.35, 1.35, 0.46),
+            (-4.72, 3.25, 0.38),
+            (-5.85, -0.55, 0.42),
+            (-4.65, -4.45, 0.48),
+        ] {
+            let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
+            let height = size * 0.78;
+            let top = WATER_LEVEL - 0.05 + height;
+            map.stones
+                .push(Stone::new(&mut rng, pose, top, [size, size * 1.06], height, false));
+        }
+        // Dry-stacked boulders rimming the upper spring pool (leaving south-west & south outlets open).
+        for k in 0..16 {
+            let angle = k as f32 * TAU / 16.;
+            // Leave gaps for waterfall outlet (SW, ~2.25 rad) and log trough (S, ~1.55 rad) and east entry (~0.1 rad).
+            if (angle - 2.30).abs() < 0.38 || (angle - 1.55).abs() < 0.34 || angle < 0.35 || angle > TAU - 0.35 {
+                continue;
+            }
+            let x = UPPER_POOL_X + angle.cos() * 1.56;
+            let z = UPPER_POOL_Z + angle.sin() * 1.18;
+            let size = rng.range(0.28, 0.42);
+            let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
+            let height = size * 0.92;
+            let top = UPPER_WATER_LEVEL + height * 0.58;
+            map.stones
+                .push(Stone::new(&mut rng, pose, top, [size, size * 1.08], height, false));
         }
         map
     }
@@ -191,7 +288,6 @@ impl Scene {
         self.heights[(j - GRID_Z.start) as usize * width + (i - GRID_X.start) as usize]
     }
 
-    // Interpolate across the same diagonal as the two ground triangles.
     pub fn terrain(&self, x: f32, z: f32) -> f32 {
         let (u, v) = (x / GRID, z / GRID);
         let i = (u.floor() as i32).clamp(GRID_X.start, GRID_X.end - 1);
@@ -207,10 +303,38 @@ impl Scene {
     }
 
     pub fn floor(&self, x: f32, z: f32) -> f32 {
-        let h = self.terrain(x, z).max(WATER_LEVEL - 0.045);
+        let mut h = self.terrain(x, z);
+        if let Some(wl) = water_level_at(x, z) {
+            // Allow Water hero to wade slightly deeper into water beds while keeping a smooth bed floor.
+            h = h.max(wl - 0.14);
+        }
         self.stones
             .iter()
             .fold(h, |surface, stone| stone.support(x, z, surface))
+    }
+
+    /// Distance from `(x, z)` inside a water tier to the nearest bank rim or protruding boulder.
+    pub fn water_edge_dist(&self, x: f32, z: f32, tier: u8) -> f32 {
+        let mut dist = if tier == 2 {
+            (-upper_pool_sdf(x, z)).max(0.01)
+        } else {
+            // Distance to eastern bank AND to the upper cliff base!
+            let d_bank = (bank(z) - x).max(0.01);
+            let d_cliff = (upper_pool_sdf(x, z) - 0.62).max(0.01);
+            d_bank.min(d_cliff)
+        };
+        let wl = if tier == 2 { UPPER_WATER_LEVEL } else { WATER_LEVEL };
+        for s in &self.stones {
+            if s.paving || s.top < wl - 0.04 {
+                continue;
+            }
+            let r = (s.size[0] + s.size[1]) * 0.46;
+            let d = (x - s.pose.x).hypot(z - s.pose.z) - r;
+            if d < dist {
+                dist = d.max(0.01);
+            }
+        }
+        dist
     }
 
     pub fn gate_base(&self) -> f32 {
@@ -257,5 +381,15 @@ mod tests {
             last = y;
         }
         assert!(map.gate_base() - last > 0.47);
+    }
+
+    #[test]
+    fn upper_pool_and_lower_creek_have_distinct_water_tiers() {
+        assert_eq!(water_tier_at(UPPER_POOL_X, UPPER_POOL_Z), 2);
+        assert_eq!(water_level_at(UPPER_POOL_X, UPPER_POOL_Z), Some(UPPER_WATER_LEVEL));
+        assert_eq!(water_tier_at(-5.2, 0.4), 1);
+        assert_eq!(water_level_at(-5.2, 0.4), Some(WATER_LEVEL));
+        assert_eq!(water_tier_at(0.5, 0.5), 0);
+        assert_eq!(water_level_at(0.5, 0.5), None);
     }
 }

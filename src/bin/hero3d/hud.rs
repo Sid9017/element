@@ -107,7 +107,6 @@ pub fn draw(hero: &Hero, w: f32, h: f32) {
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
     let ink = rgb(0x14202c);
-    let red = rgb(0xd8312a);
     unsafe {
         rl::BeginMode2D(rl::Camera2D {
             zoom: scale,
@@ -115,29 +114,16 @@ pub fn draw(hero: &Hero, w: f32, h: f32) {
         });
     }
     brush();
-    // Two charges on a fine silk cord below the sumi stroke.
-    line(P::new(49., 96.), P::new(133., 96.), 2., ink);
-    line(P::new(49., 96.), P::new(133., 96.), 1., gold);
+    // Two jump charges on a fine cord below the dry-brush ink stroke (red tassel removed).
+    line(P::new(34., 96.), P::new(112., 96.), 2., ink);
+    line(P::new(34., 96.), P::new(112., 96.), 1., gold);
     for i in 0..2 {
-        let p = P::new(88. + i as f32 * 20., 96.);
+        let p = P::new(56. + i as f32 * 20., 96.);
         diamond(p, 9., ink);
         diamond(p, 6.2, gold);
         diamond(p, 4.5, if hero.jumps > i { ivory } else { ink });
     }
-    diamond(P::new(134., 96.), 2.5, gold);
-    // A small vermilion knot and hanging silk threads.
-    let swing = (hero.time * 2.3).sin() * 2. - hero.vx;
-    for i in -5..=5 {
-        let x = i as f32;
-        line(
-            P::new(48. + x * 0.4, 77.),
-            P::new(48. + swing + x * 1.04, 118. - 0.18 * x.abs()),
-            1.4,
-            if i % 3 == 0 { rgb(0xff6a39) } else { red },
-        );
-    }
-    circle(P::new(48., 94.), 4.8, red);
-    line(P::new(44., 99.), P::new(52., 99.), 2., gold);
+    diamond(P::new(113., 96.), 2.5, gold);
     for (i, form) in FORMS.into_iter().enumerate() {
         let active = hero.form == form;
         let p = P::new(54. + i as f32 * 49., 55.);

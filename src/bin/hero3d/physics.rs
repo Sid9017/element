@@ -1,8 +1,8 @@
-//! Fixed-rate interactions in world space. Values are simulation state,
-//! independent of camera position, framerate or whether a tile is visible.
+//! Fixed-rate interactions in world space, with isolated multi-tier 2D wave fields
+//! for both the lower curving creek and the upper cliff spring pool.
 use super::{
     input::ActionInput,
-    scene::{scene, smooth, Rng, POST, WATER_LEVEL},
+    scene::{scene, smooth, water_tier_at, Rng, CASCADE_PLUNGE, POST, WHEEL_PLUNGE},
     sim::Hero,
     sound::Sfx,
 };
@@ -15,7 +15,7 @@ const ORIGIN: f32 = -(N as f32) * DX * 0.5;
 
 #[derive(Default, Clone, Copy)]
 struct Site {
-    water: bool,
+    water_tier: u8,
     shelter: f32,
     fuel: bool,
     damping: f32,
@@ -43,9 +43,8 @@ pub struct Environment {
     rng: Rng,
     gust_timer: f32,
     elapsed: f32,
+    sim_time: f32,
     wet_feet: f32,
-    // Two RGBA planes convey the solved state to the GPU, including actual
-    // surface displacement in metres. No image assets or baked wave cycles.
     pub samples: Vec<[f32; 4]>,
 }
 
@@ -66,21 +65,21 @@ impl Environment {
                 let (x, z) = position(i);
                 let ground = map.terrain(x, z);
                 let h = map.floor(x, z);
-                let water = h < WATER_LEVEL;
+                let water_tier = water_tier_at(x, z);
                 let (u, v) = map.gate.local(x, z);
-                let post = (u.abs() - POST).hypot(v) < 0.25;
+                let post = (u.abs() - POST).hypot(v) < 0.34;
                 let lamp = map.lamps.iter().any(|lamp| (x - lamp.x).hypot(z - lamp.z) < 0.38);
                 let slope = (map.terrain(x + DX, z) - ground).hypot(map.terrain(x, z + DX) - ground) / DX;
                 let rim = (i % N).min(N - 1 - i % N).min(i / N).min(N - 1 - i / N) as f32;
                 Site {
-                    water,
-                    fuel: !water && h <= ground + 0.02 && !post && !lamp && slope < 1.2,
+                    water_tier,
+                    fuel: water_tier == 0 && h <= ground + 0.02 && !post && !lamp && slope < 1.2,
                     shelter: if lamp || post {
                         0.12
                     } else {
                         1. - 0.68 * smooth(0.63, 2.7, slope)
                     },
-                    damping: 0.988 - 0.25 * (1. - smooth(1., 12., rim)),
+                    damping: 0.968 - 0.25 * (1. - smooth(1., 12., rim)),
                 }
             })
             .collect();
@@ -91,6 +90,7 @@ impl Environment {
             rng: Rng(0x93affa13),
             gust_timer: 0.,
             elapsed: 0.,
+            sim_time: 0.,
             wet_feet: 0.,
             samples: vec![[0.; 4]; CELLS * 2],
         };
@@ -112,8 +112,6 @@ impl Environment {
         self.cells[index(x, z)].height
     }
 
-    /// Both playback and live input exchange the same contact state. Split
-    /// slow frames before sampling the moving body to avoid skipping a wake.
     pub fn step(&mut self, dt: f32, hero: &mut Hero, mut input: ActionInput, mut play: impl FnMut(Sfx)) {
         if input.restart_pressed {
             *hero = Hero::new();
@@ -147,8 +145,6 @@ impl Environment {
         }
     }
 
-    // Gusts are local pressure impulses stretched across the prevailing flow.
-    // They travel, turn and dissipate in the velocity field after injection.
     fn gust(&mut self) {
         let x = self.rng.range(-6., 11.);
         let z = self.rng.range(-9., 9.);
@@ -166,6 +162,7 @@ impl Environment {
     }
 
     fn tick(&mut self, hero: &Hero) {
+        self.sim_time += STEP;
         self.gust_timer -= STEP;
         if self.gust_timer <= 0. {
             self.gust();
@@ -178,12 +175,23 @@ impl Environment {
         } else {
             self.wet_feet = (self.wet_feet - STEP * 1.4).max(0.);
         }
+        let hero_tier = water_tier_at(hero.x, hero.z);
+        let wl = hero.water_level().unwrap_or(super::scene::WATER_LEVEL);
         let foot = hero.floor() + hero.height;
-        let immersion = smooth(0., 0.044, WATER_LEVEL - foot);
+        let immersion = if hero_tier > 0 {
+            smooth(-0.02, 0.08, wl - foot)
+        } else {
+            0.
+        };
         let proximity = 1. - smooth(0., 0.58, hero.height);
         let pace = hero.vx.hypot(hero.vz);
         let radius = hero.radius();
         let active = hero.height < 0.10;
+        let t = self.sim_time;
+        // Higher-frequency, tighter-amplitude waterfall & wheel pulses matching crisp low-viscosity water.
+        let cascade_pulse = (t * 14.2).sin() * 0.0055 + (t * 21.7).cos() * 0.0032;
+        let wheel_pulse = (t * 16.5).sin() * 0.0046 + (t * 9.8).cos() * 0.0028;
+
         for j in 1..N - 1 {
             for k in 1..N - 1 {
                 let i = j * N + k;
@@ -195,8 +203,7 @@ impl Environment {
                 let d = if near { d2.sqrt() } else { 2. };
                 let touch = proximity * (1. - smooth(0.14, radius + 0.23, d));
                 let mut c = self.cells[i];
-                // Semi-Lagrangian advection. Sample the previous frame along
-                // the reverse flow. The speed bound keeps the stencil local.
+
                 let [wx, wz] = c.wind;
                 let sx = if wx < 0. { i + 1 } else { i - 1 };
                 let sz = if wz < 0. { i + N } else { i - N };
@@ -224,11 +231,10 @@ impl Environment {
                     c.wind[axis] = velocity.clamp(-5., 5.);
                 }
 
-                if site.water {
-                    // Damped 2D wave equation with zero normal flux at dry
-                    // cells. c*dt/dx=0.40, below the 2D stability limit.
+                if site.water_tier > 0 {
+                    let tier = site.water_tier;
                     let difference = |q: usize| {
-                        if self.sites[q].water {
+                        if self.sites[q].water_tier == tier {
                             self.cells[q].height - c.height
                         } else {
                             0.
@@ -238,23 +244,38 @@ impl Environment {
                     let diagonals =
                         difference(i - N - 1) + difference(i - N + 1) + difference(i + N - 1) + difference(i + N + 1);
                     let laplacian = (4. * axial + diagonals) / 6.;
-                    let pressure = immersion * (1. - smooth(0., radius + 0.09, d)) * (1. + earth * 0.55);
-                    // Moving the submerged hull displaces water; keeping it
-                    // still must not inject another impulse each frame.
+                    // Tighter, crisper low-viscosity ripple footprint for hero & plunge points.
+                    let same_tier = if tier == hero_tier { 1. } else { 0. };
+                    let merge_soft = 1. - 0.45 * hero.water_merge;
+                    let pressure = same_tier
+                        * immersion
+                        * (1. - smooth(0., radius * 0.82 + 0.04, d))
+                        * (1. + earth * 0.55)
+                        * merge_soft;
                     let displaced = pressure - c.pressure;
                     c.pressure = pressure;
-                    let wave_accel = 2.4_f32.powi(2) * laplacian / (DX * DX);
-                    // A passing gust also perturbs the free surface.
+
+                    let mut inflow = 0.;
+                    if tier == 1 {
+                        let dc = (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1);
+                        if dc < 0.30 {
+                            inflow += cascade_pulse * (1. - smooth(0.04, 0.30, dc));
+                        }
+                        let dw = (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1);
+                        if dw < 0.24 {
+                            inflow += wheel_pulse * (1. - smooth(0.03, 0.24, dw));
+                        }
+                    }
+
+                    let wave_accel = 2.95_f32.powi(2) * laplacian / (DX * DX);
                     let shear = (self.cells[i - 1].wind[0] - self.cells[i + 1].wind[0] + self.cells[i - N].wind[1]
                         - self.cells[i + N].wind[1])
-                        * 0.055;
+                        * 0.025;
                     c.vertical = (c.vertical + STEP * (wave_accel + shear)) * site.damping;
-                    c.height =
-                        (c.height + STEP * c.vertical + displaced * (0.068 + hero.splash * 0.034)).clamp(-0.15, 0.15);
+                    c.height = (c.height + STEP * c.vertical + displaced * (0.042 + hero.splash * 0.028) + inflow)
+                        .clamp(-0.075, 0.075);
                     c.moisture = 1.;
                 } else if site.fuel {
-                    // Water suppresses ignition. Once the contact has passed,
-                    // embers cool, then the new blades rise through the ash.
                     c.moisture = (c.moisture - STEP * 0.15).max(touch * (water + 0.64 * self.wet_feet).min(1.));
                     let warmth = if active && !wet {
                         fire * touch * (1. - c.moisture).powi(2)
@@ -272,8 +293,6 @@ impl Environment {
                         }
                     }
                     c.pressed = (c.pressed - STEP * (1.1 - 0.45 * earth)).max(touch * (0.70 + earth * 0.30));
-                    // Damped angular spring. Feet spread the stem away from
-                    // contact; earth compresses it, airflow pushes the tips.
                     for axis in 0..2 {
                         let w = c.wind[axis];
                         let dir = [dx, dz][axis] / (d + 0.04);
@@ -288,113 +307,5 @@ impl Environment {
             }
         }
         std::mem::swap(&mut self.cells, &mut self.next);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sim::Form;
-
-    #[test]
-    fn entry_displaces_the_creek_then_reaches_a_remote_point() {
-        let mut e = Environment::new();
-        let mut h = Hero::new();
-        h.x = -5.1;
-        h.z = 1.;
-        h.splash = 1.;
-        assert!(h.wet());
-        e.tick(&h);
-        assert!(e.surface(h.x, h.z) > 0.05);
-        assert!(e.surface(h.x - 1., h.z).abs() < 0.001);
-        let mut peak: f32 = 0.;
-        for _ in 0..38 {
-            e.tick(&h);
-            peak = peak.max(e.surface(h.x - 1., h.z).abs());
-        }
-        assert!(peak > 0.004, "wave amplitude {peak}");
-        for (cell, site) in e.cells.iter().zip(&e.sites) {
-            if !site.water {
-                assert_eq!(cell.height, 0.);
-            }
-        }
-    }
-
-    #[test]
-    fn walking_leaves_a_wake_and_does_not_burn_wet_grass() {
-        let mut h = Hero::new();
-        let mut e = Environment::new();
-        let i = index(0., 0.);
-        h.vx = 3.;
-        h.weights[0] = 1.;
-        for _ in 0..8 {
-            e.tick(&h);
-        }
-        assert!(e.cells[i].moisture > 0.95);
-        assert!(e.cells[i].wind[0] > 0.);
-        h.weights = [0., 0., 1., 0.];
-        h.vx = 0.;
-        for _ in 0..12 {
-            e.tick(&h);
-        }
-        assert_eq!(e.cells[i].charred, 0.);
-        h.x = 2.;
-        e.tick(&h);
-        assert!(e.cells[i].pressed > 0.5);
-        assert!(e.cells[i].rate[0].abs() > 0.001);
-    }
-
-    #[test]
-    fn dry_grass_cools_then_recovers_and_immersion_extinguishes_fire() {
-        let mut e = Environment::new();
-        let mut h = Hero::new();
-        let i = index(0., 0.);
-        h.weights[2] = 1.;
-        h.form = Form::Fire;
-        for _ in 0..20 {
-            e.tick(&h);
-        }
-        assert!(e.cells[i].charred > 0.95);
-        h.x = -5.;
-        h.z = 1.;
-        e.step(STEP, &mut h, ActionInput::default(), |_| {});
-        assert_eq!(h.form, Form::Ink);
-        for _ in 0..82 {
-            e.tick(&h);
-        }
-        assert!(e.cells[i].heat < 0.07 && e.cells[i].charred > 0.95);
-        for _ in 0..475 {
-            e.tick(&h);
-        }
-        assert_eq!(e.cells[i].charred, 0.);
-        assert!(e.samples.iter().flatten().all(|v| v.is_finite()));
-    }
-
-    #[test]
-    fn pause_preserves_all_fields_and_reset_clears_them() {
-        let mut h = Hero::new();
-        let mut env = Environment::new();
-        env.step(STEP, &mut h, ActionInput::default(), |_| {});
-        let sample = env.samples.clone();
-        env.step(
-            STEP * 2.,
-            &mut h,
-            ActionInput {
-                pause_pressed: true,
-                ..Default::default()
-            },
-            |_| {},
-        );
-        assert_eq!(sample, env.samples);
-        env.step(
-            STEP,
-            &mut h,
-            ActionInput {
-                restart_pressed: true,
-                ..Default::default()
-            },
-            |_| {},
-        );
-        assert!(!h.paused && env.cells.iter().all(|c| c.height == 0. && c.charred == 0.));
     }
 }

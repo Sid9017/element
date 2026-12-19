@@ -2,8 +2,8 @@ use super::{
     gpu::{Material, Mesh, Triangles},
     physics::{Environment, DX, N},
     scene::{
-        bank, path_center, scene, smooth, terrain, Rng, Stone, GRID, GRID_X, GRID_Z, LAMP_BASE, POST, POST_BASE,
-        WATER_LEVEL,
+        bank, path_center, scene, smooth, terrain, upper_pool_sdf, Rng, Stone, CASCADE_PLUNGE, GRID, GRID_X, GRID_Z,
+        LAMP_BASE, POST, UPPER_WATER_LEVEL, WATER_LEVEL, WHEEL_PLUNGE,
     },
     sim::{Hero, SCALE},
 };
@@ -55,8 +55,6 @@ fn slope(x: f32, z: f32) -> f32 {
     (terrain(x + 0.1, z) - terrain(x - 0.1, z)).hypot(terrain(x, z + 0.1) - terrain(x, z - 0.1)) * 5.
 }
 
-// The ground and the blades use the same large-scale patches. Darker, shorter
-// grass in the lee of stones makes the props feel planted in the turf.
 fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
     let patch = noise(x * 0.395 + 27., z * 0.51 + 5.) * 0.6 + noise(x * 0.95, z * 1.15) * 0.4;
     let tuft = noise(x * 2.4, z * 2.75);
@@ -93,13 +91,18 @@ fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
 
 fn ground(mesh: &mut Triangles) {
     let map = scene();
-    // No billboard or flat creek strip: each node receives the propagated
-    // water height and the grid is intersected by the actual bank and rocks.
-    for j in -165..165 {
+    // 1. Lower curving turquoise creek mesh extended far north/west for lower-pitch oblique 22° perspective.
+    for j in -215..165 {
         let z = j as f32 * DX;
-        for i in -240..-22 {
+        for i in -265..-18 {
             let x = i as f32 * DX;
-            let water = |x: f32, z: f32| (V::new(x, WATER_LEVEL, z), [0., (bank(z) - x + 1.).max(0.01)]);
+            if x > bank(z) + 0.55 || upper_pool_sdf(x, z) < 0.22 {
+                continue;
+            }
+            let water = |wx: f32, wz: f32| {
+                let d = map.water_edge_dist(wx, wz, 1);
+                (V::new(wx, WATER_LEVEL, wz), [0., 1. + d])
+            };
             let a = water(x, z);
             let b = water(x + DX, z);
             let c = water(x, z + DX);
@@ -109,16 +112,39 @@ fn ground(mesh: &mut Triangles) {
             }
         }
     }
+    // 2. Upper cliff spring pool mesh at UPPER_WATER_LEVEL with basin-rim SDF foam!
+    for j in -56..-20 {
+        let z = j as f32 * DX;
+        for i in -45..-6 {
+            let x = i as f32 * DX;
+            if upper_pool_sdf(x, z) > 0.28 {
+                continue;
+            }
+            let water = |wx: f32, wz: f32| {
+                let d = map.water_edge_dist(wx, wz, 2);
+                (V::new(wx, UPPER_WATER_LEVEL, wz), [0., 1. + d])
+            };
+            let a = water(x, z);
+            let b = water(x + DX, z);
+            let c = water(x, z + DX);
+            let d = water(x + DX, z + DX);
+            for (p, uv) in [a, b, c, b, c, d] {
+                mesh.vertex(p, Color::WHITE, uv);
+            }
+        }
+    }
+
+    // 3. Terrain mesh with cel-shaded rocky cliffs where steep.
     let sample = |i: i32, j: i32| {
         let (x, z) = (i as f32 * GRID, j as f32 * GRID);
         let h = map.vertex(i, j);
         let mut color = lawn(x, z).0;
         let steep = slope(x, z);
-        if steep > 0.73 && x > bank(z) + 0.4 {
-            let strata = noise(x * 1.25 + z, h * 3.1);
-            let rock = rgb(0x465752).lerp(rgb(0xa29672), strata);
-            let light = 0.8 + (terrain(x + 0.12, z) - h) * 0.84 + 0.16 * h;
-            color = color.lerp(tint(rock, light), smooth(0.73, 1.81, steep));
+        if steep > 0.65 {
+            let strata = noise(x * 1.3 + z, h * 3.1);
+            let rock = rgb(0x4b5b58).lerp(rgb(0x9a967e), strata);
+            let light = 0.80 + (terrain(x + 0.12, z) - h) * 0.82 + 0.14 * h;
+            color = color.lerp(tint(rock, light), smooth(0.65, 1.65, steep));
         }
         (V::new(x, h, z), color)
     };
@@ -136,11 +162,9 @@ fn ground(mesh: &mut Triangles) {
     }
 }
 
-// Bent, tapered ribbons. Three joints share a root and a wind sample. Blade
-// orientation and stiffness vary within a tuft; only the base is pinned.
 fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
     let (root, tip, lush) = lawn(x, z);
-    let length = rng.range(0.15, 0.38) * lush;
+    let length = rng.range(0.15, 0.37) * lush;
     let tilt = rng.range(-0.22, 0.12);
     let tinting = rng.range(0.91, 1.06);
     for _ in 0..5 {
@@ -148,7 +172,7 @@ fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
         let dz = rng.range(-0.088, 0.088);
         let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.014, z + dz);
         let h = length * rng.range(0.67, 1.23);
-        let width = rng.range(0.019, 0.046) * lush;
+        let width = rng.range(0.019, 0.045) * lush;
         let (s, c) = rng.range(-1.25, 1.25).sin_cos();
         let cross = V::new(c * width, 0., s * width);
         let lean = V::new(dx * 0.84 + h * tilt, 0., dz);
@@ -170,9 +194,9 @@ fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
 
 fn flower(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, petal: Color) {
     let root = V::new(x, terrain(x, z), z);
-    let center = root + V::new(rng.range(-0.11, 0.11), rng.range(0.26, 0.47), 0.);
-    let size = rng.range(0.028, 0.061);
-    if x.hypot(z) < 1.1 || path(x, z) > 0.2 || slope(x, z) > 0.75 {
+    let center = root + V::new(rng.range(-0.11, 0.11), rng.range(0.25, 0.45), 0.);
+    let size = rng.range(0.028, 0.060);
+    if path(x, z) > 0.2 || slope(x, z) > 0.72 || upper_pool_sdf(x, z) < 0.15 {
         rng.next();
         return;
     }
@@ -202,17 +226,19 @@ impl Garden {
         ground(&mut scenery);
         shrine::build(&mut scenery, &mut Rng(175));
         let mut meadow = Vec::new();
-        for i in -2..5 {
-            for j in -4..4 {
+        for i in -4..6 {
+            for j in -5..5 {
                 let x0 = i as f32 * TILE;
                 let z0 = j as f32 * TILE;
                 let mut patch = Triangles::default();
-                for _ in 0..735 {
+                for _ in 0..710 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
-                    if x > bank(z) + 0.23
+                    let dry_bank = x > bank(z) + 0.22 && upper_pool_sdf(x, z) > 0.14;
+                    let upper_rim = upper_pool_sdf(x, z) > 0.12 && upper_pool_sdf(x, z) < 1.1 && terrain(x, z) > 0.65;
+                    if (dry_bank || upper_rim)
                         && path(x, z) < rng.range(0.12, 0.87)
-                        && slope(x, z) < 0.93
+                        && slope(x, z) < 0.86
                         && scene().floor(x, z) < terrain(x, z) + 0.015
                     {
                         grass(&mut patch, &mut rng, x, z);
@@ -221,7 +247,7 @@ impl Garden {
                 for _ in 0..4 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
-                    if x < bank(z) + 0.48 || path(x, z) > 0.2 || x.hypot(z) < 1.28 {
+                    if x < bank(z) + 0.45 || path(x, z) > 0.2 || upper_pool_sdf(x, z) < 0.25 {
                         continue;
                     }
                     let color = if rng.next() < 0.73 {
@@ -232,7 +258,7 @@ impl Garden {
                     for _ in 0..13 {
                         let fx = x + rng.range(-0.48, 0.48);
                         let fz = z + rng.range(-0.38, 0.38);
-                        if fx > bank(fz) + 0.1 {
+                        if fx > bank(fz) + 0.12 && upper_pool_sdf(fx, fz) > 0.2 {
                             flower(&mut patch, &mut rng, fx, fz, color);
                         }
                     }
@@ -249,37 +275,49 @@ impl Garden {
         }
     }
 
-    pub fn draw(&self, hero: &Hero, env: &Environment, width: f32, height: f32) {
+    pub fn draw(&self, hero: &Hero, env: &Environment, width: f32, height: f32, cam_pos: V) {
         let [x, _, z] = hero.camera;
         self.light.set(c"player", [hero.x, hero.z, hero.height, hero.time]);
         self.light.set(c"forms", hero.weights);
+        self.light.set(c"mergeInfo", [hero.water_merge, hero.vx, hero.vz, hero.radius()]);
+        self.light.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
         self.light.fields(&env.samples);
         self.light.set(c"grid", [N as f32, DX, hero.radius(), hero.floor()]);
         self.light.set(c"view", [x, z, width * 0.5, height * 0.5]);
         self.light.draw(&self.ground);
+        // Generous frustum bounds for 37° pitch + 22° perspective + 18° horizontal oblique view.
         for (cx, cz, mesh) in &self.meadow {
-            if (x - cx).abs() < width * 0.5 + TILE * 0.5 + 0.5 && (z - cz).abs() < height * 0.67 + TILE * 0.5 + 2. {
+            if (x - cx).abs() < width * 1.15 + TILE * 0.5 + 2.5
+                && (z - cz).abs() < height * 1.55 + TILE * 0.5 + 5.0
+            {
                 self.light.draw(mesh);
             }
         }
     }
 }
 
-/// Falling petals occupy the same depth buffer as the actor and the torii.
-pub fn petals(hero: &Hero, env: &Environment) {
+pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
     let t = hero.time;
     let mut rng = Rng(610291);
-    for _ in 0..112 {
+    let hero_pos = V::new(hero.x, hero.floor() + hero.height + 0.55 * SCALE, hero.z);
+    let ray_dir = (cam_pos - hero_pos).normalize();
+    for _ in 0..84 {
         let phase = rng.range(0., TAU);
         let spin = phase + t * rng.range(1.3, 3.1);
         let fall = (rng.next() + t * rng.range(0.082, 0.14)).fract();
-        let x = (rng.range(0., 22.) - t * 0.62 + spin.sin() * 0.32).rem_euclid(22.) - 11.;
+        let x = (rng.range(0., 22.) - t * 0.58 + spin.sin() * 0.32).rem_euclid(22.) - 11.;
         let z = rng.range(-10., 10.) + spin.cos() * 0.33;
-        let y = terrain(x, z).max(WATER_LEVEL) + 3.7 * (1. - fall);
-        let r = rng.range(0.038, 0.089) * smooth(0., 0.10, fall) * smooth(0., 0.13, 1. - fall);
-        let dy = y - hero.floor() - hero.height - 0.55 * SCALE;
-        let projected = (x - hero.x).hypot(0.75 * (z - hero.z) - 0.66 * dy);
-        let r = r * smooth(0.83 * SCALE, 1.26 * SCALE, projected);
+        let y = terrain(x, z).max(WATER_LEVEL) + 3.6 * (1. - fall);
+        let r = rng.range(0.036, 0.082) * smooth(0., 0.10, fall) * smooth(0., 0.13, 1. - fall);
+        // True perspective point-to-ray distance from hero toward camera so petals never block the face.
+        let rel = V::new(x, y, z) - hero_pos;
+        let along = rel.dot(ray_dir);
+        let perp = (rel - ray_dir * along).length();
+        let r = if along > 0. {
+            r * smooth(0.83 * SCALE, 1.26 * SCALE, perp)
+        } else {
+            r
+        };
         if r < 0.002 {
             continue;
         }
@@ -292,8 +330,8 @@ pub fn petals(hero: &Hero, env: &Environment) {
         let c = p + long;
         let d = p + long * 0.45 - wide;
         unsafe {
-            raylib_sys::DrawTriangle3D(a, b, c, rgb(0xffdddc));
-            raylib_sys::DrawTriangle3D(a, c, d, rgb(0xffa9b7));
+            raylib_sys::DrawTriangle3D(a, b, c, rgb(0xfffbe6));
+            raylib_sys::DrawTriangle3D(a, c, d, rgb(0xf2f0d5));
         }
     }
 }

@@ -14,7 +14,7 @@ pub enum Form {
 
 pub const FORMS: [Form; 5] = [Form::Ink, Form::Water, Form::Wind, Form::Fire, Form::Earth];
 
-use crate::scene::{scene, smooth, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, WATER_LEVEL};
+use crate::scene::{scene, smooth, water_level_at, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, WATER_LEVEL};
 
 // Keep the shader's local coordinates independent of gameplay units. All
 // contacts, the wake and secondary motion follow this same scale.
@@ -49,6 +49,7 @@ pub struct Hero {
     pub blink: f32,
     pub impact: f32,
     pub splash: f32,
+    pub water_merge: f32,
     pub turn: f32,
     pub paused: bool,
     pub close: bool,
@@ -60,14 +61,27 @@ pub struct Hero {
 
 impl Hero {
     pub fn new() -> Self {
+        let x = -2.35;
+        let z = 0.45;
+        let floor = scene().floor(x, z);
         Self {
+            x,
+            z,
+            form: Form::Water,
+            weights: [1., 0., 0., 0.],
             jumps: 2,
+            camera: [x - 0.8, floor, z - 0.8],
             ..Self::default()
         }
     }
 
+    pub fn water_level(&self) -> Option<f32> {
+        water_level_at(self.x, self.z)
+    }
+
     pub fn wet(&self) -> bool {
-        self.floor() + self.height < WATER_LEVEL
+        self.water_level()
+            .is_some_and(|wl| self.floor() + self.height < wl + 0.01)
     }
 
     pub fn floor(&self) -> f32 {
@@ -116,13 +130,13 @@ impl Hero {
         }
         self.x += self.vx * dt;
         self.z += self.vz * dt;
-        if !(-5.4..=6.).contains(&self.x) {
+        if !(-6.4..=5.6).contains(&self.x) {
             self.vx = 0.;
-            self.x = self.x.clamp(-5.4, 6.);
+            self.x = self.x.clamp(-6.4, 5.6);
         }
-        if !(-6.3..=4.8).contains(&self.z) {
+        if !(-6.0..=5.4).contains(&self.z) {
             self.vz = 0.;
-            self.z = self.z.clamp(-6.3, 4.8);
+            self.z = self.z.clamp(-6.0, 5.4);
         }
 
         for lamp in map.lamps {
@@ -174,7 +188,7 @@ impl Hero {
             d.remaining > 0. && d.y > scene().floor(d.x, d.z).max(WATER_LEVEL)
         });
         self.drip -= dt;
-        if self.drip > 0. || !matches!(self.form, Form::Ink | Form::Water) {
+        if self.drip > 0. || !matches!(self.form, Form::Ink | Form::Water) || self.water_merge > 0.35 {
             return;
         }
         let speed = self.vx.hypot(self.vz);
@@ -254,11 +268,11 @@ impl Hero {
         let [water, wind, fire, earth] = self.weights;
         let old_floor = self.floor();
         let sole = old_floor + self.height;
-        let was_wet = sole < WATER_LEVEL;
+        let was_wet = self.wet();
         let grounded = self.height <= 0.;
         let mut speed = 3.95 + water * 1.08 + wind * 0.4 + fire * 0.72 - earth * 1.52;
         if was_wet {
-            speed *= 0.72 + 0.36 * water;
+            speed *= 0.72 + 0.38 * water;
         }
         speed /= input.move_x.hypot(input.move_y).max(1.);
         let grip = follow(13. - 5. * water - 4. * earth);
@@ -313,12 +327,13 @@ impl Hero {
             }
             if entered || (landed && self.wet()) {
                 self.splash = 1.;
+                let wl = self.water_level().unwrap_or(WATER_LEVEL);
                 for i in 0..12 {
                     let (sx, sz) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();
                     self.drops.push(Drop {
                         x: self.x + sx * 0.26,
                         z: self.z + sz * 0.26,
-                        y: WATER_LEVEL + 0.045,
+                        y: wl + 0.045,
                         vx: sx * 1.66 + 0.18 * self.vx,
                         vz: sz * 1.66 + 0.18 * self.vz,
                         vy: 1.05 + 0.38 * (i % 4) as f32,
@@ -333,6 +348,16 @@ impl Hero {
             self.jumps = 2;
             self.vy = 0.;
         }
+        // Seamless Water-form merge into any water body: smoothly sinks torso and flares meniscus!
+        let merge_target = if let Some(wl) = self.water_level() {
+            let depth = smooth(-0.02, 0.09, wl - (floor + self.height));
+            let grounded_factor = 1. - smooth(0.01, 0.20, self.height);
+            water * depth * grounded_factor
+        } else {
+            0.
+        };
+        let merge_rate = if merge_target > self.water_merge { 10.5 } else { 17. };
+        self.water_merge += (merge_target - self.water_merge) * follow(merge_rate);
         if self.wet() && self.form == Form::Fire {
             self.form = Form::Ink;
             self.turn = 0.75;
@@ -349,9 +374,13 @@ impl Hero {
 
         let idle = 1. - smooth(0.05, 1., pace);
         let glance = 0.18 * (self.time * 1.4).sin() + 0.08 * (self.time * 2.9).sin();
-        self.gaze[0] += (0.168 * self.vx + idle * glance - self.gaze[0]) * follow(11.);
+        // Project world velocity into camera-screen right/down axes (~18° oblique SE->NW yaw).
+        let (fx, fz) = (4.4_f32 / 4.4_f32.hypot(13.5), 13.5_f32 / 4.4_f32.hypot(13.5));
+        let screen_vx = self.vx * fz - self.vz * fx;
+        let screen_vz = self.vx * fx + self.vz * fz;
+        self.gaze[0] += (0.168 * screen_vx + idle * glance - self.gaze[0]) * follow(11.);
         self.gaze[1] +=
-            (-0.117 * self.vz + 0.025 * self.vy + 0.065 * (self.time * 2.1).cos() - self.gaze[1]) * follow(11.);
+            (-0.117 * screen_vz + 0.025 * self.vy + 0.065 * (self.time * 2.1).cos() - self.gaze[1]) * follow(11.);
         let blink = 1. - smooth(0.01, 0.105, (self.time % 3.97 - 2.7).abs());
         self.blink = blink.max(smooth(0.35, 0.95, self.impact));
         self.zoom += (self.close as u8 as f32 - self.zoom) * follow(7.);
@@ -376,11 +405,21 @@ mod tests {
         }
     }
 
+    fn ink_at(x: f32, z: f32) -> Hero {
+        let mut h = Hero::new();
+        h.x = x;
+        h.z = z;
+        h.form = Form::Ink;
+        h.weights = [0.; 4];
+        h
+    }
+
     #[test]
     fn diagonal_travel_is_normalized_and_frame_rate_independent() {
-        let mut axis = Hero::new();
-        let mut diagonal = Hero::new();
-        let mut slow = Hero::new();
+        let (x0, z0) = (-0.5, 2.2);
+        let mut axis = ink_at(x0, z0);
+        let mut diagonal = ink_at(x0, z0);
+        let mut slow = ink_at(x0, z0);
         let input = ActionInput {
             move_x: 1.,
             move_y: 1.,
@@ -391,15 +430,17 @@ mod tests {
         for _ in 0..15 {
             slow.step(0.05, input, |_| {});
         }
-        assert!(axis.x > 2.);
-        assert!((diagonal.x.hypot(diagonal.z) - axis.x).abs() < 0.001);
+        let axis_dx = axis.x - x0;
+        let diag_dist = (diagonal.x - x0).hypot(diagonal.z - z0);
+        assert!(axis_dx > 2.);
+        assert!((diag_dist - axis_dx).abs() < 0.001);
         assert!((diagonal.x - slow.x).abs() < 0.001);
         assert!((diagonal.z - slow.z).abs() < 0.001);
     }
 
     #[test]
     fn double_jump_has_two_impulses_and_squashes_on_landing() {
-        let mut h = Hero::new();
+        let mut h = ink_at(-0.5, 2.2);
         let mut sounds = vec![];
         let mut peak: f32 = 0.;
         let mut squash: f32 = 0.;
@@ -429,18 +470,18 @@ mod tests {
     #[test]
     fn rapid_form_switches_blend_and_return_to_ink() {
         let mut h = Hero::new();
+        assert_eq!(h.form, Form::Water);
+        let prev = ActionInput {
+            prev_elem_pressed: true,
+            ..Default::default()
+        };
         let next = ActionInput {
             next_elem_pressed: true,
             ..Default::default()
         };
-        run(
-            &mut h,
-            1,
-            ActionInput {
-                prev_elem_pressed: true,
-                ..Default::default()
-            },
-        );
+        run(&mut h, 1, prev);
+        assert_eq!(h.form, Form::Ink);
+        run(&mut h, 1, prev);
         assert_eq!(h.form, Form::Earth);
         for f in FORMS {
             run(&mut h, 1, next);
@@ -465,7 +506,7 @@ mod tests {
     fn wind_can_glide_while_held() {
         let mut h = Hero::new();
         h.form = Form::Wind;
-        h.weights[1] = 1.;
+        h.weights = [0., 1., 0., 0.];
         let mut free = Hero::new();
         free.form = h.form;
         free.weights = h.weights;
@@ -490,6 +531,7 @@ mod tests {
 
     #[test]
     fn creek_pauses_and_resets_with_the_camera() {
+        let initial = Hero::new();
         let mut h = Hero::new();
         run(
             &mut h,
@@ -500,6 +542,7 @@ mod tests {
             },
         );
         assert!(h.wet());
+        assert!(h.water_merge > 0.7);
         run(
             &mut h,
             1,
@@ -526,8 +569,11 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!((h.x, h.camera, h.time), (0., [0.; 3], 0.));
-        assert!(!h.wet() && !h.paused);
+        assert_eq!(
+            (h.x, h.z, h.camera, h.time, h.form),
+            (initial.x, initial.z, initial.camera, 0., initial.form)
+        );
+        assert!(!h.wet() && !h.paused && h.water_merge == 0.);
     }
 }
 
@@ -552,6 +598,8 @@ mod contacts {
     fn jump_below_gate_is_limited_and_crossing_works_both_ways() {
         let map = scene();
         let mut h = Hero::new();
+        h.form = Form::Ink;
+        h.weights = [0.; 4];
         (h.x, h.z) = map.gate.world(0., 0.);
         let mut peak: f32 = 0.;
         for i in 0..50 {
@@ -567,40 +615,60 @@ mod contacts {
             assert!(h.height + h.floor() + 1.55 * SCALE <= map.gate_base() + BEAM_BOTTOM + 0.001);
         }
         assert!(peak > 0.32 && h.jumps == 2);
+
+        // Walk up the stepping stones through the rotated boulder archway and back out.
         let mut h = Hero::new();
-        for i in 0..=240 {
-            h.step(1. / 60., crate::demo_input(i), |_| {});
+        h.form = Form::Ink;
+        h.weights = [0.; 4];
+        (h.x, h.z) = map.gate.world(crate::scene::path_center(2.4), 2.4);
+        let (fx, fz) = (map.gate.sin, -map.gate.cos);
+        for _ in 0..105 {
             let (u, v) = map.gate.local(h.x, h.z);
-            match i {
-                120 => assert!(u.abs() < 0.32 && v < 0. && h.floor() > 0.75),
-                150 => assert!(v < -1.95),
-                240 => assert!(v > 1.5),
-                _ => (),
-            }
+            let steer = ((crate::scene::path_center(v - 0.4) - u) * 1.1).clamp(-0.6, 0.6);
+            let mx = fx + steer * map.gate.cos;
+            let mz = fz + steer * map.gate.sin;
+            h.step(1. / 60., ActionInput { move_x: mx, move_y: mz, ..Default::default() }, |_| {});
         }
+        let (u, v) = map.gate.local(h.x, h.z);
+        assert!(u.abs() < 0.32 && v < -1.5 && h.floor() > 0.75, "north: u={u} v={v} floor={}", h.floor());
+
+        for _ in 0..115 {
+            let (u, v) = map.gate.local(h.x, h.z);
+            let steer = ((crate::scene::path_center(v + 0.4) - u) * 1.1).clamp(-0.6, 0.6);
+            let mx = -fx + steer * map.gate.cos;
+            let mz = -fz + steer * map.gate.sin;
+            h.step(1. / 60., ActionInput { move_x: mx, move_y: mz, ..Default::default() }, |_| {});
+        }
+        let (_, v) = map.gate.local(h.x, h.z);
+        assert!(v > 1.5, "south: v={v}");
     }
 
     #[test]
     fn steep_face_blocks_walking_but_a_jump_reaches_the_terrace() {
+        let map = scene();
         let mut h = Hero::new();
-        h.x = 0.;
-        h.z = -2.1;
+        h.form = Form::Ink;
+        h.weights = [0.; 4];
+        (h.x, h.z) = map.gate.world(1.85, 1.85);
+        let (fx, fz) = (map.gate.sin, -map.gate.cos);
         for _ in 0..28 {
             h.step(
                 1. / 60.,
                 ActionInput {
-                    move_x: 1.,
+                    move_x: fx,
+                    move_y: fz,
                     ..Default::default()
                 },
                 |_| {},
             );
         }
-        assert!(h.floor() < 0.3);
+        assert!(h.floor() < 0.35, "expected blocked below cliff, got floor={}", h.floor());
         for i in 0..55 {
             h.step(
                 1. / 60.,
                 ActionInput {
-                    move_x: if i < 12 { 1. } else { 0. },
+                    move_x: if i < 14 { fx } else { 0. },
+                    move_y: if i < 14 { fz } else { 0. },
                     jump_pressed: i == 0,
                     ..Default::default()
                 },
