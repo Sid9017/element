@@ -45,12 +45,12 @@ void main() {
         return;
     }
 
-    // High-density fine vertical filaments matching crisp low-viscosity fast-falling water!
+    // Band-limited fine vertical filaments matching crisp low-viscosity water (zero shimmer!).
     float u = uv.x;
     float v = uv.y;
-    float f1 = noise(vec2(u * 13.5, v * 5.2 - t * 3.1 + phaseOffset * 5.0));
-    float f2 = noise(vec2(u * 25.0 + f1 * 0.55, v * 9.5 - t * 4.4));
-    float f3 = noise(vec2(u * 40.0, v * 14.0 - t * 5.8));
+    float f1 = noise(vec2(u * 12.0, v * 4.8 - t * 3.0 + phaseOffset * 5.0));
+    float f2 = noise(vec2(u * 20.0 + f1 * 0.50, v * 8.2 - t * 4.2));
+    float f3 = noise(vec2(u * 28.0, v * 11.0 - t * 5.2));
 
     vec3 deep = vec3(0.06, 0.48, 0.64);
     vec3 mid = vec3(0.18, 0.74, 0.77);
@@ -61,19 +61,20 @@ void main() {
     vec3 col = mix(deep, mid, tone);
     col = mix(col, bright, smoothstep(0.58, 0.82, f2 * 0.7 + f3 * 0.3));
 
-    // Fine lacy vertical filaments & dynamic sun specular glints along the curving sheet.
+    // Fine lacy vertical filaments & anti-aliased sun specular glints.
     float fineStreaks = smoothstep(0.64, 0.80, f2 * 0.65 + f3 * 0.35);
-    float microStreaks = smoothstep(0.72, 0.88, f3) * 0.85;
+    float microStreaks = smoothstep(0.72, 0.88, f3) * 0.78;
     float sideFoam = smoothstep(0.78, 0.96, abs(u - 0.5) * 2.0 + (f2 - 0.5) * 0.20);
     float lipFoam = (1.0 - smoothstep(0.02, 0.14 + 0.06 * f2, v)) * smoothstep(0.22, 0.62, f2 + 0.25);
     float plungeFoam = smoothstep(0.78 - 0.09 * f1, 0.95, v) * smoothstep(0.20, 0.68, f2 + 0.30);
 
-    // Real perspective dynamic specular glints dancing down the waterfall!
     vec3 V = normalize(camPos.xyz - world);
     vec3 L = normalize(vec3(-0.46, 0.80, -0.38));
     vec3 H = normalize(L + V);
-    vec3 N = normalize(vNormal + vec3((f2 - 0.5) * 0.36, (f3 - 0.5) * 0.28, (f1 - 0.5) * 0.36));
-    float specGlint = smoothstep(0.92, 0.98, max(0.0, dot(N, H))) * smoothstep(0.45, 0.85, f3);
+    vec3 N = normalize(vNormal + vec3((f2 - 0.5) * 0.30, (f3 - 0.5) * 0.22, (f1 - 0.5) * 0.30));
+    float ndh = max(0.0, dot(N, H));
+    float fw = clamp(fwidth(ndh) * 1.8, 0.01, 0.05);
+    float specGlint = smoothstep(0.91 - fw, 0.98 + fw, ndh) * smoothstep(0.45, 0.85, f3);
 
     float foam = clamp(max(max(fineStreaks * 0.72, microStreaks), max(sideFoam * 0.68, max(lipFoam * 0.92, plungeFoam * 0.98))), 0.0, 1.0);
     col = mix(col, foamWhite, foam);

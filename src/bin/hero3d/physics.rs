@@ -7,8 +7,8 @@ use super::{
     sound::Sfx,
 };
 
-pub const N: usize = 240;
-pub const DX: f32 = 0.1;
+pub const N: usize = 260;
+pub const DX: f32 = 0.25;
 const CELLS: usize = N * N;
 const STEP: f32 = 1. / 60.;
 const ORIGIN: f32 = -(N as f32) * DX * 0.5;
@@ -41,7 +41,18 @@ pub struct Environment {
     cells: Vec<Cell>,
     next: Vec<Cell>,
     rng: Rng,
-    gust_timer: f32,
+    /// Stochastic full-valley breeze wave state driven purely by physics (non-periodic, natural variance).
+    breeze_min_quiet: f32,
+    breeze_age: f32,
+    breeze_dur: f32,
+    breeze_strength: f32,
+    breeze_dir: [f32; 2],
+    breeze_active: bool,
+    breeze_just_started: bool,
+    breeze_level: f32,
+    breeze_enabled: bool,
+    /// 0.06 = Chapter 1 stagnant shallow water, 1.0 = full flowing river & waterfall.
+    pub water_flow: f32,
     elapsed: f32,
     sim_time: f32,
     wet_feet: f32,
@@ -88,20 +99,52 @@ impl Environment {
             cells: vec![Cell::default(); CELLS],
             next: vec![Cell::default(); CELLS],
             rng: Rng(0x93affa13),
-            gust_timer: 0.,
+            // Randomized lull + stochastic Poisson trigger so gusts feel organic, never metronomic.
+            breeze_min_quiet: 4.5,
+            breeze_age: 0.,
+            breeze_dur: 7.4,
+            breeze_strength: 0.9,
+            breeze_dir: [-0.88, -0.47],
+            breeze_active: false,
+            breeze_just_started: false,
+            breeze_level: 0.,
+            breeze_enabled: true,
+            water_flow: 0.06,
             elapsed: 0.,
             sim_time: 0.,
             wet_feet: 0.,
             samples: vec![[0.; 4]; CELLS * 2],
         };
         for c in &mut env.cells {
-            c.wind = [-1.25, 0.29];
-            c.bend = [-0.25, 0.058];
-        }
-        for _ in 0..19 {
-            env.gust();
+            c.wind = [-0.26, -0.10];
+            c.bend = [-0.04, -0.015];
         }
         env
+    }
+
+    pub fn breeze_intensity(&self) -> f32 {
+        self.breeze_level
+    }
+
+    pub fn set_breeze_enabled(&mut self, enabled: bool) {
+        self.breeze_enabled = enabled;
+    }
+
+    pub fn trigger_breeze(&mut self) {
+        self.breeze_active = true;
+        self.breeze_age = 0.;
+        self.breeze_dur = self.rng.range(6.2, 8.8);
+        self.breeze_strength = self.rng.range(0.68, 1.12);
+        // Subtle random oblique angle around SE -> NW (-152° ± 20°), never pure horizontal/vertical.
+        let ang = -2.65 + self.rng.range(-0.34, 0.34);
+        self.breeze_dir = [ang.cos(), ang.sin()];
+        self.breeze_just_started = true;
+    }
+
+    pub fn take_breeze_started(&mut self) -> bool {
+        let v = self.breeze_just_started;
+        self.breeze_just_started = false;
+        v
     }
 
     pub fn wind(&self, x: f32, z: f32) -> [f32; 2] {
@@ -145,29 +188,43 @@ impl Environment {
         }
     }
 
-    fn gust(&mut self) {
-        let x = self.rng.range(-6., 11.);
-        let z = self.rng.range(-9., 9.);
-        let width = self.rng.range(0.82, 2.4);
-        let strength = self.rng.range(1.2, 2.95);
-        let turn = self.rng.range(-1.6, 1.6);
-        for (i, c) in self.cells.iter_mut().enumerate() {
-            let (px, pz) = position(i);
-            let dv = (pz - z) * 0.28;
-            let du = (px - x + dv * turn) / width;
-            let weight = (1. - du * du - dv * dv).max(0.).powi(2);
-            c.wind[0] -= strength * weight;
-            c.wind[1] += (turn + du) * weight;
+    /// Organic, non-periodic full-valley breeze driven purely through the 2D wind velocity field.
+    fn update_breeze(&mut self) {
+        if !self.breeze_enabled {
+            self.breeze_level *= 0.94;
+            return;
         }
+        if self.breeze_active {
+            self.breeze_age += STEP;
+            if self.breeze_age >= self.breeze_dur {
+                self.breeze_active = false;
+                self.breeze_age = 0.;
+                // Minimum quiet rest (7..14s) before stochastic probability can spark the next breeze.
+                self.breeze_min_quiet = self.rng.range(7.0, 14.0);
+            }
+        } else if self.breeze_min_quiet > 0. {
+            self.breeze_min_quiet -= STEP;
+        } else {
+            // Memoryless Poisson chance (~mean wait 13s after quiet rest -> natural unpredictable lulls of 8–35s!).
+            if self.rng.next() < STEP / 13.0 {
+                self.trigger_breeze();
+            }
+        }
+        let target = if self.breeze_active {
+            let u = (self.breeze_age / self.breeze_dur).clamp(0., 1.);
+            (smooth(0.02, 0.30, u) * (1. - smooth(0.42, 0.98, u))) * self.breeze_strength
+        } else {
+            0.
+        };
+        self.breeze_level += (target - self.breeze_level) * 0.065;
     }
 
     fn tick(&mut self, hero: &Hero) {
         self.sim_time += STEP;
-        self.gust_timer -= STEP;
-        if self.gust_timer <= 0. {
-            self.gust();
-            self.gust_timer = self.rng.range(0.14, 0.30);
-        }
+        self.update_breeze();
+        let breeze = self.breeze_level;
+        let [bdx, bdz] = self.breeze_dir;
+        let front_s = -34.0 + (self.breeze_age / self.breeze_dur.max(1.)).clamp(0., 1.) * 68.0;
         let [water, air, fire, earth] = hero.weights;
         let wet = hero.wet();
         if wet {
@@ -188,9 +245,10 @@ impl Environment {
         let radius = hero.radius();
         let active = hero.height < 0.10;
         let t = self.sim_time;
-        // Higher-frequency, tighter-amplitude waterfall & wheel pulses matching crisp low-viscosity water.
-        let cascade_pulse = (t * 14.2).sin() * 0.0055 + (t * 21.7).cos() * 0.0032;
-        let wheel_pulse = (t * 16.5).sin() * 0.0046 + (t * 9.8).cos() * 0.0028;
+        // Plunge ripples scale smoothly with river water_flow (near-zero in stagnant Ch.1, lively when restored!).
+        let flow_k = smooth(0.15, 0.85, self.water_flow);
+        let cascade_pulse = ((t * 14.2).sin() * 0.0055 + (t * 21.7).cos() * 0.0032) * flow_k;
+        let wheel_pulse = ((t * 16.5).sin() * 0.0046 + (t * 9.8).cos() * 0.0028) * flow_k;
 
         for j in 1..N - 1 {
             for k in 1..N - 1 {
@@ -222,12 +280,27 @@ impl Environment {
                         hero.vz * drag + dz * spread - dx * spin,
                     ];
                 }
+                // Full-valley physics wind wave along randomized oblique direction [bdx, bdz].
+                let s_coord = bdx * x + bdz * z;
+                let cross = -bdz * x + bdx * z;
+                let wave_band = if self.breeze_active {
+                    let ds = (s_coord - front_s + 2.4 * (cross * 0.24 + t * 0.85).sin()) / 11.5;
+                    (-ds * ds).exp()
+                } else {
+                    0.
+                };
+                let full_breeze = breeze * (0.62 + 1.55 * wave_band) * (0.85 + 0.15 * (s_coord * 0.62 - t * 2.2).sin());
+                let eddy = 0.32 * full_breeze * (cross * 0.44 + t * 1.5).cos();
+                let target_wind = [
+                    -0.18 + bdx * 2.75 * full_breeze - bdz * eddy,
+                    -0.07 + bdz * 2.75 * full_breeze + bdx * eddy,
+                ];
                 for axis in 0..2 {
                     let advect = |p: usize| self.cells[p].wind[axis];
                     let from = (advect(i) * (1. - a) + advect(sx) * a) * (1. - b)
                         + (advect(sz) * (1. - a) + advect(sx + sz - i) * a) * b;
-                    let ambient = [-1.13, 0.18][axis];
-                    let velocity = (from + (ambient - from) * 0.009 + STEP * force[axis]) * site.shelter;
+                    let blend = if self.breeze_active { 0.045 } else { 0.022 };
+                    let velocity = (from + (target_wind[axis] - from) * blend + STEP * force[axis]) * site.shelter;
                     c.wind[axis] = velocity.clamp(-5., 5.);
                 }
 
@@ -249,7 +322,7 @@ impl Environment {
                     let merge_soft = 1. - 0.45 * hero.water_merge;
                     let pressure = same_tier
                         * immersion
-                        * (1. - smooth(0., radius * 0.82 + 0.04, d))
+                        * (1. - smooth(0., radius * 0.90 + 0.18, d))
                         * (1. + earth * 0.55)
                         * merge_soft;
                     let displaced = pressure - c.pressure;
@@ -258,16 +331,16 @@ impl Environment {
                     let mut inflow = 0.;
                     if tier == 1 {
                         let dc = (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1);
-                        if dc < 0.30 {
-                            inflow += cascade_pulse * (1. - smooth(0.04, 0.30, dc));
+                        if dc < 0.62 {
+                            inflow += cascade_pulse * (1. - smooth(0.08, 0.62, dc));
                         }
                         let dw = (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1);
-                        if dw < 0.24 {
-                            inflow += wheel_pulse * (1. - smooth(0.03, 0.24, dw));
+                        if dw < 0.52 {
+                            inflow += wheel_pulse * (1. - smooth(0.06, 0.52, dw));
                         }
                     }
 
-                    let wave_accel = 2.95_f32.powi(2) * laplacian / (DX * DX);
+                    let wave_accel = 3.25_f32.powi(2) * laplacian / (DX * DX);
                     let shear = (self.cells[i - 1].wind[0] - self.cells[i + 1].wind[0] + self.cells[i - N].wind[1]
                         - self.cells[i + N].wind[1])
                         * 0.025;

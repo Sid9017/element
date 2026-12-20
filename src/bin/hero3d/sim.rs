@@ -14,7 +14,7 @@ pub enum Form {
 
 pub const FORMS: [Form; 5] = [Form::Ink, Form::Water, Form::Wind, Form::Fire, Form::Earth];
 
-use crate::scene::{scene, smooth, water_level_at, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, WATER_LEVEL};
+use crate::scene::{scene, smooth, water_level_at, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, RING_CENTER, WATER_LEVEL};
 
 // Keep the shader's local coordinates independent of gameplay units. All
 // contacts, the wake and secondary motion follow this same scale.
@@ -41,9 +41,15 @@ pub struct Hero {
     pub gaze: [f32; 2],
     pub air_velocity: [f32; 2],
     pub lift: f32,
-    lift_speed: f32,
+    pub lift_speed: f32,
     pub form: Form,
     pub weights: [f32; 4],
+    pub unlocked_forms: usize,
+    pub hud_brush_span: f32,
+    pub hud_unlock_timer: f32,
+    pub squish: f32,
+    pub carry_weight: f32,
+    pub extra_floor: Option<f32>,
     pub jumps: u8,
     pub time: f32,
     pub blink: f32,
@@ -61,17 +67,29 @@ pub struct Hero {
 
 impl Hero {
     pub fn new() -> Self {
-        let x = -2.35;
-        let z = 0.45;
+        // Chapter 1 opening spawn: Origin Black resting inside the Stone Still Ring morning-dew basin,
+        // with only 1 unlocked form (short dry-brush ink HUD, zero spoilers).
+        let (x, z) = RING_CENTER;
         let floor = scene().floor(x, z);
         Self {
             x,
             z,
-            form: Form::Water,
-            weights: [1., 0., 0., 0.],
+            form: Form::Ink,
+            weights: [0.; 4],
+            unlocked_forms: 1,
+            hud_brush_span: 1.0,
+            hud_unlock_timer: 0.0,
+            squish: 0.0,
             jumps: 2,
-            camera: [x - 0.8, floor, z - 0.8],
+            camera: [x, floor, z],
             ..Self::default()
+        }
+    }
+
+    pub fn unlock_next_form(&mut self) {
+        if self.unlocked_forms < 5 {
+            self.unlocked_forms += 1;
+            self.hud_unlock_timer = 0.001;
         }
     }
 
@@ -85,7 +103,8 @@ impl Hero {
     }
 
     pub fn floor(&self) -> f32 {
-        scene().floor(self.x, self.z)
+        let base = scene().floor(self.x, self.z);
+        self.extra_floor.map_or(base, |y| base.max(y))
     }
 
     pub fn radius(&self) -> f32 {
@@ -130,13 +149,13 @@ impl Hero {
         }
         self.x += self.vx * dt;
         self.z += self.vz * dt;
-        if !(-6.4..=5.6).contains(&self.x) {
+        if !(-24.5..=24.5).contains(&self.x) {
             self.vx = 0.;
-            self.x = self.x.clamp(-6.4, 5.6);
+            self.x = self.x.clamp(-24.5, 24.5);
         }
-        if !(-6.0..=5.4).contains(&self.z) {
+        if !(-18.5..=18.5).contains(&self.z) {
             self.vz = 0.;
-            self.z = self.z.clamp(-6.0, 5.4);
+            self.z = self.z.clamp(-18.5, 18.5);
         }
 
         for lamp in map.lamps {
@@ -226,12 +245,14 @@ impl Hero {
         if input.mold_pressed {
             self.close = !self.close;
         }
+        let count = self.unlocked_forms.clamp(1, 5);
+        let cur = (self.form as usize).min(count - 1);
         let next = if input.fuse_pressed {
             Form::Ink
         } else if input.next_elem_pressed {
-            FORMS[(self.form as usize + 1) % 5]
+            FORMS[(cur + 1) % count]
         } else if input.prev_elem_pressed {
-            FORMS[(self.form as usize + 4) % 5]
+            FORMS[(cur + count - 1) % count]
         } else {
             self.form
         };
@@ -260,6 +281,20 @@ impl Hero {
         self.impact = (self.impact - 5. * dt).max(0.);
         self.splash = (self.splash - 1.35 * dt).max(0.);
         self.turn = (self.turn - 2.5 * dt).max(0.);
+        self.squish = (self.squish - 3.6 * dt).max(0.);
+        if self.hud_unlock_timer > 0. {
+            self.hud_unlock_timer += dt;
+            let u = (self.hud_unlock_timer / 0.42).clamp(0., 1.);
+            let ease = 1. - (1. - u).powi(3);
+            let prev = (self.unlocked_forms.saturating_sub(1)).max(1) as f32;
+            self.hud_brush_span = prev + (self.unlocked_forms as f32 - prev) * ease;
+            if self.hud_unlock_timer > 0.85 {
+                self.hud_unlock_timer = 0.;
+                self.hud_brush_span = self.unlocked_forms as f32;
+            }
+        } else {
+            self.hud_brush_span += (self.unlocked_forms as f32 - self.hud_brush_span) * (1. - (-12. * dt).exp());
+        }
         let follow = |rate: f32| 1. - (-rate * dt).exp();
         for (i, w) in self.weights.iter_mut().enumerate() {
             let target = (self.form as usize == i + 1) as u8 as f32;
@@ -271,6 +306,7 @@ impl Hero {
         let was_wet = self.wet();
         let grounded = self.height <= 0.;
         let mut speed = 3.95 + water * 1.08 + wind * 0.4 + fire * 0.72 - earth * 1.52;
+        speed *= 1.0 - 0.16 * self.carry_weight.clamp(0., 1.);
         if was_wet {
             speed *= 0.72 + 0.38 * water;
         }
@@ -299,10 +335,11 @@ impl Hero {
             }
         }
         if jump && self.jumps > 0 {
-            self.vy = 6.5 - 1.35 * earth - wind - if self.jumps == 1 { 0.85 } else { 0. };
+            let is_second = self.jumps == 1;
+            self.vy = 6.5 - 1.35 * earth - wind - 0.72 * self.carry_weight.clamp(0., 1.) - if is_second { 0.85 } else { 0. };
             self.lift_speed = 4.8;
             self.jumps -= 1;
-            play(Sfx::Jump);
+            play(if is_second { Sfx::DoubleJump } else { Sfx::Jump });
         }
         let gravity = 19. + 9. * earth - 6. * wind;
         self.vy -= gravity * dt;
@@ -368,7 +405,7 @@ impl Hero {
         self.droplets(dt);
         let pace = self.vx.hypot(self.vz);
         let breathe = 0.035 * (self.time * 3.5).sin() + pace * 0.01 * (self.time * 13.).sin();
-        let stretch = breathe + 0.021 * self.vy.abs() - 0.015 * pace;
+        let stretch = breathe + 0.021 * self.vy.abs() - 0.015 * pace - 0.32 * self.squish;
         self.lift_speed += ((stretch - self.lift) * 310. - self.lift_speed * 15.) * dt;
         self.lift = (self.lift + self.lift_speed * dt).clamp(-0.35, 0.36);
 
@@ -416,7 +453,7 @@ mod tests {
 
     #[test]
     fn diagonal_travel_is_normalized_and_frame_rate_independent() {
-        let (x0, z0) = (-0.5, 2.2);
+        let (x0, z0) = (10.0, 12.0);
         let mut axis = ink_at(x0, z0);
         let mut diagonal = ink_at(x0, z0);
         let mut slow = ink_at(x0, z0);
@@ -440,7 +477,7 @@ mod tests {
 
     #[test]
     fn double_jump_has_two_impulses_and_squashes_on_landing() {
-        let mut h = ink_at(-0.5, 2.2);
+        let mut h = ink_at(10.0, 12.0);
         let mut sounds = vec![];
         let mut peak: f32 = 0.;
         let mut squash: f32 = 0.;
@@ -461,7 +498,7 @@ mod tests {
             }
         }
         assert!(peak > 1.7 && squash < -0.15);
-        assert_eq!(sounds, [Sfx::Jump, Sfx::Jump, Sfx::Land]);
+        assert_eq!(sounds, [Sfx::Jump, Sfx::DoubleJump, Sfx::Land]);
         assert_eq!(h.jumps, 2);
         assert_eq!(h.height, 0.);
         assert!(h.drops.is_empty());
@@ -470,7 +507,10 @@ mod tests {
     #[test]
     fn rapid_form_switches_blend_and_return_to_ink() {
         let mut h = Hero::new();
-        assert_eq!(h.form, Form::Water);
+        assert_eq!(h.form, Form::Ink);
+        assert_eq!(h.unlocked_forms, 1);
+        // Unlock all 5 forms to verify full wrap-around & blend behavior.
+        h.unlocked_forms = 5;
         let prev = ActionInput {
             prev_elem_pressed: true,
             ..Default::default()
@@ -479,8 +519,6 @@ mod tests {
             next_elem_pressed: true,
             ..Default::default()
         };
-        run(&mut h, 1, prev);
-        assert_eq!(h.form, Form::Ink);
         run(&mut h, 1, prev);
         assert_eq!(h.form, Form::Earth);
         for f in FORMS {
@@ -500,6 +538,19 @@ mod tests {
         assert_eq!(h.form, Form::Ink);
         run(&mut h, 48, ActionInput::default());
         assert!(h.weights.iter().sum::<f32>() < 0.001);
+    }
+
+    #[test]
+    fn dynamic_hud_brush_extends_smoothly_on_unlock() {
+        let mut h = Hero::new();
+        assert_eq!(h.unlocked_forms, 1);
+        assert!((h.hud_brush_span - 1.0).abs() < 0.001);
+        h.unlock_next_form();
+        assert_eq!(h.unlocked_forms, 2);
+        run(&mut h, 12, ActionInput::default());
+        assert!(h.hud_brush_span > 1.2 && h.hud_brush_span < 1.98);
+        run(&mut h, 30, ActionInput::default());
+        assert!((h.hud_brush_span - 2.0).abs() < 0.01);
     }
 
     #[test]
@@ -533,6 +584,11 @@ mod tests {
     fn creek_pauses_and_resets_with_the_camera() {
         let initial = Hero::new();
         let mut h = Hero::new();
+        h.unlocked_forms = 2;
+        h.form = Form::Water;
+        h.weights = [1., 0., 0., 0.];
+        h.x = -5.4;
+        h.z = 2.0;
         run(
             &mut h,
             94,
@@ -570,10 +626,146 @@ mod tests {
             },
         );
         assert_eq!(
-            (h.x, h.z, h.camera, h.time, h.form),
-            (initial.x, initial.z, initial.camera, 0., initial.form)
+            (h.x, h.z, h.camera, h.time, h.form, h.unlocked_forms),
+            (initial.x, initial.z, initial.camera, 0., initial.form, 1)
         );
         assert!(!h.wet() && !h.paused && h.water_merge == 0.);
+    }
+
+    #[test]
+    fn expanded_chapter1_adventure_props_mechanisms_and_hidden_branches_work() {
+        let mut env = crate::physics::Environment::new();
+        let mut hero = Hero::new();
+        let mut story = crate::story::Story::new();
+        assert_eq!(story.beat, crate::story::Beat::OpeningStillness);
+        // 1. Advance through opening wake zoom-in cutscene (4.8s slow damped pull-out).
+        for _ in 0..310 {
+            hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
+            env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
+            story.step(1. / 60., &mut hero, &mut env, false, &mut |_| {});
+        }
+        assert_eq!(story.beat, crate::story::Beat::ExploreRingAndGate);
+
+        // 2. Stochastic full-valley physics breeze propagates across the 64m × 48m world.
+        env.trigger_breeze();
+        assert!(env.take_breeze_started());
+        for _ in 0..180 {
+            env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
+        }
+        assert!(env.breeze_intensity() > 0.45);
+        let [w_se, _] = env.wind(14.0, 11.0);
+        let [w_nw, _] = env.wind(-4.1, -12.4);
+        assert!(w_se < -0.4 && w_nw < -0.4, "expected 64m valley wind, got se={w_se} nw={w_nw}");
+
+        // 3. Zone 3: Chained two-tier rolling stones cascade into creek.
+        hero.x = 2.4;
+        hero.z = 6.8;
+        for _ in 0..90 {
+            story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        }
+        assert!(story.stone1_pushed && story.stone2_slide > 0.95);
+
+        // 4. Zone 4 -> Zone 5: Pick up zero-inventory Hardwood Wedge in Root Forest & lock distant Seesaw pivot!
+        hero.x = crate::scene::ROOT_HOLLOW_POS.0;
+        hero.z = crate::scene::ROOT_HOLLOW_POS.1;
+        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        assert_eq!(story.carried, crate::story::CarriedProp::HardwoodWedge);
+        hero.x = -6.2;
+        hero.z = 1.4;
+        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        assert!(story.wedge_locked);
+        assert_eq!(story.carried, crate::story::CarriedProp::None);
+
+        // 5. Zone 6a -> Zone 6b: Pick up heavy Pierced Resonant Stone in SW Cove -> unlock Twin Resonant Pillars!
+        hero.x = crate::scene::SW_COVE_CENTER.0;
+        hero.z = crate::scene::SW_COVE_CENTER.1;
+        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        assert_eq!(story.carried, crate::story::CarriedProp::ResonantStone);
+        assert!(hero.carry_weight > 0.8);
+        hero.x = crate::scene::RESONANCE_PILLAR_POS.0;
+        hero.z = crate::scene::RESONANCE_PILLAR_POS.1;
+        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        assert!(story.resonance_unlocked);
+        assert_eq!(story.carried, crate::story::CarriedProp::None);
+        assert!(hero.carry_weight < 0.01);
+
+        // 6. Hidden Branch A: Collect all 3 river-etched pebbles -> Ancient Relief Alcove opens!
+        for &(px, pz) in &[(18.6_f32, 14.2_f32), (21.4, -1.6), (-13.8, -8.4)] {
+            hero.x = px;
+            hero.z = pz;
+            story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        }
+        assert_eq!(story.pebbles_found, [true, true, true]);
+        for _ in 0..90 {
+            story.step(1. / 60., &mut hero, &mut env, false, &mut |_| {});
+        }
+        assert!(story.alcove_open > 0.9);
+
+        // 7. Hidden Branch C: Slow-walk up to Shy Moss-Shell Critter & nudge driftwood -> River Bridge rises!
+        hero.vx = 0.2;
+        hero.vz = 0.0;
+        hero.x = -9.8;
+        hero.z = 8.2;
+        for _ in 0..40 {
+            story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        }
+        assert!(story.turtle_bridge);
+        assert!(story.dynamic_floor(-8.2, 6.4).is_some());
+
+        // 8. Zone 6c: Step into NW Upper Cliff Spring Pool -> Water Form awakens!
+        hero.x = crate::scene::UPPER_POOL_X;
+        hero.z = crate::scene::UPPER_POOL_Z;
+        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        assert_eq!(hero.unlocked_forms, 2);
+        assert_eq!(hero.form, Form::Water);
+        assert_eq!(story.beat, crate::story::Beat::WaterAwakened);
+    }
+
+    #[test]
+    fn all_elevated_zones_are_returnable_with_zero_soft_locks() {
+        // Walkability & returnability guarantee: jumping off ANY upper terrace or cliff into the creek or
+        // low meadow can ALWAYS walk/hop back up onto the main road and return to every upper plateau!
+        let walk_route = |waypoints: &[(f32, f32)]| -> (f32, f32, f32) {
+            let mut h = ink_at(waypoints[0].0, waypoints[0].1);
+            for &(tx, tz) in &waypoints[1..] {
+                for tick in 0..420 {
+                    let dx = tx - h.x;
+                    let dz = tz - h.z;
+                    let d = dx.hypot(dz);
+                    if d < 0.55 {
+                        break;
+                    }
+                    let need_hop = tick % 42 == 20 && h.jumps == 2;
+                    h.step(
+                        1. / 60.,
+                        ActionInput {
+                            move_x: dx / d,
+                            move_y: dz / d,
+                            jump_pressed: need_hop,
+                            ..Default::default()
+                        },
+                        |_| {},
+                    );
+                }
+            }
+            (h.x, h.z, h.floor())
+        };
+
+        // 1. Dropped into lower creek (-8.0, 2.0) -> walk out east bank -> climb west ramp back to Archway (8.2, 2.8)!
+        let (x, z, y) = walk_route(&[(-8.0, 2.0), (-3.5, 2.8), (1.0, 3.5), (5.5, 3.6), (8.2, 2.8)]);
+        assert!((x - 8.2).hypot(z - 2.8) < 1.2 && y > 0.75, "creek->archway failed: ({x},{z}) y={y}");
+
+        // 2. Dropped off SW Cove (-15.8, 9.8) -> wade back across creek -> return to main road (8.2, 2.8)!
+        let (x, z, y) = walk_route(&[(-15.8, 9.8), (-11.4, 7.6), (-5.5, 6.4), (0.5, 5.2), (5.4, 3.2), (8.2, 2.8)]);
+        assert!((x - 8.2).hypot(z - 2.8) < 1.2 && y > 0.75, "sw_cove->archway failed: ({x},{z}) y={y}");
+
+        // 3. Dropped off Root Forest south flank (17.5, 0.2) -> south return trail -> back up to Root Hollow (19.6, -6.8)!
+        let (x, z, y) = walk_route(&[(17.5, 0.2), (13.4, 1.8), (10.8, 0.4), (13.6, -2.2), (16.6, -4.7), (19.6, -6.8)]);
+        assert!((x - 19.6).hypot(z - (-6.8)) < 1.2 && y > 1.70, "root_drop->hollow failed: ({x},{z}) y={y}");
+
+        // 4. Dropped off High Cliff into NW creek (-9.0, -5.0) -> wade east -> climb dry switchback all the way back to High Cliff Overlook (-4.1, -12.4)!
+        let (x, z, y) = walk_route(&[(-9.0, -5.0), (-4.5, -4.4), (-3.2, -4.1), (-2.8, -6.3), (-2.6, -7.8), (-3.1, -10.1), (-4.1, -12.4)]);
+        assert!((x - (-4.1)).hypot(z - (-12.4)) < 1.2 && y > 2.0, "cliff_drop->overlook failed: ({x},{z}) y={y}");
     }
 }
 

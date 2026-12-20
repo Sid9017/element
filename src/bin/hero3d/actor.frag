@@ -65,53 +65,54 @@ float voronoiEdge(vec2 p) {
 // Identical 3-layer flowmap + Voronoi caustics + perspective sparkle creek match from grove.frag!
 vec3 matchCreek(vec2 p, float t, float depth, vec3 V, vec3 L) {
     vec2 flow = vec2(-0.14 + 0.10 * sin(p.y * 0.7), 0.72);
-    vec2 dc = p - vec2(-4.55, -2.05);
+    vec2 dc = p - vec2(-11.6, -10.2);
     float lc = length(dc);
-    flow += (dc / max(0.12, lc)) * (1.55 * exp(-lc * lc * 0.55));
-    vec2 dw = p - vec2(-3.62, -0.42);
+    flow += (dc / max(0.12, lc)) * (1.55 * exp(-lc * lc * 0.35));
+    vec2 dw = p - vec2(-9.8, -7.2);
     float lw = length(dw);
-    flow += (dw / max(0.12, lw)) * (1.25 * exp(-lw * lw * 0.85));
+    flow += (dw / max(0.12, lw)) * (1.25 * exp(-lw * lw * 0.55));
 
-    float pA = fract(t * 0.42), pB = fract(t * 0.42 + 0.5);
+    float pA = fract(t * 0.36), pB = fract(t * 0.36 + 0.5);
     float wA = 1.0 - abs(1.0 - 2.0 * pA), wB = 1.0 - abs(1.0 - 2.0 * pB);
-    vec2 uvA = p - flow * pA * 1.05;
-    vec2 uvB = p - flow * pB * 1.05 + vec2(3.7, 5.1);
-    vec2 micro = (noiseGrad(uvA * 3.1) * 0.62 + noiseGrad(uvA * 6.8 + vec2(1.4, -2.1)) * 0.38) * wA
-               + (noiseGrad(uvB * 3.1) * 0.62 + noiseGrad(uvB * 6.8 + vec2(-1.7, 2.3)) * 0.38) * wB
-               + noiseGrad(p * 5.2 + vec2(t * 0.55, -t * 0.38)) * 0.24;
-    vec3 N = normalize(vec3(-micro.x * 0.17, 1.0, -micro.y * 0.17));
+    vec2 uvA = p - flow * pA * 0.95;
+    vec2 uvB = p - flow * pB * 0.95 + vec2(3.7, 5.1);
+    vec2 micro = (noiseGrad(uvA * 2.6) * 0.72 + noiseGrad(uvA * 5.2 + vec2(1.4, -2.1)) * 0.28) * wA
+               + (noiseGrad(uvB * 2.6) * 0.72 + noiseGrad(uvB * 5.2 + vec2(-1.7, 2.3)) * 0.28) * wB
+               + noiseGrad(p * 3.8 + vec2(t * 0.45, -t * 0.32)) * 0.18;
+    vec3 N = normalize(vec3(-micro.x * 0.145, 1.0, -micro.y * 0.145));
     vec3 Lwater = normalize(vec3(-0.76, 0.53, -0.37));
     vec3 H = normalize(Lwater + V);
 
-    vec2 refracted = p + N.xz * 0.18;
+    vec2 refracted = p + N.xz * 0.15;
     float shallow = 1.0 - smoothstep(0.05, 1.55, depth);
     float midDeep = smoothstep(0.06, 2.35, depth + 0.08 * noise(refracted * 1.4 - flow * t * 0.2));
-    float bedTex = noise(refracted * 3.8) * 0.6 + noise(refracted * 9.5) * 0.4;
-    vec3 bedColor = mix(vec3(0.30, 0.64, 0.56), vec3(0.50, 0.74, 0.62), bedTex);
+    float bedTex = noise(refracted * 3.4) * 0.68 + noise(refracted * 7.2) * 0.32;
+    vec3 bedColor = mix(vec3(0.32, 0.64, 0.55), vec3(0.56, 0.75, 0.61), bedTex);
     vec3 col = mix(vec3(0.22, 0.75, 0.73), vec3(0.045, 0.42, 0.59), midDeep);
     col = mix(col, mix(col, bedColor, 0.36), shallow * 0.72);
 
-    vec2 cUv1 = refracted * 1.95 - flow * t * 0.24;
-    vec2 cUv2 = refracted * 2.35 * mat2(0.88, -0.47, 0.47, 0.88) - flow * t * 0.18 + vec2(1.9, -2.3);
-    float v1 = 1.0 - smoothstep(0.012, 0.115, voronoiEdge(cUv1));
-    float v2 = 1.0 - smoothstep(0.012, 0.125, voronoiEdge(cUv2));
-    float caustic = clamp((v1 + v2) * 0.48 + v1 * v2 * 0.70, 0.0, 1.0);
-    col += vec3(0.24, 0.44, 0.40) * caustic * mix(0.07, 0.52, shallow);
+    vec2 cUv1 = refracted * 1.85 - flow * t * 0.22;
+    vec2 cUv2 = refracted * 2.20 * mat2(0.88, -0.47, 0.47, 0.88) - flow * t * 0.16 + vec2(1.9, -2.3);
+    float v1 = 1.0 - smoothstep(0.015, 0.115, voronoiEdge(cUv1));
+    float v2 = 1.0 - smoothstep(0.015, 0.125, voronoiEdge(cUv2));
+    float caustic = clamp((v1 + v2) * 0.46 + v1 * v2 * 0.65, 0.0, 1.0);
+    col += vec3(0.24, 0.44, 0.40) * caustic * mix(0.07, 0.48, shallow);
 
     float ndh = max(0.0, dot(N, H));
     float fresnel = pow(1.0 - max(0.0, dot(N, V)), 3.2);
     col = mix(col, vec3(0.46, 0.80, 0.88), fresnel * 0.28);
     col += clamp(dot(N, Lwater) - 0.53, -0.14, 0.14) * vec3(0.42, 0.54, 0.52);
-    float specBand = smoothstep(0.974, 0.990, ndh);
-    col += vec3(1.0, 0.97, 0.86) * (specBand * 0.36);
+    float specFw = clamp(fwidth(ndh) * 1.8, 0.006, 0.028);
+    float specBand = smoothstep(0.968 - specFw, 0.990 + specFw, ndh);
+    col += vec3(1.0, 0.97, 0.86) * (specBand * 0.34);
     return col;
 }
 
 vec3 applyCanopy(vec3 col, vec2 p, float t) {
-    vec2 q = p + vec2(.12*sin(t*.42+p.y), .07*cos(t*.55+p.x));
-    float canopy = noise(q*.35) + .26*noise(q*1.36) + .085*noise(q*4.2);
-    float shade = smoothstep(.76,.89,canopy)*.52 + smoothstep(.88,.91,canopy)*.25;
-    return mix(col, col*vec3(.53,.73,.87)+vec3(.020,.042,.070), shade);
+    vec2 q = p + vec2(.10 * sin(t * .32 + p.y * 0.45), .06 * cos(t * .42 + p.x * 0.45));
+    float canopy = noise(q * .32) + .22 * noise(q * 1.10);
+    float shade = smoothstep(.70, .98, canopy) * .54;
+    return mix(col, col * vec3(.56, .75, .88) + vec3(.018, .038, .064), shade);
 }
 
 void main() {

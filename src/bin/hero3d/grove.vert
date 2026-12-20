@@ -1,9 +1,18 @@
 // xy of the upper field are the two bend angles. The lower layer
 // carries water displacement in metres, moisture and compression.
+// vertexTexCoord.y (`stream`) encodes surface class:
+//   >  0.0  : 3-layer stylized water surface (depth = stream - 1.0)
+//   == -0.01: meadow & cliff terrain
+//   -0.15..-0.45: BotW sculpted props (vertexNormal = true 3D shading normal, uv.x = base AO / crown weight)
+//      -0.20 = weathered chiseled stone & moss
+//      -0.25 = warm living firefly lantern core (emissive)
+//      -0.30 = fibrous gnarled tree bark & mossy roots/logs
+//      -0.40 = BotW layered painterly leaf-cluster canopy (with gentle wind sway!)
+//   < -0.50 : grass & wildflower stems (vertexNormal = stalk root)
 in vec3 vertexPosition;
 in vec4 vertexColor;
 in vec2 vertexTexCoord;
-in vec3 vertexNormal; // stalk root for vegetation
+in vec3 vertexNormal;
 uniform mat4 mvp;
 uniform sampler2D texture0;
 uniform vec4 grid;      // size, spacing, contact radius, surface elevation
@@ -14,26 +23,31 @@ out vec3 pigment;
 out float stream;
 out vec3 wave;
 out vec3 growth;
+out vec3 surfNormal;
+out float propAux;
 
 void main() {
     vec3 p = vertexPosition;
     float flex = vertexTexCoord.x;
     stream = vertexTexCoord.y;
     bool blade = stream < -.5;
+    bool isProp = stream < -.12 && stream > -.48;
     vec2 at = blade ? vertexNormal.xz : p.xz;
     vec2 cell = clamp(at/grid.y+.5*grid.x+.5,vec2(1.5),vec2(grid.x-1.5));
     vec2 uv = cell/vec2(grid.x,2.*grid.x);
     vec2 low = uv+vec2(0.,.5);
     pigment = vertexColor.rgb;
-    wave=vec3(0.);
-    growth=vec3(0.);
-    if (stream>0.) {
+    wave = vec3(0.);
+    growth = vec3(0.);
+    surfNormal = isProp ? normalize(vertexNormal + vec3(0., 0.0001, 0.)) : vec3(0., 1., 0.);
+    propAux = flex;
+
+    if (stream > 0.) {
         vec2 texel = vec2(1.,.5)/grid.x;
         float h = texture(texture0,low).x;
-        float sx=texture(texture0,low+vec2(texel.x,0.)).x-texture(texture0,low-vec2(texel.x,0.)).x;
-        float sz=texture(texture0,low+vec2(0.,texel.y)).x-texture(texture0,low-vec2(0.,texel.y)).x;
+        float sx = texture(texture0,low+vec2(texel.x,0.)).x - texture(texture0,low-vec2(texel.x,0.)).x;
+        float sz = texture(texture0,low+vec2(0.,texel.y)).x - texture(texture0,low-vec2(0.,texel.y)).x;
         vec2 grad = vec2(sx,sz)/(2.*grid.y);
-        // Subtle upward capillary dome on the creek surface right around the merged water hero!
         float m = mergeInfo.x;
         if (m > 0.001) {
             vec2 delta = p.xz - player.xy;
@@ -43,30 +57,42 @@ void main() {
             h += swell;
             grad += (-2.0 * swell / (r * r)) * delta;
         }
-        p.y+=h;
-        wave=vec3(grad,h);
-    } else if (flex<0.) {
-        p.y+=texture(texture0,low).x;
-    } else if (stream<0.) {
-        vec4 state = texture(texture0,uv);
-        vec4 surface = texture(texture0,low);
-        growth=vec3(state.zw,surface.y);
+        p.y += h;
+        wave = vec3(grad, h);
+    } else if (isProp) {
+        // Gentle wind rustle on BotW tree leaf-card clusters driven directly by the live physics wind field!
+        if (stream < -0.36 && stream > -0.44) {
+            vec4 state = texture(texture0, uv);
+            float t = player.w;
+            float phase = dot(p.xz, vec2(1.7, 2.3)) + p.y * 1.9;
+            float flutter = 0.045 * sin(t * 2.4 + phase) + 0.025 * cos(t * 3.7 - phase * 0.7);
+            float swayWeight = clamp(flex, 0.25, 1.0);
+            p.x += (state.x * 0.14 + flutter) * swayWeight;
+            p.z += (state.y * 0.14 + flutter * 0.7) * swayWeight;
+            p.y += 0.020 * sin(t * 2.9 + phase) * swayWeight;
+        }
+    } else if (flex < 0.) {
+        p.y += texture(texture0, low).x;
+    } else if (stream < 0.) {
+        vec4 state = texture(texture0, uv);
+        vec4 surface = texture(texture0, low);
+        growth = vec3(state.zw, surface.y);
         if (blade) {
-            vec3 v=p-vertexNormal;
-            float stiffness=.82+.28*fract(dot(vertexNormal.xz,vec2(64.26,33.25)));
-            float magnitude=length(state.xy);
-            vec2 direction=state.xy/max(.001,magnitude);
-            float angle=min(1.44,magnitude*stiffness*(.39+.61*flex)+state.z*.51);
-            float stub = .09+.20*fract(dot(vertexNormal.xz,vec2(83.33,17.7)));
-            float reach=v.y*mix(1.,stub,state.z);
-            pigment*=mix(1.,.62,state.z*flex);
-            p.xz-=v.xz*state.z*.55;
-            p.xz+=direction*reach*sin(angle);
-            p.y=vertexNormal.y+reach*cos(angle)*(1.-.83*surface.z);
-            float glint=sin(angle)*(.49-.42*direction.x);
-            pigment*=.91+.32*glint*flex+.06*flex;
+            vec3 v = p - vertexNormal;
+            float stiffness = .82 + .28 * fract(dot(vertexNormal.xz, vec2(64.26, 33.25)));
+            float magnitude = length(state.xy);
+            vec2 direction = state.xy / max(.001, magnitude);
+            float angle = min(1.44, magnitude * stiffness * (.39 + .61 * flex) + state.z * .51);
+            float stub = .09 + .20 * fract(dot(vertexNormal.xz, vec2(83.33, 17.7)));
+            float reach = v.y * mix(1., stub, state.z);
+            pigment *= mix(1., .62, state.z * flex);
+            p.xz -= v.xz * state.z * .55;
+            p.xz += direction * reach * sin(angle);
+            p.y = vertexNormal.y + reach * cos(angle) * (1. - .83 * surface.z);
+            float glint = sin(angle) * (.49 - .42 * direction.x);
+            pigment *= .91 + .32 * glint * flex + .06 * flex;
         }
     }
-    world=p;
-    gl_Position=mvp*vec4(p,1.);
+    world = p;
+    gl_Position = mvp * vec4(p, 1.);
 }

@@ -1,4 +1,5 @@
-//! A dry-brush element strip, a gold ensō and two jump beads. No font atlas.
+//! Dynamic dry-brush ink HUD: starts short with only Origin Black, smoothly extends
+//! its brush stroke and blooms each newly unlocked element icon (no red tassel, zero text).
 use super::{
     garden::rgb,
     sim::{Form, Hero, FORMS},
@@ -29,6 +30,9 @@ fn diamond(p: P, r: f32, c: Color) {
     tri(p - x, p + y, p + x, c);
 }
 fn glyph(p: P, size: f32, form: Form, c: Color) {
+    if size < 0.5 {
+        return;
+    }
     let at = |x, y| p + P::new(x, y) * size;
     let ink = rgb(0x172433);
     match form {
@@ -80,25 +84,41 @@ fn glyph(p: P, size: f32, form: Form, c: Color) {
     }
 }
 
-fn brush() {
+/// Dry-brush ink band scaled smoothly by `span` (1.0 = short Origin-only brush -> 5.0 = full band).
+fn brush(span: f32) {
     let ink = rgb(0x14202c);
+    let right_end = 99. + (span.clamp(1.0, 5.0) - 1.0) * 49.;
+    let bristle_start = (right_end - 44.).max(44.);
     for i in -26..=26 {
         let y = i as f32;
         let jitter = (y * 34.32).cos() + (y * 5.64).sin();
         let a = P::new(28. + 1.7 * jitter, 56. + y);
-        let b = P::new(295. - 0.063 * y * y + jitter * 9., 53. + y * 0.77);
+        let b = P::new(right_end - 0.058 * y * y + jitter * 8.2, 53. + y * 0.77);
         let alpha = if y.abs() < 22. { 0.91 } else { 0.4 + jitter * 0.18 };
         line(a, b, 1.45, ink.alpha(alpha));
     }
+    // Crisp feathered dry-brush bristle tips on the extending right edge!
     for i in 0..13 {
         let t = i as f32;
         let y = 34. + t * 3.31;
         line(
-            P::new(241., y),
-            P::new(301. + 13. * (t * 4.).sin(), y + 1.5),
+            P::new(bristle_start, y),
+            P::new(right_end + 8. + 12. * (t * 4.).sin(), y + 1.4),
             0.78,
             ink.alpha(0.72),
         );
+    }
+}
+
+/// Elastic pop scale (0 -> 1.24 -> 1.0) for newly unlocked skill reveal!
+fn unlock_pop(u: f32) -> f32 {
+    let t = u.clamp(0., 1.);
+    if t < 0.62 {
+        let s = t / 0.62;
+        1.24 * (1. - (1. - s).powi(3))
+    } else {
+        let s = (t - 0.62) / 0.38;
+        1.24 - 0.24 * (s * s * (3. - 2. * s))
     }
 }
 
@@ -113,23 +133,60 @@ pub fn draw(hero: &Hero, w: f32, h: f32) {
             ..Default::default()
         });
     }
-    brush();
-    // Two jump charges on a fine cord below the dry-brush ink stroke (red tassel removed).
-    line(P::new(34., 96.), P::new(112., 96.), 2., ink);
-    line(P::new(34., 96.), P::new(112., 96.), 1., gold);
+    let span = hero.hud_brush_span.clamp(1.0, 5.0);
+    brush(span);
+
+    // Two jump charges on a fine gold cord below the dry-brush ink stroke (zero red tassel).
+    let cord_end = (104. + (span - 1.0) * 14.).min(138.);
+    line(P::new(34., 96.), P::new(cord_end, 96.), 2., ink);
+    line(P::new(34., 96.), P::new(cord_end, 96.), 1., gold);
     for i in 0..2 {
         let p = P::new(56. + i as f32 * 20., 96.);
         diamond(p, 9., ink);
         diamond(p, 6.2, gold);
         diamond(p, 4.5, if hero.jumps > i { ivory } else { ink });
     }
-    diamond(P::new(113., 96.), 2.5, gold);
-    for (i, form) in FORMS.into_iter().enumerate() {
-        let active = hero.form == form;
+    diamond(P::new(cord_end + 1., 96.), 2.5, gold);
+
+    let unlocked = hero.unlocked_forms.clamp(1, 5);
+    let unlock_t = hero.hud_unlock_timer; // 0 = idle, 0.001..0.75 = active reveal animation
+    let colors = [ivory, rgb(0x79deff), rgb(0x98ebc7), rgb(0xff7756), rgb(0xf4bc6d)];
+
+    for (i, form) in FORMS.into_iter().enumerate().take(unlocked) {
+        let is_newest = i + 1 == unlocked && unlock_t > 0. && unlock_t < 0.78;
+        let reveal_u = if is_newest {
+            ((unlock_t - 0.24) / 0.44).clamp(0., 1.)
+        } else {
+            1.0
+        };
         let p = P::new(54. + i as f32 * 49., 55.);
+
+        // Separator gold diamond fades in smoothly as the brush extends past it.
         if i > 0 {
-            diamond(p - P::new(24.5, 0.), 1.75, gold);
+            let sep_a = if is_newest {
+                ((unlock_t - 0.10) / 0.22).clamp(0., 1.)
+            } else {
+                1.0
+            };
+            if sep_a > 0.02 {
+                diamond(p - P::new(24.5, 0.), 1.75, gold.alpha(sep_a));
+            }
         }
+
+        // Golden unlock bloom ripple & soft ivory flash on the newly revealed skill!
+        if is_newest && reveal_u > 0. && reveal_u < 1. {
+            let rip_r = 10. + reveal_u * 29.;
+            let rip_a = (1. - reveal_u) * 0.85;
+            unsafe {
+                rl::DrawRing(p, rip_r - 2.4, rip_r, 0., 360., 48, gold.alpha(rip_a));
+            }
+            if reveal_u < 0.45 {
+                let flash_a = (1. - reveal_u / 0.45) * 0.55;
+                circle(p, 18. * (0.6 + reveal_u), ivory.alpha(flash_a));
+            }
+        }
+
+        let active = hero.form == form;
         if active {
             let radius = 28.5 + hero.turn * 4.;
             circle(p, radius + 2., ink);
@@ -146,9 +203,12 @@ pub fn draw(hero: &Hero, w: f32, h: f32) {
             }
             diamond(p - P::new(0., radius), 3.5, ivory);
         }
-        let colors = [ivory, rgb(0x79deff), rgb(0x98ebc7), rgb(0xff7756), rgb(0xf4bc6d)];
-        glyph(p, if active { 16.5 } else { 12.8 }, form, colors[i]);
+
+        let pop = if is_newest { unlock_pop(reveal_u) } else { 1.0 };
+        let base_sz = if active { 16.5 } else { 12.8 };
+        glyph(p, base_sz * pop, form, colors[i].alpha(reveal_u.min(1.)));
     }
+
     if hero.paused {
         let center = P::new(w / (2. * scale), h / (2. * scale));
         circle(center, 43., ink.alpha(0.88));

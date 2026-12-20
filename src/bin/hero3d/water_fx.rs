@@ -64,51 +64,50 @@ impl WaterFx {
         let mut ribbons = Triangles::default();
         let mut plunge_foam = Triangles::default();
 
-        // 1. Main mossy cliff waterfall pouring from upper spring SW rim into lower creek.
-        let top_w = V::new(-3.68, UPPER_WATER_LEVEL + 0.01, -2.72);
-        let lip_w = V::new(-4.12, UPPER_WATER_LEVEL - 0.02, -2.42);
+        // 1. Main mossy cliff waterfall pouring from high NW upper spring SW rim into lower creek.
+        let top_w = V::new(-10.45, UPPER_WATER_LEVEL + 0.01, -12.15);
+        let lip_w = V::new(-10.95, UPPER_WATER_LEVEL - 0.02, -11.45);
         let bot_w = V::new(CASCADE_PLUNGE.0, WATER_LEVEL - 0.02, CASCADE_PLUNGE.1);
         let w_dir = V::new(bot_w.x - top_w.x, 0., bot_w.z - top_w.z).normalize();
         let w_side = V::new(-w_dir.z, 0., w_dir.x).normalize();
         let mut wf_pts = Vec::new();
-        for i in 0..=14 {
-            let t = i as f32 / 14.;
-            // Smooth parabolic free-fall arc from lip to plunge pool.
-            let p = if t < 0.25 {
-                let u = t / 0.25;
+        for i in 0..=16 {
+            let t = i as f32 / 16.;
+            let p = if t < 0.22 {
+                let u = t / 0.22;
                 top_w.lerp(lip_w, u)
             } else {
-                let u = (t - 0.25) / 0.75;
+                let u = (t - 0.22) / 0.78;
                 let xz = lip_w.lerp(bot_w, u);
                 let y = lip_w.y + (bot_w.y - lip_w.y) * (u * u * 0.82 + u * 0.18);
                 V::new(xz.x, y, xz.z)
             };
-            let half_w = 0.42 + 0.12 * t;
+            let half_w = 0.52 + 0.16 * t;
             let n = (w_dir * (0.35 + 0.65 * t) + V::new(0., 1. - 0.75 * t, 0.)).normalize();
             wf_pts.push((p, half_w, n));
         }
         ribbon(&mut ribbons, &wf_pts, w_side, 0.15);
 
-        // 2. Flowing water inside the hollowed mossy log trough + plunge over waterwheel.
-        let log_start = V::new(-2.42, UPPER_WATER_LEVEL + 0.015, -2.72);
-        let log_end = V::new(-3.46, 0.24, -0.78);
+        // 2. Flowing water inside the elongated hollowed mossy log trough + plunge over waterwheel.
+        let log_start = V::new(-8.55, UPPER_WATER_LEVEL + 0.075, -11.95);
+        let log_end = V::new(-9.68, 0.30, -7.62);
         let wheel_hit = V::new(WHEEL_PLUNGE.0, WATER_LEVEL - 0.02, WHEEL_PLUNGE.1);
         let l_dir = V::new(log_end.x - log_start.x, 0., log_end.z - log_start.z).normalize();
         let l_side = V::new(-l_dir.z, 0., l_dir.x).normalize();
         let mut log_pts = Vec::new();
-        for i in 0..=14 {
-            let t = i as f32 / 14.;
-            let p = if t < 0.72 {
-                let u = t / 0.72;
+        for i in 0..=16 {
+            let t = i as f32 / 16.;
+            let p = if t < 0.78 {
+                let u = t / 0.78;
                 log_start.lerp(log_end, u)
             } else {
-                let u = (t - 0.72) / 0.28;
+                let u = (t - 0.78) / 0.22;
                 let xz = log_end.lerp(wheel_hit, u);
                 let y = log_end.y + (wheel_hit.y - log_end.y) * (u * u * 0.75 + u * 0.25);
                 V::new(xz.x, y, xz.z)
             };
-            let half_w = if t < 0.72 { 0.155 } else { 0.165 + 0.06 * (t - 0.72) / 0.28 };
-            let n = if t < 0.72 {
+            let half_w = if t < 0.78 { 0.16 } else { 0.17 + 0.06 * (t - 0.78) / 0.22 };
+            let n = if t < 0.78 {
                 V::new(0., 1., 0.)
             } else {
                 (l_dir * 0.8 + V::new(0., 0.4, 0.)).normalize()
@@ -117,19 +116,19 @@ impl WaterFx {
         }
         ribbon(&mut ribbons, &log_pts, l_side, 0.62);
 
-        // 3. Tighter, crisper aerated foam collars at both plunge points on the lower creek.
+        // 3. Tighter, crisper aerated foam collars cleanly elevated above water-wave Z-fighting range.
         foam_disc(
             &mut plunge_foam,
-            V::new(CASCADE_PLUNGE.0, WATER_LEVEL + 0.022, CASCADE_PLUNGE.1),
-            0.58,
-            0.52,
+            V::new(CASCADE_PLUNGE.0, WATER_LEVEL + 0.040, CASCADE_PLUNGE.1),
+            0.78,
+            0.70,
             0.2,
         );
         foam_disc(
             &mut plunge_foam,
-            V::new(WHEEL_PLUNGE.0, WATER_LEVEL + 0.022, WHEEL_PLUNGE.1),
-            0.46,
-            0.42,
+            V::new(WHEEL_PLUNGE.0, WATER_LEVEL + 0.040, WHEEL_PLUNGE.1),
+            0.58,
+            0.52,
             0.7,
         );
 
@@ -140,9 +139,19 @@ impl WaterFx {
         }
     }
 
-    pub fn draw(&self, hero: &Hero, cam_pos: V) {
+    pub fn draw(&self, hero: &Hero, cam_pos: V, water_flow: f32) {
         let t = hero.time;
-        draw_waterwheel(t);
+        let flow = water_flow.clamp(0.0, 1.0);
+        // Waterwheel stands silent & still in Chapter 1 stagnant mode, spins vigorously once river flows!
+        let wheel_spin = if flow > 0.15 { t * 2.35 * flow } else { 0.42 };
+        draw_waterwheel(wheel_spin, flow);
+
+        if flow < 0.15 {
+            // Chapter 1 stagnant mode: occasional single crystal water droplet slipping off the
+            // upper spring lip into the dry hollow log trough!
+            draw_single_cliff_drop(t);
+            return;
+        }
 
         unsafe {
             rl::rlDrawRenderBatchActive();
@@ -150,11 +159,11 @@ impl WaterFx {
             rl::rlDisableDepthMask();
         }
         self.mat.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
-        self.mat.set(c"timeFlow", [t, 1.0, 1.0, 1.0]);
+        self.mat.set(c"timeFlow", [t, 0.45 + 0.55 * flow, flow, 1.0]);
         self.mat.draw(&self.plunge_foam);
-        self.mat.set(c"timeFlow", [t, 1.0, 1.0, 0.0]);
+        self.mat.set(c"timeFlow", [t, 0.45 + 0.55 * flow, flow, 0.0]);
         self.mat.draw(&self.ribbons);
-        draw_splash_droplets(t);
+        draw_splash_droplets(t, flow);
         unsafe {
             rl::rlDrawRenderBatchActive();
             rl::rlEnableDepthMask();
@@ -163,12 +172,31 @@ impl WaterFx {
     }
 }
 
+/// Occasional glistening single droplet slipping from the brimming upper spring lip into the dry log trough.
+fn draw_single_cliff_drop(t: f32) {
+    let period = 3.6;
+    let u = (t % period) / period;
+    if u < 0.24 {
+        let f = u / 0.24;
+        let start = V::new(-8.55, UPPER_WATER_LEVEL - 0.01, -11.95);
+        let end = V::new(-8.75, UPPER_WATER_LEVEL - 0.22, -11.35);
+        let pos = V::new(
+            start.x + (end.x - start.x) * f,
+            start.y + (end.y - start.y) * (f * f),
+            start.z + (end.z - start.z) * f,
+        );
+        let r = 0.036 * (1.0 - 0.25 * f);
+        unsafe {
+            rl::DrawSphereEx(pos, r, 8, 8, rgb(0xc8f9ff));
+        }
+    }
+}
+
 /// Spinning raw sun-baked clay & weathered driftwood waterwheel at the log trough outlet.
-fn draw_waterwheel(t: f32) {
-    let log_dir = V::new(-3.46 - (-2.48), 0., -0.78 - (-2.55)).normalize();
+fn draw_waterwheel(spin: f32, flow: f32) {
+    let log_dir = V::new(-9.68 - (-8.55), 0., -7.62 - (-12.05)).normalize();
     let axle = V::new(-log_dir.z, 0., log_dir.x).normalize();
     let center = V::new(WHEEL_PLUNGE.0 + log_dir.x * 0.05, WATER_LEVEL + 0.25, WHEEL_PLUNGE.1 + log_dir.z * 0.05);
-    let spin = t * 2.35;
     let r_outer = 0.34;
     let r_inner = 0.23;
     let half_w = 0.22;
@@ -214,8 +242,8 @@ fn draw_waterwheel(t: f32) {
         let p_out_r = center + axle * half_w + radial * (r_outer * 1.08);
         let shade = 0.78 + 0.25 * a.sin().max(-0.4);
         quad(p_in_l, p_out_l, p_out_r, p_in_r, tint(wood, shade));
-        // Subtle foam drip on paddles emerging from the bottom plunge.
-        if a.sin() < -0.15 && a.cos() > -0.2 {
+        // Subtle foam drip on paddles emerging from the bottom plunge (only when flowing).
+        if flow > 0.25 && a.sin() < -0.15 && a.cos() > -0.2 {
             let f0 = p_out_l.lerp(p_out_r, 0.15);
             let f1 = p_out_l.lerp(p_out_r, 0.85);
             quad(f0, f1, f1 - V::new(0., 0.08, 0.), f0 - V::new(0., 0.08, 0.), wet_foam);
@@ -235,7 +263,7 @@ fn draw_waterwheel(t: f32) {
 }
 
 /// Finer, livelier low-viscosity cartoon spray droplets arcing out of both plunge zones.
-fn draw_splash_droplets(t: f32) {
+fn draw_splash_droplets(t: f32, flow: f32) {
     let sources = [
         (V::new(CASCADE_PLUNGE.0, WATER_LEVEL + 0.025, CASCADE_PLUNGE.1), 0.36_f32, 26_usize),
         (V::new(WHEEL_PLUNGE.0, WATER_LEVEL + 0.025, WHEEL_PLUNGE.1), 0.28_f32, 16_usize),
@@ -250,8 +278,8 @@ fn draw_splash_droplets(t: f32) {
             let peak = 0.15 + 0.20 * (fi * 3.17).cos().abs();
             let y = origin.y + 4. * peak * life * (1. - life);
             let pos = V::new(origin.x + ang.cos() * dist, y, origin.z + ang.sin() * dist);
-            let r = (0.016 + 0.015 * (fi * 5.1).sin().abs()) * (1. - life * 0.72) * (life * 7.).min(1.);
-            let alpha = ((1. - life * life) * 235.) as u8;
+            let r = (0.016 + 0.015 * (fi * 5.1).sin().abs()) * (1. - life * 0.72) * (life * 7.).min(1.) * flow;
+            let alpha = ((1. - life * life) * 235. * flow) as u8;
             let col = Color::new(242, 255, 252, alpha);
             unsafe {
                 rl::DrawSphereEx(pos, r, 6, 8, col);
