@@ -33,10 +33,17 @@ impl Triangles {
 
     pub fn place(&mut self, pose: super::scene::Placement, y: f32, build: impl FnOnce(&mut Self)) {
         let first = self.points.len();
+        let first_n = self.roots.len();
         build(self);
         for p in &mut self.points[first..] {
             (p.x, p.z) = pose.world(p.x, p.z);
             p.y += y;
+        }
+        // Rotate stored shading normals cleanly to match Placement yaw (without translating!).
+        for n in &mut self.roots[first_n..] {
+            let (nx, nz) = (n.x, n.z);
+            n.x = nx * pose.cos - nz * pose.sin;
+            n.z = nx * pose.sin + nz * pose.cos;
         }
     }
 
