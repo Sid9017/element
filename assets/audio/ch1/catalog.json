@@ -1,0 +1,91 @@
+{
+  "chapter": 1,
+  "title": "Chapter 1 — 原石静环 · 初醒 (Pure Acoustic Seamless BGM Candidates)",
+  "direction": "Whisper-soft (-18 to -19 LUFS), elusive ('若有若无'), minimal melody, ZERO bowed strings, ZERO wind/brass, ZERO drums/lyrics; 48 kHz stereo Lyria 4 + 6s spectral-matched equal-power seamless loop.",
+  "generator_script": "tools/audio/generate_pure.py",
+  "loop_processor": "tools/audio/make_seamless_loops.rs",
+  "status": "candidate_selection_pending",
+  "preview_usage": "ELEMENT_BGM=assets/audio/ch1/<file>.ogg ./scripts/dev.sh run",
+  "tracks": [
+    {
+      "id": 1,
+      "code": "P.01",
+      "file": "01_dew_felt_piano_bowls_loop.ogg",
+      "name_zh": "晨露微光 · 弱音毛毡钢琴与远景颂钵",
+      "mode": "D Lydian · 4/4 ~54 BPM",
+      "duration_s": 64.8,
+      "lufs": -18.1,
+      "instruments": "Felt upright piano, faint bronze singing bowls, mossy basin dew droplets"
+    },
+    {
+      "id": 2,
+      "code": "P.02",
+      "file": "02_druidic_hushed_choir_bowls_loop.ogg",
+      "name_zh": "德鲁伊静环 · 无词女声轻吟与青铜颂钵",
+      "mode": "G Lydian / E Dorian · 3/4 ~52 BPM",
+      "duration_s": 57.0,
+      "lufs": -19.0,
+      "instruments": "Distant hushed wordless vocal hum mist, Tibetan bowls, sparse felt piano, meadow grass breeze"
+    },
+    {
+      "id": 3,
+      "code": "P.03",
+      "file": "03_still_ring_celtic_harp_piano_loop.ogg",
+      "name_zh": "原石竖琴 · 凯尔特拨弦竖琴与留白钢琴",
+      "mode": "B Minor -> D Maj9 · 4/4 ~54 BPM",
+      "duration_s": 52.0,
+      "lufs": -18.3,
+      "instruments": "Celtic lever harp harmonics, muted felt piano, faint bronze bowls, hollow-wood water drips"
+    },
+    {
+      "id": 4,
+      "code": "P.04",
+      "file": "04_sunlit_glade_kalimba_piano_loop.ogg",
+      "name_zh": "林隙晨露 · 有机葫芦拇指琴、钢琴与远鸟",
+      "mode": "A Major / A Lydian · 6/8 ~56 BPM",
+      "duration_s": 54.0,
+      "lufs": -18.4,
+      "instruments": "Hollow-gourd wooden kalimba, sparse felt piano, sunlit breeze, distant morning birds"
+    },
+    {
+      "id": 5,
+      "code": "P.05",
+      "file": "05_monolith_stone_chimes_bowls_loop.ogg",
+      "name_zh": "立石共鸣 · 远古石磬、晶石颂钵与轻吟",
+      "mode": "D Dorian · 5/4 ~50 BPM",
+      "duration_s": 57.0,
+      "lufs": -18.2,
+      "instruments": "Carved stone lithophone, bronze & crystal singing bowls, faint wordless hum, mountain air"
+    },
+    {
+      "id": 6,
+      "code": "P.06",
+      "file": "06_mossy_brook_harp_celesta_loop.ogg",
+      "name_zh": "苔溪微涟 · 弱音竖琴、钢片琴与卵石浅溪",
+      "mode": "F# Dorian / A Maj9 · 4/4 ~56 BPM",
+      "duration_s": 54.0,
+      "lufs": -18.5,
+      "instruments": "Muted Celtic harp, glassy celesta droplets, sparse felt piano, pebble creek"
+    },
+    {
+      "id": 7,
+      "code": "P.07",
+      "file": "07_canopy_handpan_choir_breeze_loop.ogg",
+      "name_zh": "树冠冥想 · 极轻手碟泛音、圣咏气雾与松风",
+      "mode": "G Major / G Lydian · 3/4 ~52 BPM",
+      "duration_s": 55.0,
+      "lufs": -18.6,
+      "instruments": "Whisper beatless handpan harmonics, distant wordless choir air, felt piano, pine breeze"
+    },
+    {
+      "id": 8,
+      "code": "P.08",
+      "file": "08_cliff_mist_lute_harp_bowls_loop.ogg",
+      "name_zh": "崖雾孤灯 · 尼龙古鲁特琴、竖琴泛音与颂钵",
+      "mode": "E Lydian · 4/4 ~54 BPM",
+      "duration_s": 61.0,
+      "lufs": -18.2,
+      "instruments": "Fingerpicked nylon lute harmonics, feather-light Celtic harp, bronze singing bowls, cliff mist & spring drips"
+    }
+  ]
+}

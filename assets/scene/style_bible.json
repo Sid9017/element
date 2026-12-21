@@ -1,0 +1,106 @@
+{
+  "project": "Elements — Chapter 1 Stylized Scene Pipeline (After The Wind Workflow)",
+  "art_direction": {
+    "references": [
+      "Studio Ghibli / Legend of Zelda: Breath of the Wild / Mini Ninjas",
+      "After The Wind (Tripo P2 + Blender + Stylized Shader workflow)",
+      "User 5 target concept renders (dolmen stone arch, spring pond & raft, fire-spirit cliff & cairn lantern, waterfall & clay bridge)"
+    ],
+    "core_visual_rules": {
+      "shading_model": "100% Matte Storybook Gouache — ZERO specular/glossy reflections on solid environment models (stone, wood, moss, earth, grass)",
+      "surface_texture": "Soft hand-painted gouache color gradients, subtle dry-brush bevel edge wear, baked cavity AO, crisp organic velvet moss cushions; STRICTLY ZERO Voronoi turtle-shell crack webs",
+      "geometry_silhouette": "Preserve exact design-sheet morphology: 3-piece megalith Dolmen stone arch (NOT stacked bricks), flat-topped polygonal stepping slabs, clean chiseled bevels, organic gnarled wood & roots",
+      "lighting_and_shadows": "Warm sunlit top planes vs cool slate-blue/teal physical GPU shadows; dappled canopy shadow framing; warm amber local bounce from lit stone lanterns",
+      "foliage_technique": "Zelda-style Normal Transfer (upward spherical normals) + ground-albedo root color sampling + lush wide curved painterly blades",
+      "water_technique": "Silky translucent turquoise spring water with smooth analytic Shore SDF meniscus (zero sawtooth triangles), depth absorption, refracted submerged rocks, and soft painterly caustic bands"
+    },
+    "palette_srgb": {
+      "stone_lit": "#9FA69E",
+      "stone_shadow": "#5E7284",
+      "stone_bevel_ivory": "#D6D8C7",
+      "moss_sunlit": "#7AB83D",
+      "moss_shadow": "#3D6B2E",
+      "wood_bark_mid": "#7A5230",
+      "wood_bark_dark": "#452D1A",
+      "meadow_sunlit": "#83BC43",
+      "meadow_canopy_shade": "#2E6A52",
+      "dirt_road_ochre": "#B8935A",
+      "wet_sand_shore": "#A88754",
+      "earth_cliff_umber": "#5A4028",
+      "water_shallow_turquoise": "#52D9E0",
+      "water_deep_teal": "#1485BD",
+      "lantern_amber_glow": "#FFB847"
+    }
+  },
+  "asset_production_split": {
+    "tripo_p2_hero_assets": [
+      {
+        "id": "dolmen_stone_arch",
+        "category": "stone",
+        "concept_image": "concept_sheets/01_dolmen_stone_arch.png",
+        "target_tris": 4500,
+        "notes": "3-piece megalith stone archway (left pillar + right pillar + overhanging lintel slab) with clean chiseled bevels and velvet top moss"
+      },
+      {
+        "id": "stone_lantern_cairn",
+        "category": "stone",
+        "concept_image": "concept_sheets/02_stone_lantern_cairn.png",
+        "target_tris": 4000,
+        "notes": "Stacked smooth river-stone cairn base + carved square firebox chamber + mossy overhanging stone roof"
+      },
+      {
+        "id": "stone_lantern_shrine",
+        "category": "stone",
+        "concept_image": "concept_sheets/03_stone_lantern_shrine.png",
+        "target_tris": 2800,
+        "notes": "Classic weathered shrine stone lantern flanking the Dolmen archway"
+      },
+      {
+        "id": "hollow_log_trough",
+        "category": "wood",
+        "concept_image": "concept_sheets/04_hollow_log_trough.png",
+        "target_tris": 4000,
+        "notes": "Carved hollow fallen tree-trunk water chute with gnarled branch stubs, bark ridges and velvety green moss along upper rims"
+      },
+      {
+        "id": "vine_wooden_raft",
+        "category": "wood",
+        "concept_image": "concept_sheets/05_vine_wooden_raft.png",
+        "target_tris": 4500,
+        "notes": "7-log lashed wooden raft with hemp cross-ropes and lush 3D green leafy vines draped diagonally across logs"
+      },
+      {
+        "id": "gnarled_cliff_tree",
+        "category": "wood",
+        "concept_image": "concept_sheets/06_gnarled_cliff_tree.png",
+        "target_tris": 5000,
+        "notes": "Ancient gnarled tree trunk base with thick twisting roots gripping downward over an earth cliff rim, dusted with moss"
+      },
+      {
+        "id": "mossy_boulder_hero",
+        "category": "stone",
+        "concept_image": "concept_sheets/07_mossy_boulder_hero.png",
+        "target_tris": 2500,
+        "notes": "Hand-sculpted stylized chiseled flat-top boulder with velvety green moss cushion on top, reusable at multiple scales/rotations"
+      }
+    ],
+    "blender_modular_assets": [
+      "slab_step_a/b/c (polygonal flat-topped stepping stones)",
+      "terrain_valley (high-res sculpted meadow + ochre road + wet sand shore + brown earth cliff)",
+      "cliff_turf_overhang (thick scalloped overhanging grass sod lip)",
+      "grass_meadow_carpet (Zelda-style wide curved blades with upward Normal Transfer + root albedo matching)",
+      "water_pool_lower / water_pool_upper / waterfall_trough + 512x512 smooth shore_sdf.png",
+      "lily_pad / petals_drift / lantern_glow_core / hero_black / hero_water / npc_sprout"
+    ]
+  },
+  "target_engine": {
+    "runtime": "Rust + raylib-sys 6.0 (OpenGL 3.3 Desktop / OpenGL ES 3.0 Gizlet OS Handheld)",
+    "coordinate_system": "Y-up right-handed glTF 2.0 (.glb), 1 unit = 1 meter, origin at bottom-center",
+    "tripo_settings": {
+      "model": "P2 (Smart Mesh quad topology)",
+      "pbr": false,
+      "format": "glb",
+      "post_process_in_blender": "Delight albedo, normalize scale & pivot to bottom-center, unify sRGB gouache palette, verify non-reflective matte material, bake subtle contact AO"
+    }
+  }
+}

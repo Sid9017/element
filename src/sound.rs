@@ -67,6 +67,7 @@ pub struct Sounds {
     sounds: Vec<ffi::Sound>,
     ambient: Option<ffi::Sound>,
     breeze: Option<ffi::Sound>,
+    bgm: Option<ffi::Music>,
     ambient_vol: f32,
     pub muted: bool,
 }
@@ -77,6 +78,7 @@ impl Sounds {
             sounds: ALL.iter().map(|&s| load_stereo_wave(&samples(s))).collect(),
             ambient: None,
             breeze: None,
+            bgm: None,
             ambient_vol: 0.0,
             muted,
         }
@@ -84,9 +86,27 @@ impl Sounds {
 
     #[allow(dead_code)]
     pub fn with_ambience(muted: bool) -> Self {
+        Self::with_ambience_and_bgm(muted, None)
+    }
+
+    /// Initialize sound effects, valley breeze, and an optional seamless `.ogg` BGM stream.
+    /// Falls back cleanly to the procedural ambient bed when no external BGM file is loaded.
+    #[allow(dead_code)]
+    pub fn with_ambience_and_bgm(muted: bool, bgm_path: Option<&str>) -> Self {
         let mut s = Self::new(muted);
-        s.ambient = Some(load_stereo_wave(&ambient_samples()));
         s.breeze = Some(load_stereo_wave(&breeze_samples()));
+        if let Some(path) = bgm_path.filter(|p| std::path::Path::new(p).is_file()) {
+            if let Ok(cpath) = std::ffi::CString::new(path) {
+                let mut music = unsafe { ffi::LoadMusicStream(cpath.as_ptr()) };
+                if unsafe { ffi::IsMusicValid(music) } {
+                    music.looping = true;
+                    s.bgm = Some(music);
+                }
+            }
+        }
+        if s.bgm.is_none() {
+            s.ambient = Some(load_stereo_wave(&ambient_samples()));
+        }
         s
     }
 
@@ -99,15 +119,31 @@ impl Sounds {
         }
     }
 
-    /// Maintain the seamless Style-C valley ambient bed with smooth fade-in/out.
+    /// Maintain the seamless valley ambient bed or external `.ogg` BGM stream with smooth fade-in/out.
     #[allow(dead_code)]
     pub fn update_ambience(&mut self, active: bool, target_vol: f32, dt: f32) {
-        let Some(amb) = self.ambient else {
-            return;
-        };
         let goal = if self.muted || !active { 0.0 } else { target_vol.clamp(0.0, 1.0) };
         let rate = if goal > self.ambient_vol { 0.85 } else { 2.2 };
         self.ambient_vol += (goal - self.ambient_vol) * (1.0 - (-rate * dt).exp());
+
+        if let Some(bgm) = self.bgm {
+            unsafe {
+                if self.ambient_vol > 0.005 {
+                    ffi::SetMusicVolume(bgm, self.ambient_vol);
+                    if !ffi::IsMusicStreamPlaying(bgm) {
+                        ffi::PlayMusicStream(bgm);
+                    }
+                    ffi::UpdateMusicStream(bgm);
+                } else if ffi::IsMusicStreamPlaying(bgm) {
+                    ffi::PauseMusicStream(bgm);
+                }
+            }
+            return;
+        }
+
+        let Some(amb) = self.ambient else {
+            return;
+        };
         unsafe {
             if self.ambient_vol > 0.005 {
                 ffi::SetSoundVolume(amb, self.ambient_vol);
@@ -145,6 +181,9 @@ impl Drop for Sounds {
         }
         if let Some(brz) = self.breeze.take() {
             unsafe { ffi::UnloadSound(brz) };
+        }
+        if let Some(bgm) = self.bgm.take() {
+            unsafe { ffi::UnloadMusicStream(bgm) };
         }
     }
 }

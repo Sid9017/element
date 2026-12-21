@@ -6,8 +6,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 cd "$(dirname "$0")/.."
 command -v ffmpeg >/dev/null
-cargo build --release --locked --bin hero3d
-bin="${CARGO_TARGET_DIR:-target}/release/hero3d"
+cargo build --release --locked --bin element
+bin="${CARGO_TARGET_DIR:-target}/release/element"
 "$bin" --film --score > "$out/spring.s16le"
 ELEMENT_WINDOW=2560x1088 "$bin" --film --frames 0 2400 --shutter |
   ffmpeg -hide_banner -loglevel error -stats -n \

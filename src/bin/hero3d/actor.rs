@@ -40,6 +40,8 @@ impl Actor {
         self.skin.set(c"motion", [pose.vel, 0., pose.lift, pose.altitude]);
         self.skin.set(c"forms", [0.; 4]);
         self.skin.set(c"waterMerge", [0.; 4]);
+        self.skin.set(c"morphFx", [0.; 4]);
+        self.skin.set(c"stoneQuat", [0., 0., 0., 1.]);
         self.skin.set(c"face", [pose.yaw, pose.pitch, pose.blink, 0.]);
         self.skin
             .set(c"sizeAlpha", [pose.size, 1., if shadow { 1. } else { 0. }, 0.]);
@@ -51,7 +53,12 @@ impl Actor {
         let wl = hero.water_level().unwrap_or(WATER_LEVEL);
         let live_water_y = wl + wave_h;
         let buoyancy = if hero.wet() { wave_h * (0.65 + 0.35 * hero.water_merge) } else { 0. };
-        let base = V::new(hero.x, hero.floor() + hero.height + buoyancy, hero.z);
+        let j = hero.morph.jitter;
+        let base = V::new(
+            hero.x + j[0],
+            hero.floor() + hero.height + buoyancy + j[1],
+            hero.z + j[2],
+        );
 
         let tier = water_tier_at(hero.x, hero.z).max(1);
         let edge_dist = scene().water_edge_dist(hero.x, hero.z, tier);
@@ -64,6 +71,8 @@ impl Actor {
         self.skin.set(c"forms", hero.weights);
         self.skin
             .set(c"waterMerge", [hero.water_merge, live_water_y, edge_dist, speed]);
+        self.skin.set(c"morphFx", hero.morph.shader_uniform());
+        self.skin.set(c"stoneQuat", hero.stone_quat);
         self.skin
             .set(c"face", [hero.gaze[0], hero.gaze[1], hero.blink, hero.turn]);
 
@@ -117,7 +126,8 @@ impl Actor {
                 rl::DrawSphereEx(p, r, 8, 12, color);
             }
         }
-        if hero.weights[1] > 0.1 {
+        hero.morph.draw(cam_pos);
+        if hero.weights[1] > 0.005 {
             wind(base, hero);
         }
     }

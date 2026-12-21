@@ -1,0 +1,228 @@
+{
+  "version": 3,
+  "notes": "Enumerable Studio Matte Gouache Materials (ZERO specular reflection, ZERO Voronoi cracks).",
+  "materials": [
+    {
+      "id": "stone_slab_grey",
+      "class": "stone",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss_color": [
+        0.46,
+        0.72,
+        0.24
+      ],
+      "desc": "设计稿手绘水粉切面石板/石门"
+    },
+    {
+      "id": "stone_slab_warm",
+      "class": "stone",
+      "albedo": [
+        1.05,
+        1.02,
+        0.95
+      ],
+      "moss_color": [
+        0.46,
+        0.72,
+        0.24
+      ],
+      "desc": "暖灰手绘踏步石板"
+    },
+    {
+      "id": "stone_slab_cool",
+      "class": "stone",
+      "albedo": [
+        0.84,
+        0.92,
+        0.96
+      ],
+      "moss_color": [
+        0.4,
+        0.66,
+        0.24
+      ],
+      "desc": "水岸/水下冷青灰河石"
+    },
+    {
+      "id": "wood_bark_warm",
+      "class": "wood",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss_color": [
+        0.44,
+        0.7,
+        0.23
+      ],
+      "desc": "古树干/抓崖盘根/中空木槽手绘树皮"
+    },
+    {
+      "id": "wood_timber_warm",
+      "class": "wood",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss_color": [
+        0.44,
+        0.7,
+        0.23
+      ],
+      "desc": "7 原木紧扎麻绳木筏手绘木纹"
+    },
+    {
+      "id": "moss_velvet",
+      "class": "moss",
+      "albedo": [
+        0.4,
+        0.68,
+        0.22
+      ],
+      "moss_color": [
+        0.6,
+        0.82,
+        0.28
+      ],
+      "desc": "立体天鹅绒青苔帽与藤蔓叶片群"
+    },
+    {
+      "id": "cliff_turf_green",
+      "class": "moss",
+      "albedo": [
+        0.36,
+        0.62,
+        0.21
+      ],
+      "moss_color": [
+        0.56,
+        0.78,
+        0.25
+      ],
+      "desc": "泥土断崖顶部悬垂草皮檐"
+    },
+    {
+      "id": "lily_pad_green",
+      "class": "foliage",
+      "albedo": [
+        0.48,
+        0.72,
+        0.24
+      ],
+      "moss_color": [
+        0.6,
+        0.82,
+        0.28
+      ],
+      "desc": "浮水睡莲叶"
+    },
+    {
+      "id": "petal_blossom_pink",
+      "class": "petal",
+      "albedo": [
+        1.0,
+        0.93,
+        0.89
+      ],
+      "desc": "飘落春樱花瓣"
+    },
+    {
+      "id": "emissive_lantern_amber",
+      "class": "emissive",
+      "albedo": [
+        1.0,
+        0.74,
+        0.26
+      ],
+      "desc": "石灯笼暖琥珀灯火自发光"
+    },
+    {
+      "id": "terrain_meadow_shore",
+      "class": "terrain",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture": "materials/textures/terrain_albedo.png",
+      "desc": "9 万笔刷手绘草坪 + 暖黄土路 + 湿沙岸 + 条纹泥土断崖"
+    },
+    {
+      "id": "meadow_grass_velvet",
+      "class": "foliage",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture": "materials/textures/terrain_albedo.png",
+      "desc": "7200 簇塞尔达宽叶法线传递天鹅绒细草与野花"
+    },
+    {
+      "id": "water_spring_turquoise",
+      "class": "water",
+      "albedo": [
+        0.32,
+        0.85,
+        0.88
+      ],
+      "deep_color": [
+        0.08,
+        0.52,
+        0.74
+      ],
+      "desc": "平滑 SDF 岸线清透碧蓝山泉"
+    },
+    {
+      "id": "water_cascade_foam",
+      "class": "water",
+      "albedo": [
+        0.22,
+        0.78,
+        0.88
+      ],
+      "deep_color": [
+        0.96,
+        0.99,
+        1.0
+      ],
+      "desc": "贴合木槽的全宽泡沫瀑布水流"
+    },
+    {
+      "id": "actor_ink_black",
+      "class": "actor",
+      "albedo": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "desc": "纯哑光小黑主角"
+    },
+    {
+      "id": "actor_water_blue",
+      "class": "actor",
+      "albedo": [
+        0.16,
+        0.58,
+        0.96
+      ],
+      "desc": "清透水形态主角"
+    },
+    {
+      "id": "actor_sprout_green",
+      "class": "actor",
+      "albedo": [
+        0.52,
+        0.8,
+        0.34
+      ],
+      "desc": "绿芽精灵 NPC"
+    }
+  ]
+}

@@ -1,0 +1,2025 @@
+{
+  "version": 3,
+  "name": "chapter1_v5_studio_gouache_zelda_showcase",
+  "sun_dir": [
+    -0.56,
+    0.74,
+    -0.37
+  ],
+  "shore_sdf_texture": "materials/textures/shore_sdf.png",
+  "lantern_lights": [
+    [
+      1.56,
+      1.244,
+      -1.24
+    ],
+    [
+      4.38,
+      1.196,
+      0.08
+    ]
+  ],
+  "instance_count": 100,
+  "instances": [
+    {
+      "asset": "terrain_valley",
+      "material": "terrain_meadow_shore",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "cliff_turf_overhang",
+      "material": "cliff_turf_green",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "tree_root_cliff",
+      "material": "wood_bark_warm",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.45
+    },
+    {
+      "asset": "grass_meadow_carpet",
+      "material": "meadow_grass_velvet",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "petals_drift",
+      "material": "petal_blossom_pink",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "water_pool_lower",
+      "material": "water_spring_turquoise",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "water_pool_upper",
+      "material": "water_spring_turquoise",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "waterfall_trough",
+      "material": "water_cascade_foam",
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "arch_pillar_l",
+      "material": "stone_slab_grey",
+      "pos": [
+        1.999,
+        0.152,
+        -1.848
+      ],
+      "rot_deg": [
+        0.0,
+        -24.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.45
+    },
+    {
+      "asset": "arch_pillar_r",
+      "material": "stone_slab_grey",
+      "pos": [
+        4.101,
+        0.152,
+        -0.912
+      ],
+      "rot_deg": [
+        0.0,
+        -24.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.45
+    },
+    {
+      "asset": "arch_lintel",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.05,
+        1.992,
+        -1.38
+      ],
+      "rot_deg": [
+        0.0,
+        -24.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.58
+    },
+    {
+      "asset": "stone_lantern_shrine",
+      "material": "stone_slab_grey",
+      "pos": [
+        1.56,
+        0.264,
+        -1.24
+      ],
+      "rot_deg": [
+        0.0,
+        14.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.45
+    },
+    {
+      "asset": "lantern_glow_core",
+      "material": "emissive_lantern_amber",
+      "pos": [
+        1.56,
+        1.164,
+        -1.24
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "stone_lantern_cairn",
+      "material": "stone_slab_grey",
+      "pos": [
+        4.38,
+        0.276,
+        0.08
+      ],
+      "rot_deg": [
+        0.0,
+        -22.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.48
+    },
+    {
+      "asset": "lantern_glow_core",
+      "material": "emissive_lantern_amber",
+      "pos": [
+        4.38,
+        1.116,
+        0.08
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "slab_step_a",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.86,
+        0.269,
+        -2.85
+      ],
+      "rot_deg": [
+        0.0,
+        14,
+        -0.0
+      ],
+      "scale": [
+        0.85,
+        1.0,
+        0.85
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_b",
+      "material": "stone_slab_warm",
+      "pos": [
+        3.22,
+        0.257,
+        -2.2
+      ],
+      "rot_deg": [
+        0.0,
+        -18,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        1.0,
+        0.92
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_c",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.96,
+        0.262,
+        -1.25
+      ],
+      "rot_deg": [
+        0.0,
+        -24,
+        -0.0
+      ],
+      "scale": [
+        0.95,
+        1.0,
+        0.95
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_b",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.52,
+        0.27,
+        -0.3
+      ],
+      "rot_deg": [
+        0.0,
+        10,
+        -0.0
+      ],
+      "scale": [
+        1.05,
+        1.0,
+        1.05
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_a",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.28,
+        -0.137,
+        0.58
+      ],
+      "rot_deg": [
+        0.0,
+        -12,
+        -0.0
+      ],
+      "scale": [
+        1.02,
+        1.0,
+        1.02
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_b",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.15,
+        -0.508,
+        1.52
+      ],
+      "rot_deg": [
+        0.0,
+        22,
+        -0.0
+      ],
+      "scale": [
+        0.98,
+        1.0,
+        0.98
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_c",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.25,
+        -0.105,
+        2.55
+      ],
+      "rot_deg": [
+        0.0,
+        -8,
+        -0.0
+      ],
+      "scale": [
+        0.94,
+        1.0,
+        0.94
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_a",
+      "material": "stone_slab_warm",
+      "pos": [
+        2.55,
+        0.25,
+        3.55
+      ],
+      "rot_deg": [
+        0.0,
+        18,
+        -0.0
+      ],
+      "scale": [
+        0.88,
+        1.0,
+        0.88
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "slab_step_b",
+      "material": "stone_slab_warm",
+      "pos": [
+        1.55,
+        -0.606,
+        0.95
+      ],
+      "rot_deg": [
+        0.0,
+        32,
+        -0.0
+      ],
+      "scale": [
+        0.72,
+        1.0,
+        0.72
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "log_trough_hollow",
+      "material": "wood_bark_warm",
+      "pos": [
+        -2.72,
+        1.02,
+        -2.38
+      ],
+      "rot_deg": [
+        24.0,
+        34.8,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.65
+    },
+    {
+      "asset": "raft_logs_7",
+      "material": "wood_timber_warm",
+      "pos": [
+        0.92,
+        -0.06,
+        1.55
+      ],
+      "rot_deg": [
+        0.0,
+        -34.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.22
+    },
+    {
+      "asset": "vine_garland_raft",
+      "material": "moss_velvet",
+      "pos": [
+        0.92,
+        -0.06,
+        1.55
+      ],
+      "rot_deg": [
+        0.0,
+        -34.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "tree_trunk_gnarled",
+      "material": "wood_bark_warm",
+      "pos": [
+        5.25,
+        0.158,
+        -1.65
+      ],
+      "rot_deg": [
+        0.0,
+        28.0,
+        -0.0
+      ],
+      "scale": [
+        1.18,
+        1.18,
+        1.18
+      ],
+      "moss": 0.45
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -3.85,
+        1.24,
+        -2.62
+      ],
+      "rot_deg": [
+        0.0,
+        18,
+        -0.0
+      ],
+      "scale": [
+        0.78,
+        0.65,
+        0.733
+      ],
+      "moss": 0.6
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -3.85,
+        1.24,
+        -2.62
+      ],
+      "rot_deg": [
+        0.0,
+        18,
+        -0.0
+      ],
+      "scale": [
+        0.788,
+        0.657,
+        0.741
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_b",
+      "material": "stone_slab_grey",
+      "pos": [
+        -3.45,
+        1.28,
+        -2.35
+      ],
+      "rot_deg": [
+        0.0,
+        -22,
+        -0.0
+      ],
+      "scale": [
+        0.68,
+        0.72,
+        0.639
+      ],
+      "moss": 0.56
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -2.02,
+        1.26,
+        -2.52
+      ],
+      "rot_deg": [
+        0.0,
+        35,
+        -0.0
+      ],
+      "scale": [
+        0.8,
+        0.74,
+        0.752
+      ],
+      "moss": 0.62
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -2.02,
+        1.26,
+        -2.52
+      ],
+      "rot_deg": [
+        0.0,
+        35,
+        -0.0
+      ],
+      "scale": [
+        0.808,
+        0.747,
+        0.76
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_b",
+      "material": "stone_slab_grey",
+      "pos": [
+        -4.7,
+        1.22,
+        -2.95
+      ],
+      "rot_deg": [
+        0.0,
+        -14,
+        -0.0
+      ],
+      "scale": [
+        0.85,
+        0.78,
+        0.799
+      ],
+      "moss": 0.58
+    },
+    {
+      "asset": "boulder_faceted_b",
+      "material": "stone_slab_grey",
+      "pos": [
+        -3.62,
+        0.54,
+        -1.25
+      ],
+      "rot_deg": [
+        0.0,
+        18,
+        -0.0
+      ],
+      "scale": [
+        1.05,
+        0.98,
+        0.987
+      ],
+      "moss": 0.68
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -4.6,
+        0.42,
+        -0.48
+      ],
+      "rot_deg": [
+        0.0,
+        -26,
+        -0.0
+      ],
+      "scale": [
+        1.15,
+        1.1,
+        1.081
+      ],
+      "moss": 0.7
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -4.6,
+        0.42,
+        -0.48
+      ],
+      "rot_deg": [
+        0.0,
+        -26,
+        -0.0
+      ],
+      "scale": [
+        1.161,
+        1.111,
+        1.092
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -3.28,
+        -0.1,
+        -0.12
+      ],
+      "rot_deg": [
+        0.0,
+        42,
+        -0.0
+      ],
+      "scale": [
+        0.88,
+        0.92,
+        0.827
+      ],
+      "moss": 0.56
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -3.28,
+        -0.1,
+        -0.12
+      ],
+      "rot_deg": [
+        0.0,
+        42,
+        -0.0
+      ],
+      "scale": [
+        0.889,
+        0.929,
+        0.836
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_b",
+      "material": "stone_slab_grey",
+      "pos": [
+        -1.25,
+        0.62,
+        -1.88
+      ],
+      "rot_deg": [
+        0.0,
+        -12,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        0.84,
+        0.865
+      ],
+      "moss": 0.62
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -0.82,
+        0.14,
+        -0.8
+      ],
+      "rot_deg": [
+        0.0,
+        14,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        0.85,
+        0.865
+      ],
+      "moss": 0.64
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -0.82,
+        0.14,
+        -0.8
+      ],
+      "rot_deg": [
+        0.0,
+        14,
+        -0.0
+      ],
+      "scale": [
+        0.929,
+        0.858,
+        0.874
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -0.22,
+        -0.05,
+        -0.22
+      ],
+      "rot_deg": [
+        0.0,
+        28,
+        -0.0
+      ],
+      "scale": [
+        0.68,
+        0.72,
+        0.639
+      ],
+      "moss": 0.52
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -0.22,
+        -0.05,
+        -0.22
+      ],
+      "rot_deg": [
+        0.0,
+        28,
+        -0.0
+      ],
+      "scale": [
+        0.687,
+        0.727,
+        0.646
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -3.65,
+        -0.08,
+        2.55
+      ],
+      "rot_deg": [
+        0.0,
+        -22,
+        -0.0
+      ],
+      "scale": [
+        1.05,
+        0.95,
+        0.987
+      ],
+      "moss": 0.64
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -3.65,
+        -0.08,
+        2.55
+      ],
+      "rot_deg": [
+        0.0,
+        -22,
+        -0.0
+      ],
+      "scale": [
+        1.06,
+        0.959,
+        0.997
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        2.05,
+        -0.04,
+        2.15
+      ],
+      "rot_deg": [
+        0.0,
+        38,
+        -0.0
+      ],
+      "scale": [
+        0.86,
+        0.88,
+        0.808
+      ],
+      "moss": 0.58
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        2.05,
+        -0.04,
+        2.15
+      ],
+      "rot_deg": [
+        0.0,
+        38,
+        -0.0
+      ],
+      "scale": [
+        0.869,
+        0.889,
+        0.817
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        0.85,
+        -0.1,
+        3.55
+      ],
+      "rot_deg": [
+        0.0,
+        -48,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        0.84,
+        0.865
+      ],
+      "moss": 0.56
+    },
+    {
+      "asset": "boulder_faceted_b",
+      "material": "stone_slab_grey",
+      "pos": [
+        -5.55,
+        1.38,
+        -3.55
+      ],
+      "rot_deg": [
+        0.0,
+        20,
+        -0.0
+      ],
+      "scale": [
+        0.88,
+        0.78,
+        0.827
+      ],
+      "moss": 0.62
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        -2.95,
+        1.36,
+        -4.5
+      ],
+      "rot_deg": [
+        0.0,
+        -34,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        0.84,
+        0.865
+      ],
+      "moss": 0.62
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        -2.95,
+        1.36,
+        -4.5
+      ],
+      "rot_deg": [
+        0.0,
+        -34,
+        -0.0
+      ],
+      "scale": [
+        0.929,
+        0.848,
+        0.874
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "boulder_faceted_a",
+      "material": "stone_slab_grey",
+      "pos": [
+        4.85,
+        0.34,
+        -2.75
+      ],
+      "rot_deg": [
+        0.0,
+        -18,
+        -0.0
+      ],
+      "scale": [
+        0.84,
+        0.78,
+        0.79
+      ],
+      "moss": 0.54
+    },
+    {
+      "asset": "moss_cap_boulder",
+      "material": "moss_velvet",
+      "pos": [
+        4.85,
+        0.34,
+        -2.75
+      ],
+      "rot_deg": [
+        0.0,
+        -18,
+        -0.0
+      ],
+      "scale": [
+        0.848,
+        0.788,
+        0.798
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -3.503,
+        -0.337,
+        1.032
+      ],
+      "rot_deg": [
+        0.0,
+        120.73,
+        -0.0
+      ],
+      "scale": [
+        1.498,
+        0.751,
+        1.167
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        1.27,
+        -0.69,
+        1.443
+      ],
+      "rot_deg": [
+        0.0,
+        301.57,
+        -0.0
+      ],
+      "scale": [
+        1.67,
+        1.03,
+        0.851
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.11,
+        -0.715,
+        2.41
+      ],
+      "rot_deg": [
+        0.0,
+        155.06,
+        -0.0
+      ],
+      "scale": [
+        1.615,
+        0.915,
+        1.288
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.042,
+        -0.704,
+        2.431
+      ],
+      "rot_deg": [
+        0.0,
+        236.09,
+        -0.0
+      ],
+      "scale": [
+        1.194,
+        0.99,
+        1.247
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.229,
+        -0.722,
+        1.57
+      ],
+      "rot_deg": [
+        0.0,
+        36.06,
+        -0.0
+      ],
+      "scale": [
+        1.37,
+        1.027,
+        1.159
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        1.031,
+        -0.661,
+        1.115
+      ],
+      "rot_deg": [
+        0.0,
+        180.16,
+        -0.0
+      ],
+      "scale": [
+        0.759,
+        0.952,
+        1.316
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.715,
+        -0.731,
+        1.688
+      ],
+      "rot_deg": [
+        0.0,
+        292.66,
+        -0.0
+      ],
+      "scale": [
+        0.808,
+        0.845,
+        1.021
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        1.475,
+        -0.688,
+        1.409
+      ],
+      "rot_deg": [
+        0.0,
+        310.54,
+        -0.0
+      ],
+      "scale": [
+        1.286,
+        1.302,
+        0.93
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.646,
+        -0.73,
+        1.784
+      ],
+      "rot_deg": [
+        0.0,
+        290.05,
+        -0.0
+      ],
+      "scale": [
+        0.853,
+        1.205,
+        1.535
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.137,
+        -0.393,
+        -0.23
+      ],
+      "rot_deg": [
+        0.0,
+        194.01,
+        -0.0
+      ],
+      "scale": [
+        1.421,
+        1.195,
+        1.491
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.325,
+        -0.727,
+        2.361
+      ],
+      "rot_deg": [
+        0.0,
+        81.41,
+        -0.0
+      ],
+      "scale": [
+        1.117,
+        0.965,
+        1.264
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.294,
+        -0.723,
+        1.572
+      ],
+      "rot_deg": [
+        0.0,
+        72.09,
+        -0.0
+      ],
+      "scale": [
+        0.788,
+        1.265,
+        1.048
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.698,
+        -0.361,
+        3.18
+      ],
+      "rot_deg": [
+        0.0,
+        25.76,
+        -0.0
+      ],
+      "scale": [
+        1.748,
+        0.803,
+        0.786
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.474,
+        -0.744,
+        0.846
+      ],
+      "rot_deg": [
+        0.0,
+        357.8,
+        -0.0
+      ],
+      "scale": [
+        1.652,
+        1.143,
+        1.013
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -3.145,
+        -0.469,
+        0.638
+      ],
+      "rot_deg": [
+        0.0,
+        16.35,
+        -0.0
+      ],
+      "scale": [
+        1.033,
+        1.307,
+        0.956
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.769,
+        -0.749,
+        1.815
+      ],
+      "rot_deg": [
+        0.0,
+        103.85,
+        -0.0
+      ],
+      "scale": [
+        1.253,
+        1.209,
+        1.014
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -2.451,
+        -0.761,
+        1.396
+      ],
+      "rot_deg": [
+        0.0,
+        261.01,
+        -0.0
+      ],
+      "scale": [
+        1.571,
+        0.986,
+        1.087
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        0.243,
+        -0.38,
+        2.974
+      ],
+      "rot_deg": [
+        0.0,
+        107.45,
+        -0.0
+      ],
+      "scale": [
+        0.756,
+        0.766,
+        1.357
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -2.041,
+        -0.747,
+        0.32
+      ],
+      "rot_deg": [
+        0.0,
+        323.46,
+        -0.0
+      ],
+      "scale": [
+        1.661,
+        1.041,
+        0.765
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.971,
+        -0.752,
+        1.691
+      ],
+      "rot_deg": [
+        0.0,
+        194.19,
+        -0.0
+      ],
+      "scale": [
+        1.172,
+        0.898,
+        1.289
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        1.315,
+        -0.273,
+        2.786
+      ],
+      "rot_deg": [
+        0.0,
+        194.92,
+        -0.0
+      ],
+      "scale": [
+        1.209,
+        1.181,
+        1.375
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -2.163,
+        -0.741,
+        0.355
+      ],
+      "rot_deg": [
+        0.0,
+        265.81,
+        -0.0
+      ],
+      "scale": [
+        1.164,
+        1.301,
+        1.32
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.923,
+        -0.431,
+        3.157
+      ],
+      "rot_deg": [
+        0.0,
+        194.64,
+        -0.0
+      ],
+      "scale": [
+        1.199,
+        1.199,
+        1.493
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.277,
+        -0.492,
+        3.08
+      ],
+      "rot_deg": [
+        0.0,
+        9.24,
+        -0.0
+      ],
+      "scale": [
+        0.798,
+        0.811,
+        1.61
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.414,
+        -0.74,
+        0.135
+      ],
+      "rot_deg": [
+        0.0,
+        293.88,
+        -0.0
+      ],
+      "scale": [
+        1.553,
+        1.2,
+        1.417
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -1.584,
+        -0.745,
+        2.206
+      ],
+      "rot_deg": [
+        0.0,
+        59.21,
+        -0.0
+      ],
+      "scale": [
+        1.213,
+        1.324,
+        1.263
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        0.711,
+        -0.429,
+        0.365
+      ],
+      "rot_deg": [
+        0.0,
+        39.71,
+        -0.0
+      ],
+      "scale": [
+        1.211,
+        1.168,
+        1.202
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_cool",
+      "pos": [
+        -0.747,
+        -0.729,
+        0.823
+      ],
+      "rot_deg": [
+        0.0,
+        313.06,
+        -0.0
+      ],
+      "scale": [
+        1.183,
+        0.985,
+        1.476
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_grey",
+      "pos": [
+        0.42,
+        -0.558,
+        0.45
+      ],
+      "rot_deg": [
+        0.0,
+        14,
+        -0.0
+      ],
+      "scale": [
+        1.45,
+        1.305,
+        1.45
+      ],
+      "moss": 0.28
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_grey",
+      "pos": [
+        0.95,
+        -0.055,
+        0.05
+      ],
+      "rot_deg": [
+        0.0,
+        -24,
+        -0.0
+      ],
+      "scale": [
+        1.25,
+        1.125,
+        1.25
+      ],
+      "moss": 0.28
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_grey",
+      "pos": [
+        0.15,
+        -0.458,
+        0.05
+      ],
+      "rot_deg": [
+        0.0,
+        48,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        0.828,
+        0.92
+      ],
+      "moss": 0.28
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_grey",
+      "pos": [
+        -2.15,
+        -0.237,
+        3.2
+      ],
+      "rot_deg": [
+        0.0,
+        12,
+        -0.0
+      ],
+      "scale": [
+        1.15,
+        1.035,
+        1.15
+      ],
+      "moss": 0.28
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_grey",
+      "pos": [
+        2.75,
+        0.282,
+        -1.85
+      ],
+      "rot_deg": [
+        0.0,
+        -18,
+        -0.0
+      ],
+      "scale": [
+        0.65,
+        0.585,
+        0.65
+      ],
+      "moss": 0.28
+    },
+    {
+      "asset": "pebble_faceted",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.65,
+        0.265,
+        -0.9
+      ],
+      "rot_deg": [
+        0.0,
+        26,
+        -0.0
+      ],
+      "scale": [
+        0.62,
+        0.558,
+        0.62
+      ],
+      "moss": 0.28
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -0.08,
+        0.008,
+        0.78
+      ],
+      "rot_deg": [
+        0.0,
+        30,
+        -0.0
+      ],
+      "scale": [
+        1.05,
+        1.0,
+        1.05
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -0.42,
+        0.008,
+        0.58
+      ],
+      "rot_deg": [
+        0.0,
+        125,
+        -0.0
+      ],
+      "scale": [
+        0.72,
+        1.0,
+        0.72
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -1.45,
+        0.008,
+        1.65
+      ],
+      "rot_deg": [
+        0.0,
+        220,
+        -0.0
+      ],
+      "scale": [
+        0.92,
+        1.0,
+        0.92
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -2.15,
+        0.008,
+        2.05
+      ],
+      "rot_deg": [
+        0.0,
+        65,
+        -0.0
+      ],
+      "scale": [
+        1.15,
+        1.0,
+        1.15
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -2.05,
+        0.008,
+        2.35
+      ],
+      "rot_deg": [
+        0.0,
+        175,
+        -0.0
+      ],
+      "scale": [
+        0.75,
+        1.0,
+        0.75
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -1.2,
+        0.008,
+        2.65
+      ],
+      "rot_deg": [
+        0.0,
+        310,
+        -0.0
+      ],
+      "scale": [
+        1.12,
+        1.0,
+        1.12
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -0.75,
+        0.008,
+        2.85
+      ],
+      "rot_deg": [
+        0.0,
+        85,
+        -0.0
+      ],
+      "scale": [
+        0.8,
+        1.0,
+        0.8
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        0.28,
+        0.008,
+        2.35
+      ],
+      "rot_deg": [
+        0.0,
+        145,
+        -0.0
+      ],
+      "scale": [
+        1.1,
+        1.0,
+        1.1
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        0.72,
+        0.008,
+        2.62
+      ],
+      "rot_deg": [
+        0.0,
+        260,
+        -0.0
+      ],
+      "scale": [
+        0.9,
+        1.0,
+        0.9
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "hero_black",
+      "material": "actor_ink_black",
+      "pos": [
+        1.85,
+        0.549,
+        -0.15
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "hero_water",
+      "material": "actor_water_blue",
+      "pos": [
+        -0.5,
+        -0.06,
+        1.38
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    },
+    {
+      "asset": "npc_sprout",
+      "material": "actor_sprout_green",
+      "pos": [
+        0.95,
+        0.255,
+        0.05
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "moss": 0.0
+    }
+  ]
+}

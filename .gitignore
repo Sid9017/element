@@ -1,4 +1,5 @@
 /target
+/tools/scene_pipeline/rust_renderer/target
 /dist
 /save
 .DS_Store

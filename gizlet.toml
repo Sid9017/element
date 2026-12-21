@@ -3,8 +3,8 @@ version = "0.1.0"
 name = "Elements"
 kind = "app"
 category = "game"
-description = "Control a fluid creature across six puzzle stages—mastering Water, Wind, Fire, Earth, elemental fusions, and clay-fired shapes to help NPCs reach the goal."
-subcategories = ["puzzle", "platformer"]
+description = "Control a deformable 3D fluid spirit across a sunlit valley—morphing between Origin Ink, Water, Wind, Fire, and Earth to awaken the river."
+subcategories = ["adventure", "puzzle"]
 color = "#2EC4F1"
 license = "MIT"
 runtime = 1
@@ -28,7 +28,7 @@ en = "store/about.en.md"
 zh-CN = "store/about.zh-CN.md"
 
 [descriptions]
-zh-CN = "控制流体主角闯过六大解谜关卡，依次习得水、风、火、土元素融合与泥塑烧陶形状，全程无文字通过图形引导帮助 NPC 通关。"
+zh-CN = "操控可形变的 3D 流体主角漫游山谷，在原初黑质与水、风、火、土形态间丝滑切换，全程无文字解开机关唤醒春水。"
 
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
@@ -55,50 +55,47 @@ target = "wasm32-unknown-emscripten"
 tier = "full"
 entry = "index.html"
 
-# Desktop hero3d --film uses A or Start to pause and Select to restart.
-# The separate desktop hero3d lab remaps B to ink and X to close-up.
-# The packaged 2D entry keeps the following controls.
 [[controls]]
 button = "dpad"
-action = "Roll, flow through pipes, glide on wind, or aim"
-actions = { zh-CN = "滚动流动 / 钻管道 / 乘风滑翔" }
+action = "Move across the valley, meadow, and creek"
+actions = { zh-CN = "在山谷草地与浅溪中移动" }
 
 [[controls]]
 button = "a"
-action = "Squish-jump / Confirm"
-actions = { zh-CN = "蓄力弹跳 / 确认" }
+action = "Jump, double jump, Jump-Bump enemies, ascend in Wind form, or confirm fast-travel"
+actions = { zh-CN = "跳跃 / 二段跳 / 跳顶自然敌人 / 风态上升 / 确认石灯传送" }
 
 [[controls]]
 button = "b"
-action = "Fuse elements (Blaze, Mud, Ceramic, Bubble)"
-actions = { zh-CN = "元素融合（烈焰 / 泥巴 / 烧陶 / 水泡）" }
+action = "Return to Origin Ink form or close fast-travel"
+actions = { zh-CN = "退回原初黑质形态 / 关闭石灯传送" }
 
 [[controls]]
 button = "x"
-action = "Mold or recall a learned clay shape"
-actions = { zh-CN = "泥巴塑形放置 / 收回形状" }
+action = "Toggle close-up camera"
+actions = { zh-CN = "切换近景视角" }
 
 [[controls]]
 button = "y"
-action = "Cycle learned shapes (Stairs, Bridge, Ramp, Block, Gear)"
-actions = { zh-CN = "切换已学形状（阶梯/拱桥/斜坡/重块/齿轮）" }
+action = "Summon wayfinding breeze or open Stone Lantern fast-travel"
+actions = { zh-CN = "呼唤引路风丝 / 开启石灯传送" }
 
 [[controls]]
 button = "l"
-action = "Previous learned element"
-actions = { zh-CN = "切换上一个元素" }
+action = "Previous unlocked element"
+actions = { zh-CN = "切换上一个已解锁形态" }
 
 [[controls]]
 button = "r"
-action = "Next learned element"
-actions = { zh-CN = "切换下一个元素" }
+action = "Next unlocked element"
+actions = { zh-CN = "切换下一个已解锁形态" }
 
 [[controls]]
 button = "start"
-action = "Pause menu (icon-only)"
-actions = { zh-CN = "暂停菜单（纯图形）" }
+action = "Pause or resume"
+actions = { zh-CN = "暂停 / 继续" }
 
 [[controls]]
 button = "select"
-action = "Restart current stage"
-actions = { zh-CN = "快速重开当前关卡" }
+action = "Respawn at latest lit Stone Lantern checkpoint"
+actions = { zh-CN = "回到最近点亮的石灯存档点" }

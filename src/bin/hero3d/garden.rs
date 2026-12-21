@@ -2,10 +2,11 @@ use super::{
     gpu::{Material, Mesh, Triangles},
     physics::{Environment, DX, N},
     scene::{
-        bank, path_center, scene, smooth, standing_stone_pos, sw_cove_sdf, terrain, upper_pool_sdf, Rng, Stone,
-        CASCADE_PLUNGE, GRID, GRID_X, GRID_Z, HIDDEN_SPIRAL_POS, LAMP_BASE, POST, RELIEF_ALCOVE_POS,
-        RESONANCE_PILLAR_POS, RING_ANGLE_OFFSET, RING_CENTER, RING_RADIUS, ROOT_HOLLOW_POS, SW_COVE_CENTER,
-        UPPER_WATER_LEVEL, WATER_LEVEL, WHEEL_PLUNGE, WIND_WHISTLE_POS,
+        b4_cove_sdf, corridor_clearance, path_center, scene, smooth, standing_stone_pos, terrain, upper_pool_sdf,
+        water_level_at, water_tier_at, z3_creek_sdf, z4_river_sdf, Rng, Stone, B4_WATER_LEVEL, GRID, GRID_X, GRID_Z,
+        HIDDEN_SPIRAL_POS, LAMP_BASE, POST, RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS, RING_ANGLE_OFFSET, RING_CENTER,
+        RING_RADIUS, ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WATER_LEVEL,
+        WHEEL_PLUNGE, WIND_WHISTLE_POS, Z4_WATER_LEVEL,
     },
     sim::{Hero, SCALE},
 };
@@ -50,27 +51,17 @@ fn noise(x: f32, z: f32) -> f32 {
 
 fn path(x: f32, z: f32) -> f32 {
     let (u, v) = scene().gate.local(x, z);
-    let d = (u - path_center(v)).abs() + 0.24 * noise(x * 1.8, z * 2.1);
-    // Fade the archway stepping-stone dirt trail naturally at BOTH ends (never cuts across the northern cliffs!).
-    (1. - smooth(0.53, 1.05, d)) * (1. - smooth(2.4, 4.4, v)) * smooth(-4.6, -2.0, v)
-}
-
-fn near_trough_or_cascade(x: f32, z: f32) -> bool {
-    let seg_d = |ax: f32, az: f32, bx: f32, bz: f32| {
-        let (dx, dz) = (bx - ax, bz - az);
-        let u = (((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)).clamp(0., 1.);
-        (x - (ax + dx * u)).hypot(z - (az + dz * u))
-    };
-    seg_d(-8.55, -12.05, -9.68, -7.62) < 0.92 || seg_d(-10.45, -12.15, -11.6, -10.2) < 1.15
+    let d = (u - path_center(v)).abs() + 0.22 * noise(x * 1.8, z * 2.1);
+    (1. - smooth(0.55, 1.10, d)) * (1. - smooth(2.8, 5.0, v)) * smooth(-5.0, -2.2, v)
 }
 
 fn slope(x: f32, z: f32) -> f32 {
-    (terrain(x + 0.1, z) - terrain(x - 0.1, z)).hypot(terrain(x, z + 0.1) - terrain(x, z - 0.1)) * 5.
+    (terrain(x + 0.2, z) - terrain(x - 0.2, z)).hypot(terrain(x, z + 0.2) - terrain(x, z - 0.2)) * 2.5
 }
 
 fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
-    let patch = noise(x * 0.395 + 27., z * 0.51 + 5.) * 0.6 + noise(x * 0.95, z * 1.15) * 0.4;
-    let tuft = noise(x * 2.4, z * 2.75);
+    let patch = noise(x * 0.24 + 27., z * 0.28 + 5.) * 0.6 + noise(x * 0.75, z * 0.85) * 0.4;
+    let tuft = noise(x * 2.1, z * 2.4);
     let dry = (patch + tuft * 0.18 - 0.09).clamp(0., 1.);
     let mut root = rgb(0x176954).lerp(rgb(0x8db94d), dry);
     let tip = rgb(0x62bc80).lerp(rgb(0xd9e56c), smooth(0.2, 0.94, dry));
@@ -80,20 +71,21 @@ fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
     for lamp in scene().lamps {
         let (a, b) = (lamp.x, lamp.z);
         let contact = (x - a).hypot(z - b);
-        shadow = shadow.max(0.74 * (1. - smooth(0.3, 0.82, contact)));
-        let cast = ((x - a - 0.55) * 0.67).hypot(z - b - 0.24);
-        shadow = shadow.max(0.56 * (1. - smooth(0.38, 0.58, cast)));
+        if contact < 1.5 {
+            shadow = shadow.max(0.74 * (1. - smooth(0.3, 0.82, contact)));
+            let cast = ((x - a - 0.55) * 0.67).hypot(z - b - 0.24);
+            shadow = shadow.max(0.56 * (1. - smooth(0.38, 0.58, cast)));
+        }
     }
     let gate = scene().gate;
-    for side in [-POST, POST] {
-        let (px, pz) = gate.world(side, 0.);
-        let v = (x - px).clamp(0., 1.44);
-        let d = (x - px - v).hypot(z - pz - 0.41 * v);
-        shadow = shadow.max(0.61 * (1. - smooth(0.15, 0.27, d)));
+    if (x - gate.x).abs() < 4.5 && (z - gate.z).abs() < 4.5 {
+        for side in [-POST, POST] {
+            let (px, pz) = gate.world(side, 0.);
+            let v = (x - px).clamp(0., 1.44);
+            let d = (x - px - v).hypot(z - pz - 0.41 * v);
+            shadow = shadow.max(0.61 * (1. - smooth(0.15, 0.27, d)));
+        }
     }
-    let (u, v) = gate.local(x - 1.44, z - 0.60);
-    let beam = v.abs().max(u.abs() - 1.76);
-    shadow = shadow.max(0.52 * (1. - smooth(0.1, 0.25, beam)));
     let dark = |c: Color| c.lerp(rgb(0x143c49), shadow);
     (
         dark(root),
@@ -102,52 +94,57 @@ fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
     )
 }
 
+fn emit_water_patch(
+    mesh: &mut Triangles,
+    x_range: (f32, f32),
+    z_range: (f32, f32),
+    step: f32,
+    wl: f32,
+    tier: u8,
+    inside: impl Fn(f32, f32) -> bool,
+) {
+    let map = scene();
+    let nx = ((x_range.1 - x_range.0) / step).ceil() as i32;
+    let nz = ((z_range.1 - z_range.0) / step).ceil() as i32;
+    for j in 0..nz {
+        let z = z_range.0 + j as f32 * step;
+        for i in 0..nx {
+            let x = x_range.0 + i as f32 * step;
+            if !inside(x + step * 0.5, z + step * 0.5) {
+                continue;
+            }
+            let water = |wx: f32, wz: f32| {
+                let d = map.water_edge_dist(wx, wz, tier);
+                (V::new(wx, wl, wz), [0., 1. + d])
+            };
+            let a = water(x, z);
+            let b = water(x + step, z);
+            let c = water(x, z + step);
+            let d = water(x + step, z + step);
+            for (p, uv) in [a, b, c, b, c, d] {
+                mesh.vertex(p, Color::WHITE, uv);
+            }
+        }
+    }
+}
+
 fn ground(mesh: &mut Triangles) {
     let map = scene();
-    // 1. Lower curving turquoise creek mesh spanning the full 64m × 48m valley (skipping SW cove island & NW cliff).
-    for j in -116..108 {
-        let z = j as f32 * DX;
-        for i in -132..24 {
-            let x = i as f32 * DX;
-            if x > bank(z) + 0.65 || sw_cove_sdf(x, z) < -0.45 || upper_pool_sdf(x, z) < 0.70 {
-                continue;
-            }
-            let water = |wx: f32, wz: f32| {
-                let d = map.water_edge_dist(wx, wz, 1);
-                (V::new(wx, WATER_LEVEL, wz), [0., 1. + d])
-            };
-            let a = water(x, z);
-            let b = water(x + DX, z);
-            let c = water(x, z + DX);
-            let d = water(x + DX, z + DX);
-            for (p, uv) in [a, b, c, b, c, d] {
-                mesh.vertex(p, Color::WHITE, uv);
-            }
-        }
-    }
-    // 2. High NW Upper Cliff Spring Pool mesh tightly tucked inside the stone-framed rim (zero exposed edge!).
-    for j in -64..-44 {
-        let z = j as f32 * DX;
-        for i in -46..-22 {
-            let x = i as f32 * DX;
-            if upper_pool_sdf(x, z) > 0.14 {
-                continue;
-            }
-            let water = |wx: f32, wz: f32| {
-                let d = map.water_edge_dist(wx, wz, 2);
-                (V::new(wx, UPPER_WATER_LEVEL, wz), [0., 1. + d])
-            };
-            let a = water(x, z);
-            let b = water(x + DX, z);
-            let c = water(x, z + DX);
-            let d = water(x + DX, z + DX);
-            for (p, uv) in [a, b, c, b, c, d] {
-                mesh.vertex(p, Color::WHITE, uv);
-            }
-        }
-    }
+    // 1. Multi-tier water surfaces across Z3 creek, Z4 seesaw river, B4 shy cove & Z8 high cliff spring.
+    emit_water_patch(mesh, (-26.0, -5.0), (7.0, 22.5), 0.45, WATER_LEVEL, 1, |x, z| z3_creek_sdf(x, z) < 0.35);
+    emit_water_patch(mesh, (13.0, 27.5), (-5.5, 5.5), 0.45, Z4_WATER_LEVEL, 2, |x, z| z4_river_sdf(x, z) < 0.35);
+    emit_water_patch(mesh, (-23.0, -12.0), (-11.0, -1.5), 0.45, B4_WATER_LEVEL, 3, |x, z| b4_cove_sdf(x, z) < 0.35);
+    emit_water_patch(
+        mesh,
+        (UPPER_POOL_X - 3.6, UPPER_POOL_X + 3.6),
+        (UPPER_POOL_Z - 3.0, UPPER_POOL_Z + 3.0),
+        0.35,
+        UPPER_WATER_LEVEL,
+        4,
+        |x, z| upper_pool_sdf(x, z) < 0.16,
+    );
 
-    // 2b. Stone Still Ring central Morning-Dew Basin: REAL shimmering 3-layer Voronoi-caustic water (zero pie slices!).
+    // 2. Stone Still Ring central Morning-Dew Basin.
     {
         let (cx, cz) = RING_CENTER;
         let wy = map.terrain(cx, cz) + 0.072;
@@ -186,22 +183,22 @@ fn ground(mesh: &mut Triangles) {
         }
     }
 
-    // 3. Smooth painterly rocky cliff & meadow terrain mesh (analytical smooth normals -> zero faceted jitter!).
+    // 3. Smooth painterly rocky canyon & meadow terrain mesh across the 168m × 124m heightfield.
     let sample = |i: i32, j: i32| {
         let (x, z) = (i as f32 * GRID, j as f32 * GRID);
         let h = map.vertex(i, j);
         let mut color = lawn(x, z).0;
-        let gx = (terrain(x + 0.22, z) - terrain(x - 0.22, z)) / 0.44;
-        let gz = (terrain(x, z + 0.22) - terrain(x, z - 0.22)) / 0.44;
+        let gx = (terrain(x + 0.35, z) - terrain(x - 0.35, z)) / 0.70;
+        let gz = (terrain(x, z + 0.35) - terrain(x, z - 0.35)) / 0.70;
         let steep = gx.hypot(gz);
-        if steep > 0.55 {
+        if steep > 0.50 {
             let len = (gx * gx + 1.0 + gz * gz).sqrt();
             let (nx, ny, nz) = (-gx / len, 1.0 / len, -gz / len);
             let sun = (nx * -0.55 + ny * 0.80 + nz * -0.24).clamp(-0.3, 1.0);
-            let strata = noise(x * 1.15 + z * 0.85, h * 2.6);
+            let strata = noise(x * 0.95 + z * 0.75, h * 2.1);
             let rock = rgb(0x5a6b67).lerp(rgb(0x9e9b85), strata);
-            let light = 0.86 + 0.28 * sun.max(-0.22) + 0.06 * h.min(2.4);
-            color = color.lerp(tint(rock, light), smooth(0.55, 1.45, steep));
+            let light = 0.84 + 0.28 * sun.max(-0.22) + 0.03 * h.min(10.0);
+            color = color.lerp(tint(rock, light), smooth(0.50, 1.35, steep));
         }
         (V::new(x, h, z), color)
     };
@@ -221,16 +218,15 @@ fn ground(mesh: &mut Triangles) {
 
 fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
     let (root, tip, lush) = lawn(x, z);
-    let length = rng.range(0.15, 0.37) * lush;
+    let length = rng.range(0.15, 0.36) * lush;
     let tilt = rng.range(-0.22, 0.12);
     let tinting = rng.range(0.91, 1.06);
-    for _ in 0..5 {
-        let dx = rng.range(-0.098, 0.098);
-        let dz = rng.range(-0.088, 0.088);
+    for _ in 0..4 {
+        let dx = rng.range(-0.10, 0.10);
+        let dz = rng.range(-0.09, 0.09);
         let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.014, z + dz);
         let h = length * rng.range(0.67, 1.23);
-        // Slightly fuller multi-pixel blade width prevents sub-pixel MSAA grass shimmer during camera glide!
-        let width = rng.range(0.028, 0.054) * lush;
+        let width = rng.range(0.030, 0.056) * lush;
         let (s, c) = rng.range(-1.25, 1.25).sin_cos();
         let cross = V::new(c * width, 0., s * width);
         let lean = V::new(dx * 0.84 + h * tilt, 0., dz);
@@ -241,10 +237,9 @@ fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
             (p, base.lerp(end, t), t)
         };
         let (a, b) = (joint(0., -1.), joint(0., 1.));
-        let (c, d) = (joint(0.37, -1.), joint(0.37, 1.));
-        let (e, f) = (joint(0.72, -1.), joint(0.72, 1.));
+        let (c, d) = (joint(0.45, -1.), joint(0.45, 1.));
         let g = joint(1., 0.);
-        for (p, c, t) in [a, b, c, c, b, d, c, d, e, e, d, f, e, f, g] {
+        for (p, c, t) in [a, b, c, c, b, d, c, d, g] {
             mesh.stem(p, c, foot, t);
         }
     }
@@ -252,9 +247,9 @@ fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
 
 fn flower(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, petal: Color) {
     let root = V::new(x, terrain(x, z), z);
-    let center = root + V::new(rng.range(-0.11, 0.11), rng.range(0.25, 0.45), 0.);
-    let size = rng.range(0.028, 0.060);
-    if path(x, z) > 0.2 || slope(x, z) > 0.72 || upper_pool_sdf(x, z) < 0.15 {
+    let center = root + V::new(rng.range(-0.11, 0.11), rng.range(0.24, 0.42), 0.);
+    let size = rng.range(0.030, 0.062);
+    if path(x, z) > 0.2 || slope(x, z) > 0.65 || water_level_at(x, z).is_some() {
         rng.next();
         return;
     }
@@ -276,7 +271,7 @@ fn flower(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, petal: Color) {
     }
 }
 
-const TILE: f32 = 4.0;
+const TILE: f32 = 6.0;
 impl Garden {
     pub fn new() -> Self {
         let mut rng = Rng(178920);
@@ -286,31 +281,36 @@ impl Garden {
         let mut props_tri = Triangles::default();
         shrine::build_props(&mut props_tri, &mut Rng(83417));
         let mut meadow = Vec::new();
-        for i in -7..8 {
-            for j in -6..6 {
+
+        // Populate grass & wildflowers strictly on walkable winding corridor & branch tiles (fast startup + 60 FPS!).
+        for i in -13..13 {
+            for j in -10..9 {
                 let x0 = i as f32 * TILE;
                 let z0 = j as f32 * TILE;
+                let cx = x0 + TILE * 0.5;
+                let cz = z0 + TILE * 0.5;
+                if corridor_clearance(cx, cz) > TILE * 0.85 {
+                    continue;
+                }
                 let mut patch = Triangles::default();
-                for _ in 0..460 {
+                for _ in 0..340 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
-                    let dry_bank = x > bank(z) + 0.25 && upper_pool_sdf(x, z) > 0.24;
-                    let upper_rim = upper_pool_sdf(x, z) > 0.24 && upper_pool_sdf(x, z) < 2.2 && terrain(x, z) > 1.3;
-                    let organic = (noise(x * 1.35, z * 1.35) - 0.5) * 0.45;
-                    let sw_island = sw_cove_sdf(x, z) < -0.35
-                        && (x - SW_COVE_CENTER.0).hypot(z - SW_COVE_CENTER.1) > 1.85 + organic;
-                    let in_still_ring = (x - RING_CENTER.0).hypot(z - RING_CENTER.1) < 1.92 + organic;
-                    let near_landmark = (x - RESONANCE_PILLAR_POS.0).hypot(z - RESONANCE_PILLAR_POS.1) < 1.25
-                        || (x - ROOT_HOLLOW_POS.0).hypot(z - ROOT_HOLLOW_POS.1) < 1.15
-                        || (x - RELIEF_ALCOVE_POS.0).hypot(z - RELIEF_ALCOVE_POS.1) < 1.15
-                        || (x - HIDDEN_SPIRAL_POS.0).hypot(z - HIDDEN_SPIRAL_POS.1) < 0.72
-                        || near_trough_or_cascade(x, z);
-                    if (dry_bank || upper_rim || sw_island)
-                        && !in_still_ring
+                    if corridor_clearance(x, z) > 0.6 || water_level_at(x, z).is_some() {
+                        continue;
+                    }
+                    let organic = (noise(x * 1.2, z * 1.2) - 0.5) * 0.45;
+                    let in_still_ring = (x - RING_CENTER.0).hypot(z - RING_CENTER.1) < 2.1 + organic;
+                    let near_landmark = (x - RESONANCE_PILLAR_POS.0).hypot(z - RESONANCE_PILLAR_POS.1) < 1.35
+                        || (x - ROOT_HOLLOW_POS.0).hypot(z - ROOT_HOLLOW_POS.1) < 1.25
+                        || (x - RELIEF_ALCOVE_POS.0).hypot(z - RELIEF_ALCOVE_POS.1) < 1.25
+                        || (x - SW_COVE_CENTER.0).hypot(z - SW_COVE_CENTER.1) < 2.2
+                        || (x - HIDDEN_SPIRAL_POS.0).hypot(z - HIDDEN_SPIRAL_POS.1) < 0.8;
+                    if !in_still_ring
                         && !near_landmark
-                        && path(x, z) < rng.range(0.12, 0.87)
-                        && slope(x, z) < 0.86
-                        && scene().floor(x, z) < terrain(x, z) + 0.015
+                        && path(x, z) < rng.range(0.12, 0.85)
+                        && slope(x, z) < 0.72
+                        && scene().floor(x, z) < terrain(x, z) + 0.02
                     {
                         grass(&mut patch, &mut rng, x, z);
                     }
@@ -318,33 +318,25 @@ impl Garden {
                 for _ in 0..4 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
-                    if (x < bank(z) + 0.45 && sw_cove_sdf(x, z) > -0.5)
-                        || path(x, z) > 0.2
-                        || upper_pool_sdf(x, z) < 0.35
-                    {
+                    if corridor_clearance(x, z) > 0.3 || water_level_at(x, z).is_some() || path(x, z) > 0.2 {
                         continue;
                     }
-                    let color = if rng.next() < 0.73 {
-                        rgb(0xfffdea)
-                    } else {
-                        rgb(0xffc328)
-                    };
-                    for _ in 0..11 {
+                    let color = if rng.next() < 0.72 { rgb(0xfffdea) } else { rgb(0xffc328) };
+                    for _ in 0..8 {
                         let fx = x + rng.range(-0.52, 0.52);
                         let fz = z + rng.range(-0.42, 0.42);
-                        if (fx > bank(fz) + 0.15 || sw_cove_sdf(fx, fz) < -0.5)
-                            && upper_pool_sdf(fx, fz) > 0.28
-                            && !near_trough_or_cascade(fx, fz)
-                            && (fx - RING_CENTER.0).hypot(fz - RING_CENTER.1) > 1.98
-                            && (fx - SW_COVE_CENTER.0).hypot(fz - SW_COVE_CENTER.1) > 1.95
-                            && (fx - WIND_WHISTLE_POS.0).hypot(fz - WIND_WHISTLE_POS.1) > 0.8
+                        if corridor_clearance(fx, fz) < 0.2
+                            && water_level_at(fx, fz).is_none()
+                            && (fx - RING_CENTER.0).hypot(fz - RING_CENTER.1) > 2.1
+                            && (fx - SW_COVE_CENTER.0).hypot(fz - SW_COVE_CENTER.1) > 2.0
+                            && (fx - WIND_WHISTLE_POS.0).hypot(fz - WIND_WHISTLE_POS.1) > 0.9
                         {
                             flower(&mut patch, &mut rng, fx, fz, color);
                         }
                     }
                 }
                 if !patch.is_empty() {
-                    meadow.push((x0 + TILE * 0.5, z0 + TILE * 0.5, patch.upload()));
+                    meadow.push((cx, cz, patch.upload()));
                 }
             }
         }
@@ -368,11 +360,8 @@ impl Garden {
         self.light.set(c"view", [x, z, width * 0.5, height * 0.5]);
         self.light.draw(&self.ground);
         self.light.draw(&self.props);
-        // Generous frustum bounds anchored to the live camera target (zero cutscene/edge pop-in!).
         for (cx, cz, mesh) in &self.meadow {
-            if (x - cx).abs() < width * 1.50 + TILE + 3.0
-                && (z - cz).abs() < height * 1.90 + TILE + 6.0
-            {
+            if (x - cx).abs() < width * 1.55 + TILE + 4.0 && (z - cz).abs() < height * 1.95 + TILE + 7.0 {
                 self.light.draw(mesh);
             }
         }
@@ -386,9 +375,7 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
     let hero_pos = V::new(hero.x, hero.floor() + hero.height + 0.55 * SCALE, hero.z);
     let ray_dir = (cam_pos - hero_pos).normalize();
     let [cam_x, _, cam_z] = hero.camera;
-    // Full-screen romantic blossom petals: serene ~26 drifting petals at rest,
-    // blooming up to 240 swirling oblique-sweeping petals across the ENTIRE screen during breezes!
-    let total = 240usize;
+    let total = 220usize;
     for i in 0..total {
         let phase = rng.range(0., TAU);
         let speed_base = rng.range(0.48, 1.02);
@@ -399,11 +386,10 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
         let size_base = rng.range(0.048, 0.104);
         let tint_pick = rng.next();
 
-        // Petals beyond the 26 calm baseline smoothly bloom in when a romantic breeze sweeps the valley.
-        let gate = if i < 26 {
+        let gate = if i < 24 {
             1.0
         } else {
-            let threshold = ((i - 26) as f32 / (total - 26) as f32) * 0.58;
+            let threshold = ((i - 24) as f32 / (total - 24) as f32) * 0.58;
             smooth(threshold, threshold + 0.25, breeze)
         };
         if gate < 0.02 {
@@ -413,16 +399,14 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
         let spin = phase + t * spin_rate * (1.0 + breeze * 1.15);
         let drift_speed = speed_base * (1.0 + breeze * 2.45);
         let fall = (phase / TAU + t * fall_rate * (1.0 + breeze * 0.45)).fract();
-        // Oblique SE -> NW full-screen drift centered on camera target so every corner blossoms!
         let local_x = (seed_x - t * drift_speed * 0.92 + spin.sin() * (0.32 + 0.35 * breeze)).rem_euclid(26.) - 13.;
         let local_z = (seed_z - t * drift_speed * 0.48 + spin.cos() * (0.34 + 0.30 * breeze)).rem_euclid(22.) - 11.;
         let x = cam_x + local_x;
         let z = cam_z + local_z;
         let lift = 0.25 * breeze * (phase + t * 2.3).sin();
-        let y = terrain(x, z).max(WATER_LEVEL) + 3.9 * (1. - fall) + lift;
+        let y = terrain(x, z) + 3.8 * (1. - fall) + lift;
         let r = size_base * gate * smooth(0., 0.10, fall) * smooth(0., 0.14, 1. - fall);
 
-        // True perspective point-to-ray distance from hero toward camera so petals never block the face.
         let rel = V::new(x, y, z) - hero_pos;
         let along = rel.dot(ray_dir);
         let perp = (rel - ray_dir * along).length();
@@ -443,11 +427,11 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
         let c = p + long;
         let d = p + long * 0.45 - wide;
         let (col1, col2) = if tint_pick < 0.70 {
-            (rgb(0xfffdf0), rgb(0xf2efe0)) // luminous wildflower cream-white
+            (rgb(0xfffdf0), rgb(0xf2efe0))
         } else if tint_pick < 0.88 {
-            (rgb(0xfff1a8), rgb(0xf4df86)) // sunlit buttercup gold
+            (rgb(0xfff1a8), rgb(0xf4df86))
         } else {
-            (rgb(0xffece2), rgb(0xf5dcd0)) // delicate pale meadow blossom
+            (rgb(0xffece2), rgb(0xf5dcd0))
         };
         unsafe {
             raylib_sys::DrawTriangle3D(a, b, c, col1);

@@ -1,0 +1,170 @@
+{
+  "recorded_at": "2026-12-21T13:05:00+08:00",
+  "project_target": "Sid9017/element (Rust + raylib-sys 6.0 / OpenGL ES 3.0 Gizlet OS)",
+  "workflow": "After The Wind (Style JSON + Isolated Concept Sheets -> Tripo 3D -> Blender 5.1 Delight/Decimate/Normal Transfer -> Rust GLES 3.0)",
+  "repo_paths": {
+    "style_bible": "assets/scene/style_bible.json",
+    "concept_sheets_dir": "assets/scene/concept_sheets/",
+    "catalog": "assets/scene/catalog.json",
+    "materials": "assets/scene/materials.json",
+    "showcase_scene": "assets/scene/showcase_scene.json",
+    "blender_generator": "tools/scene_pipeline/build_asset_library_v5.py",
+    "rust_style_lab": "tools/scene_pipeline/rust_renderer/"
+  },
+  "tripo_studio_assets": {
+    "platform": "https://studio.tripo3d.ai",
+    "settings_used": {
+      "model": "H3.0 - Fast & Balanced (25 credits/model; P2 Smart Mesh also available after upgrade)",
+      "texture": "ON (2K)",
+      "remove_lighting": true,
+      "pbr": false,
+      "target_export_format": "GLB (.glb)"
+    },
+    "remaining_free_credits": 125,
+    "items": [
+      {
+        "id": "01_dolmen_stone_arch",
+        "name": "3 块式巨石门",
+        "concept_image": "assets/scene/concept_sheets/01_dolmen_stone_arch.jpg",
+        "tripo_status": "generated_awaiting_export",
+        "tripo_task_uuid": "7a4680a7-825c-4998-b8c5-c96aea570b46",
+        "target_glb_path": "assets/scene/tripo_imports/01_dolmen_stone_arch.glb",
+        "replaces_v5_assets": [
+          "arch_pillar_l",
+          "arch_pillar_r",
+          "arch_lintel"
+        ]
+      },
+      {
+        "id": "02_stone_lantern_cairn",
+        "name": "堆石底座暖光石灯笼",
+        "concept_image": "assets/scene/concept_sheets/02_stone_lantern_cairn.jpg",
+        "tripo_status": "generated_awaiting_export",
+        "tripo_task_uuid": "6c08e2c8-1824-476d-88b7-e37696412a9d",
+        "target_glb_path": "assets/scene/tripo_imports/02_stone_lantern_cairn.glb",
+        "replaces_v5_assets": [
+          "stone_lantern_cairn"
+        ]
+      },
+      {
+        "id": "03_stone_lantern_shrine",
+        "name": "神社翘檐石灯笼",
+        "concept_image": "assets/scene/concept_sheets/03_stone_lantern_shrine.jpg",
+        "tripo_status": "generated_awaiting_export",
+        "tripo_task_uuid": "eac31f14-274a-4b40-a923-7dd375b1f55e",
+        "target_glb_path": "assets/scene/tripo_imports/03_stone_lantern_shrine.glb",
+        "replaces_v5_assets": [
+          "stone_lantern_shrine"
+        ]
+      },
+      {
+        "id": "04_hollow_log_trough",
+        "name": "中空苔藓木槽",
+        "concept_image": "assets/scene/concept_sheets/04_hollow_log_trough.jpg",
+        "tripo_status": "pending_generation",
+        "tripo_task_uuid": null,
+        "target_glb_path": "assets/scene/tripo_imports/04_hollow_log_trough.glb",
+        "replaces_v5_assets": [
+          "log_trough_hollow"
+        ]
+      },
+      {
+        "id": "05_vine_wooden_raft",
+        "name": "原木麻绳藤蔓木筏",
+        "concept_image": "assets/scene/concept_sheets/05_vine_wooden_raft.jpg",
+        "tripo_status": "pending_generation",
+        "tripo_task_uuid": null,
+        "target_glb_path": "assets/scene/tripo_imports/05_vine_wooden_raft.glb",
+        "replaces_v5_assets": [
+          "raft_logs_7",
+          "vine_garland_raft"
+        ]
+      },
+      {
+        "id": "06_gnarled_cliff_tree",
+        "name": "盘根抓崖古树桩与树根",
+        "concept_image": "assets/scene/concept_sheets/06_gnarled_cliff_tree.jpg",
+        "tripo_status": "pending_generation",
+        "tripo_task_uuid": null,
+        "target_glb_path": "assets/scene/tripo_imports/06_gnarled_cliff_tree.glb",
+        "replaces_v5_assets": [
+          "tree_trunk_gnarled",
+          "tree_root_cliff"
+        ]
+      },
+      {
+        "id": "07_mossy_boulder_hero",
+        "name": "手雕天鹅绒青苔巨岩",
+        "concept_image": "assets/scene/concept_sheets/07_mossy_boulder_hero.jpg",
+        "tripo_status": "pending_generation",
+        "tripo_task_uuid": null,
+        "target_glb_path": "assets/scene/tripo_imports/07_mossy_boulder_hero.glb",
+        "replaces_v5_assets": [
+          "boulder_faceted_a",
+          "boulder_faceted_b",
+          "moss_cap_boulder"
+        ]
+      }
+    ]
+  },
+  "blender_modular_assets_ready": {
+    "catalog_path": "assets/scene/catalog.json",
+    "materials_path": "assets/scene/materials.json",
+    "scene_path": "assets/scene/showcase_scene.json",
+    "total_unique_glb_assets": 29,
+    "total_textures": 17,
+    "total_materials": 17,
+    "categories": {
+      "stone": [
+        "arch_pillar_l",
+        "arch_pillar_r",
+        "arch_lintel",
+        "slab_step_a",
+        "slab_step_b",
+        "slab_step_c",
+        "boulder_faceted_a",
+        "boulder_faceted_b",
+        "pebble_faceted",
+        "stone_lantern_shrine",
+        "stone_lantern_cairn"
+      ],
+      "wood": [
+        "log_trough_hollow",
+        "raft_logs_7",
+        "tree_trunk_gnarled",
+        "tree_root_cliff"
+      ],
+      "moss": [
+        "moss_cap_boulder",
+        "vine_garland_raft"
+      ],
+      "shore": [
+        "terrain_valley",
+        "cliff_turf_overhang",
+        "lily_pad"
+      ],
+      "water": [
+        "water_pool_lower",
+        "water_pool_upper",
+        "waterfall_trough"
+      ],
+      "foliage": [
+        "grass_meadow_carpet",
+        "petals_drift"
+      ],
+      "props": [
+        "lantern_glow_core",
+        "hero_black",
+        "hero_water",
+        "npc_sprout"
+      ]
+    }
+  },
+  "resume_checklist_after_tripo_upgrade": [
+    "1. Export the 3 already-generated Tripo Studio models (UUIDs 7a4680a7..., 6c08e2c8..., eac31f14...) as GLB into assets/scene/tripo_imports/",
+    "2. Generate & export the remaining 4 assets (04..07) in Tripo Studio (P2 Smart Mesh or H3.0 + Texture 2K ON + Remove Lighting ON + PBR OFF) as GLB",
+    "3. Post-process in Blender 5.1: decimate to 2.5k-6k tris for Gizlet OS GLES 3.0, normalize scale & bottom-center pivot, delight diffuse albedo, strip specular/metallic, bake subtle contact AO",
+    "4. Swap the 7 Tripo GLBs + textures into assets/scene/catalog.json & showcase_scene.json while keeping Blender terrain, stepping slabs, Zelda normal-transfer grass, cliff turf overhang, and analytic Shore SDF water",
+    "5. Integrate the finalized asset-driven matte gouache renderer into src/bin/hero3d/"
+  ]
+}

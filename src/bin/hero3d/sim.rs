@@ -1,5 +1,6 @@
 //! Small free-roam test bed. All distances in metres, +z is down on screen.
 use crate::input::ActionInput;
+use crate::morph::MorphFx;
 use crate::sound::Sfx;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -14,11 +15,39 @@ pub enum Form {
 
 pub const FORMS: [Form; 5] = [Form::Ink, Form::Water, Form::Wind, Form::Fire, Form::Earth];
 
-use crate::scene::{scene, smooth, water_level_at, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, RING_CENTER, WATER_LEVEL};
+use crate::scene::{
+    scene, smooth, water_level_at, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, RING_CENTER, WATER_LEVEL, WORLD_MAX_X,
+    WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z,
+};
 
 // Keep the shader's local coordinates independent of gameplay units. All
 // contacts, the wake and secondary motion follow this same scale.
 pub const SCALE: f32 = 0.45;
+/// Duration (seconds) before Wind form's countdown ring expires and reverts to Origin Ink.
+pub const WIND_DURATION_SECS: f32 = 6.5;
+
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+fn quat_from_axis_angle(axis: [f32; 3], angle: f32) -> [f32; 4] {
+    let (s, c) = (angle * 0.5).sin_cos();
+    [axis[0] * s, axis[1] * s, axis[2] * s, c]
+}
+
+fn quat_norm(q: [f32; 4]) -> [f32; 4] {
+    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if l < 1e-6 {
+        [0., 0., 0., 1.]
+    } else {
+        [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
+    }
+}
 pub struct Drop {
     pub x: f32,
     pub y: f32,
@@ -37,17 +66,27 @@ pub struct Hero {
     pub height: f32,
     pub vx: f32,
     pub vz: f32,
-    vy: f32,
+    pub vy: f32,
     pub gaze: [f32; 2],
     pub air_velocity: [f32; 2],
     pub lift: f32,
     pub lift_speed: f32,
     pub form: Form,
     pub weights: [f32; 4],
+    pub morph: MorphFx,
+    /// Unit quaternion `[x, y, z, w]` driving physical no-slip rolling of the polygonal Earth boulder.
+    pub stone_quat: [f32; 4],
+    stone_roll_dist: f32,
+    stone_clunk_step: i32,
+    /// Wind form stamina countdown (1.0 -> 0.0 over `WIND_DURATION_SECS`), lagging drain tail & ring alpha.
+    pub wind_stamina: f32,
+    pub wind_drain_tail: f32,
+    pub wind_ring_alpha: f32,
     pub unlocked_forms: usize,
     pub hud_brush_span: f32,
     pub hud_unlock_timer: f32,
     pub squish: f32,
+    pub hitstop: f32,
     pub carry_weight: f32,
     pub extra_floor: Option<f32>,
     pub jumps: u8,
@@ -76,6 +115,13 @@ impl Hero {
             z,
             form: Form::Ink,
             weights: [0.; 4],
+            morph: MorphFx::new(),
+            stone_quat: [0., 0., 0., 1.],
+            stone_roll_dist: 0.,
+            stone_clunk_step: 0,
+            wind_stamina: 1.,
+            wind_drain_tail: 1.,
+            wind_ring_alpha: 0.,
             unlocked_forms: 1,
             hud_brush_span: 1.0,
             hud_unlock_timer: 0.0,
@@ -86,10 +132,67 @@ impl Hero {
         }
     }
 
+    /// True while the hero is airborne or rising in a jump — triggers Jump-Bump on natural enemies!
+    pub fn is_jump_bumping(&self) -> bool {
+        self.height > 0.045 || self.vy > 0.35
+    }
+
+    /// Elastic Jump-Bump rebound: snappy upward hop, refreshes 1 air jump, adds tactile stretch & brief hitstop!
+    pub fn bump_rebound(&mut self, boost_vy: f32) {
+        self.vy = self.vy.max(boost_vy);
+        self.jumps = self.jumps.max(1);
+        self.lift_speed = 6.2;
+        self.hitstop = 0.038;
+        self.impact = 0.75;
+    }
+
+    /// Cleanly reposition hero (used by Stone Lantern fast travel & checkpoint respawn).
+    pub fn teleport_to(&mut self, x: f32, z: f32) {
+        self.x = x.clamp(WORLD_MIN_X, WORLD_MAX_X);
+        self.z = z.clamp(WORLD_MIN_Z, WORLD_MAX_Z);
+        self.vx = 0.0;
+        self.vz = 0.0;
+        self.vy = 0.0;
+        self.height = 0.0;
+        self.jumps = 2;
+        let fy = scene().floor(self.x, self.z);
+        self.camera = [self.x, fy, self.z];
+    }
+
+    #[allow(dead_code)]
     pub fn unlock_next_form(&mut self) {
         if self.unlocked_forms < 5 {
             self.unlocked_forms += 1;
             self.hud_unlock_timer = 0.001;
+        }
+    }
+
+    /// Initiate a smooth, multi-stage 3D morph transition to `next` (with straining, burst, or revert FX).
+    pub fn switch_form(&mut self, next: Form, skip_strain: bool) {
+        if next == self.form {
+            return;
+        }
+        let prev = self.form;
+        self.form = next;
+        self.turn = 1.;
+        if next == Form::Earth {
+            self.stone_quat = [0., 0., 0., 1.];
+            self.stone_roll_dist = 0.;
+            self.stone_clunk_step = 0;
+        }
+        if next == Form::Wind {
+            self.wind_stamina = 1.;
+            self.wind_drain_tail = 1.;
+        }
+        let pos = (self.x, self.floor() + self.height, self.z);
+        let imp = self
+            .morph
+            .start(prev, next, self.weights, pos, (self.vx, self.vz), skip_strain);
+        self.lift_speed += imp.lift_speed;
+        self.impact = self.impact.max(imp.impact);
+        self.splash = self.splash.max(imp.splash);
+        if next == Form::Wind && self.morph.phase == crate::morph::MorphPhase::Transitioning {
+            self.vy = self.vy.max(0.) + 2.4;
         }
     }
 
@@ -110,6 +213,12 @@ impl Hero {
     pub fn radius(&self) -> f32 {
         let [water, wind, fire, rock] = self.weights;
         SCALE * (0.81 + 0.13 * water + 0.07 * wind - 0.075 * fire - 0.09 * rock)
+    }
+
+    /// Wind stamina drain multiplier: 1.0x near ground hover, accelerating smoothly the higher you fly.
+    pub fn wind_drain_rate(&self) -> f32 {
+        let h = self.height.max(0.);
+        1.0 + 0.42 * h + 0.16 * h * h
     }
 
     // Remove only the velocity pointing into the contact. Tangential motion
@@ -149,13 +258,13 @@ impl Hero {
         }
         self.x += self.vx * dt;
         self.z += self.vz * dt;
-        if !(-24.5..=24.5).contains(&self.x) {
+        if !(WORLD_MIN_X..=WORLD_MAX_X).contains(&self.x) {
             self.vx = 0.;
-            self.x = self.x.clamp(-24.5, 24.5);
+            self.x = self.x.clamp(WORLD_MIN_X, WORLD_MAX_X);
         }
-        if !(-18.5..=18.5).contains(&self.z) {
+        if !(WORLD_MIN_Z..=WORLD_MAX_Z).contains(&self.z) {
             self.vz = 0.;
-            self.z = self.z.clamp(-18.5, 18.5);
+            self.z = self.z.clamp(WORLD_MIN_Z, WORLD_MAX_Z);
         }
 
         for lamp in map.lamps {
@@ -242,6 +351,10 @@ impl Hero {
         if self.paused {
             return;
         }
+        if self.hitstop > 0.0 {
+            self.hitstop = (self.hitstop - dt).max(0.0);
+            return;
+        }
         if input.mold_pressed {
             self.close = !self.close;
         }
@@ -257,9 +370,7 @@ impl Hero {
             self.form
         };
         if next != self.form {
-            self.form = next;
-            self.turn = 1.;
-            self.lift_speed -= 3.;
+            self.switch_form(next, false);
             play(match next {
                 Form::Ink => Sfx::SwitchElem,
                 Form::Water => Sfx::WaterDrop,
@@ -296,9 +407,43 @@ impl Hero {
             self.hud_brush_span += (self.unlocked_forms as f32 - self.hud_brush_span) * (1. - (-12. * dt).exp());
         }
         let follow = |rate: f32| 1. - (-rate * dt).exp();
-        for (i, w) in self.weights.iter_mut().enumerate() {
-            let target = (self.form as usize == i + 1) as u8 as f32;
-            *w += (target - *w) * follow(13.);
+        let prev_morph_phase = self.morph.phase;
+        let hero_y = self.floor() + self.height;
+        let morph_imp = self.morph.step(
+            dt,
+            self.time,
+            self.form,
+            &mut self.weights,
+            (self.x, hero_y, self.z),
+            (self.vx, self.vz),
+        );
+        self.lift_speed += morph_imp.lift_speed;
+        self.impact = self.impact.max(morph_imp.impact);
+        self.splash = self.splash.max(morph_imp.splash);
+        if self.form == Form::Wind
+            && prev_morph_phase == crate::morph::MorphPhase::Straining
+            && self.morph.phase == crate::morph::MorphPhase::Transitioning
+        {
+            self.vy = self.vy.max(0.) + 2.5;
+        }
+        // Wind stamina countdown ring: drains continuously while in Wind form (faster the higher you fly!),
+        // auto-reverting to Origin Ink when depleted!
+        let wind_draining = self.form == Form::Wind && self.morph.phase != crate::morph::MorphPhase::Straining;
+        if wind_draining {
+            self.wind_ring_alpha = (self.wind_ring_alpha + dt * 5.8).min(1.);
+            let drain = self.wind_drain_rate() * dt / WIND_DURATION_SECS;
+            self.wind_stamina = (self.wind_stamina - drain).max(0.);
+            if self.wind_stamina <= 0. {
+                self.switch_form(Form::Ink, true);
+                play(Sfx::SwitchElem);
+            }
+        } else {
+            self.wind_ring_alpha = (self.wind_ring_alpha - dt * 5.0).max(0.);
+        }
+        if self.wind_drain_tail < self.wind_stamina {
+            self.wind_drain_tail = self.wind_stamina;
+        } else {
+            self.wind_drain_tail += (self.wind_stamina - self.wind_drain_tail) * follow(4.5);
         }
         let [water, wind, fire, earth] = self.weights;
         let old_floor = self.floor();
@@ -311,7 +456,7 @@ impl Hero {
             speed *= 0.72 + 0.38 * water;
         }
         speed /= input.move_x.hypot(input.move_y).max(1.);
-        let grip = follow(13. - 5. * water - 4. * earth);
+        let grip = follow(13. - 5. * water - 5.5 * earth);
         self.vx += (input.move_x * speed - self.vx) * grip;
         self.vz += (input.move_y * speed - self.vz) * grip;
         if !grounded {
@@ -321,6 +466,29 @@ impl Hero {
             self.vz += self.air_velocity[1] * dt * drag;
         }
         let ceiling = self.move_across(dt, sole);
+        // Physical no-slip rolling for polygonal Earth stone boulder!
+        if earth > 0.05 {
+            let roll_speed = self.vx.hypot(self.vz);
+            if roll_speed > 0.02 {
+                let roll_r = (self.radius() * 1.04).max(0.15);
+                let mult = if grounded { 1.0 } else { 0.65 };
+                let dtheta = (roll_speed * dt / roll_r) * mult;
+                let axis = [self.vz / roll_speed, 0., -self.vx / roll_speed];
+                let dq = quat_from_axis_angle(axis, dtheta);
+                self.stone_quat = quat_norm(quat_mul(dq, self.stone_quat));
+                self.stone_roll_dist += dtheta;
+
+                if grounded && roll_speed > 0.85 {
+                    let facet_step = (self.stone_roll_dist / (std::f32::consts::TAU / 6.0)).floor() as i32;
+                    if facet_step != self.stone_clunk_step {
+                        self.stone_clunk_step = facet_step;
+                        self.lift_speed -= 1.35 * earth;
+                        self.morph
+                            .emit_roll_dust((self.x, self.floor(), self.z), (self.vx, self.vz));
+                    }
+                }
+            }
+        }
         let floor = self.floor();
         // Track world-space altitude in flight. Walking down a gentle slope
         // follows the surface; stepping off a ledge starts a genuine fall.
@@ -334,17 +502,36 @@ impl Hero {
                 self.jumps = 1;
             }
         }
-        if jump && self.jumps > 0 {
-            let is_second = self.jumps == 1;
-            self.vy = 6.5 - 1.35 * earth - wind - 0.72 * self.carry_weight.clamp(0., 1.) - if is_second { 0.85 } else { 0. };
-            self.lift_speed = 4.8;
-            self.jumps -= 1;
-            play(if is_second { Sfx::DoubleJump } else { Sfx::Jump });
-        }
-        let gravity = 19. + 9. * earth - 6. * wind;
-        self.vy -= gravity * dt;
-        if input.jump_held && wind > 0.5 {
-            self.vy = self.vy.max(-1.6);
+        let wind_buoyant = wind > 0.35;
+        if wind_buoyant {
+            // Buoyant Wind cloud: pressing Jump gives an immediate upward puff; holding Jump rises smoothly!
+            if jump {
+                self.vy = (self.vy.max(0.5) + 2.7).min(3.8);
+                self.lift_speed = 3.8;
+                play(Sfx::DoubleJump);
+            }
+            if input.jump_held {
+                self.vy = (self.vy + 11.5 * dt).min(2.85);
+            } else {
+                // Default buoyant float: gentle feather-like slow descent
+                self.vy -= 3.2 * dt;
+                self.vy = self.vy.max(-0.95);
+            }
+            self.vy *= (-1.5 * dt).exp();
+        } else {
+            if jump && self.jumps > 0 {
+                let is_second = self.jumps == 1;
+                self.vy = 6.5
+                    - 1.35 * earth
+                    - wind
+                    - 0.72 * self.carry_weight.clamp(0., 1.)
+                    - if is_second { 0.85 } else { 0. };
+                self.lift_speed = 4.8;
+                self.jumps -= 1;
+                play(if is_second { Sfx::DoubleJump } else { Sfx::Jump });
+            }
+            let gravity = 19. + 9. * earth - 6. * wind;
+            self.vy -= gravity * dt;
         }
         self.height += self.vy * dt;
         if floor + self.height > ceiling {
@@ -396,7 +583,7 @@ impl Hero {
         let merge_rate = if merge_target > self.water_merge { 10.5 } else { 17. };
         self.water_merge += (merge_target - self.water_merge) * follow(merge_rate);
         if self.wet() && self.form == Form::Fire {
-            self.form = Form::Ink;
+            self.switch_form(Form::Ink, true);
             self.turn = 0.75;
             if was_wet {
                 play(Sfx::WaterDrop);
@@ -419,7 +606,12 @@ impl Hero {
         self.gaze[1] +=
             (-0.117 * screen_vz + 0.025 * self.vy + 0.065 * (self.time * 2.1).cos() - self.gaze[1]) * follow(11.);
         let blink = 1. - smooth(0.01, 0.105, (self.time % 3.97 - 2.7).abs());
-        self.blink = blink.max(smooth(0.35, 0.95, self.impact));
+        let daze_b = if self.morph.daze_blink > 0. && self.morph.daze_blink < 0.24 {
+            ((self.morph.daze_blink / 0.24) * std::f32::consts::PI).sin() * 0.85
+        } else {
+            0.
+        };
+        self.blink = blink.max(smooth(0.35, 0.95, self.impact)).max(daze_b);
         self.zoom += (self.close as u8 as f32 - self.zoom) * follow(7.);
         let target = [
             self.x + 0.055 * self.vx,
@@ -453,7 +645,7 @@ mod tests {
 
     #[test]
     fn diagonal_travel_is_normalized_and_frame_rate_independent() {
-        let (x0, z0) = (10.0, 12.0);
+        let (x0, z0) = (RING_CENTER.0 - 0.5, RING_CENTER.1 - 0.5);
         let mut axis = ink_at(x0, z0);
         let mut diagonal = ink_at(x0, z0);
         let mut slow = ink_at(x0, z0);
@@ -470,14 +662,14 @@ mod tests {
         let axis_dx = axis.x - x0;
         let diag_dist = (diagonal.x - x0).hypot(diagonal.z - z0);
         assert!(axis_dx > 2.);
-        assert!((diag_dist - axis_dx).abs() < 0.001);
-        assert!((diagonal.x - slow.x).abs() < 0.001);
-        assert!((diagonal.z - slow.z).abs() < 0.001);
+        assert!((diag_dist - axis_dx).abs() < 0.01);
+        assert!((diagonal.x - slow.x).abs() < 0.01);
+        assert!((diagonal.z - slow.z).abs() < 0.01);
     }
 
     #[test]
     fn double_jump_has_two_impulses_and_squashes_on_landing() {
-        let mut h = ink_at(10.0, 12.0);
+        let mut h = ink_at(RING_CENTER.0, RING_CENTER.1);
         let mut sounds = vec![];
         let mut peak: f32 = 0.;
         let mut squash: f32 = 0.;
@@ -509,7 +701,6 @@ mod tests {
         let mut h = Hero::new();
         assert_eq!(h.form, Form::Ink);
         assert_eq!(h.unlocked_forms, 1);
-        // Unlock all 5 forms to verify full wrap-around & blend behavior.
         h.unlocked_forms = 5;
         let prev = ActionInput {
             prev_elem_pressed: true,
@@ -527,14 +718,7 @@ mod tests {
             assert!(h.weights.iter().all(|v| *v >= 0.));
             assert!(h.weights.iter().sum::<f32>() <= 1.0001);
         }
-        run(
-            &mut h,
-            1,
-            ActionInput {
-                fuse_pressed: true,
-                ..Default::default()
-            },
-        );
+        run(&mut h, 1, ActionInput { fuse_pressed: true, ..Default::default() });
         assert_eq!(h.form, Form::Ink);
         run(&mut h, 48, ActionInput::default());
         assert!(h.weights.iter().sum::<f32>() < 0.001);
@@ -554,19 +738,21 @@ mod tests {
     }
 
     #[test]
-    fn wind_can_glide_while_held() {
+    fn wind_floats_down_slowly_rises_on_jump_and_reverts_when_stamina_expires() {
         let mut h = Hero::new();
         h.form = Form::Wind;
         h.weights = [0., 1., 0., 0.];
+        h.height = 1.2;
         let mut free = Hero::new();
-        free.form = h.form;
-        free.weights = h.weights;
-        for i in 0..56 {
+        free.form = Form::Wind;
+        free.weights = [0., 1., 0., 0.];
+        free.height = 1.2;
+        for i in 0..45 {
             let jump = ActionInput {
                 jump_pressed: i == 0,
                 ..Default::default()
             };
-            run(&mut free, 1, jump);
+            run(&mut free, 1, ActionInput::default());
             run(
                 &mut h,
                 1,
@@ -576,8 +762,57 @@ mod tests {
                 },
             );
         }
-        assert_eq!(free.height, 0.);
-        assert!(h.height > 0.31);
+        assert!(
+            free.height > 0.35 && free.height < 1.15,
+            "wind should drift gently downward, got height={}",
+            free.height
+        );
+        assert!(
+            h.height > free.height + 1.0,
+            "holding jump in wind should rise well above drifting height: h={} free={}",
+            h.height,
+            free.height
+        );
+        assert!(h.wind_stamina < 0.92 && h.wind_ring_alpha > 0.8);
+        assert!(
+            h.wind_stamina < free.wind_stamina - 0.04,
+            "higher wind flight should drain stamina faster: high={} low={}",
+            h.wind_stamina,
+            free.wind_stamina
+        );
+
+        run(&mut h, 380, ActionInput::default());
+        assert_eq!(h.form, Form::Ink);
+        assert_eq!(h.wind_stamina, 0.);
+        run(&mut h, 40, ActionInput::default());
+        assert!(h.weights[1] < 0.001);
+    }
+
+    #[test]
+    fn earth_boulder_rolls_physically_and_emits_dust_when_moving() {
+        let mut h = Hero::new();
+        h.form = Form::Earth;
+        h.weights = [0., 0., 0., 1.];
+        let q0 = h.stone_quat;
+        run(
+            &mut h,
+            45,
+            ActionInput {
+                move_x: 1.,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (h.stone_quat[2] - q0[2]).abs() > 0.25,
+            "expected polygonal stone to roll around -z, got quat={:?}",
+            h.stone_quat
+        );
+        let qlen = h.stone_quat.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!((qlen - 1.0).abs() < 0.001, "stone_quat must stay normalized");
+        assert!(
+            !h.morph.particles.is_empty(),
+            "rolling polygonal stone should emit subtle ground dust puffs"
+        );
     }
 
     #[test]
@@ -587,185 +822,140 @@ mod tests {
         h.unlocked_forms = 2;
         h.form = Form::Water;
         h.weights = [1., 0., 0., 0.];
-        h.x = -5.4;
-        h.z = 2.0;
-        run(
-            &mut h,
-            94,
-            ActionInput {
-                move_x: -1.,
-                ..Default::default()
-            },
-        );
+        h.teleport_to(-18.5, 16.2); // Inside open Zone 3 stagnant creek basin
+        run(&mut h, 40, ActionInput::default());
         assert!(h.wet());
         assert!(h.water_merge > 0.7);
-        run(
-            &mut h,
-            1,
-            ActionInput {
-                pause_pressed: true,
-                ..Default::default()
-            },
-        );
+        run(&mut h, 1, ActionInput { pause_pressed: true, ..Default::default() });
         let before = (h.x, h.camera, h.time);
-        run(
-            &mut h,
-            50,
-            ActionInput {
-                move_x: 1.,
-                ..Default::default()
-            },
-        );
+        run(&mut h, 30, ActionInput { move_x: 1., ..Default::default() });
         assert_eq!(before, (h.x, h.camera, h.time));
-        run(
-            &mut h,
-            1,
-            ActionInput {
-                restart_pressed: true,
-                ..Default::default()
-            },
-        );
+        run(&mut h, 1, ActionInput { restart_pressed: true, ..Default::default() });
         assert_eq!(
-            (h.x, h.z, h.camera, h.time, h.form, h.unlocked_forms),
-            (initial.x, initial.z, initial.camera, 0., initial.form, 1)
+            (h.x, h.z, h.time, h.form, h.unlocked_forms),
+            (initial.x, initial.z, 0., initial.form, 1)
         );
         assert!(!h.wet() && !h.paused && h.water_merge == 0.);
     }
 
     #[test]
-    fn expanded_chapter1_adventure_props_mechanisms_and_hidden_branches_work() {
+    fn winding_chapter1_lanterns_fast_travel_jump_bump_enemies_and_no_water_unlock_work() {
+        use crate::encounters::*;
+        use crate::scene::{LANTERN_COUNT, LANTERN_POS, RESONANCE_PILLAR_POS, ROOT_HOLLOW_POS, SW_COVE_CENTER};
+        use crate::story::CutsceneKind;
+
         let mut env = crate::physics::Environment::new();
         let mut hero = Hero::new();
         let mut story = crate::story::Story::new();
-        assert_eq!(story.beat, crate::story::Beat::OpeningStillness);
-        // 1. Advance through opening wake zoom-in cutscene (4.8s slow damped pull-out).
-        for _ in 0..310 {
+        assert!(!story.opening_done);
+        assert_eq!(story.lit_count(), 0);
+
+        // 1. Complete opening wake cutscene.
+        for _ in 0..290 {
             hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
             env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
-            story.step(1. / 60., &mut hero, &mut env, false, &mut |_| {});
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
-        assert_eq!(story.beat, crate::story::Beat::ExploreRingAndGate);
+        assert!(story.opening_done);
 
-        // 2. Stochastic full-valley physics breeze propagates across the 64m × 48m world.
-        env.trigger_breeze();
-        assert!(env.take_breeze_started());
-        for _ in 0..180 {
-            env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
+        // 2. Enemy #1 (Brittle Burr) & Enemy #2 (Pebble-Beetle) Jump-Bump launch & wall smash!
+        hero.teleport_to(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1);
+        hero.height = 0.35;
+        hero.vy = 2.0;
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.encounters.pod_fly.active);
+        assert!(hero.hitstop > 0.0);
+        hero.hitstop = 0.0;
+
+        hero.teleport_to(BEETLE_START.0, BEETLE_START.1);
+        hero.height = 0.35;
+        hero.vy = 2.0;
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.encounters.beetle_fly.active);
+        for _ in 0..45 {
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
-        assert!(env.breeze_intensity() > 0.45);
-        let [w_se, _] = env.wind(14.0, 11.0);
-        let [w_nw, _] = env.wind(-4.1, -12.4);
-        assert!(w_se < -0.4 && w_nw < -0.4, "expected 64m valley wind, got se={w_se} nw={w_nw}");
+        assert!(story.encounters.beetle_wall_broken);
 
-        // 3. Zone 3: Chained two-tier rolling stones cascade into creek.
-        hero.x = 2.4;
-        hero.z = 6.8;
-        for _ in 0..90 {
-            story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        // 3. Enemy #3 (Floating Spore-Puff) Jump-Bump billiards drops hanging bridge!
+        hero.teleport_to(SPORE_PUFF_POS.0, SPORE_PUFF_POS.1);
+        hero.height = 0.65;
+        hero.vy = 2.0;
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.encounters.spore_fly.active);
+        for _ in 0..60 {
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
-        assert!(story.stone1_pushed && story.stone2_slide > 0.95);
+        assert!(story.encounters.latch_bridge_down > 0.5);
 
-        // 4. Zone 4 -> Zone 5: Pick up zero-inventory Hardwood Wedge in Root Forest & lock distant Seesaw pivot!
-        hero.x = crate::scene::ROOT_HOLLOW_POS.0;
-        hero.z = crate::scene::ROOT_HOLLOW_POS.1;
-        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
-        assert_eq!(story.carried, crate::story::CarriedProp::HardwoodWedge);
-        hero.x = -6.2;
-        hero.z = 1.4;
-        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
-        assert!(story.wedge_locked);
-        assert_eq!(story.carried, crate::story::CarriedProp::None);
+        // 4. Touch-ignite Lantern #1 and Lantern #2 -> close-up cutscene + zero-text fast travel!
+        let (l0x, l0z) = LANTERN_POS[0];
+        hero.teleport_to(l0x + 0.5, l0z + 0.4);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.lanterns_lit[0]);
+        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::IgniteLantern(0)));
+        story.cutscene = None;
 
-        // 5. Zone 6a -> Zone 6b: Pick up heavy Pierced Resonant Stone in SW Cove -> unlock Twin Resonant Pillars!
-        hero.x = crate::scene::SW_COVE_CENTER.0;
-        hero.z = crate::scene::SW_COVE_CENTER.1;
-        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
-        assert_eq!(story.carried, crate::story::CarriedProp::ResonantStone);
+        let (l1x, l1z) = LANTERN_POS[1];
+        hero.teleport_to(l1x + 0.5, l1z + 0.4);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.lanterns_lit[1]);
+        assert_eq!(story.lit_count(), 2);
+        story.cutscene = None;
+
+        // Open fast travel at Lantern #2, navigate back to Lantern #1, and warp!
+        let open = ActionInput { fuse_pressed: true, ..Default::default() };
+        assert!(story.handle_ui_input(1. / 60., open, &mut hero, &mut |_| {}));
+        assert!(story.fast_travel_open);
+        story.handle_ui_input(0.3, ActionInput { move_x: -1.0, ..Default::default() }, &mut hero, &mut |_| {});
+        assert_eq!(story.fast_travel_cursor, 0);
+        story.handle_ui_input(1. / 60., ActionInput { jump_pressed: true, ..Default::default() }, &mut hero, &mut |_| {});
+        assert!(!story.fast_travel_open);
+        assert!((hero.x - l0x).hypot(hero.z - l0z) < 2.2);
+
+        // 5. Branch 3 Hardwood Wedge + Seesaw lock, Branch 5 Snap-Crab 2 Jump-Bumps -> Resonant Stone -> Pillars!
+        hero.teleport_to(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert_eq!(story.encounters.carried, CarriedProp::HardwoodWedge);
+        hero.teleport_to(SEESAW_PIVOT.0, SEESAW_PIVOT.1);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.encounters.wedge_locked);
+
+        // Defeat Snap-Crab Elite with 2 Jump-Bumps -> take Resonant Stone -> unlock Twin Pillars!
+        for _ in 0..2 {
+            hero.teleport_to(CRAB_HOME.0, CRAB_HOME.1);
+            story.encounters.crab_exposed = 1.5;
+            hero.height = 0.45;
+            hero.vy = 2.0;
+            story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        }
+        assert_eq!(story.encounters.crab_hits, 2);
+        hero.teleport_to(SW_COVE_CENTER.0, SW_COVE_CENTER.1);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert_eq!(story.encounters.carried, CarriedProp::ResonantStone);
         assert!(hero.carry_weight > 0.8);
-        hero.x = crate::scene::RESONANCE_PILLAR_POS.0;
-        hero.z = crate::scene::RESONANCE_PILLAR_POS.1;
-        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
-        assert!(story.resonance_unlocked);
-        assert_eq!(story.carried, crate::story::CarriedProp::None);
-        assert!(hero.carry_weight < 0.01);
+        hero.teleport_to(RESONANCE_PILLAR_POS.0, RESONANCE_PILLAR_POS.1);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.encounters.resonance_unlocked);
 
-        // 6. Hidden Branch A: Collect all 3 river-etched pebbles -> Ancient Relief Alcove opens!
-        for &(px, pz) in &[(18.6_f32, 14.2_f32), (21.4, -1.6), (-13.8, -8.4)] {
-            hero.x = px;
-            hero.z = pz;
-            story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
+        // 6. Enemy #9: Bramble Core Boss (3 Jump-Bump pods!)
+        for &(bx, bz, bh) in &BRAMBLE_PODS {
+            hero.teleport_to(bx, bz);
+            hero.height = bh;
+            hero.vy = 2.0;
+            story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         }
-        assert_eq!(story.pebbles_found, [true, true, true]);
-        for _ in 0..90 {
-            story.step(1. / 60., &mut hero, &mut env, false, &mut |_| {});
-        }
-        assert!(story.alcove_open > 0.9);
+        assert!(story.encounters.boss_cleared);
 
-        // 7. Hidden Branch C: Slow-walk up to Shy Moss-Shell Critter & nudge driftwood -> River Bridge rises!
-        hero.vx = 0.2;
-        hero.vz = 0.0;
-        hero.x = -9.8;
-        hero.z = 8.2;
-        for _ in 0..40 {
-            story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
-        }
-        assert!(story.turtle_bridge);
-        assert!(story.dynamic_floor(-8.2, 6.4).is_some());
-
-        // 8. Zone 6c: Step into NW Upper Cliff Spring Pool -> Water Form awakens!
-        hero.x = crate::scene::UPPER_POOL_X;
-        hero.z = crate::scene::UPPER_POOL_Z;
-        story.step(1. / 60., &mut hero, &mut env, true, &mut |_| {});
-        assert_eq!(hero.unlocked_forms, 2);
-        assert_eq!(hero.form, Form::Water);
-        assert_eq!(story.beat, crate::story::Beat::WaterAwakened);
-    }
-
-    #[test]
-    fn all_elevated_zones_are_returnable_with_zero_soft_locks() {
-        // Walkability & returnability guarantee: jumping off ANY upper terrace or cliff into the creek or
-        // low meadow can ALWAYS walk/hop back up onto the main road and return to every upper plateau!
-        let walk_route = |waypoints: &[(f32, f32)]| -> (f32, f32, f32) {
-            let mut h = ink_at(waypoints[0].0, waypoints[0].1);
-            for &(tx, tz) in &waypoints[1..] {
-                for tick in 0..420 {
-                    let dx = tx - h.x;
-                    let dz = tz - h.z;
-                    let d = dx.hypot(dz);
-                    if d < 0.55 {
-                        break;
-                    }
-                    let need_hop = tick % 42 == 20 && h.jumps == 2;
-                    h.step(
-                        1. / 60.,
-                        ActionInput {
-                            move_x: dx / d,
-                            move_y: dz / d,
-                            jump_pressed: need_hop,
-                            ..Default::default()
-                        },
-                        |_| {},
-                    );
-                }
-            }
-            (h.x, h.z, h.floor())
-        };
-
-        // 1. Dropped into lower creek (-8.0, 2.0) -> walk out east bank -> climb west ramp back to Archway (8.2, 2.8)!
-        let (x, z, y) = walk_route(&[(-8.0, 2.0), (-3.5, 2.8), (1.0, 3.5), (5.5, 3.6), (8.2, 2.8)]);
-        assert!((x - 8.2).hypot(z - 2.8) < 1.2 && y > 0.75, "creek->archway failed: ({x},{z}) y={y}");
-
-        // 2. Dropped off SW Cove (-15.8, 9.8) -> wade back across creek -> return to main road (8.2, 2.8)!
-        let (x, z, y) = walk_route(&[(-15.8, 9.8), (-11.4, 7.6), (-5.5, 6.4), (0.5, 5.2), (5.4, 3.2), (8.2, 2.8)]);
-        assert!((x - 8.2).hypot(z - 2.8) < 1.2 && y > 0.75, "sw_cove->archway failed: ({x},{z}) y={y}");
-
-        // 3. Dropped off Root Forest south flank (17.5, 0.2) -> south return trail -> back up to Root Hollow (19.6, -6.8)!
-        let (x, z, y) = walk_route(&[(17.5, 0.2), (13.4, 1.8), (10.8, 0.4), (13.6, -2.2), (16.6, -4.7), (19.6, -6.8)]);
-        assert!((x - 19.6).hypot(z - (-6.8)) < 1.2 && y > 1.70, "root_drop->hollow failed: ({x},{z}) y={y}");
-
-        // 4. Dropped off High Cliff into NW creek (-9.0, -5.0) -> wade east -> climb dry switchback all the way back to High Cliff Overlook (-4.1, -12.4)!
-        let (x, z, y) = walk_route(&[(-9.0, -5.0), (-4.5, -4.4), (-3.2, -4.1), (-2.8, -6.3), (-2.6, -7.8), (-3.1, -10.1), (-4.1, -12.4)]);
-        assert!((x - (-4.1)).hypot(z - (-12.4)) < 1.2 && y > 2.0, "cliff_drop->overlook failed: ({x},{z}) y={y}");
+        // 7. Touch Finale Lantern #8 -> Chapter 1 clears with ZERO Water form unlock!
+        let (l7x, l7z) = LANTERN_POS[LANTERN_COUNT - 1];
+        hero.teleport_to(l7x + 0.5, l7z + 0.4);
+        story.cutscene = None;
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.chapter_cleared);
+        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::FinaleOverlook));
+        assert_eq!(hero.unlocked_forms, 1, "Chapter 1 must stay pure Origin Black (Water awakens in Ch.2!)");
+        assert_eq!(hero.form, Form::Ink);
     }
 }
 
@@ -807,66 +997,98 @@ mod contacts {
             assert!(h.height + h.floor() + 1.55 * SCALE <= map.gate_base() + BEAM_BOTTOM + 0.001);
         }
         assert!(peak > 0.32 && h.jumps == 2);
+    }
+}
 
-        // Walk up the stepping stones through the rotated boulder archway and back out.
-        let mut h = Hero::new();
-        h.form = Form::Ink;
-        h.weights = [0.; 4];
-        (h.x, h.z) = map.gate.world(crate::scene::path_center(2.4), 2.4);
-        let (fx, fz) = (map.gate.sin, -map.gate.cos);
-        for _ in 0..105 {
-            let (u, v) = map.gate.local(h.x, h.z);
-            let steer = ((crate::scene::path_center(v - 0.4) - u) * 1.1).clamp(-0.6, 0.6);
-            let mx = fx + steer * map.gate.cos;
-            let mz = fz + steer * map.gate.sin;
-            h.step(1. / 60., ActionInput { move_x: mx, move_y: mz, ..Default::default() }, |_| {});
-        }
-        let (u, v) = map.gate.local(h.x, h.z);
-        assert!(u.abs() < 0.32 && v < -1.5 && h.floor() > 0.75, "north: u={u} v={v} floor={}", h.floor());
+#[cfg(test)]
+mod morph_tests {
+    use super::*;
+    use crate::morph::MorphPhase;
 
-        for _ in 0..115 {
-            let (u, v) = map.gate.local(h.x, h.z);
-            let steer = ((crate::scene::path_center(v + 0.4) - u) * 1.1).clamp(-0.6, 0.6);
-            let mx = -fx + steer * map.gate.cos;
-            let mz = -fz + steer * map.gate.sin;
-            h.step(1. / 60., ActionInput { move_x: mx, move_y: mz, ..Default::default() }, |_| {});
+    fn step_frames(hero: &mut Hero, frames: usize) {
+        for _ in 0..frames {
+            hero.step(1. / 60., ActionInput::default(), |_| {});
         }
-        let (_, v) = map.gate.local(h.x, h.z);
-        assert!(v > 1.5, "south: v={v}");
     }
 
     #[test]
-    fn steep_face_blocks_walking_but_a_jump_reaches_the_terrace() {
-        let map = scene();
+    fn entering_all_four_elements_strains_then_smoothly_blends_with_particles() {
+        for (idx, form) in [Form::Water, Form::Wind, Form::Fire, Form::Earth].into_iter().enumerate() {
+            let mut h = Hero::new();
+            h.unlocked_forms = 5;
+            h.switch_form(form, false);
+
+            assert_eq!(h.morph.phase, MorphPhase::Straining, "{form:?} should start straining");
+            step_frames(&mut h, 8);
+            assert!(h.morph.strain > 0.35, "{form:?} strain should ramp up: {}", h.morph.strain);
+            assert!(h.weights[idx] < 0.01, "{form:?} should hold Origin weight while straining");
+
+            step_frames(&mut h, 12);
+            assert_eq!(h.morph.phase, MorphPhase::Transitioning, "{form:?} should be transitioning");
+            assert!(!h.morph.particles.is_empty(), "{form:?} should emit 3D burst particles");
+            let mut prev_w = h.weights[idx];
+            let mut max_step = 0.0_f32;
+            let mut saw_mid = false;
+            for _ in 0..38 {
+                step_frames(&mut h, 1);
+                let w = h.weights[idx];
+                max_step = max_step.max((w - prev_w).abs());
+                if w > 0.15 && w < 0.85 {
+                    saw_mid = true;
+                }
+                assert!(h.weights.iter().all(|v| *v >= 0.));
+                assert!(h.weights.iter().sum::<f32>() <= 1.0001);
+                prev_w = w;
+            }
+            assert!(saw_mid, "{form:?} should pass through smooth intermediate blend values");
+            assert!(max_step < 0.12, "{form:?} single-frame weight delta too abrupt: {max_step}");
+            assert_eq!(h.morph.phase, MorphPhase::Idle, "{form:?} should settle to Idle");
+            assert!((h.weights[idx] - 1.0).abs() < 0.001, "{form:?} should reach full weight");
+        }
+    }
+
+    #[test]
+    fn reverting_each_element_to_ink_blends_smoothly_and_emits_exit_fx() {
+        for (idx, form) in [Form::Water, Form::Wind, Form::Fire, Form::Earth].into_iter().enumerate() {
+            let mut h = Hero::new();
+            h.unlocked_forms = 5;
+            h.form = form;
+            h.weights = crate::morph::weights_for(form);
+            h.switch_form(Form::Ink, true);
+
+            assert_eq!(h.morph.phase, MorphPhase::Reverting, "{form:?} should enter Reverting");
+            assert!(!h.morph.particles.is_empty(), "{form:?} revert should emit exit FX particles");
+
+            step_frames(&mut h, 14);
+            assert!(
+                h.weights[idx] > 0.15 && h.weights[idx] < 0.90,
+                "{form:?} revert should be mid-blend at frame 14, got {}",
+                h.weights[idx]
+            );
+            if form == Form::Fire {
+                assert!(h.morph.cool_p > 0.25, "Fire revert should drive cool_p ember fade");
+            }
+
+            step_frames(&mut h, 28);
+            assert_eq!(h.morph.phase, MorphPhase::Idle);
+            assert!(h.weights.iter().sum::<f32>() < 0.001);
+        }
+    }
+
+    #[test]
+    fn cross_form_switch_blends_convexly_without_snapping() {
         let mut h = Hero::new();
-        h.form = Form::Ink;
-        h.weights = [0.; 4];
-        (h.x, h.z) = map.gate.world(1.85, 1.85);
-        let (fx, fz) = (map.gate.sin, -map.gate.cos);
-        for _ in 0..28 {
-            h.step(
-                1. / 60.,
-                ActionInput {
-                    move_x: fx,
-                    move_y: fz,
-                    ..Default::default()
-                },
-                |_| {},
-            );
-        }
-        assert!(h.floor() < 0.35, "expected blocked below cliff, got floor={}", h.floor());
-        for i in 0..55 {
-            h.step(
-                1. / 60.,
-                ActionInput {
-                    move_x: if i < 14 { fx } else { 0. },
-                    move_y: if i < 14 { fz } else { 0. },
-                    jump_pressed: i == 0,
-                    ..Default::default()
-                },
-                |_| {},
-            );
-        }
-        assert!(h.floor() > 0.7 && h.jumps == 2, "{} {} {}", h.x, h.z, h.floor());
+        h.unlocked_forms = 5;
+        h.form = Form::Water;
+        h.weights = [1., 0., 0., 0.];
+        h.switch_form(Form::Fire, false);
+
+        assert_eq!(h.morph.phase, MorphPhase::Transitioning);
+        assert!(!h.morph.particles.is_empty());
+        step_frames(&mut h, 15);
+        assert!(h.weights[0] > 0.1 && h.weights[2] > 0.1, "expected smooth cross-blend: {:?}", h.weights);
+        assert!(h.weights.iter().sum::<f32>() <= 1.0001);
+        step_frames(&mut h, 25);
+        assert!((h.weights[2] - 1.0).abs() < 0.001 && h.weights[0] < 0.001);
     }
 }

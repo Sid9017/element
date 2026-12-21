@@ -13,6 +13,7 @@ uniform vec4 forms;
 uniform vec4 face;       // yaw, pitch, blink, morph
 uniform vec4 positionTime;
 uniform vec4 waterMerge; // merge (0..1), live_water_y, edge_dist, speed
+uniform vec4 morphFx;    // strain, burst_swell, cool_p, ripple
 out vec4 finalColor;
 
 float band(float edge, float v) {
@@ -155,7 +156,16 @@ void main() {
     float smile = .022 - .88*abs(uv.x);
     float eyeW = mix(.101, .082, m) * cos(a*.64);
     float eyeH = mix(mix(.196+motion.z*.15,.025,face.z), mix(.152,.020,face.z), m);
-    float eye = length(vec2(uv.x/eyeW, (uv.y-face.z*smile)/eyeH));
+    float eyeOval = length(vec2(uv.x/eyeW, (uv.y-face.z*smile)/eyeH));
+    // Straining `> <` chevron squint (mirrored in abs(uv.x) & abs(uv.y), apex pointing inward toward nose!)
+    float strainAmt = smoothstep(0.08, 0.36, morphFx.x);
+    vec2 cp = vec2(uv.x, abs(uv.y));
+    vec2 ca = vec2(-0.056 * cos(a * .64), 0.0);
+    vec2 cb = vec2(0.068 * cos(a * .64), 0.086);
+    vec2 cba = cb - ca;
+    float ch = clamp(dot(cp - ca, cba) / max(0.0001, dot(cba, cba)), 0.0, 1.0);
+    float chevDist = length(cp - ca - cba * ch) / 0.032;
+    float eye = mix(eyeOval, chevDist, strainAmt);
     float shine = (.22*pow(h,20.)+.26*band(.971,h)+.41*band(.991,h))*smoothstep(1.4,2.7,eye);
 
     vec3 ink = mix(vec3(.022,.024,.047),vec3(.068,.075,.124),smoothstep(-.16,.8,ndl));
@@ -189,17 +199,31 @@ void main() {
     wind += vec3(.065,.05,.04)*band(.44,ndl)+rim*.2;
 
     float center = 1.-length(vec2(screen.x*1.5, (screen.y+.19)*1.32)) + .095*sin(12.*d.x-5.*t+d.z*9.);
-    vec3 fire = mix(vec3(.98,.15,.035),vec3(1.,.54,.045),smoothstep(.08,.42,center));
-    fire = mix(fire,vec3(1.,.84,.25),smoothstep(.39,.76,center));
+    float igniteFlash = max(0., morphFx.y) * 0.45;
+    vec3 fire = mix(vec3(.98,.15,.035),vec3(1.,.54,.045),smoothstep(.08,.42,center + igniteFlash));
+    fire = mix(fire,vec3(1.,.88,.30),smoothstep(.39,.76,center + igniteFlash));
     fire += rim*vec3(1.,.55,.06);
+    // Dying ember shift when extinguishing Fire back to Origin Ink (`cool_p`)
+    if (morphFx.z > 0.001) {
+        float cpCool = clamp(morphFx.z, 0.0, 1.0);
+        vec3 ember = mix(vec3(.78,.16,.05), vec3(.10,.04,.05), clamp(cpCool * 1.15 + (1.0 - clamp(center, 0.0, 1.0)) * 0.35 * cpCool, 0.0, 1.0));
+        fire = mix(fire, ember, clamp(cpCool * 1.35, 0.0, 1.0));
+    }
 
-    vec3 stone = mix(vec3(.31,.145,.13),vec3(.84,.48,.23),.26*ndl+.46*band(.25,ndl)+.22);
-    stone += vec3(.18,.21,.12)*band(.66,ndl);
-    float seam = abs(sin(d.x*5. + d.y*3.+.36*sin(d.z*20.))+.4*sin(d.z*13.));
-    stone += vec3(.48,.52,.17)*(1.0-band(.052,seam))*smoothstep(.55,.87,abs(d.x));
+    // Bold crack-free 3-tone stepped polygonal iron-umber & sandstone rock shading + crisp bevel edge highlight!
+    vec3 stoneDark = vec3(.25, .20, .18);
+    vec3 stoneMid  = vec3(.48, .38, .32);
+    vec3 stoneLit  = vec3(.78, .58, .44);
+    vec3 stone = mix(stoneDark, stoneMid, band(-0.10, ndl));
+    stone = mix(stone, stoneLit, band(0.42, ndl));
+    // Subtle sunlit top-bevel catchlight along chiseled polygon edges
+    float edgeCrease = clamp(length(fwidth(n)) * 2.2, 0.0, 1.0);
+    stone += vec3(.22, .18, .14) * edgeCrease * smoothstep(-0.15, 0.75, ndl);
+    stone += vec3(.08, .09, .10) * rim;
 
     vec3 body = ink * max(0.,1.-dot(forms,vec4(1.))) + forms.x*water + forms.y*wind + forms.z*fire + forms.w*stone;
-    body = mix(body, vec3(1.,.95,.68), face.w*rim);
+    float rimGlow = clamp(face.w * 0.72 + max(0., morphFx.y) * 0.85 + morphFx.x * 0.32, 0.0, 1.0);
+    body = mix(body, vec3(1.,.95,.68), rimGlow * rim);
     float mask = smoothstep(.1,.3,dot(d,V)) * mix(1.0, smoothstep(0.015, 0.06, above), m);
     vec3 white = mix(vec3(1.,.995,.96),vec3(.063,.103,.18),forms.y);
     body = mix(body, body * mix(.58, .38, m), mask * (1. - band(1.14, eye)) * mix(.58, .75, m));

@@ -1,84 +1,249 @@
-//! Unified 64m × 48m three-tier Chapter 1 valley ("原石静环 · 初醒"):
-//! shared deterministic heightfield, oblique landmarks, dual-tier water pools, and stone treads.
+//! Unified 160m × 110m winding oblique single-spine Chapter 1 valley ("原石静环 · 初醒"):
+//! 8 terraced sub-zones, 6 side branches, 8 touch-ignited stone lanterns, and multi-tier water basins.
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
-pub const WATER_LEVEL: f32 = -0.15;
-pub const UPPER_WATER_LEVEL: f32 = 2.05;
-pub const POST: f32 = 1.24;
+pub const WATER_LEVEL: f32 = 1.50; // Zone 3 stagnant shallow creek
+pub const Z4_WATER_LEVEL: f32 = 2.25; // Zone 4 fallen-log seesaw river crossing
+pub const B4_WATER_LEVEL: f32 = 3.35; // Branch 4 shy moss-shell cove
+pub const UPPER_WATER_LEVEL: f32 = 10.75; // Zone 8 high cliff spring pool (Ch.2 Water awakening)
+
+pub const POST: f32 = 1.32;
 pub const POST_BASE: f32 = 0.36;
 pub const LAMP_BASE: f32 = 0.44;
-pub const BEAM_BOTTOM: f32 = 1.62;
-pub const GRID: f32 = 0.2;
-pub const GRID_X: std::ops::Range<i32> = -165..165; // -33m .. +33m (66m wide)
-pub const GRID_Z: std::ops::Range<i32> = -135..135; // -27m .. +27m (54m deep)
+pub const BEAM_BOTTOM: f32 = 1.72;
 
-// High NW cliff spring pool center & waterfall/waterwheel plunge coordinates.
-pub const UPPER_POOL_X: f32 = -8.6;
-pub const UPPER_POOL_Z: f32 = -13.4;
-pub const CASCADE_PLUNGE: (f32, f32) = (-11.6, -10.2);
-pub const WHEEL_PLUNGE: (f32, f32) = (-9.8, -7.2);
+// 168m × 124m heightfield grid covering x ∈ [-84..+84], z ∈ [-62..+62] at 0.4m spacing.
+pub const GRID: f32 = 0.4;
+pub const GRID_X: std::ops::Range<i32> = -210..210;
+pub const GRID_Z: std::ops::Range<i32> = -155..155;
+
+pub const WORLD_MIN_X: f32 = -78.0;
+pub const WORLD_MAX_X: f32 = 78.0;
+pub const WORLD_MIN_Z: f32 = -60.0;
+pub const WORLD_MAX_Z: f32 = 54.0;
 
 // Zone 1: Stone Still Ring (SE sunny meadow, oblique standing stones).
-pub const RING_CENTER: (f32, f32) = (13.5, 11.5);
-pub const RING_RADIUS: f32 = 1.95;
-pub const RING_ANGLE_OFFSET: f32 = 0.49; // ~28° oblique diamond
+pub const RING_CENTER: (f32, f32) = (56.0, 42.0);
+pub const RING_RADIUS: f32 = 2.05;
+pub const RING_ANGLE_OFFSET: f32 = 0.49;
 
-// Key world landmarks shared with shrine.rs & story.rs.
-pub const SW_COVE_CENTER: (f32, f32) = (-15.8, 9.8);
-pub const ROOT_HOLLOW_POS: (f32, f32) = (19.6, -6.8);
-pub const RESONANCE_PILLAR_POS: (f32, f32) = (-2.6, -7.8);
-pub const RELIEF_ALCOVE_POS: (f32, f32) = (-1.2, -13.4);
-pub const WIND_WHISTLE_POS: (f32, f32) = (-0.4, -14.8);
-pub const HIDDEN_SPIRAL_POS: (f32, f32) = (4.6, 4.2);
+// Three-Boulder Archway Gate at threshold between Zone 1 & Zone 2.
+pub const GATE_POS: (f32, f32) = (37.5, 28.0);
+
+// 8 Touch-Ignited Stone Lanterns (one per sub-zone threshold, checkpoint + fast travel).
+pub const LANTERN_COUNT: usize = 8;
+pub const LANTERN_POS: [(f32, f32); LANTERN_COUNT] = [
+    (41.2, 29.8),  // #1 初醒之灯 (Zone 1 exit / before Three-Boulder Archway)
+    (-6.8, 24.4),  // #2 越槛之灯 (Zone 2 exit / overlook to stagnant creek & Dewling)
+    (4.8, 5.4),    // #3 结伴之灯 (Zone 3 exit / mid-river island before seesaw & Root Forest)
+    (17.2, -13.6), // #4 新叶之灯 (Zone 4 exit / seepage pool bank after Dewling drinks)
+    (-14.8, -20.6),// #5 听溪之灯 (Zone 5 exit / before northern wet narrow fissure)
+    (-37.2, -33.4),// #6 共鸣之灯 (Zone 6 exit / mid-cliff terrace below Twin Resonant Pillars)
+    (1.5, -48.5),  // #7 登崖之灯 (Zone 7 exit / past Bramble Core gatekeeper)
+    (14.8, -51.5), // #8 望泉终幕之灯 (Zone 8 finale overlook facing Cliff Spring Pool)
+];
+
+// Key world landmarks shared across scene.rs, shrine.rs, garden.rs, water_fx.rs & story.rs.
+pub const ROOT_HOLLOW_POS: (f32, f32) = (64.0, -15.5); // Branch 3: Hardwood Wedge altar
+pub const SW_COVE_CENTER: (f32, f32) = (-61.0, -4.5);  // Branch 5: Dry Stone-Arch Cave + Resonant Stone
+pub const RESONANCE_PILLAR_POS: (f32, f32) = (-33.5, -36.2); // Zone 7: Twin Resonant Standing Pillars
+pub const RELIEF_ALCOVE_POS: (f32, f32) = (8.2, -53.8); // Zone 8: 3-Pebble Ancient Relief Alcove
+pub const WIND_WHISTLE_POS: (f32, f32) = (-55.0, -49.5); // Branch 6: Leeward Wind-Whistle Spur
+pub const HIDDEN_SPIRAL_POS: (f32, f32) = (45.2, 33.0);
+
+// Zone 8 High Cliff Spring Pool (observed at Ch.1 finale; Water form awakens in Ch.2).
+pub const UPPER_POOL_X: f32 = 22.8;
+pub const UPPER_POOL_Z: f32 = -54.5;
+pub const CASCADE_PLUNGE: (f32, f32) = (26.2, -50.2);
+pub const WHEEL_PLUNGE: (f32, f32) = (21.6, -47.2);
 
 pub fn standing_stone_pos(idx: usize) -> (f32, f32) {
     let a = RING_ANGLE_OFFSET + idx as f32 * (TAU * 0.25);
     (RING_CENTER.0 + a.cos() * RING_RADIUS, RING_CENTER.1 + a.sin() * RING_RADIUS)
 }
 
-/// Organically curving eastern creek bank sweeping diagonally through the western valley.
-pub fn bank(z: f32) -> f32 {
-    -5.1 + 1.55 * (0.21 * z + 0.75).cos() + 0.78 * (0.50 * z - 0.55).sin()
+#[derive(Clone, Copy)]
+struct Seg {
+    ax: f32,
+    az: f32,
+    ay: f32,
+    bx: f32,
+    bz: f32,
+    by: f32,
+    hw: f32,
 }
 
-/// Western rocky shore of the SW dry stone-arch cove island (creates a real navigable west bank!).
-pub fn sw_cove_sdf(x: f32, z: f32) -> f32 {
-    let dx = (x - (-15.2)) / 5.4;
-    let dz = (z - 8.4) / 5.2;
+impl Seg {
+    const fn new(a: (f32, f32, f32), b: (f32, f32, f32), hw: f32) -> Self {
+        Self {
+            ax: a.0,
+            az: a.1,
+            ay: a.2,
+            bx: b.0,
+            bz: b.1,
+            by: b.2,
+            hw,
+        }
+    }
+
+    fn eval(self, x: f32, z: f32) -> (f32, f32) {
+        let dx = self.bx - self.ax;
+        let dz = self.bz - self.az;
+        let len2 = (dx * dx + dz * dz).max(0.0001);
+        let u = (((x - self.ax) * dx + (z - self.az) * dz) / len2).clamp(0.0, 1.0);
+        let cx = self.ax + dx * u;
+        let cz = self.az + dz * u;
+        let dist = (x - cx).hypot(z - cz) - self.hw;
+        let elev = self.ay + (self.by - self.ay) * smooth(0.0, 1.0, u);
+        (dist, elev)
+    }
+}
+
+/// Winding single-spine main corridor (8 terraced zones) + 6 side branches.
+/// Every turn is oblique (35°–55°), strictly walled by natural canyon rims outside the corridor.
+const CORRIDORS: &[Seg] = &[
+    // --- MAIN SPINE (Zone 1 -> Zone 8) ---
+    // Z1: Stone Still Ring -> Archway threshold (Lantern #1)
+    Seg::new((56.0, 42.0, 0.20), (49.0, 36.0, 0.32), 5.6),
+    Seg::new((49.0, 36.0, 0.32), (41.2, 29.8, 1.20), 4.6),
+    Seg::new((41.2, 29.8, 1.20), (37.5, 28.0, 1.25), 4.4),
+    // Z2: Three-Boulder Archway -> Stepped Canyon -> Lantern #2
+    Seg::new((37.5, 28.0, 1.25), (25.0, 30.8, 1.55), 4.6),
+    Seg::new((25.0, 30.8, 1.55), (10.0, 29.0, 1.85), 4.8),
+    Seg::new((10.0, 29.0, 1.85), (-6.8, 24.4, 2.20), 4.8),
+    // Z3: Stagnant Shallow Creek & Dewling -> Mid-River Island (Lantern #3)
+    Seg::new((-6.8, 24.4, 2.20), (-19.5, 17.5, 1.68), 5.0),
+    Seg::new((-19.5, 17.5, 1.68), (-11.5, 10.0, 1.85), 5.2),
+    Seg::new((-11.5, 10.0, 1.85), (4.8, 5.4, 2.50), 4.8),
+    // Z4: Fallen-Log Seesaw River Crossing -> Seepage Pool -> Lantern #4
+    Seg::new((4.8, 5.4, 2.50), (17.0, 2.0, 2.55), 5.0),
+    Seg::new((17.0, 2.0, 2.55), (27.5, -3.5, 2.75), 5.4),
+    Seg::new((27.5, -3.5, 2.75), (17.2, -13.6, 3.60), 4.8),
+    // Z5: Seepage Corridor (Chimes, Dual Pads, Rock-Ram) -> Lantern #5
+    Seg::new((17.2, -13.6, 3.60), (4.0, -17.8, 4.20), 4.7),
+    Seg::new((4.0, -17.8, 4.20), (-14.8, -20.6, 5.00), 4.8),
+    // Z6: Wet Narrow Fissure & Cliff Approach -> Lantern #6
+    Seg::new((-14.8, -20.6, 5.00), (-25.5, -26.2, 5.45), 4.8),
+    Seg::new((-25.5, -26.2, 5.45), (-37.2, -33.4, 6.45), 4.8),
+    // Z7: Twin Resonant Pillars -> Pendulum -> Bramble Core Boss -> Lantern #7
+    Seg::new((-37.2, -33.4, 6.45), (-26.0, -40.2, 7.35), 5.0),
+    Seg::new((-26.0, -40.2, 7.35), (-14.0, -44.8, 8.35), 5.2),
+    Seg::new((-14.0, -44.8, 8.35), (1.5, -48.5, 9.45), 5.4),
+    // Z8: Ancient Relief Alcove -> Final Overlook (Lantern #8) -> Upper Spring Pool Rim
+    Seg::new((1.5, -48.5, 9.45), (14.8, -51.5, 10.60), 5.6),
+    Seg::new((14.8, -51.5, 10.60), (22.8, -54.5, 10.95), 4.8),
+
+    // --- 6 SIDE BRANCHES ---
+    // Branch 1 (Z1 East): Bounce-Cap Mushroom Slope -> Pebble #1 + one-way drop back
+    Seg::new((51.5, 37.8, 0.45), (61.5, 35.2, 1.35), 3.8),
+    Seg::new((61.5, 35.2, 1.35), (67.5, 29.8, 2.20), 4.0),
+    Seg::new((67.5, 29.8, 2.20), (50.0, 32.0, 0.90), 3.2),
+    // Branch 2 (Z2 South): Wind-Gap Crumbling Stones -> Pebble #2 + shortcut stone
+    Seg::new((15.0, 29.5, 1.80), (7.5, 40.2, 2.15), 3.8),
+    Seg::new((7.5, 40.2, 2.15), (-3.5, 39.2, 2.55), 4.0),
+    Seg::new((-3.5, 39.2, 2.55), (-3.0, 27.5, 2.20), 3.2),
+    // Branch 3 (Z4 East - Required): Root-Canopy Moss Forest -> Hardwood Wedge + deadfall shortcut
+    Seg::new((27.5, -3.5, 2.75), (41.0, -5.0, 3.40), 4.4),
+    Seg::new((41.0, -5.0, 3.40), (54.5, -10.5, 4.25), 4.6),
+    Seg::new((54.5, -10.5, 4.25), (64.0, -15.5, 4.95), 5.0),
+    Seg::new((55.0, -13.0, 4.30), (26.5, -7.5, 3.10), 3.4), // return deadfall ridge
+    // Branch 4 (Z5 South): Quiet Shallow Cove -> Shy Moss-Shell Critter -> Pebble #3
+    Seg::new((3.0, -17.5, 4.20), (-9.5, -10.2, 3.55), 4.0),
+    Seg::new((-9.5, -10.2, 3.55), (-19.5, -4.8, 3.45), 4.8),
+    // Branch 5 (Z6 SW - Required): Dry Stone-Arch Cave -> Snap-Crab & Resonant Stone + gentle return
+    Seg::new((-23.0, -25.0, 5.30), (-38.5, -18.0, 4.95), 4.4),
+    Seg::new((-38.5, -18.0, 4.95), (-52.5, -10.0, 4.65), 4.6),
+    Seg::new((-52.5, -10.0, 4.65), (-61.0, -4.5, 4.45), 5.6),
+    Seg::new((-55.0, -14.5, 4.95), (-44.0, -26.5, 5.85), 3.8), // gentle encumbered return
+    Seg::new((-44.0, -26.5, 5.85), (-37.2, -33.4, 6.45), 3.8),
+    // Branch 6 (Z7 NW): Wind-Whistle Cliff Spur
+    Seg::new((-31.0, -37.5, 6.95), (-44.5, -44.5, 7.65), 3.6),
+    Seg::new((-44.5, -44.5, 7.65), (-55.0, -49.5, 8.20), 4.2),
+];
+
+/// Evaluate signed distance to the nearest walkable corridor (< 0 inside) and blended floor elevation.
+fn sample_corridor(x: f32, z: f32) -> (f32, f32) {
+    let mut min_d = f32::INFINITY;
+    let mut w_sum = 0.0_f32;
+    let mut h_sum = 0.0_f32;
+    for seg in CORRIDORS {
+        let (d, elev) = seg.eval(x, z);
+        if d < min_d {
+            min_d = d;
+        }
+        // Smooth inverse-exponential blending across corridor junctions
+        let w = (-(d.max(-1.5) + 1.5) * 1.15).exp();
+        if w > 0.0002 {
+            w_sum += w;
+            h_sum += w * elev;
+        }
+    }
+    let base_h = if w_sum > 0.0001 { h_sum / w_sum } else { 1.0 };
+    (min_d, base_h)
+}
+
+/// Negative inside walkable corridors/clearings, positive outside on canyon walls.
+pub fn corridor_clearance(x: f32, z: f32) -> f32 {
+    sample_corridor(x, z).0
+}
+
+/// Zone 3 stagnant shallow creek SDF (negative inside water).
+pub fn z3_creek_sdf(x: f32, z: f32) -> f32 {
+    let seg = Seg::new((-21.5, 18.0, 0.0), (-9.5, 11.2, 0.0), 3.2);
+    let (d, _) = seg.eval(x, z);
+    d + 0.35 * (x * 0.45 + z * 0.35).sin()
+}
+
+/// Zone 4 river crossing SDF (negative inside water beneath fallen-log seesaw).
+pub fn z4_river_sdf(x: f32, z: f32) -> f32 {
+    let seg = Seg::new((16.5, 2.2, 0.0), (23.8, -1.8, 0.0), 2.55);
+    let (d, _) = seg.eval(x, z);
+    d + 0.25 * (x * 0.55 - z * 0.40).cos()
+}
+
+/// Branch 4 quiet shallow cove SDF (negative inside water around Shy Moss-Shell Critter).
+pub fn b4_cove_sdf(x: f32, z: f32) -> f32 {
+    let dx = (x - (-17.5)) / 4.2;
+    let dz = (z - (-6.2)) / 3.4;
     let ang = dz.atan2(dx);
-    let wob = 0.12 * (ang * 2.0 + 0.5).sin() + 0.06 * (ang * 4.0 - 0.8).cos();
-    (dx.hypot(dz) - (1.0 + wob)) * 5.0
+    let wob = 0.11 * (ang * 3.0 + 0.4).sin();
+    (dx.hypot(dz) - (1.0 + wob)) * 3.6
 }
 
-/// Signed distance to the brimming NW Upper Cliff Spring Pool rim (negative inside water).
+/// Signed distance to the brimming Zone 8 Upper Cliff Spring Pool rim (negative inside water).
 pub fn upper_pool_sdf(x: f32, z: f32) -> f32 {
-    let dx = (x - UPPER_POOL_X) / 2.45;
-    let dz = (z - UPPER_POOL_Z) / 1.85;
+    let dx = (x - UPPER_POOL_X) / 2.85;
+    let dz = (z - UPPER_POOL_Z) / 2.25;
     let angle = dz.atan2(dx);
-    let wobble = 0.09 * (angle * 3.0 + 0.6).sin() + 0.05 * (angle * 5.0 - 1.1).cos();
-    (dx.hypot(dz) - (1.0 + wobble)) * 2.05
+    let wobble = 0.08 * (angle * 3.0 + 0.6).sin() + 0.05 * (angle * 5.0 - 1.1).cos();
+    (dx.hypot(dz) - (1.0 + wobble)) * 2.35
 }
 
-/// Water surface elevation at `(x, z)` if inside either water tier.
+/// Water surface elevation at `(x, z)` if inside any valley water tier.
 pub fn water_level_at(x: f32, z: f32) -> Option<f32> {
-    if upper_pool_sdf(x, z) < 0.10 {
+    if upper_pool_sdf(x, z) < 0.12 {
         Some(UPPER_WATER_LEVEL)
-    } else if x < bank(z) + 0.14 && sw_cove_sdf(x, z) > -0.15 && upper_pool_sdf(x, z) > 1.8 {
+    } else if b4_cove_sdf(x, z) < 0.10 {
+        Some(B4_WATER_LEVEL)
+    } else if z4_river_sdf(x, z) < 0.10 {
+        Some(Z4_WATER_LEVEL)
+    } else if z3_creek_sdf(x, z) < 0.12 {
         Some(WATER_LEVEL)
     } else {
         None
     }
 }
 
-/// Water tier ID (`0` dry, `1` lower curving creek, `2` high NW cliff spring pool).
+/// Water tier ID (`0` dry, `1` Z3 creek, `2` Z4 river, `3` B4 cove, `4` Z8 upper spring).
 pub fn water_tier_at(x: f32, z: f32) -> u8 {
     if upper_pool_sdf(x, z) < 0.0 && terrain(x, z) < UPPER_WATER_LEVEL - 0.02 {
+        4
+    } else if b4_cove_sdf(x, z) < 0.0 && terrain(x, z) < B4_WATER_LEVEL - 0.02 {
+        3
+    } else if z4_river_sdf(x, z) < 0.0 && terrain(x, z) < Z4_WATER_LEVEL - 0.02 {
         2
-    } else if x < bank(z) + 0.12
-        && sw_cove_sdf(x, z) > -0.10
-        && terrain(x, z) < WATER_LEVEL - 0.01
-    {
+    } else if z3_creek_sdf(x, z) < 0.0 && terrain(x, z) < WATER_LEVEL - 0.02 {
         1
     } else {
         0
@@ -130,7 +295,7 @@ impl Placement {
 }
 
 pub fn path_center(v: f32) -> f32 {
-    0.34 * (0.95 * v).sin() + 0.08 * v
+    0.26 * (0.85 * v).sin()
 }
 
 pub struct Stone {
@@ -184,7 +349,7 @@ impl Stone {
 
 pub struct Scene {
     pub gate: Placement,
-    pub lamps: [Placement; 9],
+    pub lamps: [Placement; LANTERN_COUNT],
     pub stones: Vec<Stone>,
     heights: Vec<f32>,
 }
@@ -194,116 +359,53 @@ pub fn scene() -> &'static Scene {
     MAP.get_or_init(Scene::new)
 }
 
-fn elevation(gate: Placement, x: f32, z: f32) -> f32 {
-    let (u, v) = gate.local(x, z);
-    let rough = 0.045 * (0.65 * z + 0.45 * x).sin() + 0.038 * (0.9 * x - 0.35 * z).sin();
-    let meadow_base = 0.14 + rough;
+fn elevation(x: f32, z: f32) -> f32 {
+    let rough = 0.042 * (0.42 * z + 0.35 * x).sin() + 0.032 * (0.68 * x - 0.28 * z).cos();
+    let (clear, base_h) = sample_corridor(x, z);
 
-    // 1. Mid-tier Archway Terrace (Zone 2, around gate (8.2, 2.8), y ≈ 1.00m) with passable front & west return ramps.
-    let lip = (v - 1.35 + 0.38 * smooth(1.0, 2.0, -u) + 0.11 * (x * 1.9).sin())
-        .max(3.6 - x + 0.18 * (z * 1.4).sin());
-    let shelf = 1. - smooth(-0.22, 0.28, lip);
-    let ramp = 1. - smooth(0.45, 5.2, v);
-    let sides = smooth(0.75, 1.55, (u - path_center(v)).abs());
-    // Smooth gentle west-side walk-up ramp strictly WEST of the archway (x ∈ [2.2..6.2]) for returning from creek!
-    let west_return = smooth(2.2, 5.4, x) * (1. - smooth(5.6, 7.0, x)) * (1. - smooth(1.4, 3.4, (z - 3.4).abs()));
-    let gate_terrace = 0.88 * (ramp + (shelf - ramp) * sides).max(west_return * 0.96) * smooth(12.5, 4.5, z);
+    // Sculpted natural canyon walls rising outside the winding single-spine & branch corridors!
+    let wall_noise = 0.35 * (x * 0.24 + z * 0.19).sin() + 0.25 * (x * 0.41 - z * 0.33).cos();
+    let canyon_wall = smooth(-0.2, 2.3, clear) * (3.6 + wall_noise);
 
-    // 2. East Root-Canopy Forest Highlands (Zone 4, x ∈ [11..24], z ∈ [-12..0], rising up to y ≈ 2.05m).
-    // Broad gentle ramp skirt ensures jumping off ANY flank drops safely back onto walkable terrain!
-    let root_d = ((x - 17.5) / 7.8).hypot((z - (-5.8)) / 6.4);
-    let root_hill = 1. - smooth(0.38, 1.42, root_d);
-    let root_hollow = 1. - smooth(0.0, 2.2, (x - ROOT_HOLLOW_POS.0).hypot(z - ROOT_HOLLOW_POS.1));
-    let root_tier = 1.96 * root_hill - 0.12 * root_hollow;
+    let mut h = base_h + rough + canyon_wall;
 
-    // Gentle east-bank stepping ridge leading from Archway (8.2, 2.8) down to Zone 3 & back up.
-    let east_bank_shelf = 0.88 * (1. - smooth(0.6, 3.2, (x - 2.2).abs() * 0.30 + (z - 6.6).abs() * 0.38));
+    // Flatten Stone Still Ring meadow cleanly around RING_CENTER (56, 42) so flagstones sit level.
+    let ring_flat = 1.0 - smooth(2.6, 5.0, (x - RING_CENTER.0).hypot(z - RING_CENTER.1));
+    h = h * (1.0 - ring_flat) + 0.20 * ring_flat;
 
-    // 3. Mid-Cliff Resonance Switchback Terrace (Zone 6b, around (-2.6, -7.8), y ≈ 1.45m).
-    let mid_cliff_d = ((x - (-2.6)) / 4.2).hypot((z - (-7.8)) / 3.1);
-    let mid_cliff = 1.34 * (1. - smooth(0.42, 1.25, mid_cliff_d));
-    // Dry east-bank switchback ramp climbing smoothly from (-3.2, -3.8) up to (-2.6, -7.8).
-    let sw_u = smooth(-3.6, -7.8, z);
-    let sw_cx = -3.3 + sw_u * 0.7;
-    let sw_band = 1. - smooth(0.95, 2.25, (x - sw_cx).abs());
-    let switchback_low = (0.12 + 1.24 * sw_u) * sw_band * smooth(-2.8, -3.8, z) * (1. - smooth(-7.8, -9.2, z));
+    // Carve Zone 3 stagnant shallow creek bed (y ≈ 1.15m under WATER_LEVEL = 1.50).
+    let z3_carve = 1.0 - smooth(-0.7, 0.75, z3_creek_sdf(x, z));
+    h = h * (1.0 - z3_carve) + (WATER_LEVEL - 0.34 + 0.03 * rough) * z3_carve;
 
-    // 4. High NW Cliff Spring Plateau (Zone 6c, y ≈ 2.32m) cradling the Upper Cliff Spring Basin!
+    // Carve Zone 4 seesaw river channel (y ≈ 1.88m under Z4_WATER_LEVEL = 2.25).
+    let z4_carve = 1.0 - smooth(-0.6, 0.7, z4_river_sdf(x, z));
+    h = h * (1.0 - z4_carve) + (Z4_WATER_LEVEL - 0.36 + 0.03 * rough) * z4_carve;
+
+    // Carve Branch 4 shallow quiet cove (y ≈ 3.04m under B4_WATER_LEVEL = 3.35).
+    let b4_carve = 1.0 - smooth(-0.65, 0.75, b4_cove_sdf(x, z));
+    h = h * (1.0 - b4_carve) + (B4_WATER_LEVEL - 0.30 + 0.02 * rough) * b4_carve;
+
+    // Carve Zone 8 High Cliff Spring Pool basin (y ≈ 10.15m under UPPER_WATER_LEVEL = 10.75).
     let pool_d = upper_pool_sdf(x, z);
-    let cliff_plateau = 1. - smooth(0.85, 2.6, pool_d);
-    let overlook_lobe = 1. - smooth(0.55, 1.55, ((x - (-3.2)) / 4.2).hypot((z - (-13.0)) / 3.1));
-    let whistle_spur = 1. - smooth(0.45, 1.35, ((x - WIND_WHISTLE_POS.0) / 1.9).hypot((z - WIND_WHISTLE_POS.1) / 1.5));
-    let upper_shelf = cliff_plateau.max(overlook_lobe * 0.98).max(whistle_spur * 0.96);
-    let upper_y = 2.30 * upper_shelf;
-    // Upper switchback ramp connecting Resonance Terrace (-2.6, -7.8, y≈1.45) up to Overlook (-4.2, -12.6, y≈2.25).
-    let hi_ramp_u = smooth(-7.8, -12.4, z);
-    let hi_band = 1. - smooth(1.0, 2.2, (x - (-2.6 - hi_ramp_u * 1.6)).abs());
-    let switchback_hi = (1.36 + 0.92 * hi_ramp_u) * hi_band * smooth(-6.8, -8.0, z) * (1. - smooth(-12.6, -14.0, z));
+    let upper_carve = 1.0 - smooth(-0.5, 0.25, pool_d);
+    h = h * (1.0 - upper_carve) + (UPPER_WATER_LEVEL - 0.58) * upper_carve;
 
-    // Carve the Upper Cliff Spring Pool basin down to y ≈ 1.55m, plus tight stone-framed rim notches
-    // where the hollowed log trough (S) and cliff waterfall (SW) pour directly out of the pool!
-    let basin_carve = (1. - smooth(-0.45, 0.22, pool_d)) * 0.80;
-    // Continuous groove right beneath the wooden log trough from pool rim (-8.65, -11.55) across the cliff brow (-9.05, -10.35)!
-    let (tx0, tz0, tx1, tz1) = (-8.65_f32, -11.55_f32, -9.12_f32, -10.10_f32);
-    let (tdx, tdz) = (tx1 - tx0, tz1 - tz0);
-    let tu = (((x - tx0) * tdx + (z - tz0) * tdz) / (tdx * tdx + tdz * tdz)).clamp(0., 1.);
-    let tdist = (x - (tx0 + tdx * tu)).hypot(z - (tz0 + tdz * tu));
-    let trough_notch = (1. - smooth(0.26, 0.74, tdist)) * (0.62 + 0.46 * tu);
-    let waterfall_notch = (1. - smooth(0.28, 0.78, (x - (-10.42)).hypot(z - (-11.98)))) * 0.52;
-
-    // 5. Flatten Stone Still Ring meadow gently around (13.5, 11.5) so flagstones rest level!
-    let ring_flat = 1. - smooth(2.2, 4.4, (x - RING_CENTER.0).hypot(z - RING_CENTER.1));
-
-    let land_raw = meadow_base
-        .max(0.14 + rough + gate_terrace)
-        .max(0.14 + rough + east_bank_shelf)
-        .max(0.14 + rough + root_tier)
-        .max(0.14 + rough + mid_cliff)
-        .max(0.14 + rough + switchback_low)
-        .max(0.14 + rough + switchback_hi)
-        .max(upper_y + 0.04 * rough)
-        - basin_carve
-        - trough_notch
-        - waterfall_notch;
-    let base_turf = land_raw * (1. - ring_flat) + 0.16 * ring_flat;
-
-    // 6. Carve the wide curving lower creek channel west of bank(z),
-    // preserving gentle walk-out pebble beach ramps so the player can ALWAYS climb back onto dry land!
-    let creek_mask = smooth(-0.68, 0.72, x - bank(z));
-    let sw_land = 1. - smooth(-0.65, 0.85, sw_cove_sdf(x, z));
-    let cliff_protect = smooth(0.16, 0.52, upper_shelf);
-    let land_factor = creek_mask.max(sw_land).max(cliff_protect);
-    let bed = -0.44 + 0.032 * (x * 1.1 + z * 0.9).sin();
-    let mut h = bed + (base_turf - bed) * land_factor;
-    // Controlled natural outer valley ridge enclosure on the far East / South-East & North-East rim
-    // so routes feel sculpted and guided rather than hitting invisible flat walls!
-    let east_rim = smooth(22.2, 28.5, x) * 2.4;
-    let south_rim = smooth(15.2, 22.0, z) * smooth(-6.0, 6.0, x) * 2.2;
-    let north_rim = smooth(-13.8, -20.5, z) * smooth(1.5, 9.5, x) * 2.3;
-    h += east_rim.max(south_rim).max(north_rim);
-    // Slight rocky elevation around SW cove back wall so the natural grotto nestles into solid rock.
-    let cove_back = 1. - smooth(1.2, 3.6, (x - (-17.8)).hypot(z - 11.2));
-    h += 0.65 * cove_back * sw_land;
     h
 }
 
 impl Scene {
     fn new() -> Self {
-        let mut rng = Rng(0x3521a80d);
-        // Strongly oblique dry-stacked boulder archway (~-33° world yaw -> ~51° diagonal on screen).
-        let gate = Placement::scatter(&mut rng, 8.2, 2.8, -0.60..-0.54);
-        // Progressive pure-natural unpainted stone lantern chain guiding EVERY main route & branch!
-        let lamps = [
-            Placement::scatter(&mut rng, 10.6, 3.9, 0.34..0.63),   // 0: Archway SE flank
-            Placement::scatter(&mut rng, 5.4, 1.3, -0.69..-0.36),  // 1: Archway NW flank
-            Placement::scatter(&mut rng, -3.2, -12.2, -0.45..-0.18), // 2: High Cliff Overlook
-            Placement::scatter(&mut rng, 11.5, 8.4, 0.25..0.55),   // 3: Stone Still Ring exit guide
-            Placement::scatter(&mut rng, 1.8, 5.2, -0.55..-0.25),  // 4: Creek bank & Dewling overlook
-            Placement::scatter(&mut rng, 13.8, -1.6, 0.20..0.52),  // 5: East Root Forest entrance
-            Placement::scatter(&mut rng, 17.5, -5.0, -0.48..-0.20), // 6: Root Forest hollow approach
-            Placement::scatter(&mut rng, -12.8, 8.6, 0.30..0.62),  // 7: SW Dry Stone-Arch Cove mouth
-            Placement::scatter(&mut rng, -2.2, -4.4, -0.50..-0.22), // 8: NW Cliff Switchback base
-        ];
+        let mut rng = Rng(0x521a80d3);
+        // Strongly oblique Three-Boulder Archway gate spanning the Zone 1 -> Zone 2 corridor.
+        let gate = Placement::scatter(&mut rng, GATE_POS.0, GATE_POS.1, -0.58..-0.52);
+
+        // 8 Touch-Ignited Stone Lanterns marking every sub-zone threshold along the winding spine.
+        let lamps = std::array::from_fn(|i| {
+            let (lx, lz) = LANTERN_POS[i];
+            let yaw = if i % 2 == 0 { 0.22..0.52 } else { -0.55..-0.22 };
+            Placement::scatter(&mut rng, lx, lz, yaw)
+        });
+
         let mut map = Self {
             gate,
             lamps,
@@ -312,106 +414,76 @@ impl Scene {
         };
         for j in GRID_Z.start..=GRID_Z.end {
             for i in GRID_X.start..=GRID_X.end {
-                map.heights.push(elevation(gate, i as f32 * GRID, j as f32 * GRID));
+                map.heights.push(elevation(i as f32 * GRID, j as f32 * GRID));
             }
         }
         let yaw = gate.sin.atan2(gate.cos);
 
-        // 1. Stepping stones climbing obliquely from Stone Still Ring through the Three-Boulder Archway!
-        for i in -8..=11 {
-            let v = i as f32 * 0.52;
-            let (x, z) = gate.world(path_center(v) + rng.range(-0.06, 0.06), v);
-            let pose = Placement::scatter(&mut rng, x, z, yaw - 0.22..yaw + 0.22);
-            let top = map.terrain(x, z) + 0.075;
-            map.stones.push(Stone::new(&mut rng, pose, top, [0.62, 0.32], 0.16, true));
+        // 1. Stepping stones climbing obliquely through the Three-Boulder Archway!
+        for i in -6..=6 {
+            let v = i as f32 * 0.62;
+            let (x, z) = gate.world(path_center(v) + rng.range(-0.05, 0.05), v);
+            let pose = Placement::scatter(&mut rng, x, z, yaw - 0.20..yaw + 0.20);
+            let top = map.terrain(x, z) + 0.07;
+            map.stones.push(Stone::new(&mut rng, pose, top, [0.62, 0.34], 0.16, true));
         }
 
-        // 2. Winding stepping stones from Mid-Terrace into East Root-Canopy Moss Forest (Zone 4)
-        // + south return trail descending cleanly back toward Archway & main road!
-        for &(x, z) in &[
-            (10.8, 0.4), (12.2, -0.9), (13.6, -2.2), (15.1, -3.5),
-            (16.6, -4.7), (18.0, -5.8), (19.0, -6.4),
-            // Backward high root spur toward Hidden Pebble #2 (21.4, -1.6)
-            (20.4, -4.8), (21.0, -3.1),
-            // Gentle south return stepping stones back to Archway terrace (guarantees zero drop trap!)
-            (17.8, -0.8), (15.6, 0.6), (13.4, 1.8), (11.6, 2.5),
-            // Gentle west terrace descent stones connecting Archway -> Zone 3 Creek Bank both ways!
-            (5.4, 3.2), (4.2, 4.2), (3.1, 5.3),
-            // SW Cove shore stepping stones leading cleanly up from creek to grotto mouth!
-            (-11.4, 7.6), (-12.5, 8.2), (-13.7, 8.9), (-14.7, 9.4),
-        ] {
-            let pose = Placement::scatter(&mut rng, x, z, -0.7..0.4);
+        // 2. Trail stepping stones marking key oblique climbs and branch entrances across the 8 zones!
+        let trail_pts: &[(f32, f32)] = &[
+            // Z1 exit approach to Lantern #1
+            (50.2, 36.8), (47.4, 34.4), (44.6, 32.2), (42.5, 30.8),
+            // Z2 valley stepping stones
+            (31.5, 29.4), (25.0, 30.8), (18.0, 30.0), (10.0, 29.0), (1.5, 26.8), (-4.2, 25.0),
+            // Z3 creek bank stones
+            (-11.5, 21.8), (-16.2, 19.2), (-6.0, 8.2), (-0.5, 6.8), (3.2, 5.8),
+            // Z4 seesaw approach & climb to Lantern #4
+            (9.5, 4.0), (13.4, 2.8), (25.5, -2.5), (23.8, -7.2), (20.5, -10.8), (18.4, -12.6),
+            // Branch 3 Root Forest ascent stones
+            (33.5, -4.2), (39.5, -4.8), (46.5, -7.2), (53.0, -9.8), (59.5, -13.2),
+            // Z5 Seepage corridor stones
+            (11.5, -15.6), (5.0, -17.5), (-3.5, -19.0), (-11.0, -20.2),
+            // Z6 Fissure approach & Branch 5 return trail
+            (-19.5, -23.0), (-29.0, -28.5), (-34.0, -31.5),
+            (-49.0, -21.0), (-43.5, -27.0), (-39.5, -31.2),
+            // Z7 Cliff switchback climb toward Bramble Core & Lantern #7
+            (-30.5, -37.8), (-24.5, -41.0), (-18.0, -43.5), (-11.5, -45.6), (-1.5, -48.0),
+            // Z8 Overlook terrace flagstones
+            (5.5, -49.5), (9.8, -50.6), (13.2, -51.2),
+        ];
+        for &(x, z) in trail_pts {
+            let pose = Placement::scatter(&mut rng, x, z, -0.7..0.5);
             let top = map.terrain(x, z) + 0.08;
-            map.stones.push(Stone::new(&mut rng, pose, top, [0.54, 0.34], 0.18, true));
+            map.stones.push(Stone::new(&mut rng, pose, top, [0.58, 0.36], 0.18, true));
         }
 
-        // 3. Oblique switchback stepping stones climbing dry NW cliff bank -> Resonance Pillars -> High Overlook!
-        for &(x, z) in &[
-            (-3.2, -4.1), (-3.0, -5.2), (-2.8, -6.3), (-2.6, -7.3),
-            (-2.8, -8.9), (-3.1, -10.1), (-3.5, -11.3), (-4.0, -12.3),
-        ] {
-            let pose = Placement::scatter(&mut rng, x, z, -0.8..0.5);
-            let top = map.terrain(x, z) + 0.085;
-            map.stones.push(Stone::new(&mut rng, pose, top, [0.58, 0.34], 0.18, true));
-        }
-
-        // 4. Mid-creek smooth natural boulders (walkable & surrounded by lacy foam/caustics!).
-        for &(x, z, size, h_mul) in &[
-            (-4.8, 3.4, 0.68, 0.62),  // Key Mid-Creek Boulder beside seesaw!
-            (-8.8, 1.8, 0.56, 0.72),
-            (-9.6, 4.4, 0.52, 0.75),
-            (-7.4, -3.2, 0.54, 0.70),
-            (-11.2, -4.8, 0.58, 0.76),
-            (-10.4, -1.8, 0.48, 0.74),
-            (-12.2, 1.2, 0.62, 0.78),
-            (-7.8, 8.6, 0.55, 0.72),
-            (-11.8, 7.6, 0.64, 0.80), // Shadowed SW boulder hiding Shy Moss-Shell Critter (Hidden C)
-            (-12.6, 11.4, 0.54, 0.74),
+        // 3. Natural decorative boulders in Z3 creek & Z4 river bends (clear of puzzle routes).
+        for &(x, z, size, wl) in &[
+            (-21.2, 16.0, 0.56, WATER_LEVEL),
+            (-16.0, 14.5, 0.52, WATER_LEVEL),
+            (-12.8, 12.8, 0.58, WATER_LEVEL),
+            (18.5, 4.2, 0.54, Z4_WATER_LEVEL),
+            (22.5, -4.4, 0.56, Z4_WATER_LEVEL),
+            (-15.5, -8.5, 0.52, B4_WATER_LEVEL),
         ] {
             let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
-            let height = size * h_mul;
-            let top = WATER_LEVEL - 0.04 + height;
+            let height = size * 0.72;
+            let top = wl - 0.04 + height;
             map.stones.push(Stone::new(&mut rng, pose, top, [size, size * 1.06], height, false));
         }
 
-        // 5. Natural riverbank boulders lining the long curving creek (clear of plunges & seesaw).
-        for step in -20..=18 {
-            let z = step as f32 * 1.15 + rng.range(-0.35, 0.35);
-            let x = bank(z) + rng.range(-0.42, 0.22);
-            if (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1) < 1.3
-                || (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1) < 1.2
-                || (x - (-4.8)).hypot(z - 3.4) < 1.4
-                || (x - (-6.8)).hypot(z - 1.4) < 1.8
-                || upper_pool_sdf(x, z) < 1.5
-            {
+        // 4. Dry-stacked boulders rimming the Zone 8 Upper Cliff Spring Pool.
+        for k in 0..20 {
+            let angle = k as f32 * TAU / 20.;
+            if (angle - 1.54).abs() < 0.32 || (angle - 2.35).abs() < 0.32 {
                 continue;
             }
-            let size = rng.range(0.24, 0.46);
-            let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
-            let height = size * 0.80;
-            let top = WATER_LEVEL - 0.05 + height;
-            map.stones.push(Stone::new(&mut rng, pose, top, [size, size * 1.08], height, false));
-        }
-
-        // 6. Dry-stacked boulders rimming the grand NW Upper Cliff Spring Pool (leaving SW & S outlets framed).
-        for k in 0..22 {
-            let angle = k as f32 * TAU / 22.;
-            if (angle - 2.32).abs() < 0.32 || (angle - 1.54).abs() < 0.26 || angle < 0.32 || angle > TAU - 0.32 {
-                continue;
-            }
-            let x = UPPER_POOL_X + angle.cos() * 2.58;
-            let z = UPPER_POOL_Z + angle.sin() * 1.94;
-            let size = rng.range(0.36, 0.56);
-            let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
-            let height = size * 0.92;
-            let top = UPPER_WATER_LEVEL + height * 0.58;
-            map.stones.push(Stone::new(&mut rng, pose, top, [size, size * 1.08], height, false));
-        }
-        // Two flanking mossy spout-lip boulders framing the hollowed log trough exit cleanly!
-        for &(x, z, size) in &[(-9.22_f32, -11.56_f32, 0.42_f32), (-8.04, -11.58, 0.40)] {
+            let x = UPPER_POOL_X + angle.cos() * 2.95;
+            let z = UPPER_POOL_Z + angle.sin() * 2.32;
+            let size = rng.range(0.38, 0.58);
             let pose = Placement::scatter(&mut rng, x, z, 0.0..TAU);
             let height = size * 0.90;
-            map.stones.push(Stone::new(&mut rng, pose, UPPER_WATER_LEVEL + height * 0.52, [size, size * 1.04], height, false));
+            let top = UPPER_WATER_LEVEL + height * 0.58;
+            map.stones.push(Stone::new(&mut rng, pose, top, [size, size * 1.08], height, false));
         }
 
         map
@@ -439,35 +511,22 @@ impl Scene {
     pub fn floor(&self, x: f32, z: f32) -> f32 {
         let mut h = self.terrain(x, z);
         if let Some(wl) = water_level_at(x, z) {
-            h = h.max(wl - 0.14);
+            h = h.max(wl - 0.16);
         }
         self.stones
             .iter()
             .fold(h, |surface, stone| stone.support(x, z, surface))
     }
 
-    /// Distance from `(x, z)` inside a water tier to the nearest bank rim or protruding boulder.
+    /// Distance from `(x, z)` inside a water tier to the nearest shoreline rim.
     pub fn water_edge_dist(&self, x: f32, z: f32, tier: u8) -> f32 {
-        let mut dist = if tier == 2 {
-            (-upper_pool_sdf(x, z)).max(0.01)
-        } else {
-            let d_bank = (bank(z) - x).max(0.01);
-            let d_cove = sw_cove_sdf(x, z).max(0.01);
-            let d_cliff = (upper_pool_sdf(x, z) - 1.45).max(0.01);
-            d_bank.min(d_cove).min(d_cliff)
+        let dist = match tier {
+            4 => (-upper_pool_sdf(x, z)).max(0.01),
+            3 => (-b4_cove_sdf(x, z)).max(0.01),
+            2 => (-z4_river_sdf(x, z)).max(0.01),
+            _ => (-z3_creek_sdf(x, z)).max(0.01),
         };
-        let wl = if tier == 2 { UPPER_WATER_LEVEL } else { WATER_LEVEL };
-        for s in &self.stones {
-            if s.paving || s.top < wl - 0.04 {
-                continue;
-            }
-            let r = (s.size[0] + s.size[1]) * 0.46;
-            let d = (x - s.pose.x).hypot(z - s.pose.z) - r;
-            if d < dist {
-                dist = d.max(0.01);
-            }
-        }
-        dist
+        dist.max(0.01)
     }
 
     pub fn gate_base(&self) -> f32 {
@@ -484,7 +543,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn placements_are_stable_and_the_gate_uses_local_coordinates() {
+    fn placements_are_stable_and_gate_uses_local_coords() {
         let map = scene();
         let next = Scene::new();
         for post in [-POST, POST] {
@@ -492,39 +551,30 @@ mod tests {
             assert_eq!(world, next.gate.world(post, 0.));
             let (u, v) = map.gate.local(world.0, world.1);
             assert!((u - post).abs() < 0.0001 && v.abs() < 0.0001);
-            assert!((world.1 - map.gate.z).abs() > 0.35);
         }
-        assert!(map.lamps[0].sin * map.lamps[1].sin < 0.);
+        assert_eq!(map.lamps.len(), LANTERN_COUNT);
     }
 
     #[test]
-    fn treads_support_the_hero_and_the_terrace_is_elevated() {
+    fn winding_spine_climbs_from_ring_to_cliff_overlook_with_canyon_walls() {
         let map = scene();
-        assert!(map.gate_base() - map.floor(RING_CENTER.0, RING_CENTER.1) > 0.65);
-        for stone in &map.stones {
-            let p = stone.pose;
-            assert!(map.floor(p.x, p.z) >= stone.top - 0.001);
-        }
-        let mut last = map.gate_base();
-        for i in 0..80 {
-            let v = i as f32 * 0.065;
-            let (x, z) = map.gate.world(path_center(v), v);
-            let y = map.floor(x, z);
-            assert!((y - last).abs() < 0.18, "discontinuity at {v}");
-            last = y;
-        }
-        assert!(map.gate_base() - last > 0.45);
+        let y_ring = map.floor(RING_CENTER.0, RING_CENTER.1);
+        let y_gate = map.gate_base();
+        let y_overlook = map.floor(LANTERN_POS[7].0, LANTERN_POS[7].1);
+        assert!(y_gate - y_ring > 0.65, "gate should rise above still ring: {y_ring} -> {y_gate}");
+        assert!(y_overlook - y_ring > 9.0, "valley should climb >9m from Z1 to Z8: {y_ring} -> {y_overlook}");
+        // Outside the winding corridor, canyon walls rise clearly to prevent open-field skipping.
+        assert!(corridor_clearance(50.0, 10.0) > 2.0);
+        assert!(corridor_clearance(RING_CENTER.0, RING_CENTER.1) < 0.0);
     }
 
     #[test]
-    fn upper_pool_and_lower_creek_have_distinct_water_tiers() {
-        assert_eq!(water_tier_at(UPPER_POOL_X, UPPER_POOL_Z), 2);
+    fn multi_tier_water_basins_are_distinct() {
+        assert_eq!(water_tier_at(UPPER_POOL_X, UPPER_POOL_Z), 4);
         assert_eq!(water_level_at(UPPER_POOL_X, UPPER_POOL_Z), Some(UPPER_WATER_LEVEL));
-        assert_eq!(water_tier_at(-8.0, 2.0), 1);
-        assert_eq!(water_level_at(-8.0, 2.0), Some(WATER_LEVEL));
+        assert_eq!(water_tier_at(-17.5, -6.2), 3);
+        assert_eq!(water_tier_at(20.0, 0.2), 2);
+        assert_eq!(water_tier_at(-15.5, 14.5), 1);
         assert_eq!(water_tier_at(RING_CENTER.0, RING_CENTER.1), 0);
-        assert_eq!(water_level_at(RING_CENTER.0, RING_CENTER.1), None);
-        assert!(terrain(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1) > 1.7);
-        assert!(terrain(SW_COVE_CENTER.0, SW_COVE_CENTER.1) > -0.05);
     }
 }

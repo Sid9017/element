@@ -1,0 +1,471 @@
+{
+  "version": 3,
+  "generator": "Blender 5.1 V5 Studio Gouache Baker + Zelda Normal-Transfer Pipeline",
+  "total_assets": 29,
+  "assets": [
+    {
+      "id": "arch_pillar_l",
+      "category": "stone",
+      "mesh": "meshes/stone/arch_pillar_l.glb",
+      "texture": "materials/textures/arch_pillar_l_gouache.png",
+      "tris": 1980,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.307,
+        2.041,
+        1.108
+      ],
+      "description": "设计稿石门高模手凿立柱（含风化凹痕与水粉笔触烘焙）"
+    },
+    {
+      "id": "arch_pillar_r",
+      "category": "stone",
+      "mesh": "meshes/stone/arch_pillar_r.glb",
+      "texture": "materials/textures/arch_pillar_r_gouache.png",
+      "tris": 1980,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.283,
+        2.044,
+        1.082
+      ],
+      "description": "设计稿石门高模手凿立柱（含风化凹痕与水粉笔触烘焙）"
+    },
+    {
+      "id": "arch_lintel",
+      "category": "stone",
+      "mesh": "meshes/stone/arch_lintel.glb",
+      "texture": "materials/textures/arch_lintel_gouache.png",
+      "tris": 2484,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.094,
+        0.59,
+        1.317
+      ],
+      "description": "设计稿石门高模大顶板横梁（含青苔与边缘干刷高光）"
+    },
+    {
+      "id": "slab_step_a",
+      "category": "stone",
+      "mesh": "meshes/stone/slab_step_a.glb",
+      "texture": "materials/textures/slab_step_a_gouache.png",
+      "tris": 544,
+      "default_material": "stone_slab_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.234,
+        0.152,
+        1.183
+      ],
+      "description": "五边形高模平顶踏步石板 A"
+    },
+    {
+      "id": "slab_step_b",
+      "category": "stone",
+      "mesh": "meshes/stone/slab_step_b.glb",
+      "texture": "materials/textures/slab_step_b_gouache.png",
+      "tris": 656,
+      "default_material": "stone_slab_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.302,
+        0.157,
+        1.265
+      ],
+      "description": "六边形高模宽踏步石板 B"
+    },
+    {
+      "id": "slab_step_c",
+      "category": "stone",
+      "mesh": "meshes/stone/slab_step_c.glb",
+      "texture": "materials/textures/slab_step_c_gouache.png",
+      "tris": 656,
+      "default_material": "stone_slab_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.513,
+        0.151,
+        0.962
+      ],
+      "description": "长条高模石阶/静环石板 C"
+    },
+    {
+      "id": "boulder_faceted_a",
+      "category": "stone",
+      "mesh": "meshes/stone/boulder_faceted_a.glb",
+      "texture": "materials/textures/boulder_faceted_a_gouache.png",
+      "tris": 3402,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.37,
+        0.492,
+        1.583
+      ],
+      "description": "高模平顶手凿巨岩 A（水岸/石坝/崖石）"
+    },
+    {
+      "id": "moss_cap_boulder",
+      "category": "moss",
+      "mesh": "meshes/moss/moss_cap_boulder.glb",
+      "texture": null,
+      "tris": 7950,
+      "default_material": "moss_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.125,
+        0.309,
+        1.217
+      ],
+      "description": "3D 立体天鹅绒巨岩青苔帽（可独立叠放于岩石顶面）"
+    },
+    {
+      "id": "boulder_faceted_b",
+      "category": "stone",
+      "mesh": "meshes/stone/boulder_faceted_b.glb",
+      "texture": "materials/textures/boulder_faceted_b_gouache.png",
+      "tris": 3492,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.263,
+        0.632,
+        1.122
+      ],
+      "description": "高模棱角切面巨岩 B（悬崖/瀑边）"
+    },
+    {
+      "id": "pebble_faceted",
+      "category": "stone",
+      "mesh": "meshes/stone/pebble_faceted.glb",
+      "texture": "materials/textures/pebble_faceted_gouache.png",
+      "tris": 3492,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.68,
+        0.168,
+        0.578
+      ],
+      "description": "高模切面卵石/水下河石"
+    },
+    {
+      "id": "stone_lantern_shrine",
+      "category": "stone",
+      "mesh": "meshes/stone/stone_lantern_shrine.glb",
+      "texture": "materials/textures/stone_lantern_shrine_gouache.png",
+      "tris": 944,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.668,
+        1.561,
+        0.667
+      ],
+      "description": "高模翘檐神社石灯笼（对应概念图 03）"
+    },
+    {
+      "id": "stone_lantern_cairn",
+      "category": "stone",
+      "mesh": "meshes/stone/stone_lantern_cairn.glb",
+      "texture": "materials/textures/stone_lantern_cairn_gouache.png",
+      "tris": 10416,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.016,
+        1.55,
+        0.972
+      ],
+      "description": "高模堆石底座翘檐石灯笼（对应概念图 02）"
+    },
+    {
+      "id": "lantern_glow_core",
+      "category": "props",
+      "mesh": "meshes/props/lantern_glow_core.glb",
+      "texture": null,
+      "tris": 80,
+      "default_material": "emissive_lantern_amber",
+      "supports_moss": false,
+      "casts_shadow": false,
+      "bounds_m": [
+        0.209,
+        0.253,
+        0.22
+      ],
+      "description": "暖琥珀灯火自发光模块"
+    },
+    {
+      "id": "log_trough_hollow",
+      "category": "wood",
+      "mesh": "meshes/wood/log_trough_hollow.glb",
+      "texture": "materials/textures/log_trough_gouache.png",
+      "tris": 4184,
+      "default_material": "wood_bark_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.712,
+        0.635,
+        2.85
+      ],
+      "description": "高模中空苔藓树干水槽（对应概念图 04）"
+    },
+    {
+      "id": "raft_logs_7",
+      "category": "wood",
+      "mesh": "meshes/wood/raft_logs_7.glb",
+      "texture": "materials/textures/raft_logs_gouache.png",
+      "tris": 12412,
+      "default_material": "wood_timber_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.125,
+        0.273,
+        1.528
+      ],
+      "description": "高模 7 原木紧扎麻绳木筏（对应概念图 05）"
+    },
+    {
+      "id": "vine_garland_raft",
+      "category": "moss",
+      "mesh": "meshes/moss/vine_garland_raft.glb",
+      "texture": null,
+      "tris": 1140,
+      "default_material": "moss_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.871,
+        0.052,
+        1.267
+      ],
+      "description": "木筏缠绕 3D 绿藤与叶片群"
+    },
+    {
+      "id": "tree_trunk_gnarled",
+      "category": "wood",
+      "mesh": "meshes/wood/tree_trunk_gnarled.glb",
+      "texture": "materials/textures/tree_trunk_gouache.png",
+      "tris": 3094,
+      "default_material": "wood_bark_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.547,
+        3.305,
+        3.612
+      ],
+      "description": "高模盘根古树干（含纵向树皮水粉烘焙）"
+    },
+    {
+      "id": "tree_root_cliff",
+      "category": "wood",
+      "mesh": "meshes/wood/tree_root_cliff.glb",
+      "texture": "materials/textures/tree_root_cliff_gouache.png",
+      "tris": 8788,
+      "default_material": "wood_bark_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.836,
+        3.6,
+        4.204
+      ],
+      "description": "贴合悬崖地形的盘根古树与分叉抓崖树根群（对应概念图 06）"
+    },
+    {
+      "id": "cliff_turf_overhang",
+      "category": "shore",
+      "mesh": "meshes/shore/cliff_turf_overhang.glb",
+      "texture": null,
+      "tris": 496,
+      "default_material": "cliff_turf_green",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        8.757,
+        0.648,
+        6.658
+      ],
+      "description": "土崖顶部悬垂草皮檐（精准避让木槽出水口）"
+    },
+    {
+      "id": "lily_pad",
+      "category": "shore",
+      "mesh": "meshes/shore/lily_pad.glb",
+      "texture": null,
+      "tris": 15,
+      "default_material": "lily_pad_green",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.464,
+        0.005,
+        0.476
+      ],
+      "description": "浮水缺口睡莲叶"
+    },
+    {
+      "id": "petals_drift",
+      "category": "foliage",
+      "mesh": "meshes/foliage/petals_drift.glb",
+      "texture": null,
+      "tris": 104,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": false,
+      "bounds_m": [
+        9.952,
+        3.07,
+        7.591
+      ],
+      "description": "飘落春樱花瓣氛围布景"
+    },
+    {
+      "id": "hero_black",
+      "category": "props",
+      "mesh": "meshes/props/hero_black.glb",
+      "texture": null,
+      "tris": 1440,
+      "default_material": "actor_ink_black",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.67,
+        0.62,
+        0.648
+      ],
+      "description": "哑光小黑主角"
+    },
+    {
+      "id": "hero_water",
+      "category": "props",
+      "mesh": "meshes/props/hero_water.glb",
+      "texture": null,
+      "tris": 1440,
+      "default_material": "actor_water_blue",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.756,
+        0.56,
+        0.734
+      ],
+      "description": "水形态蓝球主角"
+    },
+    {
+      "id": "npc_sprout",
+      "category": "props",
+      "mesh": "meshes/props/npc_sprout.glb",
+      "texture": null,
+      "tris": 1600,
+      "default_material": "actor_sprout_green",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.518,
+        0.684,
+        0.497
+      ],
+      "description": "绿芽精灵 NPC"
+    },
+    {
+      "id": "terrain_valley",
+      "category": "shore",
+      "mesh": "meshes/shore/terrain_valley.glb",
+      "texture": "materials/textures/terrain_albedo.png",
+      "tris": 32256,
+      "default_material": "terrain_meadow_shore",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        15.6,
+        2.446,
+        12.2
+      ],
+      "description": "高密雕刻谷地（含 9 万笔刷手绘草坪 + 暖土路 + 湿沙岸 + 条纹泥土断崖）"
+    },
+    {
+      "id": "water_pool_lower",
+      "category": "water",
+      "mesh": "meshes/water/water_pool_lower.glb",
+      "texture": null,
+      "tris": 10620,
+      "default_material": "water_spring_turquoise",
+      "supports_moss": false,
+      "casts_shadow": false,
+      "bounds_m": [
+        9.0,
+        0.0,
+        6.6
+      ],
+      "description": "下层无锯齿平滑岸线透明泉潭"
+    },
+    {
+      "id": "water_pool_upper",
+      "category": "water",
+      "mesh": "meshes/water/water_pool_upper.glb",
+      "texture": null,
+      "tris": 1698,
+      "default_material": "water_spring_turquoise",
+      "supports_moss": false,
+      "casts_shadow": false,
+      "bounds_m": [
+        4.94,
+        0.0,
+        3.656
+      ],
+      "description": "上层山泉水面"
+    },
+    {
+      "id": "waterfall_trough",
+      "category": "water",
+      "mesh": "meshes/water/waterfall_trough.glb",
+      "texture": null,
+      "tris": 760,
+      "default_material": "water_cascade_foam",
+      "supports_moss": false,
+      "casts_shadow": false,
+      "bounds_m": [
+        2.736,
+        1.53,
+        3.452
+      ],
+      "description": "全宽贴合木槽与弧形泡沫跌水瀑布"
+    },
+    {
+      "id": "grass_meadow_carpet",
+      "category": "foliage",
+      "mesh": "meshes/foliage/grass_meadow_carpet.glb",
+      "texture": null,
+      "tris": 70800,
+      "default_material": "meadow_grass_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        14.188,
+        1.934,
+        10.898
+      ],
+      "description": "7200 簇塞尔达风宽叶法线传递天鹅绒草坪与细密野花（8 组 u16 安全子网格）"
+    }
+  ]
+}

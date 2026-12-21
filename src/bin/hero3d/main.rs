@@ -1,13 +1,18 @@
-//! Fixed-angle 3D fluid character & Chapter 1 playable study for Elements.
+//! Fixed-angle 3D fluid character & Chapter 1 winding single-spine valley for Elements.
 mod actor;
 mod cinema;
+mod encounters;
 mod garden;
 mod gpu;
 mod hud;
 #[allow(dead_code)]
 #[path = "../../input.rs"]
 mod input;
+mod morph;
 mod physics;
+#[allow(dead_code)]
+#[path = "../../save.rs"]
+mod save;
 mod scene;
 use physics::Environment;
 mod sim;
@@ -18,13 +23,13 @@ mod water_fx;
 
 use input::{ActionInput, Controls};
 use raylib_sys::{self as rl, Camera3D, CameraProjection, ConfigFlags as F, Vector3 as V};
+use save::Save;
 use sim::Hero;
 use std::ffi::CString;
 use story::Story;
 
 // Lower pitch (~36.7° downward), wider 22° perspective FOV for crisp depth,
-// and an ~18° horizontal oblique tilt looking from SE toward NW so every path,
-// archway, stone ring, fallen-log seesaw, and creek stays diagonal & golden-ratio framed.
+// and an ~18° horizontal oblique tilt looking from SE toward NW.
 const CAM_DIR_X: f32 = 4.4;
 const CAM_DIR_Y: f32 = 10.6;
 const CAM_DIR_Z: f32 = 13.5;
@@ -48,7 +53,6 @@ fn camera(target_arr: [f32; 3], zoom: f32, aspect: f32) -> (Camera3D, f32) {
     )
 }
 
-/// Rotate screen-space WASD/stick axes to match the oblique horizontal camera basis.
 fn align_input(mut action: ActionInput) -> ActionInput {
     let len = CAM_DIR_X.hypot(CAM_DIR_Z);
     let (fx, fz) = (CAM_DIR_X / len, CAM_DIR_Z / len);
@@ -75,9 +79,7 @@ fn draw(
         rl::ClearBackground(rl::Color::new(152, 206, 198, 255));
         let dir = story.camera_directive(hero);
         let (cam, view_h) = camera(dir.target, dir.zoom, w / h);
-        // Tight perspective clip planes (near=1.5m, far=160m) give >150x higher 24-bit depth precision
-        // across the 64m valley, eliminating all distance Z-fighting & surface flicker!
-        rl::rlSetClipPlanes(1.5, 160.0);
+        rl::rlSetClipPlanes(1.5, 220.0);
         rl::BeginMode3D(cam);
         rl::rlDisableBackfaceCulling();
         garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target);
@@ -88,11 +90,14 @@ fn draw(
         rl::rlDrawRenderBatchActive();
         rl::rlEnableBackfaceCulling();
         rl::EndMode3D();
-        // BeginMode2D replaces the window scale matrix on Retina.
         if cfg!(target_os = "macos") {
-            hud::draw(hero, rl::GetRenderWidth() as f32, rl::GetRenderHeight() as f32);
+            let rw = rl::GetRenderWidth() as f32;
+            let rh = rl::GetRenderHeight() as f32;
+            hud::draw(hero, cam, rw, rh, rw / w.max(1.));
+            hud::draw_fast_travel(story, rw, rh);
         } else {
-            hud::draw(hero, w, h);
+            hud::draw(hero, cam, w, h, 1.0);
+            hud::draw_fast_travel(story, w, h);
         }
         if let Some(path) = capture {
             let file = CString::new(path).unwrap();
@@ -112,10 +117,6 @@ fn size() -> Option<(i32, i32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-// Reproducible Chapter 1 tour for capture verification:
-// frame ~100: Opening Still Ring (short 1-slot ink HUD, oblique standing stones)
-// frame ~260: Stagnant shallow creek + Dewling + oblique fallen-log seesaw + full-screen breeze & petals
-// frame ~430: Cliff Spring Water Awakening (animated 2-slot brush HUD + seamless Water merge + flowing waterfall!)
 fn tour(frame: usize) -> ActionInput {
     let (move_x, move_y) = match frame {
         215..=260 => (-0.92, -0.35),
@@ -130,28 +131,61 @@ fn tour(frame: usize) -> ActionInput {
     }
 }
 
-fn demo_input(frame: usize) -> ActionInput {
-    let (move_x, move_y) = match frame {
-        15..=74 => (1., 0.045),
-        75..=115 => (-0.55, -1.),
-        116..=153 => (-0.52, -1.),
-        167..=240 => (0.55, 1.),
-        241..=299 => (-1., 0.24),
-        _ => (0., 0.),
-    };
-    ActionInput {
-        move_x,
-        move_y,
-        jump_pressed: matches!(frame, 208 | 293),
-        ..Default::default()
+#[cfg(target_os = "emscripten")]
+fn browser_framebuffer() -> (i32, i32) {
+    unsafe extern "C" {
+        fn el_screen_pixels(axis: i32) -> i32;
     }
+    unsafe { (el_screen_pixels(0), el_screen_pixels(1)) }
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        let version = option_env!("GIZLET_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        println!("element {version}");
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--check-install") {
+        let mut hero = Hero::new();
+        let x0 = hero.x;
+        for _ in 0..24 {
+            hero.step(
+                1. / 60.,
+                ActionInput {
+                    move_x: 1.,
+                    ..Default::default()
+                },
+                |_| {},
+            );
+        }
+        assert!(hero.x > x0 + 0.5);
+        println!("element 3d check passed: moved to x={:.2}.", hero.x);
+        return;
+    }
     if std::env::args().any(|arg| arg == "--film") {
         cinema::run();
         return;
     }
+    let all_forms = std::env::args().any(|arg| arg == "--all-forms");
+    let bgm_path = {
+        let mut args = std::env::args().skip(1);
+        let mut cli_bgm = None;
+        while let Some(arg) = args.next() {
+            if arg == "--bgm" {
+                cli_bgm = args.next();
+                break;
+            } else if let Some(val) = arg.strip_prefix("--bgm=") {
+                cli_bgm = Some(val.to_string());
+                break;
+            }
+        }
+        cli_bgm
+            .or_else(|| std::env::var("ELEMENT_BGM").ok().filter(|v| !v.is_empty()))
+            .or_else(|| {
+                let default = "assets/audio/ch1/ch1_bgm.ogg";
+                std::path::Path::new(default).is_file().then(|| default.to_string())
+            })
+    };
     let capture = std::env::var("ELEMENT_CAPTURE").ok();
     let capture_shot = std::env::var("HERO_SHOT").ok();
     let frame = std::env::var("HERO_FRAME")
@@ -160,7 +194,6 @@ fn main() {
         .unwrap_or(35);
     let mut replay: Option<fn(usize) -> ActionInput> = std::env::args().find_map(|arg| match arg.as_str() {
         "--tour" => Some(tour as fn(usize) -> ActionInput),
-        "--field" => Some(demo_input as fn(usize) -> ActionInput),
         _ => None,
     });
     let kms = cfg!(feature = "gizlet-os");
@@ -174,8 +207,11 @@ fn main() {
     unsafe {
         rl::SetTraceLogLevel(rl::TraceLogLevel::LOG_WARNING as i32);
         rl::SetConfigFlags(flags);
+        #[cfg(not(target_os = "emscripten"))]
         let (w, h) = if kms { (0, 0) } else { size().unwrap_or((1152, 720)) };
-        rl::InitWindow(w, h, c"Elements  /  Chapter 1".as_ptr());
+        #[cfg(target_os = "emscripten")]
+        let (w, h) = browser_framebuffer();
+        rl::InitWindow(w, h, c"Elements".as_ptr());
         assert!(
             rl::IsWindowReady() && rl::rlGetShaderIdDefault() != 0,
             "3D window unavailable"
@@ -193,84 +229,59 @@ fn main() {
             rl::IsAudioDeviceReady()
         };
     {
-        let mut sounds = audio.then(|| sound::Sounds::with_ambience(false));
+        let mut sounds = audio.then(|| sound::Sounds::with_ambience_and_bgm(false, bgm_path.as_deref()));
         let mut controls = Controls::new();
         let garden = garden::Garden::new();
         let water_fx = water_fx::WaterFx::new();
         let actor = actor::Actor::new();
         let mut hero = Hero::new();
+        if all_forms {
+            hero.unlocked_forms = 5;
+            hero.hud_brush_span = 5.0;
+        }
         let mut env = Environment::new();
+        let mut save_data = Save::load();
         let mut story = Story::new();
+        if capture.is_none() {
+            story.restore_from_save(&save_data);
+        }
+        if all_forms {
+            story.skip_opening(&hero);
+        }
 
         if let Some(path) = capture {
-            // Optional staged verification shots for Chapter 1 scenes.
             if let Some(shot) = capture_shot.as_deref() {
                 match shot {
                     "ring" => {
-                        // Zone 1: Stone Still Ring (short 1-slot ink HUD, oblique standing stones, petals).
                         story.skip_opening(&hero);
                         env.trigger_breeze();
                     }
-                    "archway" => {
-                        // Zone 2: Oblique Three-Boulder Archway, unlit stone lanterns & Hidden B pebble spiral!
-                        hero.x = 7.6;
-                        hero.z = 3.4;
-                        hero.camera = [7.6, hero.floor(), 3.4];
+                    "lantern1" => {
+                        let (lx, lz) = scene::LANTERN_POS[0];
+                        hero.teleport_to(lx + 0.6, lz + 0.5);
                         story.skip_opening(&hero);
-                    }
-                    "root_forest" => {
-                        // Zone 4: East Root-Canopy Moss Forest with ancient trunks, arching roots & Hardwood Wedge!
-                        hero.x = scene::ROOT_HOLLOW_POS.0 - 1.4;
-                        hero.z = scene::ROOT_HOLLOW_POS.1 + 1.2;
-                        hero.camera = [hero.x, hero.floor(), hero.z];
-                        story.skip_opening(&hero);
-                        env.trigger_breeze();
                     }
                     "seesaw_dewling" => {
-                        // Zone 3/5: Oblique Fallen-Log Seesaw + Dewling + stagnant shallow creek + carried wedge!
-                        hero.x = -5.2;
-                        hero.z = 2.6;
-                        hero.camera = [-5.8, 0.25, 1.8];
+                        hero.teleport_to(encounters::SEESAW_NEAR.0, encounters::SEESAW_NEAR.1);
                         story.skip_opening(&hero);
-                        story.carried = story::CarriedProp::HardwoodWedge;
-                        story.stone1_pushed = true;
-                        story.stone1_slide = 1.0;
-                        story.stone2_slide = 1.0;
-                        story.beat = story::Beat::StoneStepped;
-                        env.trigger_breeze();
+                        story.encounters.carried = encounters::CarriedProp::HardwoodWedge;
+                    }
+                    "root_forest" => {
+                        hero.teleport_to(scene::ROOT_HOLLOW_POS.0 - 1.8, scene::ROOT_HOLLOW_POS.1 + 1.4);
+                        story.skip_opening(&hero);
                     }
                     "sw_cove" => {
-                        // Zone 6a + Hidden C: SW Dry Stone-Arch Cove, Pierced Resonant Stone & Moss-Shell Critter!
-                        hero.x = scene::SW_COVE_CENTER.0 + 2.2;
-                        hero.z = scene::SW_COVE_CENTER.1 - 1.4;
-                        hero.camera = [hero.x - 0.6, hero.floor(), hero.z];
+                        hero.teleport_to(scene::SW_COVE_CENTER.0 + 2.4, scene::SW_COVE_CENTER.1 - 1.2);
                         story.skip_opening(&hero);
                     }
-                    "resonance_pillars" => {
-                        // Zone 6b: Twin Resonant Standing Pillars, socket pedestal & Cliff Blockage boulders!
-                        hero.x = scene::RESONANCE_PILLAR_POS.0 - 0.6;
-                        hero.z = scene::RESONANCE_PILLAR_POS.1 + 1.1;
-                        hero.camera = [hero.x, hero.floor(), hero.z - 0.8];
+                    "boss_gate" => {
+                        hero.teleport_to(encounters::MOTH_POS.0, encounters::MOTH_POS.1 + 1.2);
                         story.skip_opening(&hero);
-                        story.carried = story::CarriedProp::ResonantStone;
                     }
-                    "cliff_overlook" => {
-                        // Zone 6c: High Cliff Overlook, brimming Upper Spring Pool, log trough & Hidden A/D!
-                        hero.x = -4.1;
-                        hero.z = -12.2;
-                        hero.camera = [-6.2, 2.05, -12.6];
+                    "cliff_finale" => {
+                        let (lx, lz) = scene::LANTERN_POS[7];
+                        hero.teleport_to(lx - 0.5, lz + 0.5);
                         story.skip_opening(&hero);
-                        story.resonance_unlocked = true;
-                        story.beat = story::Beat::ResonanceOpened;
-                    }
-                    "water_unlock" => {
-                        // Seamless Chapter 2 handoff: Water awakened in Upper Cliff Pool + roaring waterfall & wheel!
-                        hero.x = scene::UPPER_POOL_X;
-                        hero.z = scene::UPPER_POOL_Z;
-                        hero.camera = [-9.4, 1.85, -11.4];
-                        story.skip_opening(&hero);
-                        story.dam_open = true;
-                        env.water_flow = 1.0;
                     }
                     _ => {}
                 }
@@ -286,7 +297,7 @@ fn main() {
                 };
                 hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
                 env.step(1. / 60., &mut hero, action, |_| {});
-                story.step(1. / 60., &mut hero, &mut env, any_move, &mut |_| {});
+                story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
                     draw(&hero, &env, &story, &garden, &water_fx, &actor, Some(&filename));
@@ -296,8 +307,27 @@ fn main() {
                 draw(&hero, &env, &story, &garden, &water_fx, &actor, Some(&path));
             }
         } else {
+            #[cfg(target_os = "emscripten")]
+            let mut framebuffer = unsafe { (rl::GetScreenWidth(), rl::GetScreenHeight()) };
+            #[cfg(target_os = "emscripten")]
+            let mut reported_screen = false;
             let mut tick = 0;
             while !unsafe { rl::WindowShouldClose() } {
+                #[cfg(target_os = "emscripten")]
+                {
+                    let next = browser_framebuffer();
+                    if next != framebuffer {
+                        unsafe { rl::SetWindowSize(next.0, next.1) };
+                        framebuffer = next;
+                    }
+                    if !reported_screen {
+                        unsafe extern "C" {
+                            fn emscripten_run_script(script: *const std::ffi::c_char);
+                        }
+                        unsafe { emscripten_run_script(c"globalThis.elScreen('Playing', false)".as_ptr()) };
+                        reported_screen = true;
+                    }
+                }
                 let dt = unsafe { rl::GetFrameTime() }.clamp(0., 0.05);
                 controls.poll(dt, unsafe { rl::GetTime() });
                 let input = controls.sample_action();
@@ -306,38 +336,58 @@ fn main() {
                     || any_move
                     || input.mold_pressed
                     || input.fuse_pressed
-                    || input.next_elem_pressed
-                    || input.prev_elem_pressed
+                    || input.cycle_shape_pressed
                     || input.pause_pressed
                     || input.restart_pressed
                 {
                     replay = None;
                 }
                 if input.restart_pressed {
-                    story = Story::new();
+                    // Restart cleanly at the most recently ignited Stone Lantern checkpoint!
+                    story.respawn_at_checkpoint(&mut hero);
+                    if all_forms {
+                        hero.unlocked_forms = 5;
+                        hero.hud_brush_span = 5.0;
+                    }
                 }
                 let raw = replay.map_or(input, |f| f(tick));
-                let action = if story.is_input_locked() {
+                let dt = if replay.is_some() { 1. / 60. } else { dt };
+
+                let ui_consumed = story.handle_ui_input(dt, raw, &mut hero, &mut |effect| {
+                    if let Some(sound) = &sounds {
+                        sound.play(effect);
+                    }
+                });
+
+                let action = if ui_consumed || story.is_input_locked() {
                     ActionInput {
                         pause_pressed: raw.pause_pressed,
-                        restart_pressed: raw.restart_pressed,
                         ..Default::default()
                     }
                 } else {
-                    align_input(raw)
+                    align_input(ActionInput {
+                        restart_pressed: false,
+                        ..raw
+                    })
                 };
-                let dt = if replay.is_some() { 1. / 60. } else { dt };
                 hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
                 env.step(dt, &mut hero, action, |effect| {
                     if let Some(sound) = &sounds {
                         sound.play(effect);
                     }
                 });
-                story.step(dt, &mut hero, &mut env, any_move, &mut |effect| {
-                    if let Some(sound) = &sounds {
-                        sound.play(effect);
-                    }
-                });
+                story.step(
+                    dt,
+                    &mut hero,
+                    &mut env,
+                    any_move,
+                    Some(&mut save_data),
+                    &mut |effect| {
+                        if let Some(sound) = &sounds {
+                            sound.play(effect);
+                        }
+                    },
+                );
                 if let Some(sound) = &mut sounds {
                     sound.update_ambience(!hero.paused, story.ambient_level, dt);
                     if env.take_breeze_started() {

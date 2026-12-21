@@ -7,7 +7,6 @@
 use super::*;
 
 const MAT_STONE: f32 = -0.20;
-const MAT_GLOW: f32 = -0.25;
 const MAT_BARK: f32 = -0.30;
 const MAT_LEAF: f32 = -0.40;
 
@@ -521,9 +520,9 @@ fn lantern(m: &mut Triangles, p: V) {
         gnarled_tube(m, &[pc, top], &[0.052, 0.048], &[0.86, 0.94], 6, dark, MAT_STONE);
     }
 
-    // Warm living firefly / amber hearth glow inside the stone chamber (MAT_GLOW emissive!)
-    let core_c = p + V::new(0., 1.06, 0.);
-    let r = 0.135;
+    // Raw unlit dark stone hearth chamber inside the lantern (`story.rs` dynamically renders blazing golden light when ignited!).
+    let core_c = p + V::new(0., 1.04, 0.);
+    let r = 0.11;
     for s in 0..8 {
         let a0 = s as f32 * TAU / 8.0;
         let a1 = (s + 1) as f32 * TAU / 8.0;
@@ -531,10 +530,10 @@ fn lantern(m: &mut Triangles, p: V) {
         let n1 = V::new(a1.cos(), 0.2, a1.sin()).normalize();
         let m0 = core_c + V::new(a0.cos() * r, 0., a0.sin() * r);
         let m1 = core_c + V::new(a1.cos() * r, 0., a1.sin() * r);
-        let top_p = core_c + V::new(0., r * 1.15, 0.);
-        let bot_p = core_c - V::new(0., r * 0.95, 0.);
-        lit_tri(m, [top_p, m0, m1], [V::new(0., 1., 0.), n0, n1], rgb(0xffd478), [1., 1., 1.], MAT_GLOW);
-        lit_tri(m, [bot_p, m1, m0], [V::new(0., -1., 0.), n1, n0], rgb(0xffb84d), [1., 1., 1.], MAT_GLOW);
+        let top_p = core_c + V::new(0., r * 0.9, 0.);
+        let bot_p = core_c - V::new(0., r * 0.8, 0.);
+        lit_tri(m, [top_p, m0, m1], [V::new(0., 1., 0.), n0, n1], rgb(0x3a4347), [0.4, 0.4, 0.4], MAT_STONE);
+        lit_tri(m, [bot_p, m1, m0], [V::new(0., -1., 0.), n1, n0], rgb(0x2d3539), [0.3, 0.3, 0.3], MAT_STONE);
     }
 
     // Softly sloped raw grey natural stone roof cap & mossy crown
@@ -646,37 +645,33 @@ fn still_ring(m: &mut Triangles, rng: &mut Rng) {
     sculpted_boulder(m, V::new(hx, hy + 0.04, hz), 0.18, 0.11, 0.16, 0.4, stone_dark, 9.2);
 }
 
-/// Zone 4: East Root-Canopy Moss Forest — Breath-of-the-Wild ancient trees, flared buttress roots,
-/// twisting gnarled root arches, mossy shrine pedestal for Hardwood Wedge, and sculpted stump!
+/// Branch 3: East Root-Canopy Moss Forest — ancient trees, arching roots, mossy pedestal for Hardwood Wedge!
 fn root_forest(m: &mut Triangles, rng: &mut Rng) {
     let bark = rgb(0x6a4d36);
     let bark_dark = rgb(0x543c2a);
+    let (rx, rz) = ROOT_HOLLOW_POS;
+    let ry = terrain(rx, rz);
 
-    // 4 ancient BotW trees framing the Root-Canopy Forest highland (wide-open SE sightline to Hardwood Wedge!).
+    // 4 ancient trees framing the Root-Canopy Forest branch (wide-open sightline to Hardwood Wedge).
     let trunks = [
-        (15.2_f32, -9.2_f32, 0.64_f32, 4.5_f32),
-        (21.8, -8.8, 0.74, 5.1),
-        (24.2, -4.4, 0.60, 4.4),
-        (12.2, -1.2, 0.52, 3.9),
+        (rx - 10.5, rz + 3.2, 0.66_f32, 4.8_f32),
+        (rx - 4.2, rz - 4.6, 0.72, 5.1),
+        (rx + 4.4, rz - 2.4, 0.64, 4.6),
+        (rx - 18.0, rz + 7.5, 0.56, 4.1),
     ];
     for &(tx, tz, r, h) in &trunks {
         botw_tree(m, rng, tx, tz, r, h);
     }
 
-    // Gnarled, flaring organic arching roots weaving across the moss forest floor!
     let arches = [
-        (V::new(15.2, terrain(15.2, -9.2) + 0.42, -9.2), V::new(18.6, terrain(18.6, -7.8) - 0.08, -7.8), 1.35, 0.24),
-        (V::new(21.8, terrain(21.8, -8.8) + 0.68, -8.8), V::new(20.6, terrain(20.6, -5.8) - 0.08, -5.8), 1.22, 0.26),
-        (V::new(23.2, terrain(23.2, -3.6) + 0.48, -3.6), V::new(21.2, terrain(21.2, -1.6) - 0.08, -1.6), 0.78, 0.21),
-        (V::new(12.2, terrain(12.2, -1.2) + 0.40, -1.2), V::new(15.4, terrain(15.4, -3.2) - 0.08, -3.2), 0.85, 0.20),
+        (V::new(rx - 10.5, terrain(rx - 10.5, rz + 3.2) + 0.42, rz + 3.2), V::new(rx - 6.8, terrain(rx - 6.8, rz + 1.2) - 0.08, rz + 1.2), 1.35, 0.24),
+        (V::new(rx - 4.2, terrain(rx - 4.2, rz - 4.6) + 0.60, rz - 4.6), V::new(rx - 1.5, terrain(rx - 1.5, rz - 1.8) - 0.08, rz - 1.8), 1.25, 0.25),
+        (V::new(rx + 3.8, terrain(rx + 3.8, rz - 2.0) + 0.45, rz - 2.0), V::new(rx + 1.6, terrain(rx + 1.6, rz + 0.4) - 0.08, rz + 0.4), 0.90, 0.21),
     ];
     for (a, b, lift, rm) in arches {
         gnarled_root_arch(m, a, b, lift, rm, bark_dark);
     }
 
-    // Grand twisting root-hollow frame & mossy shrine altar cradling the glowing Hardwood Wedge!
-    let (rx, rz) = ROOT_HOLLOW_POS;
-    let ry = terrain(rx, rz);
     gnarled_root_arch(
         m,
         V::new(rx - 1.35, ry - 0.14, rz - 0.30),
@@ -689,9 +684,9 @@ fn root_forest(m: &mut Triangles, rng: &mut Rng) {
     fern_rosette(m, V::new(rx - 0.85, terrain(rx - 0.85, rz - 0.35), rz - 0.35), 1.0, rng);
     fern_rosette(m, V::new(rx + 0.88, terrain(rx + 0.88, rz - 0.68), rz - 0.68), 0.95, rng);
 
-    // Sculpted gnarled flared root stump at DEADFALL_A (13.8, -4.6) supporting the shortcut deadfall log!
-    let sx = 13.8_f32;
-    let sz = -4.6_f32;
+    // Sculpted gnarled stump supporting the one-way deadfall shortcut at (57.5, -13.8).
+    let sx = 57.5_f32;
+    let sz = -13.8_f32;
     let sy = terrain(sx, sz);
     gnarled_tube(
         m,
@@ -702,7 +697,6 @@ fn root_forest(m: &mut Triangles, rng: &mut Rng) {
         bark_dark,
         MAT_BARK,
     );
-    fern_rosette(m, V::new(sx + 0.55, terrain(sx + 0.55, sz + 0.35), sz + 0.35), 0.88, rng);
 }
 
 /// Zone 6a: SW Dry Stone-Arch Cove — multi-boulder corbeled coastal grotto opening SE toward the creek!
@@ -764,36 +758,42 @@ fn cliff_landmarks(m: &mut Triangles, rng: &mut Rng) {
     sculpted_boulder(m, V::new(wx, wy + 1.02, wz), 0.46, 0.22, 0.24, 0.42, stone_b, 10.3);
 }
 
-/// Natural perimeter ancient woods & mossy ridge framing so every route feels intentionally carved & controlled!
+/// Natural perimeter ancient woods & mossy ridge framing key bends of the 160m × 110m winding valley.
 fn perimeter_woods(m: &mut Triangles, rng: &mut Rng) {
     let stone = rgb(0x7c8684);
-    // Distant border BotW trees framing E, SE & NE boundaries (strictly clear of Stone Still Ring SE sightline!)
     for &(tx, tz, r, h) in &[
-        (22.6_f32, 13.4_f32, 0.68_f32, 4.8_f32),
-        (23.5, 6.2, 0.62, 4.5),
-        (21.6, 16.6, 0.58, 4.3),
-        (5.4, 16.6, 0.64, 4.6),
-        (10.8, -13.2, 0.66, 4.9),
-        (16.8, -13.6, 0.72, 5.2),
-        (4.2, -15.4, 0.56, 4.2),
+        (64.0_f32, 46.0_f32, 0.68_f32, 4.8_f32),
+        (46.0, 22.0, 0.64, 4.6),
+        (28.0, 23.0, 0.62, 4.5),
+        (2.0, 21.0, 0.66, 4.7),
+        (-24.0, 24.0, 0.68, 4.9),
+        (-6.0, 1.5, 0.60, 4.4),
+        (14.0, 9.5, 0.64, 4.6),
+        (34.0, -10.5, 0.66, 4.8),
+        (10.0, -24.5, 0.68, 4.9),
+        (-22.0, -32.0, 0.62, 4.5),
+        (-46.0, -36.0, 0.66, 4.8),
+        (-20.0, -51.5, 0.70, 5.1),
+        (10.0, -58.0, 0.66, 4.8),
     ] {
         botw_tree(m, rng, tx, tz, r, h);
     }
-    // Natural mossy ridge boulders accentuating valley edges (clear of opening ring framing)
     for &(bx, bz, rx, ry) in &[
-        (20.6_f32, 10.4_f32, 1.15_f32, 0.85_f32),
-        (18.6, 16.8, 1.05, 0.72),
-        (7.4, 15.6, 0.95, 0.68),
-        (7.2, -13.4, 1.10, 0.82),
+        (61.5_f32, 39.0_f32, 1.15_f32, 0.85_f32),
+        (33.0, 35.5, 1.10, 0.80),
+        (-13.5, 29.0, 1.15, 0.88),
+        (23.5, -18.5, 1.10, 0.82),
+        (-28.0, -17.5, 1.20, 0.90),
+        (-8.0, -52.5, 1.18, 0.88),
     ] {
         sculpted_boulder(m, V::new(bx, terrain(bx, bz) + ry * 0.45, bz), rx, ry, rx * 0.82, bx * 0.5, stone, bx + bz);
     }
 }
 
-/// Hollowed mossy fallen cedar log trough channeling water out of the high cliff spring down to the waterwheel!
+/// Hollowed mossy fallen cedar log trough pouring out of the Zone 8 high cliff spring toward the still waterwheel.
 fn log_trough(m: &mut Triangles) {
-    let start = V::new(-8.55, UPPER_WATER_LEVEL + 0.04, -11.95);
-    let end = V::new(-9.68, 0.28, -7.62);
+    let start = V::new(UPPER_POOL_X - 0.5, UPPER_WATER_LEVEL + 0.04, UPPER_POOL_Z + 2.1);
+    let end = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.35, WHEEL_PLUNGE.1);
     let dir = (end - start).normalize();
     let side = V::new(-dir.z, 0., dir.x).normalize();
     let up = V::new(0., 1., 0.);
@@ -855,7 +855,7 @@ fn log_trough(m: &mut Triangles) {
     }
     // Weathered driftwood support posts holding the waterwheel axle
     for offset in [-0.36_f32, 0.36] {
-        let post_base = V::new(WHEEL_PLUNGE.0, WATER_LEVEL - 0.18, WHEEL_PLUNGE.1) + side * offset;
+        let post_base = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.72, WHEEL_PLUNGE.1) + side * offset;
         gnarled_tube(
             m,
             &[post_base, post_base + V::new(0., 0.62, 0.)],
@@ -911,27 +911,30 @@ pub(super) fn build_props(m: &mut Triangles, rng: &mut Rng) {
 }
 
 pub(super) fn build_lily_pads(m: &mut Triangles, rng: &mut Rng) {
-    for _ in 0..64 {
-        let z = rng.range(-18.0, 18.0);
-        let x = bank(z) - rng.range(0.85, 6.2);
-        if (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1) < 1.35
-            || (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1) < 1.25
-            || upper_pool_sdf(x, z) < 1.8
-            || sw_cove_sdf(x, z) < 0.6
-        {
-            continue;
-        }
-        let radius = rng.range(0.14, 0.34);
-        let a = rng.next() * TAU;
-        let p = V::new(x, WATER_LEVEL + 0.028, z);
-        let c = rgb(0x5ca751).lerp(rgb(0xbcdd5a), rng.next());
-        let rim = |i| {
-            let (s, b) = (a + i as f32 * TAU / 16.).sin_cos();
-            p + V::new(s, 0.096, b) * radius
-        };
-        for i in 0..15 {
-            for v in [p, rim(i), rim(i + 1)] {
-                m.vertex(v, tint(c, 0.95 + 0.05 * (i % 2) as f32), [-1., 0.]);
+    let basins: &[((f32, f32), (f32, f32), f32, u8)] = &[
+        ((-22.0, 9.0), (-9.0, 20.0), WATER_LEVEL, 1),
+        ((14.0, -3.5), (25.5, 4.5), Z4_WATER_LEVEL, 2),
+        ((-21.5, -9.5), (-13.5, -3.0), B4_WATER_LEVEL, 3),
+    ];
+    for &(lo, hi, wl, tier) in basins {
+        for _ in 0..16 {
+            let x = rng.range(lo.0, hi.0);
+            let z = rng.range(lo.1, hi.1);
+            if water_tier_at(x, z) != tier {
+                continue;
+            }
+            let radius = rng.range(0.16, 0.34);
+            let a = rng.next() * TAU;
+            let p = V::new(x, wl + 0.028, z);
+            let c = rgb(0x5ca751).lerp(rgb(0xbcdd5a), rng.next());
+            let rim = |i| {
+                let (s, b) = (a + i as f32 * TAU / 16.).sin_cos();
+                p + V::new(s, 0.096, b) * radius
+            };
+            for i in 0..15 {
+                for v in [p, rim(i), rim(i + 1)] {
+                    m.vertex(v, tint(c, 0.95 + 0.05 * (i % 2) as f32), [-1., 0.]);
+                }
             }
         }
     }

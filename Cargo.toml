@@ -1,6 +1,6 @@
 [package]
 name = "element"
-description = "Elements (元素): a wordless 2D fluid physics puzzle-platformer mechanics prototype with Water, Wind, Fire, Earth & clay shaping for Gizlet OS."
+description = "Elements (元素): a wordless 3D fluid physics adventure with Water, Wind, Fire & Earth forms for Gizlet OS."
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
@@ -10,35 +10,7 @@ default-run = "element"
 
 [[bin]]
 name = "element"
-path = "src/bin/hero_lab.rs"
-
-[[bin]]
-name = "hero3d"
 path = "src/bin/hero3d/main.rs"
-
-[[bin]]
-name = "prototype"
-path = "src/main.rs"
-
-[[bin]]
-name = "fire_lab"
-path = "src/bin/fire_lab.rs"
-
-[[bin]]
-name = "water_lab"
-path = "src/bin/water_lab.rs"
-
-[[bin]]
-name = "spirit_lab"
-path = "src/bin/spirit_lab.rs"
-
-[[bin]]
-name = "wind_lab"
-path = "src/bin/wind_lab.rs"
-
-[[bin]]
-name = "earth_lab"
-path = "src/bin/earth_lab.rs"
 
 [features]
 # Gizlet OS: link Gizlet runtime 1's libraylib.so.600 (DRM, OpenGL ES 3)

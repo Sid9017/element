@@ -7,8 +7,8 @@ use super::{
     sound::Sfx,
 };
 
-pub const N: usize = 260;
-pub const DX: f32 = 0.25;
+pub const N: usize = 280;
+pub const DX: f32 = 0.58;
 const CELLS: usize = N * N;
 const STEP: f32 = 1. / 60.;
 const ORIGIN: f32 = -(N as f32) * DX * 0.5;
@@ -224,7 +224,7 @@ impl Environment {
         self.update_breeze();
         let breeze = self.breeze_level;
         let [bdx, bdz] = self.breeze_dir;
-        let front_s = -34.0 + (self.breeze_age / self.breeze_dur.max(1.)).clamp(0., 1.) * 68.0;
+        let front_s = -82.0 + (self.breeze_age / self.breeze_dur.max(1.)).clamp(0., 1.) * 164.0;
         let [water, air, fire, earth] = hero.weights;
         let wet = hero.wet();
         if wet {
@@ -284,7 +284,7 @@ impl Environment {
                 let s_coord = bdx * x + bdz * z;
                 let cross = -bdz * x + bdx * z;
                 let wave_band = if self.breeze_active {
-                    let ds = (s_coord - front_s + 2.4 * (cross * 0.24 + t * 0.85).sin()) / 11.5;
+                    let ds = (s_coord - front_s + 3.2 * (cross * 0.16 + t * 0.85).sin()) / 18.0;
                     (-ds * ds).exp()
                 } else {
                     0.

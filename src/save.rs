@@ -17,6 +17,10 @@ pub struct Save {
     pub cleared_mask: u8,      // bit i = stage i+1 cleared
     pub rescued_counts: [u8; 6],
     pub muted: bool,
+    pub ch1_lantern_mask: u8,
+    pub ch1_last_lantern: usize,
+    pub ch1_pebbles: u8,
+    pub ch1_cleared: bool,
 }
 
 impl Default for Save {
@@ -27,6 +31,10 @@ impl Default for Save {
             cleared_mask: 0,
             rescued_counts: [0; 6],
             muted: false,
+            ch1_lantern_mask: 0,
+            ch1_last_lantern: 0,
+            ch1_pebbles: 0,
+            ch1_cleared: false,
         }
     }
 }
@@ -81,6 +89,19 @@ impl Save {
         stage_idx < 6 && (self.cleared_mask & (1 << stage_idx)) != 0
     }
 
+    #[allow(dead_code)]
+    pub fn record_ch1_checkpoint(&mut self, lantern_mask: u8, last_lantern: usize, pebbles: u8, cleared: bool) {
+        self.ch1_lantern_mask |= lantern_mask;
+        self.ch1_last_lantern = last_lantern.min(7);
+        self.ch1_pebbles |= pebbles & 0x07;
+        if cleared {
+            self.ch1_cleared = true;
+            self.cleared_mask |= 1;
+            self.unlocked_stage = self.unlocked_stage.max(1);
+        }
+        self.store();
+    }
+
     fn parse(&mut self, text: &str) {
         for line in text.lines() {
             let parts: Vec<&str> = line.split_whitespace().collect();
@@ -95,6 +116,10 @@ impl Save {
                         }
                     }
                 }
+                ["ch1_lantern_mask", n] => self.ch1_lantern_mask = n.parse::<u8>().unwrap_or(0),
+                ["ch1_last_lantern", n] => self.ch1_last_lantern = n.parse::<usize>().unwrap_or(0).min(7),
+                ["ch1_pebbles", n] => self.ch1_pebbles = n.parse::<u8>().unwrap_or(0) & 0x07,
+                ["ch1_cleared", n] => self.ch1_cleared = *n == "1",
                 _ => {}
             }
         }
@@ -110,6 +135,13 @@ impl Save {
         for (i, &c) in self.rescued_counts.iter().enumerate() {
             out.push_str(&format!("rescued {i} {c}\n"));
         }
+        out.push_str(&format!(
+            "ch1_lantern_mask {}\nch1_last_lantern {}\nch1_pebbles {}\nch1_cleared {}\n",
+            self.ch1_lantern_mask,
+            self.ch1_last_lantern,
+            self.ch1_pebbles,
+            if self.ch1_cleared { 1 } else { 0 }
+        ));
         out
     }
 

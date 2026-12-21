@@ -2,9 +2,11 @@
 //! its brush stroke and blooms each newly unlocked element icon (no red tassel, zero text).
 use super::{
     garden::rgb,
-    sim::{Form, Hero, FORMS},
+    scene::{LANTERN_COUNT, LANTERN_POS},
+    sim::{Form, Hero, FORMS, SCALE},
+    story::Story,
 };
-use raylib_sys::{self as rl, Color, Vector2 as P};
+use raylib_sys::{self as rl, Camera3D, Color, Vector2 as P, Vector3 as V};
 use std::f32::consts::TAU;
 
 fn circle(center: P, radius: f32, c: Color) {
@@ -122,7 +124,7 @@ fn unlock_pop(u: f32) -> f32 {
     }
 }
 
-pub fn draw(hero: &Hero, w: f32, h: f32) {
+pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
@@ -219,6 +221,166 @@ pub fn draw(hero: &Hero, w: f32, h: f32) {
             line(center + P::new(x, -14.), center + P::new(x, 14.), 7., ivory);
         }
     }
+    // BotW-inspired flat frameless circular Wind stamina countdown ring floating beside the 3D hero!
+    if hero.wind_ring_alpha > 0.01 {
+        draw_wind_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
+    }
+    unsafe {
+        rl::EndMode2D();
+    }
+}
+
+fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
+    let a = hero.wind_ring_alpha.clamp(0., 1.);
+    let alpha = a * a * (3. - 2. * a);
+    let fwd = (cam.target - cam.position).normalize();
+    let cam_right = fwd.cross(cam.up).normalize();
+    let anchor = V::new(
+        hero.x,
+        hero.floor() + hero.height + SCALE * 1.25,
+        hero.z,
+    ) + cam_right * (SCALE * 1.28);
+    let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
+    let r_inner = 11.0;
+    let r_outer = 17.5;
+    let cx = (screen.x * to_hud + 10.).clamp(r_outer + 14., vw - r_outer - 14.);
+    let cy = (screen.y * to_hud - 6.).clamp(r_outer + 14., vh - r_outer - 14.);
+    let center = P::new(cx, cy);
+
+    let frac = hero.wind_stamina.clamp(0., 1.);
+    let tail = hero.wind_drain_tail.clamp(frac, 1.);
+    let low = frac < 0.28;
+
+    unsafe {
+        // 1. Pure flat translucent backing track (zero borders, zero bevels)
+        rl::DrawRing(
+            center,
+            r_inner,
+            r_outer,
+            0.,
+            360.,
+            48,
+            Color::new(14, 20, 28, (alpha * 78.) as u8),
+        );
+        // 2. Lagging drain slice showing active countdown decay
+        if tail > frac + 0.004 && frac > 0.005 {
+            let a0 = -90. + frac * 360.;
+            let a1 = -90. + tail * 360.;
+            let drain_col = if low {
+                Color::new(232, 46, 46, (alpha * 115.) as u8)
+            } else {
+                Color::new(14, 20, 28, (alpha * 120.) as u8)
+            };
+            rl::DrawRing(center, r_inner, r_outer, a0, a1, 32, drain_col);
+        }
+        // 3. Solid flat active arc: matte charcoal-black -> pulsing vivid red below 28%
+        if frac > 0.004 {
+            let active_col = if low {
+                let pulse = 0.5 + 0.5 * (hero.time * 11.).sin();
+                Color::new(
+                    (228. + 24. * pulse * 0.45) as u8,
+                    (38. + 44. * pulse * 0.45) as u8,
+                    (38. + 28. * pulse * 0.45) as u8,
+                    (alpha * 245.) as u8,
+                )
+            } else {
+                Color::new(14, 18, 24, (alpha * 238.) as u8)
+            };
+            rl::DrawRing(center, r_inner, r_outer, -90., -90. + frac * 360., 48, active_col);
+        }
+    }
+}
+
+/// Zero-text ink-vein Stone Lantern Fast-Travel Map overlay (drawn only while player interacts with a lit lantern).
+pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
+    if !story.fast_travel_open {
+        return;
+    }
+    let scale = (h / 720.).min(w / 765.).max(0.46);
+    let ink = rgb(0x14202c);
+    let gold = rgb(0xffdc93);
+    let amber = rgb(0xf5b942);
+    let ivory = rgb(0xfffae4);
+    let dim = rgb(0x55646c);
+    let sw = w / scale;
+    let sh = h / scale;
+    let cx = sw * 0.5;
+    let cy = sh * 0.5;
+    let map_w = 520.0_f32;
+    let map_h = 340.0_f32;
+
+    unsafe {
+        rl::BeginMode2D(rl::Camera2D {
+            zoom: scale,
+            ..Default::default()
+        });
+        rl::DrawRectangle(0, 0, sw as i32 + 2, sh as i32 + 2, ink.alpha(0.68));
+        rl::DrawRectangleRounded(
+            rl::Rectangle {
+                x: cx - map_w * 0.5 - 26.,
+                y: cy - map_h * 0.5 - 26.,
+                width: map_w + 52.,
+                height: map_h + 52.,
+            },
+            0.08,
+            12,
+            ink.alpha(0.92),
+        );
+    }
+
+    // Project 8 winding lantern world coordinates cleanly onto the zero-text ink vein card!
+    let to_pt = |(lx, lz): (f32, f32)| -> P {
+        let u = (lx + 50.0) / 110.0;
+        let v = (lz + 60.0) / 110.0;
+        P::new(
+            cx - map_w * 0.45 + u.clamp(0.0, 1.0) * map_w * 0.90,
+            cy - map_h * 0.42 + v.clamp(0.0, 1.0) * map_h * 0.84,
+        )
+    };
+
+    for i in 0..LANTERN_COUNT - 1 {
+        let a = to_pt(LANTERN_POS[i]);
+        let b = to_pt(LANTERN_POS[i + 1]);
+        let col = if story.lanterns_lit[i] && story.lanterns_lit[i + 1] {
+            gold.alpha(0.75)
+        } else {
+            dim.alpha(0.45)
+        };
+        line(a, b, 3.2, col);
+    }
+
+    for i in 0..LANTERN_COUNT {
+        let p = to_pt(LANTERN_POS[i]);
+        let lit = story.lanterns_lit[i];
+        let selected = story.fast_travel_cursor == i;
+        let current = story.near_lit_lantern == Some(i);
+        if selected {
+            unsafe {
+                rl::DrawRing(p, 17.5, 20.5, 0., 360., 36, ivory);
+                rl::DrawRing(p, 22.0, 24.0, 0., 360., 36, gold.alpha(0.75));
+            }
+        }
+        if lit {
+            circle(p, 13.5, amber.alpha(0.32));
+            circle(p, 9.5, gold);
+            if current {
+                diamond(p, 4.5, ink);
+            }
+        } else {
+            circle(p, 7.5, ink);
+            unsafe {
+                rl::DrawRing(p, 6.0, 8.2, 0., 360., 24, dim);
+            }
+        }
+    }
+
+    // 3 tiny blossom diamonds at bottom-center showing collected River-Etched Pebbles (zero text!)
+    for i in 0..3 {
+        let p = P::new(cx + (i as f32 - 1.0) * 26.0, cy + map_h * 0.5 + 4.0);
+        let found = story.encounters.pebbles_found[i];
+        diamond(p, 7.0, if found { ivory } else { dim.alpha(0.45) });
+    }
+
     unsafe {
         rl::EndMode2D();
     }
