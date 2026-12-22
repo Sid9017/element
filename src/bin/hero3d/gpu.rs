@@ -80,6 +80,12 @@ impl Triangles {
 
 pub struct Mesh(rl::Mesh);
 
+impl Mesh {
+    pub fn raw(&self) -> rl::Mesh {
+        self.0
+    }
+}
+
 impl Drop for Mesh {
     fn drop(&mut self) {
         unsafe { rl::UnloadMesh(self.0) };
@@ -154,12 +160,40 @@ impl Material {
     pub fn set(&self, name: &CStr, values: [f32; 4]) {
         unsafe {
             let loc = rl::GetShaderLocation(self.0.shader, name.as_ptr());
-            rl::SetShaderValue(
-                self.0.shader,
-                loc,
-                values.as_ptr().cast(),
-                rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32,
-            );
+            if loc >= 0 {
+                rl::SetShaderValue(
+                    self.0.shader,
+                    loc,
+                    values.as_ptr().cast(),
+                    rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32,
+                );
+            }
+        }
+    }
+
+    pub fn set_mat(&self, name: &CStr, matrix: rl::Matrix) {
+        unsafe {
+            let loc = rl::GetShaderLocation(self.0.shader, name.as_ptr());
+            if loc >= 0 {
+                rl::SetShaderValueMatrix(self.0.shader, loc, matrix);
+            }
+        }
+    }
+
+    pub fn bind_texture_slot(&self, name: &CStr, slot: i32, tex_id: u32) {
+        unsafe {
+            let loc = rl::GetShaderLocation(self.0.shader, name.as_ptr());
+            if loc >= 0 {
+                rl::rlActiveTextureSlot(slot);
+                rl::rlEnableTexture(tex_id);
+                rl::SetShaderValue(
+                    self.0.shader,
+                    loc,
+                    (&slot as *const i32).cast(),
+                    rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32,
+                );
+                rl::rlActiveTextureSlot(0);
+            }
         }
     }
 

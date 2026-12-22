@@ -5,7 +5,7 @@
 ## 1. 定稿技术路线
 
 - **唯一引擎与渲染栈**：**Rust (`edition = 2021`) + `raylib-sys 6.0` + `gizlet-device-input` (`v1.4.2`)**，全端统一 OpenGL 3.3（桌面）/ OpenGL ES 3.0（Gizlet OS 掌机）/ WebGL 2（`gizlet.io`），不引入 Godot / Unity 等外部重引擎。
-- **锁定视觉渲染管线（纯哑光绘本水粉）**：以 `tools/scene/preview/` 验证的 5-Pass 管线为标准，后续一次性合入 `src/bin/hero3d/` 后即冻结渲染架构：
+- **锁定视觉渲染管线（纯哑光绘本水粉）**：已通过 `src/bin/hero3d/gouache.rs`（与 `tools/scene/preview/` 保持同源）正式合入可玩主程序，形成冻结渲染底座：
   1. `2048×2048` 方向光 PCF 软阴影（暖阳顶光 + 冷青灰阴影 + 树冠斑驳投影 + 石灯笼暖琥珀局部反射光）；
   2. G-Buffer（世界法线 + 线性深度）后处理细腻 2D 绘本微描边（`Style 01` / `Style 02`）与柔和胶片色调映射；
   3. 实体环境道具 **100% 纯哑光**（零高光/零金属度，`RGB = 去光照漫反射, A = Cycles 烘焙 AO`）；
@@ -69,6 +69,6 @@ PREVIEW_STYLES=0,1 tools/scene/preview/target/release/elements_style_lab \
 - **可直接「概念图 → Tripo → `import_prop.py` → 替换」的内容（约 85% 场景美术工作量）**：
   - 全部静态道具、岩石、建筑、植物桩、桥梁、灯笼、装饰物的**新增与局部翻新**（同 ID 覆盖文件即可，游戏代码零修改）。
 - **仍需少量工程/Shader 配合的 3 类内容**：
-  1. **一次性渲染底座合入（当前最优先的前置里程碑）**：需先把 `tools/scene/preview/` 的哑光水粉 + 软阴影 + 2D 微描边 + GLB 加载管线正式合入 `src/bin/hero3d/` 并在 Gizlet OS 上验证帧率；合入完成后才真正进入“冻结渲染、只做内容”阶段。
+  1. **实机性能收尾（底座已合入）**：哑光水粉 + 2048 柔影 + G-Buffer 2D 微描边 + Tripo 7 英雄 GLB 加载管线已通过 `src/bin/hero3d/gouache.rs` 正式合入主程序并在 macOS 实机验收；后续仅需在 Gizlet OS（GLES 3.0）真机做一次帧率验证，即可全面进入“冻结渲染、只做内容”阶段。
   2. **跨章节新气候/氛围调色**：如第 4 章余烬暖红、第 6 章沸泉蒸汽，只需在关卡 JSON 中配置新的太阳光色/阴影色/点光源，不需重写渲染器。
   3. **动态流体/特效与可动机关**：水面、瀑布、火焰、风丝、草浪、主角五态形变继续走 Shader/粒子；旋转水车、翻斗闸门、可动陶龟等动态机关需在 Blender 中拆件或挂接骨骼/枢轴。

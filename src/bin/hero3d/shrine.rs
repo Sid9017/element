@@ -759,7 +759,7 @@ fn cliff_landmarks(m: &mut Triangles, rng: &mut Rng) {
 }
 
 /// Natural perimeter ancient woods & mossy ridge framing key bends of the 160m × 110m winding valley.
-fn perimeter_woods(m: &mut Triangles, rng: &mut Rng) {
+fn perimeter_woods(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
     let stone = rgb(0x7c8684);
     for &(tx, tz, r, h) in &[
         (64.0_f32, 46.0_f32, 0.68_f32, 4.8_f32),
@@ -778,79 +778,83 @@ fn perimeter_woods(m: &mut Triangles, rng: &mut Rng) {
     ] {
         botw_tree(m, rng, tx, tz, r, h);
     }
-    for &(bx, bz, rx, ry) in &[
-        (61.5_f32, 39.0_f32, 1.15_f32, 0.85_f32),
-        (33.0, 35.5, 1.10, 0.80),
-        (-13.5, 29.0, 1.15, 0.88),
-        (23.5, -18.5, 1.10, 0.82),
-        (-28.0, -17.5, 1.20, 0.90),
-        (-8.0, -52.5, 1.18, 0.88),
-    ] {
-        sculpted_boulder(m, V::new(bx, terrain(bx, bz) + ry * 0.45, bz), rx, ry, rx * 0.82, bx * 0.5, stone, bx + bz);
+    if !use_tripo_props {
+        for &(bx, bz, rx, ry) in &[
+            (61.5_f32, 39.0_f32, 1.15_f32, 0.85_f32),
+            (33.0, 35.5, 1.10, 0.80),
+            (-13.5, 29.0, 1.15, 0.88),
+            (23.5, -18.5, 1.10, 0.82),
+            (-28.0, -17.5, 1.20, 0.90),
+            (-8.0, -52.5, 1.18, 0.88),
+        ] {
+            sculpted_boulder(m, V::new(bx, terrain(bx, bz) + ry * 0.45, bz), rx, ry, rx * 0.82, bx * 0.5, stone, bx + bz);
+        }
     }
 }
 
 /// Hollowed mossy fallen cedar log trough pouring out of the Zone 8 high cliff spring toward the still waterwheel.
-fn log_trough(m: &mut Triangles) {
+fn log_trough(m: &mut Triangles, use_tripo_props: bool) {
     let start = V::new(UPPER_POOL_X - 0.5, UPPER_WATER_LEVEL + 0.04, UPPER_POOL_Z + 2.1);
     let end = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.35, WHEEL_PLUNGE.1);
     let dir = (end - start).normalize();
     let side = V::new(-dir.z, 0., dir.x).normalize();
     let up = V::new(0., 1., 0.);
-    let bark = rgb(0x6e4b31);
-    let inner_wood = rgb(0xa37c54);
+    if !use_tripo_props {
+        let bark = rgb(0x6e4b31);
+        let inner_wood = rgb(0xa37c54);
 
-    let profile: [(f32, f32); 7] = [
-        (-0.29, 0.12), (-0.31, -0.09), (-0.15, -0.18), (0.15, -0.18),
-        (0.31, -0.09), (0.29, 0.12), (0.20, 0.13),
-    ];
-    let inner_profile: [(f32, f32); 5] = [
-        (-0.21, 0.13), (-0.18, -0.03), (0.0, -0.06), (0.18, -0.03), (0.21, 0.13),
-    ];
-    let segs = 14usize;
-    for s in 0..segs {
-        let t0 = s as f32 / segs as f32;
-        let t1 = (s + 1) as f32 / segs as f32;
-        let p0 = start.lerp(end, t0);
-        let p1 = start.lerp(end, t1);
-        let pt = |base: V, (u, v): (f32, f32)| base + side * u + up * v;
-        for k in 0..5 {
-            let n0 = (side * profile[k].0 + up * profile[k].1).normalize();
-            let n1 = (side * profile[k + 1].0 + up * profile[k + 1].1).normalize();
+        let profile: [(f32, f32); 7] = [
+            (-0.29, 0.12), (-0.31, -0.09), (-0.15, -0.18), (0.15, -0.18),
+            (0.31, -0.09), (0.29, 0.12), (0.20, 0.13),
+        ];
+        let inner_profile: [(f32, f32); 5] = [
+            (-0.21, 0.13), (-0.18, -0.03), (0.0, -0.06), (0.18, -0.03), (0.21, 0.13),
+        ];
+        let segs = 14usize;
+        for s in 0..segs {
+            let t0 = s as f32 / segs as f32;
+            let t1 = (s + 1) as f32 / segs as f32;
+            let p0 = start.lerp(end, t0);
+            let p1 = start.lerp(end, t1);
+            let pt = |base: V, (u, v): (f32, f32)| base + side * u + up * v;
+            for k in 0..5 {
+                let n0 = (side * profile[k].0 + up * profile[k].1).normalize();
+                let n1 = (side * profile[k + 1].0 + up * profile[k + 1].1).normalize();
+                lit_quad(
+                    m,
+                    [pt(p0, profile[k]), pt(p0, profile[k + 1]), pt(p1, profile[k + 1]), pt(p1, profile[k])],
+                    [n0, n1, n1, n0],
+                    bark,
+                    [0.85, 0.85, 0.85, 0.85],
+                    MAT_BARK,
+                );
+            }
             lit_quad(
                 m,
-                [pt(p0, profile[k]), pt(p0, profile[k + 1]), pt(p1, profile[k + 1]), pt(p1, profile[k])],
-                [n0, n1, n1, n0],
-                bark,
-                [0.85, 0.85, 0.85, 0.85],
-                MAT_BARK,
-            );
-        }
-        lit_quad(
-            m,
-            [pt(p0, profile[0]), pt(p0, inner_profile[0]), pt(p1, inner_profile[0]), pt(p1, profile[0])],
-            [up, up, up, up],
-            bark,
-            [0.95, 0.95, 0.95, 0.95],
-            MAT_BARK,
-        );
-        lit_quad(
-            m,
-            [pt(p0, inner_profile[4]), pt(p0, profile[5]), pt(p1, profile[5]), pt(p1, inner_profile[4])],
-            [up, up, up, up],
-            bark,
-            [0.95, 0.95, 0.95, 0.95],
-            MAT_BARK,
-        );
-        for k in 0..4 {
-            lit_quad(
-                m,
-                [pt(p0, inner_profile[k]), pt(p0, inner_profile[k + 1]), pt(p1, inner_profile[k + 1]), pt(p1, inner_profile[k])],
+                [pt(p0, profile[0]), pt(p0, inner_profile[0]), pt(p1, inner_profile[0]), pt(p1, profile[0])],
                 [up, up, up, up],
-                inner_wood,
-                [0.72, 0.72, 0.72, 0.72],
+                bark,
+                [0.95, 0.95, 0.95, 0.95],
                 MAT_BARK,
             );
+            lit_quad(
+                m,
+                [pt(p0, inner_profile[4]), pt(p0, profile[5]), pt(p1, profile[5]), pt(p1, inner_profile[4])],
+                [up, up, up, up],
+                bark,
+                [0.95, 0.95, 0.95, 0.95],
+                MAT_BARK,
+            );
+            for k in 0..4 {
+                lit_quad(
+                    m,
+                    [pt(p0, inner_profile[k]), pt(p0, inner_profile[k + 1]), pt(p1, inner_profile[k + 1]), pt(p1, inner_profile[k])],
+                    [up, up, up, up],
+                    inner_wood,
+                    [0.72, 0.72, 0.72, 0.72],
+                    MAT_BARK,
+                );
+            }
         }
     }
     // Weathered driftwood support posts holding the waterwheel axle
@@ -893,11 +897,13 @@ fn rock(m: &mut Triangles, stone: &Stone) {
     }
 }
 
-pub(super) fn build_props(m: &mut Triangles, rng: &mut Rng) {
+pub(super) fn build_props(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
     let map = scene();
-    m.place(map.gate, map.gate_base(), gate);
-    for lamp in map.lamps {
-        m.place(lamp, terrain(lamp.x, lamp.z), |m| lantern(m, V::ZERO));
+    if !use_tripo_props {
+        m.place(map.gate, map.gate_base(), gate);
+        for lamp in map.lamps {
+            m.place(lamp, terrain(lamp.x, lamp.z), |m| lantern(m, V::ZERO));
+        }
     }
     for stone in &map.stones {
         m.place(stone.pose, stone.top - stone.height, |m| rock(m, stone));
@@ -906,8 +912,8 @@ pub(super) fn build_props(m: &mut Triangles, rng: &mut Rng) {
     root_forest(m, rng);
     sw_cove_arch(m, rng);
     cliff_landmarks(m, rng);
-    perimeter_woods(m, rng);
-    log_trough(m);
+    perimeter_woods(m, rng, use_tripo_props);
+    log_trough(m, use_tripo_props);
 }
 
 pub(super) fn build_lily_pads(m: &mut Triangles, rng: &mut Rng) {
@@ -933,7 +939,7 @@ pub(super) fn build_lily_pads(m: &mut Triangles, rng: &mut Rng) {
             };
             for i in 0..15 {
                 for v in [p, rim(i), rim(i + 1)] {
-                    m.vertex(v, tint(c, 0.95 + 0.05 * (i % 2) as f32), [-1., 0.]);
+                    m.lit(v, V::new(0., 1., 0.), tint(c, 0.95 + 0.05 * (i % 2) as f32), [-1., 0.]);
                 }
             }
         }

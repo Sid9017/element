@@ -3,6 +3,7 @@ mod actor;
 mod cinema;
 mod encounters;
 mod garden;
+mod gouache;
 mod gpu;
 mod hud;
 #[allow(dead_code)]
@@ -68,6 +69,7 @@ fn draw(
     env: &Environment,
     story: &Story,
     garden: &garden::Garden,
+    gouache: &mut gouache::GouachePipeline,
     water_fx: &water_fx::WaterFx,
     actor: &actor::Actor,
     capture: Option<&str>,
@@ -75,25 +77,34 @@ fn draw(
     unsafe {
         let w = rl::GetScreenWidth().max(1) as f32;
         let h = rl::GetScreenHeight().max(1) as f32;
-        rl::BeginDrawing();
-        rl::ClearBackground(rl::Color::new(152, 206, 198, 255));
+        let rw = rl::GetRenderWidth().max(1) as f32;
+        let rh = rl::GetRenderHeight().max(1) as f32;
+        let dpi_scale = if cfg!(target_os = "macos") { (rw / w).max(1.0) } else { 1.0 };
+
         let dir = story.camera_directive(hero);
         let (cam, view_h) = camera(dir.target, dir.zoom, w / h);
-        rl::rlSetClipPlanes(1.5, 220.0);
-        rl::BeginMode3D(cam);
-        rl::rlDisableBackfaceCulling();
-        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target);
+
+        // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
+        gouache.prepare_frame(cam.target, story);
+        gouache.render_shadow_pass(cam.target, garden.props_mesh());
+        gouache.render_gbuf_pass(cam, garden.ground_mesh(), garden.props_mesh());
+
+        // PASS 3: Full 3D Matte Gouache world pass (terrain, grass, Tripo hero GLBs, story, water FX, hero, petals)
+        gouache.begin_scene_pass(cam);
+        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache);
+        gouache.draw_tripo_props(cam.position, cam.target, hero.time);
         story.draw(hero);
         water_fx.draw(hero, cam.position, env.water_flow);
         actor.draw(hero, env, cam.position);
         garden::petals(hero, env, cam.position);
-        rl::rlDrawRenderBatchActive();
-        rl::rlEnableBackfaceCulling();
-        rl::EndMode3D();
+        gouache.end_scene_pass();
+
+        // PASS 4: Matte Gouache Storybook post-process (delicate micro-silhouette + vignette + ACES) + sharp HUD
+        rl::BeginDrawing();
+        rl::ClearBackground(rl::Color::BLACK);
+        gouache.present_post_pass(dpi_scale);
         if cfg!(target_os = "macos") {
-            let rw = rl::GetRenderWidth() as f32;
-            let rh = rl::GetRenderHeight() as f32;
-            hud::draw(hero, cam, rw, rh, rw / w.max(1.));
+            hud::draw(hero, cam, rw, rh, dpi_scale);
             hud::draw_fast_travel(story, rw, rh);
         } else {
             hud::draw(hero, cam, w, h, 1.0);
@@ -231,7 +242,8 @@ fn main() {
     {
         let mut sounds = audio.then(|| sound::Sounds::with_ambience_and_bgm(false, bgm_path.as_deref()));
         let mut controls = Controls::new();
-        let garden = garden::Garden::new();
+        let mut gouache = gouache::GouachePipeline::new();
+        let garden = garden::Garden::new(gouache.has_tripo_props());
         let water_fx = water_fx::WaterFx::new();
         let actor = actor::Actor::new();
         let mut hero = Hero::new();
@@ -300,11 +312,11 @@ fn main() {
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &garden, &water_fx, &actor, Some(&filename));
+                    draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, Some(&filename));
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &garden, &water_fx, &actor, Some(&path));
+                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, Some(&path));
             }
         } else {
             #[cfg(target_os = "emscripten")]
@@ -394,7 +406,7 @@ fn main() {
                         sound.play_breeze(0.86);
                     }
                 }
-                draw(&hero, &env, &story, &garden, &water_fx, &actor, None);
+                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, None);
                 tick += 1;
             }
         }

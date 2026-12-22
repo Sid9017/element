@@ -699,7 +699,8 @@ impl Story {
             let ly = terrain(lx, lz);
             let glow = self.lantern_glow[idx];
             if glow > 0.02 {
-                let core = V::new(lx, ly + 1.05, lz);
+                let firebox_y = if idx % 2 == 0 { 1.13 } else { 1.02 };
+                let core = V::new(lx, ly + firebox_y, lz);
                 let pulse = (0.90 + 0.12 * (t * 2.8 + idx as f32).sin()) * glow;
                 unsafe {
                     rl::DrawSphereEx(core, 0.16 * pulse, 10, 10, Color::new(255, 236, 156, (235. * glow) as u8));
