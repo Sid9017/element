@@ -101,6 +101,7 @@ pub struct Story {
     dew_timer: f32,
 
     pub ambient_level: f32,
+    save_cd: f32,
 }
 
 impl Story {
@@ -136,6 +137,7 @@ impl Story {
             dew_yaw: -1.8,
             dew_timer: 0.,
             ambient_level: 0.,
+            save_cd: 0.,
         };
         s.cutscene = Some(Cutscene {
             kind: CutsceneKind::Wake,
@@ -149,7 +151,7 @@ impl Story {
         s
     }
 
-    pub fn restore_from_save(&mut self, save: &Save) {
+    pub fn restore_from_save(&mut self, save: &Save, hero: Option<&mut Hero>) {
         for i in 0..LANTERN_COUNT {
             if (save.ch1_lantern_mask & (1 << i)) != 0 {
                 self.lanterns_lit[i] = true;
@@ -161,6 +163,71 @@ impl Story {
         }
         self.encounters.restore_pebbles(save.ch1_pebbles);
         self.chapter_cleared = save.ch1_cleared;
+        self.encounters.restore_world_state(&save.world_state);
+
+        if let Some(dew_str) = save.get_world("dew") {
+            let mut it = dew_str.split_whitespace();
+            if let (Some(x), Some(z)) = (
+                it.next().and_then(|v| v.parse::<f32>().ok()),
+                it.next().and_then(|v| v.parse::<f32>().ok()),
+            ) {
+                if x.is_finite() && z.is_finite() {
+                    self.dew_x = x;
+                    self.dew_z = z;
+                    self.dew_y = scene().floor(x, z);
+                }
+            }
+        }
+
+        let skip_wake = save.get_world("opening_done") == Some("1")
+            || save.ch1_lantern_mask != 0
+            || !save.world_state.is_empty();
+        if let Some(h) = hero {
+            if let Some(pos_str) = save.get_world("hero_pos") {
+                let mut it = pos_str.split_whitespace();
+                if let (Some(hx), Some(hz)) = (
+                    it.next().and_then(|v| v.parse::<f32>().ok()),
+                    it.next().and_then(|v| v.parse::<f32>().ok()),
+                ) {
+                    if hx.is_finite() && hz.is_finite() {
+                        h.teleport_to(hx, hz);
+                        let mut vx = 0.0;
+                        let mut vz = 0.0;
+                        let r = h.radius();
+                        let fy = h.floor();
+                        super::wpe::depenetrate_against_solids(
+                            &mut h.x, &mut h.z, &mut vx, &mut vz, fy, SCALE * 1.4, r, 0.0, true,
+                        );
+                        h.extra_floor = self.dynamic_floor(h.x, h.z);
+                        h.camera = [h.x, h.floor(), h.z];
+                    }
+                }
+            }
+            if skip_wake {
+                self.skip_opening(h);
+            }
+        } else if skip_wake {
+            self.cutscene = None;
+            self.opening_done = true;
+            self.ambient_level = 0.78;
+        }
+    }
+
+    pub fn write_to_save(&self, hero: &Hero, save: &mut Save) {
+        save.ch1_lantern_mask = self.lantern_mask();
+        if let Some(idx) = self.last_lantern {
+            save.ch1_last_lantern = idx.min(LANTERN_COUNT - 1);
+        }
+        save.ch1_pebbles = self.encounters.pebbles_mask();
+        if self.chapter_cleared {
+            save.ch1_cleared = true;
+            save.cleared_mask |= 1;
+            save.unlocked_stage = save.unlocked_stage.max(1);
+        }
+        save.set_world("opening_done", if self.opening_done { "1" } else { "0" });
+        save.set_world("hero_pos", format!("{:.3} {:.3}", hero.x, hero.z));
+        save.set_world("dew", format!("{:.3} {:.3}", self.dew_x, self.dew_z));
+        self.encounters.write_world_state(&mut save.world_state);
     }
 
     pub fn lantern_mask(&self) -> u8 {
@@ -544,14 +611,18 @@ impl Story {
             }
         }
 
-        // Persist atomic checkpoint save whenever a Stone Lantern is ignited!
-        if let (Some(idx), Some(sv)) = (newly_lit, save) {
-            sv.record_ch1_checkpoint(
-                self.lantern_mask(),
-                idx,
-                self.encounters.pebbles_mask(),
-                self.chapter_cleared,
-            );
+        // Persist atomic world state save on lantern ignition, bud settle, or any world interaction!
+        self.save_cd = (self.save_cd - dt).max(0.0);
+        let force_save = newly_lit.is_some() || self.encounters.immediate_save;
+        let throttled_save = self.encounters.dirty && self.save_cd <= 0.0;
+        if force_save || throttled_save {
+            if let Some(sv) = save {
+                self.write_to_save(hero, sv);
+                sv.store();
+                self.encounters.dirty = false;
+                self.encounters.immediate_save = false;
+                self.save_cd = 0.60;
+            }
         }
 
         self.update_dewling(dt, hero);

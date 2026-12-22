@@ -1,6 +1,6 @@
 # Elements (元素) — Agent Guide
 
-Rules for coding agents working in `Sid9017/element`. See [README.md](README.md) for setup/controls and [docs/PIPELINE.md](docs/PIPELINE.md) for the locked 3D rendering and asset production pipeline.
+Rules for coding agents working in `Sid9017/element`. See [README.md](README.md) for setup/controls, [docs/PIPELINE.md](docs/PIPELINE.md) for the locked 3D rendering and asset production pipeline, and [docs/WPE.md](docs/WPE.md) for the mandatory World Physics Engine (WPE) material, interactivity, grounding, anti-clipping, and persistence rules.
 
 ## Stack & Commands
 
@@ -31,3 +31,4 @@ Rules for coding agents working in `Sid9017/element`. See [README.md](README.md)
    - `assets/scene/catalog.json` is the single source of truth for all scene assets and Tripo provenance; never create parallel inventory ledgers.
    - Never hardcode machine-local or session paths inside `tools/`.
 6. **Keep `Cargo.lock` committed** and update `README.md` / `gizlet.toml` when controls or structure change.
+7. **World Physics Engine (WPE) compliance (`docs/WPE.md`)**: Every newly added or modified element, 3D prop, material, texture, collider, or interactive object MUST consult [docs/WPE.md](docs/WPE.md) to determine its physical material (density, concentration/viscosity, gravity scale, restitution/bounciness, friction, air drag, buoyancy, elemental flags), collision layer, grounding policy, and disk persistence (`src/save.rs`). Register every prop in `src/bin/hero3d/wpe.rs`, never let dynamic interactive props (such as bumped flower buds) vanish on a timer instead of settling in-world, never ship floating roots/props or solid-solid clipping, and ensure `./scripts/dev.sh test` (including all `wpe::tests::*`) passes 100% before committing.

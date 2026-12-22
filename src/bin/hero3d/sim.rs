@@ -278,6 +278,19 @@ impl Hero {
                 self.push_out((boulder.pose.x, boulder.pose.z), boulder.size[0] * 0.87 + radius * 0.83);
             }
         }
+        // WPE anti-clipping: smoothly slide around all solid Tripo tree trunks, boulders, monoliths,
+        // stone chimes, grotto walls, and waterwheel without clipping into geometry!
+        crate::wpe::depenetrate_against_solids(
+            &mut self.x,
+            &mut self.z,
+            &mut self.vx,
+            &mut self.vz,
+            sole,
+            SCALE * 1.45,
+            radius,
+            0.0,
+            false,
+        );
         let (u, v) = map.gate.local(self.x, self.z);
         let span = 1.52 + radius;
         let depth = 0.105 + radius;

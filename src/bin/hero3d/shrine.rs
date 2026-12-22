@@ -665,23 +665,14 @@ fn root_forest(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
         }
     }
 
-    let arches = [
-        (V::new(rx - 10.5, terrain(rx - 10.5, rz + 3.2) + 0.42, rz + 3.2), V::new(rx - 6.8, terrain(rx - 6.8, rz + 1.2) - 0.08, rz + 1.2), 1.35, 0.24),
-        (V::new(rx - 4.2, terrain(rx - 4.2, rz - 4.6) + 0.60, rz - 4.6), V::new(rx - 1.5, terrain(rx - 1.5, rz - 1.8) - 0.08, rz - 1.8), 1.25, 0.25),
-        (V::new(rx + 3.8, terrain(rx + 3.8, rz - 2.0) + 0.45, rz - 2.0), V::new(rx + 1.6, terrain(rx + 1.6, rz + 0.4) - 0.08, rz + 0.4), 0.90, 0.21),
-    ];
-    for (a, b, lift, rm) in arches {
-        gnarled_root_arch(m, a, b, lift, rm, bark_dark);
+    // WPE-verified root arches: EVERY endpoint is embedded deep underground (`terrain - embed`)
+    // so ZERO procedural tree roots float in mid-air!
+    for arch in &crate::wpe::ROOT_ARCHES {
+        let a = V::new(arch.ax, terrain(arch.ax, arch.az) - arch.a_embed, arch.az);
+        let b = V::new(arch.bx, terrain(arch.bx, arch.bz) - arch.b_embed, arch.bz);
+        let col = if arch.dark { bark_dark } else { bark };
+        gnarled_root_arch(m, a, b, arch.lift, arch.radius, col);
     }
-
-    gnarled_root_arch(
-        m,
-        V::new(rx - 1.35, ry - 0.14, rz - 0.30),
-        V::new(rx + 1.15, ry - 0.14, rz - 0.92),
-        1.32,
-        0.24,
-        bark,
-    );
     if !use_tripo_props {
         beveled_flagstone(m, V::new(rx, ry, rz), 0.56, 0.48, 0.15, -0.08, 0.42, rgb(0x88938b), 5.1);
         fern_rosette(m, V::new(rx - 0.85, terrain(rx - 0.85, rz - 0.35), rz - 0.35), 1.0, rng);

@@ -9,18 +9,18 @@
 use super::{
     encounters::{
         lerp2, CarriedProp, B2_SHORTCUT_END, B2_SHORTCUT_START, BRAMBLE_GATE_POS, CHAIN1_END, CHAIN1_START,
-        CHAIN2_END, CHAIN2_START, CHIME_POS, CRACKED_SLAB_POS, CRUMBLE_STONES, DEADFALL_END, DEADFALL_PUSH,
-        FISSURE_POS, MUSHROOMS, PAD_POS, PEBBLE_POS, RIDGE_STONE_END, RIDGE_STONE_START, SEESAW_FAR,
-        SEESAW_NEAR, SEESAW_PIVOT, SUNBEAM_STONES, VINE_POS, WEIGHT_STONE_START,
+        CHAIN2_END, CHAIN2_START, CRACKED_SLAB_POS, CRUMBLE_STONES, DEADFALL_END, DEADFALL_PUSH, MUSHROOMS,
+        PAD_POS, PEBBLE_POS, RIDGE_STONE_END, RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT,
+        WEIGHT_STONE_START,
     },
     scene::{
-        b4_cove_sdf, scene, smooth, standing_stone_pos, terrain, water_tier_at, z3_creek_sdf, z4_river_sdf, Rng,
-        B4_WATER_LEVEL, HIDDEN_SPIRAL_POS, LANTERN_COUNT, LANTERN_POS, RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS,
-        RING_ANGLE_OFFSET, RING_CENTER, RING_RADIUS, ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z,
-        UPPER_WATER_LEVEL, WATER_LEVEL, WHEEL_PLUNGE, Z4_WATER_LEVEL,
+        smooth, terrain, LANTERN_COUNT, LANTERN_POS, RESONANCE_PILLAR_POS, SW_COVE_CENTER, Z4_WATER_LEVEL,
     },
     sim::{Hero, SCALE},
     story::Story,
+    wpe::{
+        ch1_layout, PropKind, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, PROP_COUNT,
+    },
 };
 use raylib_sys::{self as rl, Camera3D, Matrix, Vector3 as V};
 use std::f32::consts::TAU;
@@ -302,39 +302,7 @@ void main() {
 }
 "#;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum PropKind {
-    Arch = 0,
-    CairnLantern = 1,
-    ShrineLantern = 2,
-    HollowTrough = 3,
-    VineRaft = 4,
-    CliffTree = 5,
-    MossyBoulder = 6,
-    DewBasin = 7,
-    Monolith = 8,
-    Flagstone = 9,
-    RiverPebble = 10,
-    RollingBoulder = 11,
-    CrackedSlab = 12,
-    StoneChime = 13,
-    GrottoArch = 14,
-    GrassTuft = 15,
-    Wildflower = 16,
-    FernBush = 17,
-    LilyPad = 18,
-    Mushroom = 19,
-    MossVines = 20,
-    SoilTile = 21,
-    EarthCliff = 22,
-    WetFissure = 23,
-    CanopyTree = 24,
-    SeesawLog = 25,
-    Waterwheel = 26,
-    ResonantStone = 27,
-}
-
-const PROP_COUNT: usize = 28;
+// PropKind & PROP_COUNT are owned by `wpe.rs` so physics, grounding, anti-clipping, and rendering share one registry.
 
 struct PropAssetSpec {
     glb: &'static str,
@@ -549,590 +517,24 @@ fn unload_loaded_prop(p: LoadedProp) {
 }
 
 fn build_ch1_instances() -> Vec<PropInstance> {
-    let map = scene();
-    let mut rng = Rng(20261222);
-    let mut list = Vec::with_capacity(280);
-    let mut push = |kind: PropKind, pos: V, rot_rad: V, scale: V, tint: [f32; 3], moss: f32, cull: f32| {
-        list.push(PropInstance {
-            kind,
-            pos,
-            xform: build_transform(pos, rot_rad, scale),
-            tint,
-            moss,
-            cull_radius: cull,
-        });
-    };
-
-    // --- 1. Primary Three-Boulder Archway Gate (`01_dolmen_stone_arch`) ---
-    let gate_yaw = -map.gate.sin.atan2(map.gate.cos);
-    push(
-        PropKind::Arch,
-        V::new(map.gate.x, map.gate_base() - 0.10, map.gate.z),
-        V::new(0.0, gate_yaw, 0.0),
-        V::new(1.02, 1.00, 1.00),
-        [1.0, 1.0, 1.0],
-        0.0,
-        4.5,
-    );
-
-    // --- 2. All 8 Interactive Touch-Ignited Stone Lanterns (`02_cairn` & `03_shrine`) ---
-    for (idx, lamp) in map.lamps.iter().enumerate() {
-        let kind = if idx % 2 == 0 { PropKind::ShrineLantern } else { PropKind::CairnLantern };
-        let yaw = -lamp.sin.atan2(lamp.cos);
-        push(
-            kind,
-            V::new(lamp.x, terrain(lamp.x, lamp.z) - 0.04, lamp.z),
-            V::new(0.0, yaw, 0.0),
-            V::new(1.0, 1.0, 1.0),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.4,
-        );
-        // Subtle curated wildflower & grass tufts tucked beside every lantern pedestal!
-        push(
-            PropKind::Wildflower,
-            V::new(lamp.x + 0.65, terrain(lamp.x + 0.65, lamp.z + 0.35) - 0.03, lamp.z + 0.35),
-            V::new(0.0, idx as f32 * 1.3, 0.0),
-            V::new(0.85, 0.85, 0.85),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-        );
-        push(
-            PropKind::GrassTuft,
-            V::new(lamp.x - 0.58, terrain(lamp.x - 0.58, lamp.z - 0.32) - 0.03, lamp.z - 0.32),
-            V::new(0.0, idx as f32 * 2.1, 0.0),
-            V::new(0.95, 0.90, 0.95),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-        );
-    }
-
-    // --- 3. Zone 1 Stone Still Ring Centerpiece (`08_basin`, `09_monolith`, `10_flagstone`, `18_fern`, `11_pebble`) ---
-    let (rx, rz) = RING_CENTER;
-    let ry = terrain(rx, rz);
-    // 3a. Carved Dew Stone Basin wrapping the shimmering morning-dew water (`r = 0.56m` at `ry + 0.072`)
-    push(
-        PropKind::DewBasin,
-        V::new(rx, ry - 0.10, rz),
-        V::new(0.0, 0.35, 0.0),
-        V::new(1.06, 0.62, 1.06),
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.5,
-    );
-    // 3b. 14 Non-Overlapping Polygonal Flagstone Slabs ringing the basin
-    for i in 0..14 {
-        let a = RING_ANGLE_OFFSET * 0.5 + i as f32 * TAU / 14.0;
-        let rad = 1.52 + rng.range(-0.03, 0.03);
-        let fx = rx + a.cos() * rad;
-        let fz = rz + a.sin() * rad;
-        let fy = terrain(fx, fz);
-        push(
-            PropKind::Flagstone,
-            V::new(fx, fy - 0.07, fz),
-            V::new(0.0, -a + rng.range(-0.22, 0.22), 0.0),
-            V::new(0.46, 0.52, 0.42),
-            [1.02, 1.00, 0.96],
-            0.0,
-            1.5,
-        );
-    }
-    // 3c. 4 Ancient Standing Monoliths + Understory Ferns + River Pebbles around the ring
-    let mono_heights = [1.34_f32, 1.18, 1.26, 1.14];
-    for idx in 0..4 {
-        let (sx, sz) = standing_stone_pos(idx);
-        let sy = terrain(sx, sz);
-        let sc_y = mono_heights[idx] / 1.40;
-        let sc_xz = 0.62 + (idx % 2) as f32 * 0.06;
-        push(
-            PropKind::Monolith,
-            V::new(sx, sy - 0.08, sz),
-            V::new(0.0, RING_ANGLE_OFFSET + idx as f32 * 1.55, 0.0),
-            V::new(sc_xz, sc_y, sc_xz),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.2,
-        );
-        let a = RING_ANGLE_OFFSET + idx as f32 * (TAU * 0.25) + 0.28;
-        let fx = rx + a.cos() * (RING_RADIUS + 0.42);
-        let fz = rz + a.sin() * (RING_RADIUS + 0.42);
-        push(
-            PropKind::FernBush,
-            V::new(fx, terrain(fx, fz) - 0.04, fz),
-            V::new(0.0, a * 1.7, 0.0),
-            V::new(0.76, 0.72, 0.76),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.6,
-        );
-        let px = sx + a.cos() * 0.42;
-        let pz = sz + a.sin() * 0.42;
-        push(
-            PropKind::RiverPebble,
-            V::new(px, terrain(px, pz) - 0.03, pz),
-            V::new(0.0, a * 2.3, 0.0),
-            V::new(0.72, 0.68, 0.72),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-        );
-    }
-    // 3d. Opening Meadow Framing: Wildflowers, Hero Grass Tufts, Mossy Boulders, Cliff Tree & Terraced Earth Bank
-    for &(dx, dz, yaw_deg, sc) in &[
-        (-2.9_f32, 1.5_f32, 18.0_f32, 0.95_f32),
-        (2.8, 1.2, -32.0, 0.92),
-        (-1.6, -2.9, 64.0, 0.88),
-        (1.8, -2.7, -45.0, 0.96),
-        (3.2, -1.1, 110.0, 0.90),
-    ] {
-        let wx = rx + dx;
-        let wz = rz + dz;
-        push(
-            PropKind::Wildflower,
-            V::new(wx, terrain(wx, wz) - 0.03, wz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sc, sc, sc),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-        );
-    }
-    for &(dx, dz, yaw_deg, sc) in &[
-        (-3.1_f32, -2.1_f32, 12.0_f32, 1.05_f32),
-        (3.3, -2.0, -54.0, 1.00),
-        (-2.2, 2.7, 78.0, 0.95),
-        (2.4, 2.6, -20.0, 1.02),
-    ] {
-        let gx = rx + dx;
-        let gz = rz + dz;
-        push(
-            PropKind::GrassTuft,
-            V::new(gx, terrain(gx, gz) - 0.03, gz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sc, sc, sc),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-        );
-    }
-    push(
-        PropKind::CliffTree,
-        V::new(rx + 4.4, terrain(rx + 4.4, rz - 4.0) - 0.16, rz - 4.0),
-        V::new(0.0, 0.48, 0.0),
-        V::new(1.08, 1.08, 1.08),
-        [1.0, 1.0, 1.0],
-        0.0,
-        5.5,
-    );
-    for &(dx, dz, yaw_deg, sx, sy, sz) in &[
-        (-3.6_f32, -1.2_f32, 22.0_f32, 0.78_f32, 0.70_f32, 0.74_f32),
-        (-2.5, -3.5, -34.0, 0.66, 0.60, 0.64),
-        (2.4, -3.4, 42.0, 0.74, 0.66, 0.70),
-        (3.8, 1.6, -18.0, 0.72, 0.62, 0.68),
-        (-3.9, 2.2, 65.0, 0.62, 0.56, 0.60),
-    ] {
-        let bx = rx + dx;
-        let bz = rz + dz;
-        push(
-            PropKind::MossyBoulder,
-            V::new(bx, terrain(bx, bz) - 0.08, bz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sx, sy, sz),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.2,
-        );
-    }
-    // Hidden Branch B river-pebble spiral west of archway
-    push(
-        PropKind::RiverPebble,
-        V::new(HIDDEN_SPIRAL_POS.0, terrain(HIDDEN_SPIRAL_POS.0, HIDDEN_SPIRAL_POS.1) - 0.02, HIDDEN_SPIRAL_POS.1),
-        V::new(0.0, 0.4, 0.0),
-        V::new(1.15, 0.90, 1.15),
-        [1.0, 1.0, 1.0],
-        0.0,
-        1.8,
-    );
-
-    // --- 4. Stepping Flagstones (`10_flagstone_slab`) across all 8 zones + Z6 Sunbeam Stones ---
-    for stone in &map.stones {
-        if stone.paving {
-            let yaw = -stone.pose.sin.atan2(stone.pose.cos);
-            let sx = (stone.size[0] * 1.95 / 1.22).clamp(0.45, 1.15);
-            let sz = (stone.size[1] * 1.95 / 1.25).clamp(0.42, 1.05);
-            let sy = (stone.height / 0.22).clamp(0.45, 0.85);
-            push(
-                PropKind::Flagstone,
-                V::new(stone.pose.x, stone.top - stone.height * 0.88, stone.pose.z),
-                V::new(0.0, yaw, 0.0),
-                V::new(sx, sy, sz),
-                [1.02, 1.00, 0.96],
-                0.0,
-                1.8,
-            );
-        }
-    }
-    for (i, &(sx, sz)) in SUNBEAM_STONES.iter().enumerate() {
-        push(
-            PropKind::Flagstone,
-            V::new(sx, terrain(sx, sz) - 0.02, sz),
-            V::new(0.0, i as f32 * 0.85, 0.0),
-            V::new(1.15, 0.85, 1.10),
-            [1.08, 1.04, 0.94],
-            0.0,
-            2.2,
-        );
-    }
-    // Natural sculpted soil-path terrace accent pad along Z1 -> Z2 trail bend
-    push(
-        PropKind::SoilTile,
-        V::new(49.2, terrain(49.2, 36.2) - 0.34, 36.2),
-        V::new(0.0, -0.58, 0.0),
-        V::new(1.25, 0.85, 1.25),
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-    );
-
-    // --- 5. Terraced Earthen Cliff Banks (`23_earth_cliff_bank_module`) tucked flush into canyon walls ---
-    for &(cx, cz, yaw_deg, sx, sy, sz) in &[
-        (51.2_f32, 47.4_f32, 145.0_f32, 1.15_f32, 0.95_f32, 1.05_f32),
-        (43.8, 36.4, -125.0, 1.05, 0.92, 1.00),
-        (33.2, 23.4, -35.0, 1.15, 1.00, 1.05),
-        (-14.5, 22.8, 15.0, 1.20, 1.05, 1.08),
-        (21.5, -6.4, -42.0, 1.15, 1.00, 1.05),
-        (16.2, -57.6, 8.0, 1.28, 1.10, 1.15),
-    ] {
-        push(
-            PropKind::EarthCliff,
-            V::new(cx, terrain(cx, cz) - 0.56, cz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sx, sy, sz),
-            [1.0, 1.0, 1.0],
-            0.0,
-            4.5,
-        );
-    }
-
-    // --- 6. Zone 5 Tri-Tone Stone Chime Pillars (`14_stone_chime_pillar`) ---
-    for (i, &(cx, cz)) in CHIME_POS.iter().enumerate() {
-        let sy = (1.10 + i as f32 * 0.35) / 1.50;
-        push(
-            PropKind::StoneChime,
-            V::new(cx, terrain(cx, cz) - 0.06, cz),
-            V::new(0.0, i as f32 * 0.9 + 0.3, 0.0),
-            V::new(0.74, sy, 0.74),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.4,
-        );
-    }
-
-    // --- 7. Zone 6 Wet Narrow Fissure (`24_wet_fissure_seepage_rock`) & SW Grotto (`15_grotto_alcove_arch`) ---
-    push(
-        PropKind::WetFissure,
-        V::new(FISSURE_POS.0, terrain(FISSURE_POS.0, FISSURE_POS.1) - 0.14, FISSURE_POS.1),
-        V::new(0.0, 0.42, 0.0),
-        V::new(0.95, 0.95, 0.95),
-        [1.0, 1.0, 1.0],
-        0.0,
-        3.5,
-    );
-    push(
-        PropKind::GrottoArch,
-        V::new(SW_COVE_CENTER.0 - 0.25, terrain(SW_COVE_CENTER.0, SW_COVE_CENTER.1) - 0.16, SW_COVE_CENTER.1 - 0.45),
-        V::new(0.0, 0.45, 0.0),
-        V::new(1.08, 1.06, 1.08),
-        [1.0, 1.0, 1.0],
-        0.0,
-        4.5,
-    );
-    push(
-        PropKind::FernBush,
-        V::new(SW_COVE_CENTER.0 - 1.55, terrain(SW_COVE_CENTER.0 - 1.55, SW_COVE_CENTER.1 + 0.95) - 0.04, SW_COVE_CENTER.1 + 0.95),
-        V::new(0.0, 0.5, 0.0),
-        V::new(0.95, 0.92, 0.95),
-        [1.0, 1.0, 1.0],
-        0.0,
-        1.8,
-    );
-    // Zone 8 Ancient Relief Alcove (`15_grotto_alcove_arch` scaled to shrine alcove)
-    push(
-        PropKind::GrottoArch,
-        V::new(RELIEF_ALCOVE_POS.0, terrain(RELIEF_ALCOVE_POS.0, RELIEF_ALCOVE_POS.1) - 0.12, RELIEF_ALCOVE_POS.1 - 0.15),
-        V::new(0.0, 0.12, 0.0),
-        V::new(0.76, 0.80, 0.72),
-        [1.0, 1.0, 1.0],
-        0.0,
-        3.5,
-    );
-
-    // --- 8. Zone 7 Twin Resonant Standing Pillars (`09_standing_monolith`) ---
-    let (px, pz) = RESONANCE_PILLAR_POS;
-    let py = terrain(px, pz);
-    push(
-        PropKind::Monolith,
-        V::new(px - 0.84, py - 0.08, pz + 0.42),
-        V::new(0.0, 0.45, 0.0),
-        V::new(0.76, 1.38, 0.76),
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-    );
-    push(
-        PropKind::Monolith,
-        V::new(px + 0.80, py - 0.08, pz - 0.44),
-        V::new(0.0, -0.35, 0.0),
-        V::new(0.80, 1.48, 0.80),
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-    );
-    push(
-        PropKind::Flagstone,
-        V::new(px, py - 0.04, pz),
-        V::new(0.0, 0.2, 0.0),
-        V::new(0.78, 0.72, 0.76),
-        [0.95, 0.97, 0.96],
-        0.0,
-        1.8,
-    );
-
-    // --- 9. Zone 8 High Cliff Spring Hollow Log Trough (`04`) & Waterwheel (`27`) ---
-    {
-        let start = V::new(UPPER_POOL_X - 0.5, UPPER_WATER_LEVEL + 0.04, UPPER_POOL_Z + 2.1);
-        let end = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.35, WHEEL_PLUNGE.1);
-        let mid = start.lerp(end, 0.48);
-        let delta = end - start;
-        let horiz = delta.x.hypot(delta.z).max(0.001);
-        let yaw = delta.x.atan2(delta.z);
-        let pitch = (-delta.y).atan2(horiz);
-        push(
-            PropKind::HollowTrough,
-            V::new(mid.x, mid.y - 0.16, mid.z),
-            V::new(pitch, yaw, 0.0),
-            V::new(0.76, 0.85, (delta.length() / 2.95).clamp(0.85, 1.45)),
-            [1.0, 1.0, 1.0],
-            0.0,
-            3.5,
-        );
-        // Stationary Wooden & Raw-Clay Waterwheel (`27_wooden_waterwheel_mill`) right under the trough lip!
-        push(
-            PropKind::Waterwheel,
-            V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.92, WHEEL_PLUNGE.1),
-            V::new(0.0, yaw + 1.57, 0.0),
-            V::new(0.82, 0.82, 0.82),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.8,
-        );
-    }
-    push(
-        PropKind::HollowTrough,
-        V::new(-18.6, terrain(-18.6, 17.9) - 0.12, 17.9),
-        V::new(0.26, 0.62, 0.0),
-        V::new(0.95, 0.95, 0.95),
-        [1.0, 1.0, 1.0],
-        0.0,
-        3.2,
-    );
-
-    // --- 10. Vine-Bound Wooden Rafts (`05`) & Sculpted Lily Pads + Duckweed (`19`) across Water Basins ---
-    push(
-        PropKind::VineRaft,
-        V::new(-14.2, WATER_LEVEL - 0.08, 13.8),
-        V::new(0.0, 56.0_f32.to_radians(), 0.0),
-        V::new(0.96, 0.96, 0.96),
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-    );
-    push(
-        PropKind::VineRaft,
-        V::new(21.4, Z4_WATER_LEVEL - 0.06, -1.6),
-        V::new(0.0, -32.0_f32.to_radians(), 0.0),
-        V::new(0.92, 0.92, 0.92),
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-    );
-    let lily_obstacles: &[(f32, f32)] = &[
-        (-19.8, 15.2),
-        (-11.4, 12.6),
-        (16.8, 4.4),
-        (-14.6, -8.8),
-        (-14.2, 13.8),
-        (21.4, -1.6),
-        SEESAW_PIVOT,
-        SEESAW_NEAR,
-        SEESAW_FAR,
-    ];
-    let lily_basins: &[((f32, f32), (f32, f32), f32, u8)] = &[
-        ((-22.0, 9.0), (-9.0, 20.0), WATER_LEVEL, 1),
-        ((14.5, -3.5), (25.0, 4.2), Z4_WATER_LEVEL, 2),
-        ((-21.5, -9.5), (-13.5, -3.0), B4_WATER_LEVEL, 3),
-    ];
-    for &(lo, hi, wl, tier) in lily_basins {
-        let mut placed = 0;
-        for _ in 0..32 {
-            if placed >= 8 {
-                break;
+    ch1_layout()
+        .placements
+        .iter()
+        .map(|p| {
+            let pos = V::new(p.x, p.y, p.z);
+            let rot = V::new(p.rot[0], p.rot[1], p.rot[2]);
+            let scale = V::new(p.scale[0], p.scale[1], p.scale[2]);
+            PropInstance {
+                kind: p.kind,
+                pos,
+                xform: build_transform(pos, rot, scale),
+                tint: p.tint,
+                moss: p.moss,
+                cull_radius: p.cull_radius,
             }
-            let x = rng.range(lo.0, hi.0);
-            let z = rng.range(lo.1, hi.1);
-            if water_tier_at(x, z) != tier {
-                continue;
-            }
-            let sdf = match tier {
-                1 => z3_creek_sdf(x, z),
-                2 => z4_river_sdf(x, z),
-                _ => b4_cove_sdf(x, z),
-            };
-            if sdf > -0.68 {
-                continue;
-            }
-            if lily_obstacles.iter().any(|&(ox, oz)| (x - ox).hypot(z - oz) < 1.55) {
-                continue;
-            }
-            placed += 1;
-            let sc = rng.range(0.62, 0.96);
-            push(
-                PropKind::LilyPad,
-                V::new(x, wl + 0.012, z),
-                V::new(0.0, rng.range(0.0, TAU), 0.0),
-                V::new(sc, sc * 0.75, sc),
-                [1.0, 1.0, 1.0],
-                0.0,
-                1.6,
-            );
-        }
-    }
-
-    // --- 11. Ancient Canopy Woodland Trees (`25_ancient_canopy_tree`, replaces ALL 17 spiky procedural trees!) ---
-    for &(tx, tz, sc) in &[
-        // 13 Perimeter Canyon Ancient Trees (positioned on north/flank rims so they frame without blocking the oblique camera!)
-        (64.0_f32, 46.0_f32, 0.92_f32),
-        (46.0, 22.0, 0.88),
-        (28.0, 23.0, 0.86),
-        (2.0, 21.0, 0.90),
-        (-24.0, 24.0, 0.94),
-        (-6.0, 1.5, 0.86),
-        (26.8, -13.8, 0.88),
-        (34.0, -10.5, 0.92),
-        (10.0, -24.5, 0.94),
-        (-22.0, -32.0, 0.88),
-        (-46.0, -36.0, 0.92),
-        (-20.0, -51.5, 0.96),
-        (10.0, -58.0, 0.92),
-        // 4 Root-Canopy Forest Trees (Branch 3)
-        (ROOT_HOLLOW_POS.0 - 10.5, ROOT_HOLLOW_POS.1 + 3.2, 0.90),
-        (ROOT_HOLLOW_POS.0 - 4.2, ROOT_HOLLOW_POS.1 - 4.6, 0.94),
-        (ROOT_HOLLOW_POS.0 + 4.8, ROOT_HOLLOW_POS.1 - 3.2, 0.86),
-        (ROOT_HOLLOW_POS.0 - 18.0, ROOT_HOLLOW_POS.1 + 7.5, 0.82),
-    ] {
-        let yaw = rng.range(0.0, TAU);
-        push(
-            PropKind::CanopyTree,
-            V::new(tx, terrain(tx, tz) - 0.24, tz),
-            V::new(0.0, yaw, 0.0),
-            V::new(sc, sc, sc),
-            [1.0, 1.0, 1.0],
-            0.0,
-            6.0,
-        );
-        // Nest an understory fern bush beside each ancient tree trunk
-        let fa = yaw + 1.2;
-        let fx = tx + fa.cos() * 1.45;
-        let fz = tz + fa.sin() * 1.45;
-        push(
-            PropKind::FernBush,
-            V::new(fx, terrain(fx, fz) - 0.04, fz),
-            V::new(0.0, fa, 0.0),
-            V::new(0.88, 0.84, 0.88),
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.8,
-        );
-    }
-
-    // --- 12. Gnarled Cliff Trees (`06_gnarled_cliff_tree`) & Moss Cushions (`21`) framing canyon edges ---
-    for &(tx, tz, yaw_deg, sc) in &[
-        (34.5_f32, 23.8_f32, -25.0_f32, 1.08_f32),
-        (43.8, 25.5, 42.0, 0.96),
-        (-10.5, 28.8, 18.0, 1.12),
-        (14.5, -4.8, -42.0, 1.06),
-        (-22.5, -29.8, 24.0, 1.06),
-        (10.2, -56.4, -18.0, 1.12),
-    ] {
-        push(
-            PropKind::CliffTree,
-            V::new(tx, terrain(tx, tz) - 0.20, tz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sc, sc, sc),
-            [1.0, 1.0, 1.0],
-            0.0,
-            5.5,
-        );
-    }
-    push(
-        PropKind::Flagstone,
-        V::new(ROOT_HOLLOW_POS.0, terrain(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1) - 0.04, ROOT_HOLLOW_POS.1),
-        V::new(0.0, 0.42, 0.0),
-        V::new(0.86, 0.72, 0.76),
-        [0.95, 0.97, 0.94],
-        0.0,
-        1.8,
-    );
-    for &(mx, mz, yaw_deg, sc) in &[
-        (ROOT_HOLLOW_POS.0 - 1.6, ROOT_HOLLOW_POS.1 - 0.8, 24.0_f32, 0.92_f32),
-        (ROOT_HOLLOW_POS.0 + 1.5, ROOT_HOLLOW_POS.1 - 1.1, -48.0, 0.88),
-        (VINE_POS.0, VINE_POS.1, 15.0, 0.82),
-        (39.2, 26.2, -30.0, 0.78),
-    ] {
-        push(
-            PropKind::MossVines,
-            V::new(mx, terrain(mx, mz) - 0.08, mz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sc, sc, sc),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.2,
-        );
-    }
-
-    // --- 13. Sculpted Tripo Velvet-Moss Boulders (`07`) & Creek Pebbles (`11`) ---
-    for &(bx, bz, y_off, yaw_deg, sx, sy, sz) in &[
-        (61.5_f32, 39.0_f32, -0.10_f32, 28.0_f32, 1.05_f32, 0.95_f32, 1.00_f32),
-        (46.2, 30.8, -0.08, -22.0, 0.72, 0.64, 0.68),
-        (33.0, 35.5, -0.10, 48.0, 1.00, 0.88, 0.96),
-        (-13.5, 29.0, -0.10, -40.0, 1.05, 0.92, 0.98),
-        (-19.8, 15.2, WATER_LEVEL - 0.14 - terrain(-19.8, 15.2), 18.0, 0.74, 0.64, 0.70),
-        (-11.4, 12.6, WATER_LEVEL - 0.14 - terrain(-11.4, 12.6), -35.0, 0.70, 0.60, 0.68),
-        (16.8, 4.4, Z4_WATER_LEVEL - 0.14 - terrain(16.8, 4.4), 52.0, 0.76, 0.66, 0.72),
-        (-14.6, -8.8, B4_WATER_LEVEL - 0.12 - terrain(-14.6, -8.8), -15.0, 0.72, 0.62, 0.70),
-        (23.5, -18.5, -0.10, 12.0, 0.98, 0.88, 0.94),
-        (-28.0, -17.5, -0.10, -64.0, 1.08, 0.96, 1.02),
-        (SW_COVE_CENTER.0 - 2.6, SW_COVE_CENTER.1 + 1.2, -0.10, 30.0, 0.88, 0.80, 0.84),
-        (-8.6, -49.2, -0.16, -28.0, 0.92, 0.82, 0.88),
-        (UPPER_POOL_X - 3.2, UPPER_POOL_Z + 1.2, -0.08, 40.0, 0.76, 0.68, 0.72),
-        (UPPER_POOL_X + 3.0, UPPER_POOL_Z - 1.0, -0.08, -24.0, 0.80, 0.70, 0.76),
-    ] {
-        push(
-            PropKind::MossyBoulder,
-            V::new(bx, terrain(bx, bz) + y_off, bz),
-            V::new(0.0, yaw_deg.to_radians(), 0.0),
-            V::new(sx, sy, sz),
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.6,
-        );
-    }
-
-    list
+        })
+        .collect()
 }
-
 fn populate_dynamic_instances(out: &mut Vec<PropInstance>, hero: &Hero, story: &Story) {
     out.clear();
     let enc = &story.encounters;
@@ -1148,15 +550,17 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, hero: &Hero, story: &
         });
     };
 
-    // #5 Branch 1: 3 Springy Bounce-Cap Mushroom Clusters (`20_bounce_mushroom_cluster`) with live bounce squash!
+    // #5 Branch 1: 3 Springy Bounce-Cap Mushroom Clusters (`20_bounce_mushroom_cluster`)
+    // Driven by WPE ElasticPadState (compression dip -> launch overshoot -> damped wobble)
+    // aligned strictly with `dynamic_floor` cap height so Hero never clips into the cap!
     for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
         let y = terrain(mx, mz);
-        let p = enc.shroom_pulse[i];
-        let sy = 0.78 * (1.0 + p * 0.28);
-        let sxz = 0.96 * (1.0 - p * 0.12);
+        let (sxz_m, sy_m) = enc.shrooms[i].scale_factors();
+        let sy = MUSHROOM_BASE_SCALE_Y * sy_m;
+        let sxz = MUSHROOM_BASE_SCALE_XZ * sxz_m;
         push(
             PropKind::Mushroom,
-            V::new(mx, y - 0.04, mz),
+            V::new(mx, y - MUSHROOM_EMBED_M, mz),
             V::new(0.0, i as f32 * 1.45 + 0.3, 0.0),
             V::new(sxz, sy, sxz),
             [1.0, 1.0, 1.0],

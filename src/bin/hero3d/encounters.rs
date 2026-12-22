@@ -9,8 +9,13 @@ use super::{
     },
     sim::Hero,
     sound::Sfx,
+    wpe::{
+        ElasticPadState, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, MUSHROOM_LAUNCH_VY,
+        MUSHROOM_LOCAL_CAP_Y,
+    },
 };
 use raylib_sys::{self as rl, Color, Vector3 as V};
+use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 // --- Encounter world coordinates aligned strictly with scene.rs winding corridors ---
@@ -99,56 +104,77 @@ pub enum CarriedProp {
     ResonantStone, // Branch 5 -> #29 Twin Resonant Pillars
 }
 
-/// Flying projectile state for Jump-Bumped natural enemies!
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Knockback {
-    pub active: bool,
-    pub done: bool,
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub vz: f32,
-    pub age: f32,
+impl CarriedProp {
+    fn to_code(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::FlatStone => 1,
+            Self::HardwoodWedge => 2,
+            Self::ResonantStone => 3,
+        }
+    }
+
+    fn from_code(v: u8) -> Self {
+        match v {
+            1 => Self::FlatStone,
+            2 => Self::HardwoodWedge,
+            3 => Self::ResonantStone,
+            _ => Self::None,
+        }
+    }
 }
 
-impl Knockback {
-    pub fn launch(&mut self, from: (f32, f32, f32), vel: (f32, f32, f32)) {
-        self.active = true;
-        self.done = false;
-        self.x = from.0;
-        self.y = from.1;
-        self.z = from.2;
-        self.vx = vel.0;
-        self.vy = vel.1;
-        self.vz = vel.2;
-        self.age = 0.0;
-    }
+fn encode_body(b: &WpeBody) -> String {
+    format!(
+        "{} {} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {}",
+        b.active as u8,
+        b.settled as u8,
+        b.x,
+        b.y,
+        b.z,
+        b.vx,
+        b.vy,
+        b.vz,
+        b.floating_on_water as u8
+    )
+}
 
-    pub fn step(&mut self, dt: f32, gravity: f32, max_age: f32) {
-        if !self.active || self.done {
-            return;
-        }
-        self.age += dt;
-        self.x += self.vx * dt;
-        self.z += self.vz * dt;
-        self.vy -= gravity * dt;
-        self.y += self.vy * dt;
-        let floor = terrain(self.x, self.z);
-        if self.y < floor + 0.15 {
-            self.y = floor + 0.15;
-            self.vy = self.vy.abs() * 0.35;
-            self.vx *= 0.85;
-            self.vz *= 0.85;
-        }
-        if self.age >= max_age {
-            self.done = true;
-        }
+fn decode_body(b: &mut WpeBody, s: &str) {
+    let p: Vec<&str> = s.split_whitespace().collect();
+    if p.len() < 8 {
+        return;
     }
+    let active = p[0] == "1";
+    let settled = p[1] == "1";
+    let (Ok(x), Ok(y), Ok(z), Ok(vx), Ok(vy), Ok(vz)) = (
+        p[2].parse::<f32>(),
+        p[3].parse::<f32>(),
+        p[4].parse::<f32>(),
+        p[5].parse::<f32>(),
+        p[6].parse::<f32>(),
+        p[7].parse::<f32>(),
+    ) else {
+        return;
+    };
+    if !(x.is_finite() && y.is_finite() && z.is_finite() && vx.is_finite() && vy.is_finite() && vz.is_finite()) {
+        return;
+    }
+    b.active = active;
+    b.settled = settled;
+    b.in_flight = active && !settled;
+    b.x = x;
+    b.y = y;
+    b.z = z;
+    b.vx = vx;
+    b.vy = vy;
+    b.vz = vz;
+    b.floating_on_water = p.get(8).copied() == Some("1");
+    b.just_settled = false;
 }
 
 pub struct Encounters {
+    pub dirty: bool,
+    pub immediate_save: bool,
     pub carried: CarriedProp,
     // #2 Four standing stones
     pub stone_cd: [f32; 4],
@@ -156,20 +182,20 @@ pub struct Encounters {
     // #3 Zone 1 exit loose stone
     pub ridge_pushed: bool,
     pub ridge_slide: f32,
-    // #4 Enemy 1: Brittle Burr
-    pub pod_fly: Knockback,
-    // #5 Branch 1: Bounce-cap mushrooms pulse
-    pub shroom_pulse: [f32; 3],
+    // #4 Enemy 1: Brittle Burr / Floaty Round Flower Bud (WPE FloralBud — bounces & settles permanently!)
+    pub pod_fly: WpeBody,
+    // #5 Branch 1: Elastic Bounce-Cap Mushrooms (WPE 2-phase compress -> launch -> damped wobble!)
+    pub shrooms: [ElasticPadState; 3],
     // #6 Zone 2: Weight stone & pressure pad -> bridge
     pub weight_on_pad: bool,
     pub weight_slide: f32,
     // #7 Enemy 2: Pebble-Beetle -> smashes twig wall + bounce pad
-    pub beetle_fly: Knockback,
+    pub beetle_fly: WpeBody,
     pub beetle_wall_broken: bool,
     // #8 Zone 2: Cracked slab broken by high drop impact
     pub slab_broken: bool,
     // #9 Enemy 3: Floating Spore-Puff -> launches into hanging latch -> drops stone bridge
-    pub spore_fly: Knockback,
+    pub spore_fly: WpeBody,
     pub latch_bridge_down: f32,
     // #10 Branch 2: Crumbling stepping stones + shortcut
     pub crumble_timer: [f32; 3], // 0 = solid, 0..0.8 = shaking, 0.8..4.0 = collapsed
@@ -183,9 +209,9 @@ pub struct Encounters {
     pub chain2_slide: f32,
     pub chain2_splashed: bool,
     // #13 Enemy 4: Moss-Leech
-    pub leech_fly: Knockback,
+    pub leech_fly: WpeBody,
     // #14 Enemy 5: Puffshroom
-    pub puff_fly: Knockback,
+    pub puff_fly: WpeBody,
     pub puff_phase: f32,
     // #15/#20 Zone 4: Oblique seesaw + cobbles + wedge
     pub wedge_taken: bool,
@@ -197,13 +223,13 @@ pub struct Encounters {
     pub seesaw_progress: f32,
     pub dew_revived: bool,
     // #16 Enemy 6: Snare Vine spore-node (Branch 3)
-    pub vine_fly: Knockback,
+    pub vine_fly: WpeBody,
     // #17 Branch 3: Root lever catapult
     pub lever_triggered: bool,
     pub lever_anim: f32,
     // #18 Branch 3: Rolling thorn burrs
     pub burr_t: f32,
-    pub burr_bounced: Knockback,
+    pub burr_bounced: WpeBody,
     // #19 Branch 3: Deadfall shortcut
     pub deadfall_toppled: bool,
     pub deadfall_anim: f32,
@@ -220,7 +246,7 @@ pub struct Encounters {
     pub ram_z: f32,
     pub ram_stun: f32,
     pub ram_charge_cd: f32,
-    pub ram_fly: Knockback,
+    pub ram_fly: WpeBody,
     // #24 Branch 4: Shy Moss-Shell Critter
     pub turtle_bridge: bool,
     pub turtle_shy: f32,
@@ -235,7 +261,7 @@ pub struct Encounters {
     pub crab_hits: u8,
     pub crab_cd: f32,
     pub crab_exposed: f32,
-    pub crab_fly: Knockback,
+    pub crab_fly: WpeBody,
     pub resonant_taken: bool,
     // #29 Zone 7: Twin Resonant Pillars & Cliff Blockage
     pub resonance_unlocked: bool,
@@ -249,10 +275,10 @@ pub struct Encounters {
     // #31 Branch 6: Wind-Whistle Spur
     pub whistle_cd: f32,
     pub whistle_heard: bool,
-    // #32 Enemy 9: Bramble Core Boss (Bumble-Moth rebound + 3 Jump-Bump pods!)
+    // #32 Enemy 9: Bramble Core Boss (Bumble-Moth rebound + 3 Jump-Bump floral pods!)
     pub moth_cd: f32,
     pub moth_bob: f32,
-    pub pods_fly: [Knockback; 3],
+    pub pods_fly: [WpeBody; 3],
     pub boss_cleared: bool,
     pub boss_just_cleared: bool,
     // #33 Hidden Branch A: 3 River-Etched Pebbles -> Ancient Relief Alcove
@@ -264,19 +290,21 @@ pub struct Encounters {
 impl Encounters {
     pub fn new() -> Self {
         Self {
+            dirty: false,
+            immediate_save: false,
             carried: CarriedProp::None,
             stone_cd: [0.; 4],
             stones_rung: [false; 4],
             ridge_pushed: false,
             ridge_slide: 0.,
-            pod_fly: Knockback::default(),
-            shroom_pulse: [0.; 3],
+            pod_fly: WpeBody::new(WpeMaterialId::FloralBud, 0.40),
+            shrooms: [ElasticPadState::default(); 3],
             weight_on_pad: false,
             weight_slide: 0.,
-            beetle_fly: Knockback::default(),
+            beetle_fly: WpeBody::new(WpeMaterialId::ChitinShell, 0.36),
             beetle_wall_broken: false,
             slab_broken: false,
-            spore_fly: Knockback::default(),
+            spore_fly: WpeBody::new(WpeMaterialId::SporePuff, 0.34),
             latch_bridge_down: 0.,
             crumble_timer: [0.; 3],
             b2_shortcut: false,
@@ -286,8 +314,8 @@ impl Encounters {
             chain1_slide: 0.,
             chain2_slide: 0.,
             chain2_splashed: false,
-            leech_fly: Knockback::default(),
-            puff_fly: Knockback::default(),
+            leech_fly: WpeBody::new(WpeMaterialId::MossCritter, 0.36),
+            puff_fly: WpeBody::new(WpeMaterialId::SporePuff, 0.34),
             puff_phase: 0.,
             wedge_taken: false,
             wedge_locked: false,
@@ -297,11 +325,11 @@ impl Encounters {
             seesaw_creak_cd: 0.,
             seesaw_progress: 0.,
             dew_revived: false,
-            vine_fly: Knockback::default(),
+            vine_fly: WpeBody::new(WpeMaterialId::FloralBud, 0.32),
             lever_triggered: false,
             lever_anim: 0.,
             burr_t: 0.,
-            burr_bounced: Knockback::default(),
+            burr_bounced: WpeBody::new(WpeMaterialId::FloralBud, 0.36),
             deadfall_toppled: false,
             deadfall_anim: 0.,
             chime_step: 0,
@@ -314,7 +342,7 @@ impl Encounters {
             ram_z: RAM_HOME.1,
             ram_stun: 0.,
             ram_charge_cd: 0.,
-            ram_fly: Knockback::default(),
+            ram_fly: WpeBody::new(WpeMaterialId::MossCritter, 0.44),
             turtle_bridge: false,
             turtle_shy: 0.,
             turtle_x: TURTLE_START.0,
@@ -326,7 +354,7 @@ impl Encounters {
             crab_hits: 0,
             crab_cd: 0.,
             crab_exposed: 0.,
-            crab_fly: Knockback::default(),
+            crab_fly: WpeBody::new(WpeMaterialId::ChitinShell, 0.52),
             resonant_taken: false,
             resonance_unlocked: false,
             resonance_anim: 0.,
@@ -339,13 +367,180 @@ impl Encounters {
             whistle_heard: false,
             moth_cd: 0.,
             moth_bob: 0.,
-            pods_fly: [Knockback::default(); 3],
+            pods_fly: [WpeBody::new(WpeMaterialId::FloralBud, 0.38); 3],
             boss_cleared: false,
             boss_just_cleared: false,
             pebbles_found: [false; 3],
             alcove_open: 0.,
             alcove_just_opened: false,
         }
+    }
+
+    /// Serialize EVERY interactive map state & WPE dynamic body into `Save::world_state`.
+    pub fn write_world_state(&self, map: &mut BTreeMap<String, String>) {
+        let mut flags: u32 = 0;
+        let bits = [
+            self.stones_rung[0],
+            self.stones_rung[1],
+            self.stones_rung[2],
+            self.stones_rung[3],
+            self.ridge_pushed,
+            self.weight_on_pad,
+            self.beetle_wall_broken,
+            self.slab_broken,
+            self.b2_shortcut,
+            self.flat_stone_placed,
+            self.chain1_pushed,
+            self.chain2_splashed,
+            self.wedge_taken,
+            self.wedge_locked,
+            self.cobbles_cleared[0],
+            self.cobbles_cleared[1],
+            self.dew_revived,
+            self.lever_triggered,
+            self.deadfall_toppled,
+            self.chime_solved,
+            self.dual_solved,
+            self.turtle_bridge,
+            self.driftwood_nudged,
+            self.fissure_tried,
+            self.resonant_taken,
+            self.resonance_unlocked,
+            self.pendulum_wall_broken,
+            self.whistle_heard,
+            self.boss_cleared,
+        ];
+        for (i, &b) in bits.iter().enumerate() {
+            if b {
+                flags |= 1 << i;
+            }
+        }
+        map.insert("enc_flags".into(), flags.to_string());
+        map.insert(
+            "enc_nums".into(),
+            format!(
+                "{} {} {} {} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}",
+                self.carried.to_code(),
+                self.chime_step,
+                self.crab_hits,
+                self.pendulum_level,
+                self.ridge_slide,
+                self.weight_slide,
+                self.latch_bridge_down,
+                self.b2_shortcut_slide,
+                self.chain1_slide,
+                self.chain2_slide,
+                self.seesaw_progress,
+                self.lever_anim,
+                self.deadfall_anim,
+                self.chime_gate_anim,
+                self.dual_gate_anim,
+                self.resonance_anim,
+                self.alcove_open,
+                self.turtle_x,
+                self.turtle_z,
+                self.seesaw_angle,
+            ),
+        );
+        map.insert("body_pod".into(), encode_body(&self.pod_fly));
+        map.insert("body_beetle".into(), encode_body(&self.beetle_fly));
+        map.insert("body_spore".into(), encode_body(&self.spore_fly));
+        map.insert("body_leech".into(), encode_body(&self.leech_fly));
+        map.insert("body_puff".into(), encode_body(&self.puff_fly));
+        map.insert("body_vine".into(), encode_body(&self.vine_fly));
+        map.insert("body_ram".into(), encode_body(&self.ram_fly));
+        map.insert("body_crab".into(), encode_body(&self.crab_fly));
+        for i in 0..3 {
+            map.insert(format!("body_bpod{i}"), encode_body(&self.pods_fly[i]));
+        }
+    }
+
+    /// Restore EVERY interactive map state & WPE dynamic body from `Save::world_state`.
+    pub fn restore_world_state(&mut self, map: &BTreeMap<String, String>) {
+        if let Some(flags_s) = map.get("enc_flags") {
+            if let Ok(flags) = flags_s.parse::<u32>() {
+                let bit = |i: usize| (flags & (1 << i)) != 0;
+                self.stones_rung = [bit(0), bit(1), bit(2), bit(3)];
+                self.ridge_pushed = bit(4);
+                self.weight_on_pad = bit(5);
+                self.beetle_wall_broken = bit(6);
+                self.slab_broken = bit(7);
+                self.b2_shortcut = bit(8);
+                self.flat_stone_placed = bit(9);
+                self.chain1_pushed = bit(10);
+                self.chain2_splashed = bit(11);
+                self.wedge_taken = bit(12);
+                self.wedge_locked = bit(13);
+                self.cobbles_cleared = [bit(14), bit(15)];
+                for k in 0..2 {
+                    if self.cobbles_cleared[k] {
+                        self.cobble_fall[k] = 1.0;
+                    }
+                }
+                self.dew_revived = bit(16);
+                self.lever_triggered = bit(17);
+                self.deadfall_toppled = bit(18);
+                self.chime_solved = bit(19);
+                self.dual_solved = bit(20);
+                self.turtle_bridge = bit(21);
+                self.driftwood_nudged = bit(22);
+                self.fissure_tried = bit(23);
+                self.resonant_taken = bit(24);
+                self.resonance_unlocked = bit(25);
+                self.pendulum_wall_broken = bit(26);
+                self.whistle_heard = bit(27);
+                self.boss_cleared = bit(28);
+            }
+        }
+        if let Some(nums_s) = map.get("enc_nums") {
+            let p: Vec<&str> = nums_s.split_whitespace().collect();
+            if p.len() >= 20 {
+                if let Ok(v) = p[0].parse::<u8>() {
+                    self.carried = CarriedProp::from_code(v);
+                }
+                if let Ok(v) = p[1].parse::<usize>() {
+                    self.chime_step = v.min(3);
+                }
+                if let Ok(v) = p[2].parse::<u8>() {
+                    self.crab_hits = v.min(2);
+                }
+                if let Ok(v) = p[3].parse::<u8>() {
+                    self.pendulum_level = v.min(3);
+                }
+                let f = |i: usize, def: f32| p[i].parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(def);
+                self.ridge_slide = f(4, 0.).clamp(0., 1.);
+                self.weight_slide = f(5, 0.).clamp(0., 1.);
+                self.latch_bridge_down = f(6, 0.).clamp(0., 1.);
+                self.b2_shortcut_slide = f(7, 0.).clamp(0., 1.);
+                self.chain1_slide = f(8, 0.).clamp(0., 1.);
+                self.chain2_slide = f(9, 0.).clamp(0., 1.);
+                self.seesaw_progress = f(10, 0.).clamp(0., 1.);
+                self.lever_anim = f(11, 0.).clamp(0., 1.);
+                self.deadfall_anim = f(12, 0.).clamp(0., 1.);
+                self.chime_gate_anim = f(13, 0.).clamp(0., 1.);
+                self.dual_gate_anim = f(14, 0.).clamp(0., 1.);
+                self.resonance_anim = f(15, 0.).clamp(0., 1.);
+                self.alcove_open = f(16, 0.).clamp(0., 1.);
+                self.turtle_x = f(17, TURTLE_START.0);
+                self.turtle_z = f(18, TURTLE_START.1);
+                self.seesaw_angle = f(19, 0.22);
+            }
+        }
+        if let Some(s) = map.get("body_pod") { decode_body(&mut self.pod_fly, s); }
+        if let Some(s) = map.get("body_beetle") { decode_body(&mut self.beetle_fly, s); }
+        if let Some(s) = map.get("body_spore") { decode_body(&mut self.spore_fly, s); }
+        if let Some(s) = map.get("body_leech") { decode_body(&mut self.leech_fly, s); }
+        if let Some(s) = map.get("body_puff") { decode_body(&mut self.puff_fly, s); }
+        if let Some(s) = map.get("body_vine") { decode_body(&mut self.vine_fly, s); }
+        if let Some(s) = map.get("body_ram") { decode_body(&mut self.ram_fly, s); }
+        if let Some(s) = map.get("body_crab") { decode_body(&mut self.crab_fly, s); }
+        for i in 0..3 {
+            if let Some(s) = map.get(&format!("body_bpod{i}")) {
+                decode_body(&mut self.pods_fly[i], s);
+            }
+        }
+        self.dirty = false;
+        self.immediate_save = false;
     }
 
     pub fn pebbles_mask(&self) -> u8 {
@@ -372,10 +567,10 @@ impl Encounters {
         if (x - rx).hypot(z - rz) < 0.65 {
             offer(terrain(rx, rz) + 0.34);
         }
-        // #5 Bounce-cap mushrooms
-        for &(mx, mz) in &MUSHROOMS {
-            if (x - mx).hypot(z - mz) < 0.68 {
-                offer(terrain(mx, mz) + 0.42);
+        // #5 Bounce-cap mushrooms (exact WPE animated cap height — zero hero clipping!)
+        for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
+            if (x - mx).hypot(z - mz) < 0.74 {
+                offer(self.shrooms[i].cap_top_y(mx, mz));
             }
         }
         // #6 Pressure-pad bridge slab
@@ -466,9 +661,6 @@ impl Encounters {
         for cd in &mut self.stone_cd {
             *cd = (*cd - dt).max(0.);
         }
-        for p in &mut self.shroom_pulse {
-            *p = (*p - dt * 2.8).max(0.);
-        }
         for cd in &mut self.chime_cd {
             *cd = (*cd - dt).max(0.);
         }
@@ -483,18 +675,38 @@ impl Encounters {
         self.whistle_cd = (self.whistle_cd - dt).max(0.);
         self.moth_cd = (self.moth_cd - dt).max(0.);
 
-        // Step flying Jump-Bumped natural enemies
-        self.pod_fly.step(dt, 18.0, 1.3);
-        self.beetle_fly.step(dt, 12.0, 1.8);
-        self.spore_fly.step(dt, 7.5, 1.5);
-        self.leech_fly.step(dt, 16.0, 1.4);
-        self.puff_fly.step(dt, 11.0, 1.5);
-        self.vine_fly.step(dt, 14.0, 1.3);
-        self.burr_bounced.step(dt, 16.0, 1.3);
-        self.ram_fly.step(dt, 16.0, 1.6);
-        self.crab_fly.step(dt, 16.0, 1.6);
+        // Step ALL WPE dynamic bodies (gravity, airy drag, elastic bounce, buoyancy, anti-clipping, settle!)
+        let mut step_body = |b: &mut WpeBody| {
+            let w = env.wind(b.x, b.z);
+            b.step(dt, w);
+            // Systemic WPE interaction: a bouncing floral bud landing on a Bounce-Cap Mushroom pops high!
+            if b.in_flight {
+                for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
+                    let cap_y = self.shrooms[i].cap_top_y(mx, mz);
+                    if (b.x - mx).hypot(b.z - mz) < 0.72 && (b.y - b.radius - cap_y).abs() < 0.25 && b.vy <= 0.2 {
+                        b.vy = 6.2;
+                        b.bounce_count += 1;
+                        b.bounce_squash = 0.85;
+                        self.shrooms[i].begin_compress();
+                    }
+                }
+            }
+            if b.just_settled {
+                self.dirty = true;
+                self.immediate_save = true;
+            }
+        };
+        step_body(&mut self.pod_fly);
+        step_body(&mut self.beetle_fly);
+        step_body(&mut self.spore_fly);
+        step_body(&mut self.leech_fly);
+        step_body(&mut self.puff_fly);
+        step_body(&mut self.vine_fly);
+        step_body(&mut self.burr_bounced);
+        step_body(&mut self.ram_fly);
+        step_body(&mut self.crab_fly);
         for p in &mut self.pods_fly {
-            p.step(dt, 16.0, 1.5);
+            step_body(p);
         }
 
         let jump_bump = hero.is_jump_bumping();
@@ -509,7 +721,10 @@ impl Encounters {
                 push_hero_out(hero, sx, sz, min_d);
                 if self.stone_cd[idx] <= 0. {
                     self.stone_cd[idx] = 0.85;
-                    self.stones_rung[idx] = true;
+                    if !self.stones_rung[idx] {
+                        self.stones_rung[idx] = true;
+                        self.dirty = true;
+                    }
                     play(Sfx::StandingStone);
                 }
             }
@@ -519,37 +734,84 @@ impl Encounters {
         if !self.ridge_pushed {
             if (hero.x - RIDGE_STONE_START.0).hypot(hero.z - RIDGE_STONE_START.1) < 0.88 && hero.height < 0.4 {
                 self.ridge_pushed = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StoneRoll);
             }
         } else {
+            let prev = self.ridge_slide;
             self.ridge_slide = (self.ridge_slide + dt * 1.4).min(1.0);
+            if prev < 1.0 && self.ridge_slide >= 1.0 {
+                self.dirty = true;
+            }
         }
 
-        // === #4 Enemy 1: Brittle Burr (Jump-Bump launch & shatter!) ===
+        // === #4 Enemy 1: Floaty Bouncy Round Flower Bud (`FloralBud` — bounces lightly & settles in-world!) ===
         if !self.pod_fly.active {
             let d = (hero.x - BRITTLE_POD_POS.0).hypot(hero.z - BRITTLE_POD_POS.1);
-            if d < 0.95 {
+            if d < 0.98 {
                 if jump_bump {
                     let (nx, nz) = away_dir(hero.x, hero.z, BRITTLE_POD_POS.0, BRITTLE_POD_POS.1);
                     self.pod_fly.launch(
-                        (BRITTLE_POD_POS.0, terrain(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1) + 0.35, BRITTLE_POD_POS.1),
-                        (nx * 9.5, 5.2, nz * 9.5),
+                        (BRITTLE_POD_POS.0, terrain(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1) + 0.42, BRITTLE_POD_POS.1),
+                        (nx * 6.4, 5.6, nz * 6.4),
                     );
-                    hero.bump_rebound(4.2);
-                    play(Sfx::EarthThud);
+                    hero.bump_rebound(4.4);
+                    self.dirty = true;
+                    self.immediate_save = true;
+                    play(Sfx::SquishBoing);
                 } else {
                     push_hero_out(hero, BRITTLE_POD_POS.0, BRITTLE_POD_POS.1, 0.95);
                 }
             }
+        } else if self.pod_fly.can_rebump() {
+            let d = (hero.x - self.pod_fly.x).hypot(hero.z - self.pod_fly.z);
+            let dy = (hero.floor() + hero.height - self.pod_fly.y).abs();
+            if d < 0.88 && dy < 1.05 {
+                let (nx, nz) = away_dir(hero.x, hero.z, self.pod_fly.x, self.pod_fly.z);
+                if jump_bump {
+                    self.pod_fly.launch((self.pod_fly.x, self.pod_fly.y + 0.05, self.pod_fly.z), (nx * 6.0, 5.2, nz * 6.0));
+                    hero.bump_rebound(4.2);
+                    self.dirty = true;
+                    play(Sfx::SquishBoing);
+                } else if hero_speed > 0.35 {
+                    self.pod_fly.launch(
+                        (self.pod_fly.x, self.pod_fly.y + 0.04, self.pod_fly.z),
+                        (nx * 4.2 + hero.vx * 0.45, 3.8, nz * 4.2 + hero.vz * 0.45),
+                    );
+                    self.dirty = true;
+                    play(Sfx::SquishBoing);
+                }
+            }
         }
 
-        // === #5 Branch 1: Elastic Bounce-Cap Mushrooms ===
+        // === #5 Branch 1: Elastic Bounce-Cap Mushrooms (2-phase compression dip -> high launch -> wobble!) ===
         for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
-            if (hero.x - mx).hypot(hero.z - mz) < 0.72 && hero.height < 0.45 && hero.vy <= 0.2 && self.shroom_pulse[i] <= 0.1 {
-                self.shroom_pulse[i] = 1.0;
-                hero.vy = 7.6;
+            let d = (hero.x - mx).hypot(hero.z - mz);
+            let cap_y = self.shrooms[i].cap_top_y(mx, mz);
+            let hero_y = hero.floor() + hero.height;
+            let on_cap = d < 0.76 && (hero_y - cap_y).abs() < 0.38 && hero.vy <= 0.8;
+            if on_cap && self.shrooms[i].begin_compress() {
+                hero.squish = 0.82;
+                hero.lift_speed = -6.0;
+                hero.vy = hero.vy.min(0.0);
+                play(Sfx::Land);
+            }
+            if self.shrooms[i].is_compressing() && d < 0.92 {
+                hero.squish = hero.squish.max(0.75);
+                if hero.height < 0.25 {
+                    hero.vy = hero.vy.min(0.0);
+                }
+            }
+            let early_jump = self.shrooms[i].is_compressing() && hero.vy > 4.2 && d < 0.95;
+            if self.shrooms[i].step(dt, early_jump) && d < 1.05 {
+                hero.vy = MUSHROOM_LAUNCH_VY;
+                hero.height = hero.height.max(0.08);
                 hero.jumps = 2;
-                hero.lift_speed = 6.5;
+                hero.lift_speed = 9.8;
+                hero.squish = 0.0;
+                hero.impact = 0.90;
+                hero.hitstop = 0.025;
                 play(Sfx::SquishBoing);
             }
         }
@@ -558,14 +820,20 @@ impl Encounters {
         if !self.weight_on_pad {
             if (hero.x - WEIGHT_STONE_START.0).hypot(hero.z - WEIGHT_STONE_START.1) < 0.92 && hero.height < 0.45 {
                 self.weight_on_pad = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StoneRoll);
                 play(Sfx::SwitchClick);
             }
         } else {
+            let prev = self.weight_slide;
             self.weight_slide = (self.weight_slide + dt * 1.25).min(1.0);
+            if prev < 1.0 && self.weight_slide >= 1.0 {
+                self.dirty = true;
+            }
         }
 
-        // === #7 Enemy 2: Pebble-Beetle (Jump-Bump launches sliding shell -> smashes twig wall + bounce pad!) ===
+        // === #7 Enemy 2: Pebble-Beetle (Jump-Bump launches sliding shell -> smashes twig wall + settles in-world!) ===
         if !self.beetle_fly.active {
             let d = (hero.x - BEETLE_START.0).hypot(hero.z - BEETLE_START.1);
             if d < 0.95 {
@@ -574,20 +842,23 @@ impl Encounters {
                     let dz = BEETLE_BARRIER.1 - BEETLE_START.1;
                     let len = dx.hypot(dz).max(0.01);
                     self.beetle_fly.launch(
-                        (BEETLE_START.0, terrain(BEETLE_START.0, BEETLE_START.1) + 0.30, BEETLE_START.1),
-                        (dx / len * 10.5, 2.2, dz / len * 10.5),
+                        (BEETLE_START.0, terrain(BEETLE_START.0, BEETLE_START.1) + 0.36, BEETLE_START.1),
+                        (dx / len * 11.5, 2.4, dz / len * 11.5),
                     );
                     hero.bump_rebound(5.6); // extra bouncy beetle boost!
+                    self.dirty = true;
+                    self.immediate_save = true;
                     play(Sfx::SquishBoing);
                 } else {
-                    // Gentle defensive bump back if player walks straight into it on ground
                     push_hero_out(hero, BEETLE_START.0, BEETLE_START.1, 0.96);
                 }
             }
         } else if !self.beetle_wall_broken
-            && (self.beetle_fly.x - BEETLE_BARRIER.0).hypot(self.beetle_fly.z - BEETLE_BARRIER.1) < 1.3
+            && (self.beetle_fly.x - BEETLE_BARRIER.0).hypot(self.beetle_fly.z - BEETLE_BARRIER.1) < 1.35
         {
             self.beetle_wall_broken = true;
+            self.dirty = true;
+            self.immediate_save = true;
             play(Sfx::LogSeesaw);
         }
         if !self.beetle_wall_broken {
@@ -600,11 +871,13 @@ impl Encounters {
             && hero.impact > 0.55
         {
             self.slab_broken = true;
+            self.dirty = true;
+            self.immediate_save = true;
             play(Sfx::EarthThud);
             play(Sfx::StoneRoll);
         }
 
-        // === #9 Enemy 3: Floating Spore-Puff -> Jump-Bump billiards into Hanging Branch Latch ===
+        // === #9 Enemy 3: Floating Spore-Puff -> Jump-Bump billiards into Hanging Branch Latch -> settles in-world! ===
         if !self.spore_fly.active {
             let d = (hero.x - SPORE_PUFF_POS.0).hypot(hero.z - SPORE_PUFF_POS.1);
             if d < 1.15 && jump_bump {
@@ -613,20 +886,39 @@ impl Encounters {
                 let len = dx.hypot(dz).max(0.01);
                 self.spore_fly.launch(
                     (SPORE_PUFF_POS.0, terrain(SPORE_PUFF_POS.0, SPORE_PUFF_POS.1) + 0.95, SPORE_PUFF_POS.1),
-                    (dx / len * 9.8, 3.4, dz / len * 9.8),
+                    (dx / len * 12.2, 2.9, dz / len * 12.2),
                 );
                 hero.bump_rebound(4.5);
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::SquishBoing);
             }
-        } else if self.latch_bridge_down == 0.0
-            && (self.spore_fly.x - HANGING_LATCH_POS.0).hypot(self.spore_fly.z - HANGING_LATCH_POS.1) < 1.5
-        {
-            self.latch_bridge_down = 0.01;
-            play(Sfx::LogSeesaw);
-            play(Sfx::SwitchClick);
+        } else {
+            if self.latch_bridge_down == 0.0
+                && (self.spore_fly.x - HANGING_LATCH_POS.0).hypot(self.spore_fly.z - HANGING_LATCH_POS.1) < 1.65
+            {
+                self.latch_bridge_down = 0.01;
+                self.dirty = true;
+                self.immediate_save = true;
+                play(Sfx::LogSeesaw);
+                play(Sfx::SwitchClick);
+            }
+            if self.spore_fly.can_rebump() && self.latch_bridge_down > 0.5 {
+                let d = (hero.x - self.spore_fly.x).hypot(hero.z - self.spore_fly.z);
+                if d < 0.85 && (hero.floor() + hero.height - self.spore_fly.y).abs() < 1.0 && (jump_bump || hero_speed > 0.4) {
+                    let (nx, nz) = away_dir(hero.x, hero.z, self.spore_fly.x, self.spore_fly.z);
+                    self.spore_fly.launch((self.spore_fly.x, self.spore_fly.y + 0.05, self.spore_fly.z), (nx * 4.8, 4.4, nz * 4.8));
+                    self.dirty = true;
+                    play(Sfx::SquishBoing);
+                }
+            }
         }
         if self.latch_bridge_down > 0.0 {
+            let prev = self.latch_bridge_down;
             self.latch_bridge_down = (self.latch_bridge_down + dt * 1.4).min(1.0);
+            if prev < 1.0 && self.latch_bridge_down >= 1.0 {
+                self.dirty = true;
+            }
         }
 
         // === #10 Branch 2: Crumbling Stepping Stones + Shortcut ===
@@ -645,6 +937,8 @@ impl Encounters {
         }
         if !self.b2_shortcut && (hero.x - B2_SHORTCUT_START.0).hypot(hero.z - B2_SHORTCUT_START.1) < 0.85 {
             self.b2_shortcut = true;
+            self.dirty = true;
+            self.immediate_save = true;
             play(Sfx::StoneRoll);
         }
         if self.b2_shortcut {
@@ -655,6 +949,8 @@ impl Encounters {
         if !self.flat_stone_placed && self.carried == CarriedProp::None {
             if (hero.x - FLAT_STONE_PICK.0).hypot(hero.z - FLAT_STONE_PICK.1) < 0.95 {
                 self.carried = CarriedProp::FlatStone;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StandingStone);
             }
         }
@@ -662,6 +958,8 @@ impl Encounters {
             if (hero.x - FLAT_STONE_SLOT.0).hypot(hero.z - FLAT_STONE_SLOT.1) < 1.15 {
                 self.flat_stone_placed = true;
                 self.carried = CarriedProp::None;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StoneRoll);
                 play(Sfx::NpcCheer);
             }
@@ -671,6 +969,8 @@ impl Encounters {
         if !self.chain1_pushed {
             if (hero.x - CHAIN1_START.0).hypot(hero.z - CHAIN1_START.1) < 0.88 && hero.height < 0.4 {
                 self.chain1_pushed = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StoneRoll);
             }
         } else if self.chain1_slide < 1.0 {
@@ -684,26 +984,30 @@ impl Encounters {
             self.chain2_slide = (self.chain2_slide + dt * 1.25).min(1.0);
             if self.chain2_slide >= 1.0 && !self.chain2_splashed {
                 self.chain2_splashed = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::WaterDrop);
             }
         }
 
-        // === #13 Enemy 4: Moss-Leech (Jump-Bump pops it off seep wall into creek!) ===
+        // === #13 Enemy 4: Moss-Leech (Jump-Bump pops it off seep wall into creek — settles permanently!) ===
         if !self.leech_fly.active {
             let d = (hero.x - LEECH_POS.0).hypot(hero.z - LEECH_POS.1);
             if d < 0.95 && jump_bump {
                 let (nx, nz) = away_dir(hero.x, hero.z, LEECH_POS.0, LEECH_POS.1);
                 self.leech_fly.launch(
-                    (LEECH_POS.0, terrain(LEECH_POS.0, LEECH_POS.1) + 0.35, LEECH_POS.1),
-                    (nx * 9.0, 5.4, nz * 9.0),
+                    (LEECH_POS.0, terrain(LEECH_POS.0, LEECH_POS.1) + 0.36, LEECH_POS.1),
+                    (nx * 7.8, 5.2, nz * 7.8),
                 );
                 hero.bump_rebound(4.3);
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::WaterDrop);
                 play(Sfx::SquishBoing);
             }
         }
 
-        // === #14 Enemy 5: Puffshroom (periodic puff; Jump-Bump during deflated window sends it flying!) ===
+        // === #14 Enemy 5: Puffshroom (periodic puff; Jump-Bump launches floaty bounce & settles!) ===
         self.puff_phase = (self.puff_phase + dt * 0.45).fract();
         if !self.puff_fly.active {
             let d = (hero.x - PUFFSHROOM_POS.0).hypot(hero.z - PUFFSHROOM_POS.1);
@@ -713,9 +1017,11 @@ impl Encounters {
                     let (nx, nz) = away_dir(hero.x, hero.z, PUFFSHROOM_POS.0, PUFFSHROOM_POS.1);
                     self.puff_fly.launch(
                         (PUFFSHROOM_POS.0, terrain(PUFFSHROOM_POS.0, PUFFSHROOM_POS.1) + 0.42, PUFFSHROOM_POS.1),
-                        (nx * 9.5, 5.6, nz * 9.5),
+                        (nx * 6.5, 5.2, nz * 6.5),
                     );
                     hero.bump_rebound(4.5);
+                    self.dirty = true;
+                    self.immediate_save = true;
                     play(Sfx::SquishBoing);
                 } else if puffing && d < 1.85 {
                     let (nx, nz) = away_dir(PUFFSHROOM_POS.0, PUFFSHROOM_POS.1, hero.x, hero.z);
@@ -725,7 +1031,7 @@ impl Encounters {
             }
         }
 
-        // === #16 Enemy 6: Branch 3 Snare Vine Spore-Node ===
+        // === #16 Enemy 6: Branch 3 Snare Vine Spore-Node (floaty bud!) ===
         if !self.vine_fly.active {
             let d = (hero.x - VINE_POS.0).hypot(hero.z - VINE_POS.1);
             if d < 1.05 {
@@ -733,9 +1039,11 @@ impl Encounters {
                     let (nx, nz) = away_dir(hero.x, hero.z, VINE_POS.0, VINE_POS.1);
                     self.vine_fly.launch(
                         (VINE_POS.0, terrain(VINE_POS.0, VINE_POS.1) + 0.72, VINE_POS.1),
-                        (nx * 9.2, 5.2, nz * 9.2),
+                        (nx * 6.4, 5.4, nz * 6.4),
                     );
                     hero.bump_rebound(4.4);
+                    self.dirty = true;
+                    self.immediate_save = true;
                     play(Sfx::SquishBoing);
                 } else {
                     block_gate(hero, VINE_POS, 0.95);
@@ -749,6 +1057,8 @@ impl Encounters {
             && hero.impact > 0.45
         {
             self.lever_triggered = true;
+            self.dirty = true;
+            self.immediate_save = true;
             play(Sfx::LogSeesaw);
         }
         if self.lever_triggered {
@@ -760,18 +1070,20 @@ impl Encounters {
         let (bx, bz) = lerp2(BURR_LANE_START, BURR_LANE_END, self.burr_t);
         if !self.burr_bounced.active && (hero.x - bx).hypot(hero.z - bz) < 0.88 && jump_bump {
             let (nx, nz) = away_dir(hero.x, hero.z, bx, bz);
-            self.burr_bounced.launch((bx, terrain(bx, bz) + 0.35, bz), (nx * 10.2, 4.8, nz * 10.2));
+            self.burr_bounced.launch((bx, terrain(bx, bz) + 0.36, bz), (nx * 6.8, 5.2, nz * 6.8));
             hero.bump_rebound(4.2);
-            play(Sfx::EarthThud);
+            play(Sfx::SquishBoing);
         }
-        if self.burr_bounced.done {
+        if self.burr_bounced.settled {
             self.burr_bounced.active = false;
-            self.burr_bounced.done = false;
+            self.burr_bounced.settled = false;
         }
         if !self.wedge_taken && !self.wedge_locked && self.carried == CarriedProp::None {
             if (hero.x - ROOT_HOLLOW_POS.0).hypot(hero.z - ROOT_HOLLOW_POS.1) < 1.05 {
                 self.wedge_taken = true;
                 self.carried = CarriedProp::HardwoodWedge;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::LogSeesaw);
                 play(Sfx::SwitchClick);
             }
@@ -780,6 +1092,8 @@ impl Encounters {
         // === #19 Branch 3: Deadfall One-Way Shortcut Log ===
         if !self.deadfall_toppled && (hero.x - DEADFALL_PUSH.0).hypot(hero.z - DEADFALL_PUSH.1) < 1.05 {
             self.deadfall_toppled = true;
+            self.dirty = true;
+            self.immediate_save = true;
             play(Sfx::LogSeesaw);
         }
         if self.deadfall_toppled {
@@ -791,6 +1105,8 @@ impl Encounters {
             if (hero.x - SEESAW_PIVOT.0).hypot(hero.z - SEESAW_PIVOT.1) < 1.35 {
                 self.wedge_locked = true;
                 self.carried = CarriedProp::None;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::LogSeesaw);
                 play(Sfx::SwitchClick);
             }
@@ -803,6 +1119,8 @@ impl Encounters {
             if !self.cobbles_cleared[k] {
                 if (hero.x - cobble_pos[k].0).hypot(hero.z - cobble_pos[k].1) < 0.85 && hero.height < 0.45 {
                     self.cobbles_cleared[k] = true;
+                    self.dirty = true;
+                    self.immediate_save = true;
                     play(Sfx::StoneRoll);
                     play(Sfx::WaterDrop);
                 }
@@ -841,6 +1159,8 @@ impl Encounters {
             }
             if self.seesaw_progress >= 0.96 {
                 self.dew_revived = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::NpcCheer);
                 play(Sfx::WaterDrop);
             }
@@ -857,6 +1177,8 @@ impl Encounters {
                         self.chime_step += 1;
                         if self.chime_step >= 3 {
                             self.chime_solved = true;
+                            self.dirty = true;
+                            self.immediate_save = true;
                             play(Sfx::LearnChord);
                             play(Sfx::StoneRoll);
                         }
@@ -876,6 +1198,8 @@ impl Encounters {
             let hero_on = (hero.x - DUAL_PAD_HERO.0).hypot(hero.z - DUAL_PAD_HERO.1) < 1.05 && hero.height < 0.3;
             if dew_on && hero_on {
                 self.dual_solved = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::SwitchClick);
                 play(Sfx::StoneRoll);
             }
@@ -891,10 +1215,12 @@ impl Encounters {
                 if d < 1.15 && jump_bump {
                     let (nx, nz) = away_dir(hero.x, hero.z, self.ram_x, self.ram_z);
                     self.ram_fly.launch(
-                        (self.ram_x, terrain(self.ram_x, self.ram_z) + 0.4, self.ram_z),
-                        (nx * 10.5, 5.2, nz * 10.5),
+                        (self.ram_x, terrain(self.ram_x, self.ram_z) + 0.44, self.ram_z),
+                        (nx * 9.0, 5.0, nz * 9.0),
                     );
                     hero.bump_rebound(4.6);
+                    self.dirty = true;
+                    self.immediate_save = true;
                     play(Sfx::EarthThud);
                 }
             } else if d < 4.5 && self.ram_charge_cd <= 0.0 {
@@ -919,6 +1245,8 @@ impl Encounters {
             {
                 self.driftwood_nudged = true;
                 self.turtle_bridge = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::NpcCheer);
                 play(Sfx::WaterDrop);
             }
@@ -941,6 +1269,8 @@ impl Encounters {
             if !self.fissure_tried {
                 self.fissure_tried = true;
                 self.fissure_just_triggered = true;
+                self.dirty = true;
+                self.immediate_save = true;
             }
         }
 
@@ -955,12 +1285,14 @@ impl Encounters {
             if d < 1.35 && jump_bump && self.crab_exposed > 0.0 {
                 self.crab_hits += 1;
                 self.crab_exposed = 0.0;
+                self.dirty = true;
+                self.immediate_save = true;
                 hero.bump_rebound(4.8);
                 play(Sfx::EarthThud);
                 if self.crab_hits >= 2 {
                     self.crab_fly.launch(
-                        (CRAB_HOME.0, terrain(CRAB_HOME.0, CRAB_HOME.1) + 0.45, CRAB_HOME.1),
-                        (-9.5, 5.2, 6.2),
+                        (CRAB_HOME.0, terrain(CRAB_HOME.0, CRAB_HOME.1) + 0.52, CRAB_HOME.1),
+                        (-8.5, 4.8, 5.5),
                     );
                     play(Sfx::LearnChord);
                 }
@@ -971,6 +1303,8 @@ impl Encounters {
             if (hero.x - SW_COVE_CENTER.0).hypot(hero.z - SW_COVE_CENTER.1) < 1.25 {
                 self.resonant_taken = true;
                 self.carried = CarriedProp::ResonantStone;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StandingStone);
             }
         }
@@ -982,6 +1316,8 @@ impl Encounters {
                 self.carried = CarriedProp::None;
                 self.resonance_pulse = 1.0;
                 self.resonance_just_opened = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::StandingStone);
                 play(Sfx::LearnChord);
                 play(Sfx::StoneRoll);
@@ -1000,10 +1336,12 @@ impl Encounters {
         if !self.pendulum_wall_broken && (hero.x - px).hypot(hero.z - pz) < 1.15 && jump_bump && self.pendulum_cd <= 0.0 {
             self.pendulum_cd = 0.55;
             self.pendulum_level = (self.pendulum_level + 1).min(3);
+            self.dirty = true;
             hero.bump_rebound(4.4);
             play(Sfx::StoneRoll);
             if self.pendulum_level >= 3 {
                 self.pendulum_wall_broken = true;
+                self.immediate_save = true;
                 play(Sfx::EarthThud);
             }
         }
@@ -1039,8 +1377,10 @@ impl Encounters {
                     let hero_top = hero.height + 0.65;
                     if d < 1.25 && jump_bump && hero_top >= bh - 0.55 {
                         let (nx, nz) = away_dir(hero.x, hero.z, bx, bz);
-                        self.pods_fly[i].launch((bx, terrain(bx, bz) + bh, bz), (nx * 10.5, 5.5, nz * 10.5));
+                        self.pods_fly[i].launch((bx, terrain(bx, bz) + bh, bz), (nx * 6.8, 5.4, nz * 6.8));
                         hero.bump_rebound(5.0);
+                        self.dirty = true;
+                        self.immediate_save = true;
                         play(Sfx::BossCore);
                     }
                 }
@@ -1048,6 +1388,8 @@ impl Encounters {
             if self.pods_fly.iter().all(|p| p.active) {
                 self.boss_cleared = true;
                 self.boss_just_cleared = true;
+                self.dirty = true;
+                self.immediate_save = true;
                 play(Sfx::LearnChord);
                 play(Sfx::StageClear);
             } else {
@@ -1061,6 +1403,8 @@ impl Encounters {
                 let (px, pz) = PEBBLE_POS[i];
                 if (hero.x - px).hypot(hero.z - pz) < 0.95 {
                     self.pebbles_found[i] = true;
+                    self.dirty = true;
+                    self.immediate_save = true;
                     play(Sfx::StandingStone);
                     if self.pebbles_found.iter().all(|&f| f) {
                         play(Sfx::LearnChord);
@@ -1091,23 +1435,29 @@ impl Encounters {
         if !use_tripo_props {
             draw_rolling_stone(RIDGE_STONE_START, RIDGE_STONE_END, self.ridge_slide, 0.48);
         }
-        // #4 Enemy 1: Brittle Burr
-        if !self.pod_fly.done {
+        // #4 Enemy 1: Floaty Bouncy Round Flower Bud (NEVER vanishes — rests visibly on the map!)
+        {
             let p = if self.pod_fly.active {
                 V::new(self.pod_fly.x, self.pod_fly.y, self.pod_fly.z)
             } else {
-                V::new(BRITTLE_POD_POS.0, terrain(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1) + 0.36, BRITTLE_POD_POS.1)
+                let sway = (t * 2.4).sin() * 0.04;
+                V::new(BRITTLE_POD_POS.0, terrain(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1) + 0.40 + sway, BRITTLE_POD_POS.1)
             };
-            draw_enemy_orb(p, 0.42, rgb(0xb8683a), rgb(0xffe198), t);
+            draw_floral_bud(p, 0.40, rgb(0xd47644), rgb(0xffe9a6), self.pod_fly.bounce_squash, self.pod_fly.spin, t);
         }
-        // #5 Bounce-Cap Mushrooms
-        if !use_tripo_props {
-            for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
+        // #5 Bounce-Cap Mushrooms: expanding spore bounce rings + fallback procedural geometry
+        for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
+            let cap_y = self.shrooms[i].cap_top_y(mx, mz);
+            if self.shrooms[i].ring_age > 0.0 {
+                draw_mushroom_bounce_ring(V::new(mx, cap_y + 0.04, mz), self.shrooms[i].ring_age);
+            }
+            if !use_tripo_props {
                 let y = terrain(mx, mz);
-                let s = 1.0 + self.shroom_pulse[i] * 0.25;
+                let (sxz_m, sy_m) = self.shrooms[i].scale_factors();
+                let top_h = (MUSHROOM_BASE_SCALE_Y * MUSHROOM_LOCAL_CAP_Y - MUSHROOM_EMBED_M) * sy_m;
                 unsafe {
-                    rl::DrawCylinderEx(V::new(mx, y, mz), V::new(mx, y + 0.36 * s, mz), 0.14, 0.12, 8, rgb(0xe7dec8));
-                    rl::DrawSphereEx(V::new(mx, y + 0.40 * s, mz), 0.44 * s, 10, 8, rgb(0xd46a4e));
+                    rl::DrawCylinderEx(V::new(mx, y, mz), V::new(mx, y + top_h * 0.72, mz), 0.16 * sxz_m, 0.13 * sxz_m, 8, rgb(0xe7dec8));
+                    rl::DrawSphereEx(V::new(mx, y + top_h * 0.85, mz), 0.46 * sxz_m, 10, 8, rgb(0xd46a4e));
                 }
             }
         }
@@ -1123,13 +1473,13 @@ impl Encounters {
             let wy = terrain(WEIGHT_BRIDGE_POS.0, WEIGHT_BRIDGE_POS.1) - 0.3 + 0.65 * self.weight_slide;
             draw_slab(V::new(WEIGHT_BRIDGE_POS.0, wy, WEIGHT_BRIDGE_POS.1), 1.25, 0.22, 1.15, rgb(0x9ea59a));
         }
-        // #7 Enemy 2: Pebble-Beetle + twig barrier
-        if !self.beetle_fly.done {
+        // #7 Enemy 2: Pebble-Beetle (settles permanently on map) + twig barrier
+        {
             let p = if self.beetle_fly.active {
                 V::new(self.beetle_fly.x, self.beetle_fly.y, self.beetle_fly.z)
             } else {
                 let hop = (t * 4.5).sin().abs() * 0.10;
-                V::new(BEETLE_START.0, terrain(BEETLE_START.0, BEETLE_START.1) + 0.28 + hop, BEETLE_START.1)
+                V::new(BEETLE_START.0, terrain(BEETLE_START.0, BEETLE_START.1) + 0.32 + hop, BEETLE_START.1)
             };
             draw_enemy_orb(p, 0.36, rgb(0x527a68), rgb(0xd4f2a6), t * 1.4);
         }
@@ -1141,14 +1491,14 @@ impl Encounters {
             let sy = terrain(CRACKED_SLAB_POS.0, CRACKED_SLAB_POS.1);
             draw_slab(V::new(CRACKED_SLAB_POS.0, sy + 0.14, CRACKED_SLAB_POS.1), 1.05, 0.18, 0.95, rgb(0xc4b79c));
         }
-        // #9 Enemy 3: Floating Spore-Puff + Hanging Bridge
-        if !self.spore_fly.done {
+        // #9 Enemy 3: Floating Spore-Puff (never vanishes — settles softly!) + Hanging Bridge
+        {
             let p = if self.spore_fly.active {
                 V::new(self.spore_fly.x, self.spore_fly.y, self.spore_fly.z)
             } else {
                 V::new(SPORE_PUFF_POS.0, terrain(SPORE_PUFF_POS.0, SPORE_PUFF_POS.1) + 0.92 + (t * 2.8).sin() * 0.14, SPORE_PUFF_POS.1)
             };
-            draw_enemy_orb(p, 0.34, rgb(0xe6d47a), rgb(0xfffbe0), t * 1.2);
+            draw_floral_bud(p, 0.34, rgb(0xe6d47a), rgb(0xfffbe0), self.spore_fly.bounce_squash, self.spore_fly.spin, t * 1.2);
         }
         if self.latch_bridge_down > 0.02 {
             let (ax, az) = (1.2_f32, 26.8_f32);
@@ -1182,25 +1532,25 @@ impl Encounters {
             draw_rolling_stone(CHAIN2_START, CHAIN2_END, self.chain2_slide, 0.52);
         }
 
-        // #13 Enemy 4: Moss-Leech
-        if !self.leech_fly.done {
+        // #13 Enemy 4: Moss-Leech (persists wherever it settles)
+        {
             let p = if self.leech_fly.active {
                 V::new(self.leech_fly.x, self.leech_fly.y, self.leech_fly.z)
             } else {
-                V::new(LEECH_POS.0, terrain(LEECH_POS.0, LEECH_POS.1) + 0.30, LEECH_POS.1)
+                V::new(LEECH_POS.0, terrain(LEECH_POS.0, LEECH_POS.1) + 0.36, LEECH_POS.1)
             };
             draw_enemy_orb(p, 0.36, rgb(0x4c7c72), rgb(0xa8f2de), t * 2.0);
         }
-        // #14 Enemy 5: Puffshroom
-        if !self.puff_fly.done {
-            let puffing = self.puff_phase > 0.55 && self.puff_phase < 0.85;
+        // #14 Enemy 5: Puffshroom (persists wherever it settles)
+        {
+            let puffing = !self.puff_fly.active && self.puff_phase > 0.55 && self.puff_phase < 0.85;
             let p = if self.puff_fly.active {
                 V::new(self.puff_fly.x, self.puff_fly.y, self.puff_fly.z)
             } else {
                 V::new(PUFFSHROOM_POS.0, terrain(PUFFSHROOM_POS.0, PUFFSHROOM_POS.1) + 0.38, PUFFSHROOM_POS.1)
             };
-            let r = if puffing { 0.48 } else { 0.32 };
-            draw_enemy_orb(p, r, if puffing { rgb(0xb85a68) } else { rgb(0x886878) }, rgb(0xf8dce6), t);
+            let r = if puffing { 0.48 } else { 0.34 };
+            draw_floral_bud(p, r, if puffing { rgb(0xb85a68) } else { rgb(0x886878) }, rgb(0xf8dce6), self.puff_fly.bounce_squash, self.puff_fly.spin, t);
         }
 
         // #15/#20 Seesaw, Wedge & Dewling's Seepage Pool
@@ -1220,8 +1570,8 @@ impl Encounters {
             draw_wedge_mesh(V::new(ROOT_HOLLOW_POS.0, wy, ROOT_HOLLOW_POS.1), 1.3);
         }
 
-        // #16 Enemy 6: Snare Vine Spore-Node
-        if !self.vine_fly.done {
+        // #16 Enemy 6: Snare Vine Spore-Node (floaty bud, never vanishes)
+        {
             let p = if self.vine_fly.active {
                 V::new(self.vine_fly.x, self.vine_fly.y, self.vine_fly.z)
             } else {
@@ -1233,7 +1583,7 @@ impl Encounters {
                     rl::DrawCylinderEx(V::new(VINE_POS.0, terrain(VINE_POS.0, VINE_POS.1), VINE_POS.1), p, 0.14, 0.08, 7, rgb(0x4f683a));
                 }
             }
-            draw_enemy_orb(p, 0.32, rgb(0xd4a83e), rgb(0xfff6b8), t * 2.2);
+            draw_floral_bud(p, 0.32, rgb(0xd4a83e), rgb(0xfff6b8), self.vine_fly.bounce_squash, self.vine_fly.spin, t * 2.2);
         }
 
         // #17 Root lever
@@ -1292,12 +1642,12 @@ impl Encounters {
         if self.dual_gate_anim < 0.95 {
             draw_barrier_gate(DUAL_GATE_POS, rgb(0x727e7d));
         }
-        // #23 Enemy 7: Horned Rock-Ram
-        if !self.ram_fly.done {
+        // #23 Enemy 7: Horned Rock-Ram (persists wherever it settles)
+        {
             let p = if self.ram_fly.active {
                 V::new(self.ram_fly.x, self.ram_fly.y, self.ram_fly.z)
             } else {
-                V::new(self.ram_x, terrain(self.ram_x, self.ram_z) + 0.42, self.ram_z)
+                V::new(self.ram_x, terrain(self.ram_x, self.ram_z) + 0.44, self.ram_z)
             };
             let col = if self.ram_stun > 0.0 { rgb(0xd4b65c) } else { rgb(0x7a6258) };
             draw_enemy_orb(p, 0.44, col, rgb(0xffe8a0), t * 2.5);
@@ -1312,12 +1662,12 @@ impl Encounters {
                 draw_slab(V::new(sx, terrain(sx, sz) + 0.14, sz), 0.88, 0.16, 0.88, rgb(0xd8cfa8));
             }
         }
-        // #27 Enemy 8: Snap-Crab Elite + Resonant Stone
-        if !self.crab_fly.done {
+        // #27 Enemy 8: Snap-Crab Elite (persists wherever it settles) + Resonant Stone
+        {
             let p = if self.crab_fly.active {
                 V::new(self.crab_fly.x, self.crab_fly.y, self.crab_fly.z)
             } else {
-                V::new(CRAB_HOME.0, terrain(CRAB_HOME.0, CRAB_HOME.1) + 0.46, CRAB_HOME.1)
+                V::new(CRAB_HOME.0, terrain(CRAB_HOME.0, CRAB_HOME.1) + 0.52, CRAB_HOME.1)
             };
             let col = if self.crab_exposed > 0.0 { rgb(0xe0824a) } else { rgb(0x9a4638) };
             draw_enemy_orb(p, 0.56, col, rgb(0xffd296), t * 2.0);
@@ -1354,14 +1704,20 @@ impl Encounters {
             }
         }
         for (i, &(bx, bz, bh)) in BRAMBLE_PODS.iter().enumerate() {
-            if !self.pods_fly[i].done {
-                let p = if self.pods_fly[i].active {
-                    V::new(self.pods_fly[i].x, self.pods_fly[i].y, self.pods_fly[i].z)
-                } else {
-                    V::new(bx, terrain(bx, bz) + bh + (t * 2.2 + i as f32).sin() * 0.12, bz)
-                };
-                draw_enemy_orb(p, 0.38, rgb(0xd4623c), rgb(0xffe69a), t * 2.0 + i as f32);
-            }
+            let p = if self.pods_fly[i].active {
+                V::new(self.pods_fly[i].x, self.pods_fly[i].y, self.pods_fly[i].z)
+            } else {
+                V::new(bx, terrain(bx, bz) + bh + (t * 2.2 + i as f32).sin() * 0.12, bz)
+            };
+            draw_floral_bud(
+                p,
+                0.38,
+                rgb(0xd4623c),
+                rgb(0xffe69a),
+                self.pods_fly[i].bounce_squash,
+                self.pods_fly[i].spin,
+                t * 2.0 + i as f32,
+            );
         }
         // #33 3 River-Etched Pebbles + Relief Alcove
         if !use_tripo_props {
@@ -1445,6 +1801,51 @@ fn draw_enemy_orb(pos: V, r: f32, body: Color, crest: Color, t: f32) {
     unsafe {
         rl::DrawSphereEx(pos, r * p, 12, 10, body);
         rl::DrawSphereEx(pos + V::new(0., r * 0.72, 0.), r * 0.42, 8, 8, crest);
+    }
+}
+
+/// Floaty, elastic round flower bud with subtle bounce squash, petal crown, and organic sway.
+fn draw_floral_bud(pos: V, r: f32, body: Color, crest: Color, squash: f32, spin: f32, t: f32) {
+    let breathe = 1.0 + 0.045 * (t * 3.8).sin();
+    let sq = squash.clamp(0.0, 0.95);
+    let r_w = r * breathe * (1.0 + 0.24 * sq);
+    let r_h = r * breathe * (1.0 - 0.28 * sq);
+    let wobble_x = (spin * 0.5 + t * 2.6).sin() * 0.04 * r;
+    let wobble_z = (spin * 0.5 + t * 2.1).cos() * 0.04 * r;
+    let c = V::new(pos.x, pos.y - (r - r_h) * 0.45, pos.z);
+    unsafe {
+        // Plump airy bud body + gentle cream bud crown
+        rl::DrawSphereEx(c, r_w, 12, 10, body);
+        rl::DrawSphereEx(c + V::new(wobble_x, r_h * 0.72, wobble_z), r_w * 0.44, 10, 8, crest);
+        // 4 subtle outer sepal/petal cuffs around the bud equator
+        let petal = tint(body, 0.86);
+        for k in 0..4 {
+            let a = spin * 0.35 + k as f32 * (TAU * 0.25);
+            let off = V::new(a.cos() * r_w * 0.74, r_h * 0.12, a.sin() * r_w * 0.74);
+            rl::DrawSphereEx(c + off, r_w * 0.34, 8, 6, petal);
+        }
+    }
+}
+
+/// Crisp expanding golden-cream spore bounce ring bursting off a Bounce-Cap Mushroom on launch!
+fn draw_mushroom_bounce_ring(center: V, age: f32) {
+    let u = age.clamp(0.0, 1.0);
+    let alpha = ((1.0 - u).powi(2) * 215.0) as u8;
+    if alpha < 8 {
+        return;
+    }
+    let rad = 0.42 + u * 1.15;
+    let y = center.y + u * 0.45;
+    let col = Color::new(255, 240, 176, alpha);
+    const SEGS: usize = 16;
+    for k in 0..SEGS {
+        let a0 = k as f32 * TAU / SEGS as f32;
+        let a1 = (k + 1) as f32 * TAU / SEGS as f32;
+        let p0 = V::new(center.x + a0.cos() * rad, y, center.z + a0.sin() * rad);
+        let p1 = V::new(center.x + a1.cos() * rad, y, center.z + a1.sin() * rad);
+        unsafe {
+            rl::DrawCylinderEx(p0, p1, 0.045 * (1.0 - u * 0.6), 0.045 * (1.0 - u * 0.6), 5, col);
+        }
     }
 }
 

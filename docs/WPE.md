@@ -1,0 +1,161 @@
+# Elements — World Physics Engine (WPE) 规则与验证规范
+
+本文档是 `Sid9017/element` 的 **世界物理模型（World Physics Engine, WPE）唯一权威规范**，供人类开发者与所有 Coding Agent 共同遵循。
+
+> **强制铁律**：后续任何新增或修改的游戏元素、3D 道具、材质、贴图、地形、机关或交互实体，**必须**先对照本规范确定其物理属性、碰撞通道、接地策略与持久化规则，同步注册到 `src/bin/hero3d/wpe.rs`（以及 `assets/scene/catalog.json` / `assets/scene/materials.json`），并保证 `./scripts/dev.sh test` 中全部 `wpe::tests::*` 单元测试 100% 通过。
+
+---
+
+## 1. 行业参考与架构设计
+
+WPE 吸收并融合了业界成熟系统化游戏的三大核心实践，并以零外部重依赖、纯 Rust 无头可测试的方式落地：
+
+| 业界范式 | 参考来源 | 在 Elements WPE 中的落地 |
+| :--- | :--- | :--- |
+| **物理引擎 + 化学交互矩阵分离** | *The Legend of Zelda: BotW / TotK*（Havok Physics + Chemistry Engine） | `wpe.rs` 统一管理重力、弹跳、空气阻力、浮力、碰撞与防穿模；同时为每种表面材质声明元素化学标签（可燃、吸水、导共振、受风、可踩踏），遵循「元素改变材质、元素改变元素、材质不自发传染材质」三定律 |
+| **视觉与物理材质解耦 + 碰撞通道矩阵** | Unreal Engine（`UPhysicalMaterial` + Collision Channels） & Source Engine（VPhysics + `surfaceproperties.txt`） | 视觉材质（`materials.json` / Tripo RGBA 贴图）与物理材质（`WpeMaterial`：密度、浓度/粘滞度、有效重力系数、弹性系数、摩擦、空气阻力、浮力）严格映射；对象按 `CollisionLayer` 决定阻挡、支撑、弹跳、穿透或浮水 |
+| **自动化关卡几何 CI 校验** | Unreal Map Check / Unity LevelValidator / AAA 空间单元测试 | 每次运行 `./scripts/dev.sh test`，无头自动检查全部场景实例的**接地/防浮空**（含所有树根与根拱）、**实体防穿模**、**蘑菇弹跳力学**、**轻飘花苞重力/弹跳/落点不消失**及**全地图交互状态落盘往返** |
+
+---
+
+## 2. 世界物理常数与全局容差
+
+所有数值均以米（`m`）、秒（`s`）、千克（`kg`）为单位，定义于 `src/bin/hero3d/wpe.rs`：
+
+| 常数 | 数值 | 说明 |
+| :--- | :--- | :--- |
+| `GRAVITY` | `19.0 m/s²` | 基准重力加速度（与主角跳跃手感 `sim.rs` 对齐） |
+| `AIR_DENSITY` | `1.225 kg/m³` | 空气密度，用于轻质花苞/孢子阻力计算 |
+| `WATER_DENSITY` | `1000.0 kg/m³` | 溪水密度；`material.density < WATER_DENSITY` 的动态物体落水后产生浮力 |
+| `MAX_FLOAT_GAP_M` | `0.06 m` | 接地道具任意结构支点离地最大允许缝隙；超过即判定为「浮空」并由 WPE 自动修正或测试报错 |
+| `MAX_SOLID_CLIP_M` | `0.05 m` | 两个独立 `SolidStatic` 碰撞体允许的最大水平穿透深度；超过即由 WPE 自动分离并测试告警 |
+| `SLOPE_EMBED_MARGIN_M` | `0.06 m` | 斜坡接地最小埋深余量，防止网格三角形折线处露缝 |
+| `SETTLE_SPEED_MPS` | `0.14 m/s` | 动态物体速度低于此阈值且贴地/浮水持续 `0.25 s` 后进入 `Settled` 静止状态，**永久留在地图中且落盘** |
+
+---
+
+## 3. 物理材质库（`WpeMaterialId`）
+
+新增或修改任何贴图/材质时，必须归属到下列之一（或在 `wpe.rs` 与 `materials.json` 中同步扩展）：
+
+| `WpeMaterialId` | 对应视觉材质 (`materials.json`) | 密度 (`kg/m³`) | 浓度/粘滞度 (`0..1`) | 重力倍率 | 弹性 `restitution` | 地面摩擦 | 空气阻力 | 浮水 | 元素化学标签 |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :--- |
+| `Stone` | `stone_slab_grey/warm/cool` | `2500` | `1.00` | `1.00` | `0.18` | `0.85` | `0.06` | 否 | 导共振、防火、防水 |
+| `WoodBark` | `wood_bark_warm`, `wood_timber_warm` | `640` | `0.90` | `1.00` | `0.24` | `0.78` | `0.10` | 是 | 可燃、浮水 |
+| `MeadowSoil` | `terrain_meadow_shore` | `1650` | `0.85` | `1.00` | `0.12` | `0.90` | `0.05` | 否 | 吸水、可长草 |
+| `VelvetMoss` | `moss_velvet`, `cliff_turf_green` | `320` | `0.55` | `0.90` | `0.30` | `0.92` | `0.18` | 是 | 吸水、可燃（干燥时）、缓冲落地 |
+| `SoftFoliage` | `meadow_grass_velvet`, `lily_pad_green`, `petal_blossom_pink` | `140` | `0.18` | `0.45` | `0.22` | `0.35` | `0.95` | 是 | 可穿透、受风摆动、可踩压、干燥可燃 |
+| `BounceMushroom` | `20_bounce_mushroom_cluster` | `280` | `0.42` | `1.00` | `1.32` | `0.55` | `0.15` | 是 | **主动弹性蓄力回弹**：先压缩下陷再高弹发射 + 阻尼余振 |
+| `FloralBud` | 圆形花苞 / 脆果 / 荆棘苞 (`BrittleBurr`, `BramblePod`) | `165` | `0.22` | `0.32` | `0.74` | `1.85` | `0.82` | 是 | **轻飘飘质感**：低有效重力、明显空气阻尼与微飘摆、多次弹跳后自然落停不消失、受风推动、落水漂浮 |
+| `SporePuff` | 浮空孢子球 / 喷气菇 (`SporePuff`, `Puffshroom`, `VineNode`) | `110` | `0.15` | `0.24` | `0.78` | `1.60` | `1.05` | 是 | 超轻飘浮、高回弹、强受风、落水漂浮 |
+| `ChitinShell` | 鹅卵甲虫 / 钳蟹 (`PebbleBeetle`, `SnapCrab`) | `1350` | `0.88` | `0.88` | `0.46` | `2.60` | `0.18` | 否 | 硬壳弹射、撞击破木栅、停于地面不消失 |
+| `MossCritter` | 苔藓蛭 / 岩角羊 (`MossLeech`, `RockRam`) | `920` | `0.62` | `0.78` | `0.52` | `2.35` | `0.28` | 是 | 软弹受击抛飞、可落水漂浮或停于地面不消失 |
+| `SpringWater` | `water_spring_turquoise`, `water_cascade_foam` | `1000` | `0.25` | `1.00` | `0.08` | `0.22` | `0.00` | — | 熄灭火焰、润湿草地、浮起低密度物体、产生水波 |
+| `OriginInk` | `actor_ink_black` | `1080` | `0.68` | `1.00` | `0.28` | `0.80` | `0.12` | 否 | 粘弹性主体、可蓄力压缩与高弹跳 |
+
+> **如何判断新资产的物理材质？**
+> 1. 岩石/石碑/石门/石灯/卵石 → `Stone`
+> 2. 树干/树根/木槽/木筏/跷跷板/水车 → `WoodBark`
+> 3. 泥土坡/路砖/断崖 → `MeadowSoil` 或 `Stone`
+> 4. 草丛/野花/蕨类/浮萍 → `SoftFoliage`（严禁设为实体阻挡）
+> 5. 弹簧菌盖/软弹平台 → `BounceMushroom`
+> 6. 任何轻质可击飞花苞/种子/孢子球 → `FloralBud` 或 `SporePuff`（必须使用 `WpeBody` 模拟重力+阻力+多次弹跳+自然落停+落盘，**严禁定时凭空消失**）
+
+---
+
+## 4. 碰撞通道与交互响应矩阵（`CollisionLayer`）
+
+| `CollisionLayer` | 与主角交互 | 与动态物体 (`WpeBody`) 交互 | 与静态实体互相检测 | 典型组件 |
+| :--- | :--- | :--- | :---: | :--- |
+| `SolidStatic` | 水平滑动防穿模（保留切向速度） | 弹性反射并推离（按合成 `restitution`） | **是（自动去穿模）** | 石门双柱、石灯、立石、巨岩、树干核心、石磬柱、石隙岩、石洞墙、水车架 |
+| `WalkableDeck` | 可站立/行走的上表面支撑（`floor` 高度与视觉顶面严格对齐） | 支撑并可弹跳/滚落 | 否（允许贴合地面/水面） | 踏步石板、露水石凹边、木筏、跷跷板、倒木桥、龟壳桥、碎石板 |
+| `ElasticBouncer` | 站上或落下即触发 **2 阶段弹性压缩 → 弹射发射 → 余振** | 同样可把飞来/弹来的花苞高弹弹起 | 否 | 弹性红褐伞菌簇 (`20_bounce_mushroom_cluster`) |
+| `DynamicBody` | 接触推开或跳撞（Jump-Bump）施加冲量；静止后仍可再次碰撞互动 | 相互分离避免重叠 | 否（实时动态解算） | 圆形花苞、孢子球、甲虫、岩羊、滚石、荆棘苞 |
+| `SoftFoliage` | 完全可穿透，触发草叶压弯/风摆 | 完全可穿透 | 否 | 草丛、野花簇、羽叶蕨、睡莲叶、青苔垫、路径土砖 |
+| `WaterSurface` | 涉水减速/溅水/水形态融合 | 密度 `< 1000` 时浮起并带阻尼荡漾 | 否 | Z3 溪流、Z4 河道、B4 浅湾、Z8 崖泉 |
+
+---
+
+## 5. 接地策略与防浮空/防穿模规则
+
+### 5.1 接地模式（`GroundingRule`）
+
+所有 3D 资产必须在 `wpe.rs` 的 `PROP_PHYSICS` 表中声明其精确接地策略与**源自真实 GLB 网格的局部支点轮廓**：
+
+1. **`FootprintGrounded { radius, embed }`**（石灯、立石、巨岩、石磬柱、蘑菇、古树冠树、草花蕨等）
+   - 采样中心及 8 方位足缘锚点 `(lx, ly, lz)` 变换后的世界地形高度 `terrain(wx, wz)`。
+   - 自动计算 `pos.y = min_i(terrain(wx_i, wz_i) - ly_i * scale.y) - embed`，保证在斜坡上**下坡侧边缘永不悬空**。
+2. **`CliffDrapedRoot { collar_radius, collar_local_y, embed }`**（`06_gnarled_cliff_tree` 盘根抓崖古树桩）
+   - 该模型顶部树干基座与背侧表根肩部位于 `local_y ≈ 0.95..1.29 m`，前侧垂崖长根下探至 `local_y ≈ 0.00 m`。
+   - WPE 强制按**全 1.95 m 根系跨度与表根肩环 (`collar_local_y = 1.24 m`)** 在全 8 方位取最小地形高度落座，同时令垂根朝向下坡方向，使树干与全部表根及末端须根紧密扎入地表、深根自然扎进土层或崖壁，**彻底杜绝树根浮空与根系穿入邻石**。
+3. **`ArchTwoFoot { foot_x, foot_z, embed }`**（`01_dolmen_stone_arch`、`15_grotto_alcove_arch`）
+   - 分别检测左右双柱脚/拱壁底缘的地形高度并取低值落座；拱门中央通道保持净空（仅双侧柱脚写入 `SolidStatic`）。
+4. **`WaterFloating { water_level, draft }`**（`05_vine_wooden_raft`、`19_lily_pad_duckweed`）
+   - 锚定对应水域水位 `wl - draft`。
+5. **`BridgeSpan { embed }`**（`04_hollow_log_trough`、`26_seesaw_log_wedge`、`27_wooden_waterwheel_mill` 及程序化 `gnarled_root_arch`）
+   - 所有桥墩/根拱两端端点必须深入地表至少 `0.12 m` 或明确承接在已校验的实体支座上；**禁止出现悬空端点**。
+6. **`DynamicSimulated`**（所有可击飞花苞、孢子球、自然生物、可推滚石）
+   - 位置与高度由 WPE 刚体/浮力积分器实时驱动，并与静态碰撞体做防穿模分离。
+
+### 5.2 自动发现与修复穿模（Auto-Detect & Auto-Fix Clipping）
+
+WPE 在两个层面自动发现并修复穿模：
+
+1. **静态布景编译/初始化阶段（`wpe::resolve_ch1_layout`）**：
+   - **Step 1（接地校验与修复）**：扫描每个静态实例的全部结构支点，若存在浮空（`gap > MAX_FLOAT_GAP_M`），自动下沉至安全贴地高度并记录 `floating_fixed`。
+   - **Step 2（实体去穿模）**：扫描全部非同组 `SolidStatic` 实例对，若水平碰撞圆重叠且垂直区间相交（穿透 `> MAX_SOLID_CLIP_M`），按质量/优先级沿最小分离向量自动推离并重新接地，记录 `clipping_fixed`。
+   - **Step 3（测试断言守门）**：单元测试同时验证「修复后零浮空、零穿模」以及「原始人工摆放坐标本身无严重设计穿模或阻断主路径」。
+2. **运行时物理子步（`Hero` 与 `WpeBody`）**：
+   - 主角与所有动态物体每帧子步均调用 `wpe::depenetrate_circle(...)` 与 `wpe::world_solids()` 解算，防止角色穿入树干、巨岩、立石、石磬、石门柱脚或石洞墙；同时确保主角与弹性蘑菇顶面高度完全对齐，不穿入伞盖内部。
+
+---
+
+## 6. 重点交互物理标准
+
+### 6.1 弹性蘑菇（`ElasticPadState`）
+- **视觉与碰撞一致**：蘑菇顶面物理支撑高度严格等于当前缩放后的伞盖顶高（不穿入蘑菇体内）。
+- **两阶段清晰弹感（「站上去弹一下」）**：
+  1. **蓄力下压阶段（`0.085 s`）**：主角走上或落上伞盖即触发；伞盖明显下压变扁变宽（`sy: 1.0 → 0.56`, `sxz: 1.0 → 1.34`），动态支撑面随之同步下沉，主角跟着下压蓄力（`squish` + 向下压感）。
+  2. **爆发回弹 + 阻尼余振阶段（`0.95 s`）**：蓄力结束瞬间触发高弹发射（`vy >= 9.4 m/s`，远高于普通跳跃 `6.5`），恢复双段跳，主角纵向拉长并伴随短促打击停顿、弹性音效（`SquishBoing`）与伞盖向外扩散的孢子光环；蘑菇本体冲高过冲（`sy → 1.32`）并以阻尼正弦振荡回稳。
+
+### 6.2 轻飘可弹跳圆形花苞（`WpeBody` — `FloralBud` / `SporePuff`）
+- **轻飘飘质感**：使用 `FloralBud` 材质（`gravity_scale = 0.32`, `air_drag = 0.82`, `restitution = 0.74`），击飞后空中滞空轻盈并带微弱风漂与柔和摇曳。
+- **多次弹跳与碰撞防穿模**：落地按法线/坡度与 `restitution` 连续弹跳，碰撞树干/岩石/石柱等 `SolidStatic` 弹性反弹，遇峡谷边界与峭壁回弹折返，落水则凭借 `density < 1000` 浮于水面轻晃。
+- **逐步停稳永不消失**：随空气阻力与地面摩擦衰减至低于 `SETTLE_SPEED_MPS` 后转为 `Settled`，留在最终落点 `(x, y, z)` 持续渲染；玩家走近可再次击弹挪动位置。
+
+---
+
+## 7. 全地图交互状态持久化（落盘契约）
+
+所有玩家可修改的地图交互状态均通过 `src/save.rs` 原子落盘（写 `progress.txt.tmp` 后原子重命名为 `progress.txt`）：
+
+- **必须落盘的内容**：
+  - 全部 8 座石灯点燃状态与最近存档点；
+  - 主角上次安全落脚坐标与露芽同伴位置/状态；
+  - 全部 34 处机关与探索状态（滚石位移、压板/桥、碎裂石板、断崖捷径、平石、木楔与跷跷板、碎石块、树根杠杆、倒木桥、三音石磬、双压板门、害羞苔龟、湿石隙、钳蟹受击数、共振石与双柱、钟摆岩与破墙、风哨、荆棘 Boss、3 枚卵石与浮雕暗室、手持道具）；
+  - **全部 `WpeBody` 动态物体的实时/落停状态**（`active`、`settled`、最终坐标 `(x, y, z)` 与速度 `(vx, vy, vz)`），包括圆形花苞及所有被击飞的自然物体。
+- **写入时机**：每次交互状态发生变更后节流自动落盘（`~0.5 s`），关键节点（石灯点燃、花苞落停、机关解开）及退出窗口时立即强制落盘。
+- **兼容与隔离**：读取旧存档保持向后兼容；截图模式（`ELEMENT_CAPTURE`）不读写玩家存档以保持确定性。
+
+---
+
+## 8. Agent 开发接入清单与单元测试门禁
+
+当你（任何 Coding Agent）新增或修改以下任一内容时，**必须按顺序执行**：
+
+1. **新增/修改 3D 资产或贴图**：
+   - 先按 `docs/PIPELINE.md` 规范导入并登记到 `assets/scene/catalog.json` / `assets/scene/materials.json`；
+   - 在 `src/bin/hero3d/wpe.rs` 为该资产补齐 `PropPhysicsSpec`（物理材质、碰撞通道、接地策略、真实 GLB 支点轮廓、碰撞半径）；
+   - 若为可交互/动态物体，使用 `WpeBody` 或 `ElasticPadState`，并将状态字段加入 `WorldSaveState`（`src/save.rs`）。
+2. **运行强制 WPE 测试门禁**：
+   ```bash
+   ./scripts/dev.sh test
+   ```
+   必须确认以下全部测试项通过：
+   - `wpe::tests::all_28_tripo_props_have_valid_wpe_specs_and_match_catalog` — 全部 28 资产均已注册且物理参数合法、与 GLB/目录一致；
+   - `wpe::tests::all_ch1_static_props_and_tree_roots_are_grounded_without_floating` — 含所有 `CliffTree`、`CanopyTree` 及 `shrine.rs` 树根拱在内零浮空；
+   - `wpe::tests::wpe_auto_detects_and_fixes_floating_roots_and_solid_clipping` — 故意注入浮空树根与穿模实体时，WPE 能准确检测并自动修复为零缺陷；
+   - `wpe::tests::resolved_ch1_layout_has_zero_clipping_and_clear_corridors` — 全图静态布局零穿模，且所有主路径、出生点、石灯与机关触发点不被实体碰撞体阻塞；
+   - `wpe::tests::mushroom_bounce_compresses_launches_high_and_prevents_cap_clipping` — 蘑菇顶面与主角脚底对齐无穿模，站上即先压扁再高弹并伴随弹性余振；
+   - `wpe::tests::floral_bud_has_floaty_gravity_bounces_settles_and_never_vanishes` — 圆形花苞具备轻飘重力、多次弹性弹跳、碰撞不穿模、最终落停在地图上永不消失且可再次弹开；
+   - `wpe::tests::full_world_interaction_state_round_trips_to_disk` — 全地图交互内容（含花苞最终落点、石灯、滚石、机关、手持物等）完整序列化落盘并无损还原。

@@ -52,7 +52,7 @@ Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a determin
 - `src/input.rs` — `gizlet-device-input` integration
 - `assets/audio/ch1/` & `tools/audio/` — 8 pure-acoustic (zero-strings, zero-winds) seamless-loop Chapter 1 BGM `.ogg` candidates, track catalog, Lyria 4 generation script, and 6 s spectral-matched loop processor
 - `assets/scene/` & `tools/scene/` — Pure-matte storybook gouache Style Bible (`style_bible.json`), hero concepts (`concepts/`), normalized Tripo hero GLBs + Cycles AO RGBA textures (`props/`), single-source `catalog.json` / `materials.json` / `scenes/`, Blender 5.1 prop importer & env builder (`import_prop.py`, `build_env.py`), and Rust GLES 3.0 scene preview (`preview/`)
-- `DESIGN.md`, `docs/SPRING.md`, & `docs/PIPELINE.md` — 3D campaign design, rules, and locked rendering/asset pipeline standard
+- `DESIGN.md`, `docs/SPRING.md`, `docs/PIPELINE.md`, & `docs/WPE.md` — 3D campaign design, rules, locked rendering/asset pipeline, and World Physics Engine (WPE) material/interaction/grounding/anti-clipping/persistence specification
 
 ## License
 

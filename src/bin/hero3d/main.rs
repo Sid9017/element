@@ -21,6 +21,7 @@ mod sim;
 mod sound;
 mod story;
 mod water_fx;
+mod wpe;
 
 use input::{ActionInput, Controls};
 use raylib_sys::{self as rl, Camera3D, CameraProjection, ConfigFlags as F, Vector3 as V};
@@ -256,7 +257,7 @@ fn main() {
         let mut save_data = Save::load();
         let mut story = Story::new();
         if capture.is_none() {
-            story.restore_from_save(&save_data);
+            story.restore_from_save(&save_data, Some(&mut hero));
         }
         if all_forms {
             story.skip_opening(&hero);
@@ -268,6 +269,16 @@ fn main() {
                     "ring" => {
                         story.skip_opening(&hero);
                         env.trigger_breeze();
+                    }
+                    "mushrooms" => {
+                        let (mx, mz) = encounters::MUSHROOMS[0];
+                        hero.teleport_to(mx - 1.2, mz + 0.8);
+                        story.skip_opening(&hero);
+                    }
+                    "bud" => {
+                        let (bx, bz) = encounters::BRITTLE_POD_POS;
+                        hero.teleport_to(bx + 1.4, bz + 1.0);
+                        story.skip_opening(&hero);
                     }
                     "lantern1" => {
                         let (lx, lz) = scene::LANTERN_POS[0];
@@ -425,6 +436,9 @@ fn main() {
                 draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, None);
                 tick += 1;
             }
+            // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
+            story.write_to_save(&hero, &mut save_data);
+            save_data.store();
         }
     }
     unsafe {
