@@ -85,16 +85,17 @@ fn draw(
         let (cam, view_h) = camera(dir.target, dir.zoom, w / h);
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
-        gouache.prepare_frame(cam.target, story);
+        gouache.prepare_frame(cam.target, hero, story);
         gouache.render_shadow_pass(cam.target, garden.props_mesh());
         gouache.render_gbuf_pass(cam, garden.ground_mesh(), garden.props_mesh());
 
-        // PASS 3: Full 3D Matte Gouache world pass (terrain, grass, Tripo hero GLBs, story, water FX, hero, petals)
+        // PASS 3: Full 3D Matte Gouache world pass (terrain, grass, 28 Tripo hero GLBs, story, water FX, hero, petals)
+        let use_tripo = gouache.has_tripo_props();
         gouache.begin_scene_pass(cam);
         garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache);
         gouache.draw_tripo_props(cam.position, cam.target, hero.time);
-        story.draw(hero);
-        water_fx.draw(hero, cam.position, env.water_flow);
+        story.draw(hero, use_tripo);
+        water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
         actor.draw(hero, env, cam.position);
         garden::petals(hero, env, cam.position);
         gouache.end_scene_pass();
@@ -288,6 +289,21 @@ fn main() {
                     }
                     "boss_gate" => {
                         hero.teleport_to(encounters::MOTH_POS.0, encounters::MOTH_POS.1 + 1.2);
+                        story.skip_opening(&hero);
+                    }
+                    "chimes" => {
+                        let (cx, cz) = encounters::CHIME_POS[1];
+                        hero.teleport_to(cx, cz + 1.8);
+                        story.skip_opening(&hero);
+                    }
+                    "fissure" => {
+                        let (fx, fz) = encounters::FISSURE_POS;
+                        hero.teleport_to(fx + 0.6, fz + 1.6);
+                        story.skip_opening(&hero);
+                    }
+                    "waterwheel" => {
+                        let (wx, wz) = scene::WHEEL_PLUNGE;
+                        hero.teleport_to(wx - 2.6, wz + 0.4);
                         story.skip_opening(&hero);
                     }
                     "cliff_finale" => {

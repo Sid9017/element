@@ -670,11 +670,11 @@ impl Story {
         }
     }
 
-    pub fn draw(&self, hero: &Hero) {
+    pub fn draw(&self, hero: &Hero, use_tripo_props: bool) {
         let t = hero.time;
-        self.encounters.draw(t);
+        self.encounters.draw(t, use_tripo_props);
         draw_dewling(self.dew_x, self.dew_y, self.dew_z, self.dew_yaw, self.dew_leaf_perk, self.dew_timer);
-        draw_carried_prop(self.encounters.carried, hero);
+        draw_carried_prop(self.encounters.carried, hero, use_tripo_props);
 
         // Alpha-blended Stone Lantern ignition flames, waiting smoke, prop auras & player-origin wayfinding wisps!
         unsafe {
@@ -809,7 +809,7 @@ fn draw_ground_ring(center: V, radius: f32, col: Color, t: f32) {
     }
 }
 
-fn draw_carried_prop(carried: CarriedProp, hero: &Hero) {
+fn draw_carried_prop(carried: CarriedProp, hero: &Hero, use_tripo_props: bool) {
     if carried == CarriedProp::None {
         return;
     }
@@ -820,7 +820,11 @@ fn draw_carried_prop(carried: CarriedProp, hero: &Hero) {
             rl::DrawCube(pos + V::new(0., 0.04, 0.), 0.42, 0.14, 0.36, rgb(0xd4cab0));
         },
         CarriedProp::HardwoodWedge => draw_wedge_mesh(pos + V::new(0., 0.05, 0.), 0.95),
-        CarriedProp::ResonantStone => draw_resonant_torus(pos + V::new(0., 0.08, 0.)),
+        CarriedProp::ResonantStone => {
+            if !use_tripo_props {
+                draw_resonant_torus(pos + V::new(0., 0.08, 0.));
+            }
+        }
         CarriedProp::None => {}
     }
 }
