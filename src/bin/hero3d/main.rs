@@ -75,6 +75,8 @@ fn draw(
     water_fx: &water_fx::WaterFx,
     vfx_fx: &mut vfx::VfxRenderer,
     actor: &actor::Actor,
+    cutout_strength: &mut f32,
+    dt: f32,
     capture: Option<&str>,
 ) {
     unsafe {
@@ -89,19 +91,35 @@ fn draw(
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
         gouache.prepare_frame(cam.target, hero, story);
+        let cutout_target = gouache.hero_occlusion_target(hero, cam.position);
+        if capture.is_some() {
+            *cutout_strength = cutout_target;
+        } else {
+            let alpha_step = 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp();
+            *cutout_strength += (cutout_target - *cutout_strength) * alpha_step;
+            if *cutout_strength < 0.002 && cutout_target == 0.0 {
+                *cutout_strength = 0.0;
+            }
+        }
+        let cutout = *cutout_strength;
         gouache.render_shadow_pass(cam.target, garden.props_mesh());
-        gouache.render_gbuf_pass(cam, garden.ground_mesh(), garden.props_mesh());
+        gouache.render_gbuf_pass(cam, hero, cutout, garden.ground_mesh(), garden.props_mesh());
 
         // PASS 3: Full 3D Matte Gouache world pass (terrain, grass, 28 Tripo hero GLBs, story, water FX, hero, petals)
         let use_tripo = gouache.has_tripo_props();
         gouache.begin_scene_pass(cam);
-        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache);
-        gouache.draw_tripo_props(cam.position, cam.target, hero.time);
+        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, cutout);
+        gouache.draw_tripo_props(cam.position, cam.target, hero, cutout, hero.time);
         story.draw(hero, use_tripo);
         water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
         actor.draw(hero, env, cam.position);
         vfx_fx.draw(hero, env, story, cam.position, cam.target);
         garden::petals(hero, env, cam.position);
+        // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
+        if cutout > 0.004 {
+            garden.draw_cutout_overlay(hero, cam.target, view_h * w / h, view_h, cutout);
+            gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, cutout, hero.time);
+        }
         gouache.end_scene_pass();
 
         // PASS 4: Matte Gouache Storybook post-process (delicate micro-silhouette + vignette + ACES) + sharp HUD
@@ -109,10 +127,10 @@ fn draw(
         rl::ClearBackground(rl::Color::BLACK);
         gouache.present_post_pass(dpi_scale);
         if cfg!(target_os = "macos") {
-            hud::draw(hero, cam, rw, rh, dpi_scale);
+            hud::draw(hero, story.encounters.carried, cam, rw, rh, dpi_scale);
             hud::draw_fast_travel(story, rw, rh);
         } else {
-            hud::draw(hero, cam, w, h, 1.0);
+            hud::draw(hero, story.encounters.carried, cam, w, h, 1.0);
             hud::draw_fast_travel(story, w, h);
         }
         if let Some(path) = capture {
@@ -293,6 +311,13 @@ fn main() {
                         story.near_lit_lantern = Some(0);
                         story.skip_opening(&hero);
                     }
+                    "cliff_occlude" => {
+                        hero.teleport_to(35.0, 32.8);
+                        story.lanterns_lit[0] = true;
+                        story.lantern_glow[0] = 1.0;
+                        story.encounters.carried = encounters::CarriedProp::FlatStone;
+                        story.skip_opening(&hero);
+                    }
                     "seesaw_dewling" => {
                         hero.teleport_to(encounters::SEESAW_NEAR.0, encounters::SEESAW_NEAR.1);
                         story.skip_opening(&hero);
@@ -333,6 +358,7 @@ fn main() {
                     _ => {}
                 }
             }
+            let mut cutout_strength = 0.0_f32;
             let sequence = path.contains("{frame}");
             for i in 0..=frame {
                 let raw = replay.map_or_else(Default::default, |f| f(i));
@@ -347,11 +373,11 @@ fn main() {
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, Some(&filename));
+                    draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&filename));
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, Some(&path));
+                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&path));
             }
         } else {
             #[cfg(target_os = "emscripten")]
@@ -359,6 +385,7 @@ fn main() {
             #[cfg(target_os = "emscripten")]
             let mut reported_screen = false;
             let mut tick = 0;
+            let mut cutout_strength = 0.0_f32;
             while !unsafe { rl::WindowShouldClose() } {
                 #[cfg(target_os = "emscripten")]
                 {
@@ -441,7 +468,7 @@ fn main() {
                         sound.play_breeze(0.86);
                     }
                 }
-                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, None);
+                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, dt, None);
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!

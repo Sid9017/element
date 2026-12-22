@@ -5,10 +5,10 @@
 //! - Player-originating dynamic wayfinding wisps (never spawned off-screen!).
 use super::{
     encounters::{
-        draw_resonant_torus, draw_wedge_mesh, lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS,
-        BRITTLE_POD_POS, CHAIN1_START, CHIME_POS, CRAB_HOME, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS,
-        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, PUFFSHROOM_POS, RAM_HOME, RIDGE_STONE_START,
-        SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS, VINE_POS, WEIGHT_STONE_START,
+        lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS, BRITTLE_POD_POS, CHAIN1_START, CHIME_POS,
+        CRAB_HOME, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS, FLAT_STONE_PICK, FLAT_STONE_SLOT,
+        LEECH_POS, PUFFSHROOM_POS, RAM_HOME, RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS,
+        VINE_POS, WEIGHT_STONE_START,
     },
     garden::{rgb, tint},
     input::ActionInput,
@@ -746,27 +746,6 @@ impl Story {
         let t = hero.time;
         self.encounters.draw(t, use_tripo_props);
         draw_dewling(self.dew_x, self.dew_y, self.dew_z, self.dew_yaw, self.dew_leaf_perk, self.dew_timer);
-        draw_carried_prop(self.encounters.carried, hero, use_tripo_props);
-    }
-}
-
-fn draw_carried_prop(carried: CarriedProp, hero: &Hero, use_tripo_props: bool) {
-    if carried == CarriedProp::None {
-        return;
-    }
-    let y_head = hero.floor() + hero.height + SCALE * (1.38 + hero.lift * 0.50);
-    let pos = V::new(hero.x, y_head, hero.z);
-    match carried {
-        CarriedProp::FlatStone => unsafe {
-            rl::DrawCube(pos + V::new(0., 0.04, 0.), 0.42, 0.14, 0.36, rgb(0xd4cab0));
-        },
-        CarriedProp::HardwoodWedge => draw_wedge_mesh(pos + V::new(0., 0.05, 0.), 0.95),
-        CarriedProp::ResonantStone => {
-            if !use_tripo_props {
-                draw_resonant_torus(pos + V::new(0., 0.08, 0.));
-            }
-        }
-        CarriedProp::None => {}
     }
 }
 

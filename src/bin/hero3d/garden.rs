@@ -547,12 +547,17 @@ impl Garden {
         cam_pos: V,
         cam_target: V,
         gouache: &super::gouache::GouachePipeline,
+        cutout_strength: f32,
     ) {
         let (x, z) = (cam_target.x, cam_target.z);
+        let hero_feet = hero.floor() + hero.height;
+        let hero_center_y = hero_feet + 0.36;
+        let cutout_mode = if cutout_strength > 0.004 { 1.0 } else { 0.0 };
         self.light.set_mat(c"lightVP", gouache.light_vp);
         self.light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
         self.light.set(c"uLantern0", gouache.lantern0);
         self.light.set(c"uLantern1", gouache.lantern1);
+        self.light.set(c"uCutout", [cutout_mode, hero_center_y, hero_feet, cutout_strength]);
         self.light.set(c"player", [hero.x, hero.z, hero.height, hero.time]);
         self.light.set(c"forms", hero.weights);
         self.light.set(c"mergeInfo", [hero.water_merge, hero.vx, hero.vz, hero.radius()]);
@@ -567,6 +572,41 @@ impl Garden {
             if (x - cx).abs() < width * 1.55 + TILE + 4.0 && (z - cz).abs() < height * 1.95 + TILE + 7.0 {
                 self.light.draw(mesh);
             }
+        }
+    }
+
+    /// Pass 3b: Renders ONLY the locally cut-out foreground cliff/grass veil smoothly translucent over the Hero!
+    pub fn draw_cutout_overlay(
+        &self,
+        hero: &Hero,
+        cam_target: V,
+        width: f32,
+        height: f32,
+        cutout_strength: f32,
+    ) {
+        if cutout_strength <= 0.004 {
+            return;
+        }
+        let hero_feet = hero.floor() + hero.height;
+        let hero_center_y = hero_feet + 0.36;
+        self.light.set(c"uCutout", [2.0, hero_center_y, hero_feet, cutout_strength]);
+        unsafe {
+            raylib_sys::rlDrawRenderBatchActive();
+            raylib_sys::BeginBlendMode(raylib_sys::BlendMode::BLEND_ALPHA as i32);
+            raylib_sys::rlDisableDepthMask();
+        }
+        self.light.draw(&self.ground);
+        self.light.draw(&self.props);
+        let (x, z) = (cam_target.x, cam_target.z);
+        for (cx, cz, mesh) in &self.meadow {
+            if (x - cx).abs() < width * 0.95 + TILE && (z - cz).abs() < height * 1.15 + TILE {
+                self.light.draw(mesh);
+            }
+        }
+        unsafe {
+            raylib_sys::rlDrawRenderBatchActive();
+            raylib_sys::rlEnableDepthMask();
+            raylib_sys::EndBlendMode();
         }
     }
 }

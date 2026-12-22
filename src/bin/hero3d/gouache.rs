@@ -8,15 +8,14 @@
 //!   4. Fullscreen Matte Gouache post-process (warm-slate micro-outline + storybook vignette + gentle ACES)
 use super::{
     encounters::{
-        lerp2, CarriedProp, B2_SHORTCUT_END, B2_SHORTCUT_START, BRAMBLE_GATE_POS, CHAIN1_END, CHAIN1_START,
-        CHAIN2_END, CHAIN2_START, CRACKED_SLAB_POS, CRUMBLE_STONES, DEADFALL_END, DEADFALL_PUSH, MUSHROOMS,
-        PAD_POS, PEBBLE_POS, RIDGE_STONE_END, RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT,
-        WEIGHT_STONE_START,
+        lerp2, B2_SHORTCUT_END, B2_SHORTCUT_START, BRAMBLE_GATE_POS, CHAIN1_END, CHAIN1_START, CHAIN2_END,
+        CHAIN2_START, CRACKED_SLAB_POS, CRUMBLE_STONES, DEADFALL_END, DEADFALL_PUSH, MUSHROOMS, PAD_POS, PEBBLE_POS,
+        RIDGE_STONE_END, RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, WEIGHT_STONE_START,
     },
     scene::{
         smooth, terrain, LANTERN_COUNT, LANTERN_POS, RESONANCE_PILLAR_POS, SW_COVE_CENTER, Z4_WATER_LEVEL,
     },
-    sim::{Hero, SCALE},
+    sim::Hero,
     story::Story,
     wpe::{
         ch1_layout, PropKind, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, PROP_COUNT,
@@ -79,9 +78,12 @@ in vec3 vertexPosition;
 in vec3 vertexNormal;
 uniform mat4 mvp;
 uniform mat4 matModel;
+out vec3 vWorldPos;
 out vec3 vNormal;
 out float vLinDepth;
 void main() {
+    vec4 wp = matModel * vec4(vertexPosition, 1.0);
+    vWorldPos = wp.xyz;
     vec3 n = mat3(matModel) * vertexNormal;
     vNormal = (dot(n, n) > 0.0001) ? normalize(n) : vec3(0.0, 1.0, 0.0);
     vec4 cp = mvp * vec4(vertexPosition, 1.0);
@@ -91,10 +93,26 @@ void main() {
 "#;
 
 const GBUF_FS: &str = r#"
+in vec3 vWorldPos;
 in vec3 vNormal;
 in float vLinDepth;
+uniform vec4 uCamPos;
+uniform vec4 uHeroCutout; // xyz = heroCenter, w = strength (0..1)
+uniform vec4 uHeroFeet;   // x = heroFeetY, y = mode
 out vec4 finalColor;
 void main() {
+    if (uHeroCutout.w > 0.004) {
+        vec3 toHero = uHeroCutout.xyz - uCamPos.xyz;
+        float heroDist = length(toHero);
+        vec3 rayDir = toHero / max(heroDist, 0.001);
+        vec3 toFrag = vWorldPos - uCamPos.xyz;
+        float along = dot(toFrag, rayDir);
+        float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
+        float aboveBase = smoothstep(uHeroFeet.x - 0.02, uHeroFeet.x + 0.42, vWorldPos.y);
+        float perp = length(toFrag - rayDir * along);
+        float lens = (1.0 - smoothstep(1.45, 3.05, perp)) * inFront * aboveBase * uHeroCutout.w;
+        if (lens > 0.22) discard;
+    }
     vec3 n = normalize(vNormal) * 0.5 + 0.5;
     finalColor = vec4(n, vLinDepth);
 }
@@ -140,6 +158,8 @@ uniform vec4 uLantern1;       // xyz = 2nd nearest lit lantern hearth pos, w = g
 uniform vec4 uBaseCol;        // rgb = material tint, a = extra moss amount (0..1)
 uniform vec4 uMossCol;        // rgb = extra moss tint
 uniform vec4 uParams;         // x = matClass (0=stone, 1=wood, 2=foliage/flora), y = hasGouacheTex, z = viewCenterX, w = viewCenterZ
+uniform vec4 uHeroCutout;     // xyz = heroCenter, w = strength (0..1)
+uniform vec4 uHeroFeet;       // x = heroFeetY, y = mode (0=off, 1=opaque cutout, 2=translucent veil)
 
 out vec4 finalColor;
 
@@ -185,6 +205,24 @@ float sampleShadow(vec3 N, vec3 L) {
 }
 
 void main() {
+    float lens = 0.0;
+    if (uHeroFeet.y > 0.5 && uHeroCutout.w > 0.004) {
+        vec3 toHero = uHeroCutout.xyz - uCamPos.xyz;
+        float heroDist = length(toHero);
+        vec3 rayDir = toHero / max(heroDist, 0.001);
+        vec3 toFrag = vWorldPos - uCamPos.xyz;
+        float along = dot(toFrag, rayDir);
+        float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
+        float aboveBase = smoothstep(uHeroFeet.x - 0.02, uHeroFeet.x + 0.42, vWorldPos.y);
+        float perp = length(toFrag - rayDir * along);
+        lens = (1.0 - smoothstep(1.45, 3.05, perp)) * inFront * aboveBase * uHeroCutout.w;
+    }
+    if (uHeroFeet.y > 0.5 && uHeroFeet.y < 1.5 && lens > 0.004) {
+        discard;
+    }
+    if (uHeroFeet.y > 1.5 && lens <= 0.004) {
+        discard;
+    }
     int matClass = int(uParams.x + 0.5);
     bool hasGouache = uParams.y > 0.5;
     vec3 N = normalize(vWorldNorm);
@@ -256,7 +294,8 @@ void main() {
     float distFromTarget = length(vWorldPos.xz - uParams.zw);
     float haze = smoothstep(22.0, 44.0, distFromTarget) * 0.26;
     color = mix(color, vec3(0.68, 0.86, 0.84), haze);
-    finalColor = vec4(color, 1.0);
+    float outAlpha = (uHeroFeet.y > 1.5) ? mix(1.0, 0.24, lens) : 1.0;
+    finalColor = vec4(color, outAlpha);
 }
 "#;
 
@@ -682,7 +721,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, hero: &Hero, story: &
         }
     }
 
-    // #27/#28/#29 Pierced Resonant River Stone (`28_resonant_stone_key`: pedestal / head-carried / socketed!)
+    // #27/#28/#29 Pierced Resonant River Stone (`28_resonant_stone_key`: pedestal or socketed; never balanced on Hero's head!)
     if !enc.resonant_taken && !enc.resonance_unlocked {
         let bob = (t * 2.0).sin() * 0.03;
         push(
@@ -692,16 +731,6 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, hero: &Hero, story: &
             V::new(0.95, 0.95, 0.95),
             [1.05, 1.08, 1.06],
             1.6,
-        );
-    } else if enc.carried == CarriedProp::ResonantStone {
-        let y_head = hero.floor() + hero.height + SCALE * (1.34 + hero.lift * 0.50);
-        push(
-            PropKind::ResonantStone,
-            V::new(hero.x, y_head, hero.z),
-            V::new(0.0, t * 0.8, 0.0),
-            V::new(0.84, 0.84, 0.84),
-            [1.05, 1.08, 1.06],
-            1.5,
         );
     } else if enc.resonance_unlocked {
         let (px, pz) = RESONANCE_PILLAR_POS;
@@ -878,9 +907,52 @@ impl GouachePipeline {
         }
     }
 
+    /// Returns 1.0 when foreground canyon terrain or a large Tripo prop blocks the camera-to-Hero sightline.
+    pub fn hero_occlusion_target(&self, hero: &Hero, cam_pos: V) -> f32 {
+        let hero_feet = hero.floor() + hero.height;
+        let hero_center = V::new(hero.x, hero_feet + 0.36, hero.z);
+        if terrain_occludes_hero(hero_center, cam_pos) {
+            return 1.0;
+        }
+        let to_hero = hero_center - cam_pos;
+        let hero_dist = to_hero.length();
+        if hero_dist < 1.0 {
+            return 0.0;
+        }
+        let ray_dir = to_hero * (1.0 / hero_dist);
+        for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
+            if ins.cull_radius < 1.4 {
+                continue;
+            }
+            // Approximate prop center slightly above its base
+            let prop_c = V::new(ins.pos.x, ins.pos.y + ins.cull_radius * 0.45, ins.pos.z);
+            if prop_c.y < hero_feet + 0.35 {
+                continue;
+            }
+            let to_prop = prop_c - cam_pos;
+            let along = to_prop.dot(ray_dir);
+            if along > 0.6 && along < hero_dist - 0.35 {
+                let perp = (to_prop - ray_dir * along).length();
+                if perp < (ins.cull_radius * 0.55).clamp(0.95, 2.05) {
+                    return 1.0;
+                }
+            }
+        }
+        0.0
+    }
+
     /// PASS 2: Screen-space G-Buffer (world normal + linear depth) for delicate gouache micro-silhouettes.
-    pub fn render_gbuf_pass(&self, cam: Camera3D, garden_ground: rl::Mesh, garden_props: rl::Mesh) {
+    pub fn render_gbuf_pass(
+        &self,
+        cam: Camera3D,
+        hero: &Hero,
+        cutout_strength: f32,
+        garden_ground: rl::Mesh,
+        garden_props: rl::Mesh,
+    ) {
         let focus = cam.target;
+        let hero_feet = hero.floor() + hero.height;
+        let hero_center_y = hero_feet + 0.36;
         unsafe {
             rl::BeginTextureMode(self.rt_gbuf);
             rl::ClearBackground(rl::Color::new(128, 255, 128, 255));
@@ -888,6 +960,10 @@ impl GouachePipeline {
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
+            rl::rlEnableShader(self.mat_gbuf.shader.id);
+            set_vec4(self.mat_gbuf.shader, c"uCamPos", [cam.position.x, cam.position.y, cam.position.z, 0.0]);
+            set_vec4(self.mat_gbuf.shader, c"uHeroCutout", [hero.x, hero_center_y, hero.z, cutout_strength]);
+            set_vec4(self.mat_gbuf.shader, c"uHeroFeet", [hero_feet, 1.0, 0.0, 0.0]);
 
             rl::DrawMesh(garden_ground, self.mat_gbuf, Matrix::identity());
             rl::DrawMesh(garden_props, self.mat_gbuf, Matrix::identity());
@@ -917,13 +993,61 @@ impl GouachePipeline {
     }
 
     /// Draws all visible static & dynamic Tripo hero GLB props with Style 01 Matte Gouache shading.
-    pub fn draw_tripo_props(&mut self, cam_pos: V, cam_target: V, time: f32) {
+    pub fn draw_tripo_props(
+        &mut self,
+        cam_pos: V,
+        cam_target: V,
+        hero: &Hero,
+        cutout_strength: f32,
+        time: f32,
+    ) {
+        let mode = if cutout_strength > 0.004 { 1.0 } else { 0.0 };
+        self.draw_tripo_pass(cam_pos, cam_target, hero, cutout_strength, mode, time);
+    }
+
+    /// Pass 3b: Draws ONLY the locally cut-out foreground Tripo prop veil smoothly translucent over the Hero.
+    pub fn draw_tripo_cutout_overlay(
+        &mut self,
+        cam_pos: V,
+        cam_target: V,
+        hero: &Hero,
+        cutout_strength: f32,
+        time: f32,
+    ) {
+        if cutout_strength <= 0.004 {
+            return;
+        }
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            rl::rlDisableDepthMask();
+        }
+        self.draw_tripo_pass(cam_pos, cam_target, hero, cutout_strength, 2.0, time);
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::rlEnableDepthMask();
+            rl::EndBlendMode();
+        }
+    }
+
+    fn draw_tripo_pass(
+        &mut self,
+        cam_pos: V,
+        cam_target: V,
+        hero: &Hero,
+        cutout_strength: f32,
+        pass_mode: f32,
+        time: f32,
+    ) {
         let Some(props) = &self.props else {
             return;
         };
         let sun = sun_dir();
         let shadow_id = self.rt_shadow.texture.id;
         let white_tex = self.white_tex;
+        let hero_feet = hero.floor() + hero.height;
+        let hero_center_y = hero_feet + 0.36;
+        let max_dist = if pass_mode > 1.5 { 14.0 } else { 36.0 };
         unsafe {
             rl::rlDrawRenderBatchActive();
             rl::rlEnableShader(self.sh_prop.id);
@@ -932,10 +1056,14 @@ impl GouachePipeline {
             set_vec4(self.sh_prop, c"uSunDir", [sun.x, sun.y, sun.z, 0.0]);
             set_vec4(self.sh_prop, c"uLantern0", self.lantern0);
             set_vec4(self.sh_prop, c"uLantern1", self.lantern1);
+            set_vec4(self.sh_prop, c"uHeroCutout", [hero.x, hero_center_y, hero.z, cutout_strength]);
+            set_vec4(self.sh_prop, c"uHeroFeet", [hero_feet, pass_mode, 0.0, 0.0]);
             bind_tex_slot(self.sh_prop, c"uShadow", 1, shadow_id);
 
             for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
-                if (ins.pos.x - cam_target.x).hypot(ins.pos.z - cam_target.z) > 36.0 + ins.cull_radius {
+                let ref_x = if pass_mode > 1.5 { hero.x } else { cam_target.x };
+                let ref_z = if pass_mode > 1.5 { hero.z } else { cam_target.z };
+                if (ins.pos.x - ref_x).hypot(ins.pos.z - ref_z) > max_dist + ins.cull_radius {
                     continue;
                 }
                 let asset = &props[ins.kind as usize];
@@ -1050,5 +1178,60 @@ fn build_snapped_light_vp(target: V, sun: V) -> Matrix {
             SHADOW_FAR as f64,
         );
         rl::MatrixMultiply(view, proj)
+    }
+}
+
+/// Pure-Rust sightline check: returns `true` if foreground canyon terrain rises into the
+/// camera-to-Hero view ray (including slight lateral margin around Hero's silhouette).
+pub fn terrain_occludes_hero(hero_center: V, cam_pos: V) -> bool {
+    let to_cam = cam_pos - hero_center;
+    let dist = to_cam.length();
+    if dist < 1.2 {
+        return false;
+    }
+    let dir = to_cam * (1.0 / dist);
+    let side = V::new(-dir.z, 0.0, dir.x);
+    let side = if side.length() > 1e-4 { side.normalize() } else { V::new(1.0, 0.0, 0.0) };
+    let max_s = dist.min(18.0);
+    for step in 1..=22 {
+        let s = 0.55 + (step as f32 / 22.0) * (max_s - 0.55);
+        let p = hero_center + dir * s;
+        for lat in [-0.42_f32, 0.0, 0.42] {
+            let sx = p.x + side.x * lat;
+            let sz = p.z + side.z * lat;
+            if terrain(sx, sz) > p.y - 0.52 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::RING_CENTER;
+
+    #[test]
+    fn foreground_terrain_occlusion_triggers_behind_south_cliff_and_stays_clear_in_open_ring() {
+        let cam_dir = V::new(4.4, 10.6, 13.5).normalize();
+        // 1. Open Stone Still Ring: hero must NOT be falsely occluded by flat meadow
+        let ring_y = terrain(RING_CENTER.0, RING_CENTER.1);
+        let ring_hero = V::new(RING_CENTER.0, ring_y + 0.36, RING_CENTER.1);
+        let ring_cam = ring_hero + cam_dir * 20.5;
+        assert!(
+            !terrain_occludes_hero(ring_hero, ring_cam),
+            "Open Still Ring must not falsely trigger foreground terrain cutout"
+        );
+
+        // 2. Hero tucked right along the steep southern canyon wall SW of Dolmen Arch (Zone 2 south rim)
+        let (hx, hz) = (35.0_f32, 32.8_f32);
+        let hy = terrain(hx, hz);
+        let cliff_hero = V::new(hx, hy + 0.36, hz);
+        let cliff_cam = cliff_hero + cam_dir * 20.5;
+        assert!(
+            terrain_occludes_hero(cliff_hero, cliff_cam),
+            "Foreground southern canyon wall blocking Hero must trigger local translucent cutout"
+        );
     }
 }

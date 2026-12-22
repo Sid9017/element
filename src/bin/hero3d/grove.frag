@@ -22,6 +22,7 @@ uniform vec4 camPos;
 uniform vec4 waterFlow;      // x: river flow (0.06 stagnant Ch.1 -> 1.0 full flow), y: breeze
 uniform vec4 uLantern0;      // xyz = nearest lit lantern hearth pos, w = glow
 uniform vec4 uLantern1;      // xyz = 2nd nearest lit lantern hearth pos, w = glow
+uniform vec4 uCutout;        // x: mode (0=off, 1=opaque cutout, 2=translucent veil), y: heroCenterY, z: heroFeetY, w: strength
 out vec4 finalColor;
 
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
@@ -230,7 +231,37 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
     return col * crownAO + col * lanternGlow;
 }
 
+float foregroundLens(vec3 pos) {
+    if (uCutout.x < 0.5 || uCutout.w <= 0.004 || stream > 0.0) {
+        return 0.0;
+    }
+    vec3 heroCenter = vec3(player.x, uCutout.y, player.y);
+    vec3 toHero = heroCenter - camPos.xyz;
+    float heroDist = length(toHero);
+    vec3 rayDir = toHero / max(heroDist, 0.001);
+    vec3 toFrag = pos - camPos.xyz;
+    float along = dot(toFrag, rayDir);
+    float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
+    if (inFront <= 0.001) {
+        return 0.0;
+    }
+    float aboveBase = smoothstep(uCutout.z - 0.02, uCutout.z + 0.42, pos.y);
+    if (aboveBase <= 0.001) {
+        return 0.0;
+    }
+    float perp = length(toFrag - rayDir * along);
+    float radial = 1.0 - smoothstep(1.45, 3.05, perp);
+    return radial * inFront * aboveBase * uCutout.w;
+}
+
 void main() {
+    float lens = foregroundLens(world);
+    if (uCutout.x > 0.5 && uCutout.x < 1.5 && lens > 0.004) {
+        discard;
+    }
+    if (uCutout.x > 1.5 && lens <= 0.004) {
+        discard;
+    }
     vec2 p = world.xz;
     float t = player.w;
     vec3 color = pigment;
@@ -341,5 +372,6 @@ void main() {
     float distFromTarget = length(world.xz - view.xy);
     float haze = smoothstep(22.0, 44.0, distFromTarget) * 0.26;
     color = mix(color, vec3(0.68, 0.86, 0.84), haze);
-    finalColor = vec4(color, 1.);
+    float outAlpha = (uCutout.x > 1.5) ? mix(1.0, 0.24, lens) : 1.0;
+    finalColor = vec4(color, outAlpha);
 }

@@ -1,6 +1,7 @@
 //! Dynamic dry-brush ink HUD: starts short with only Origin Black, smoothly extends
 //! its brush stroke and blooms each newly unlocked element icon (no red tassel, zero text).
 use super::{
+    encounters::CarriedProp,
     garden::rgb,
     scene::{LANTERN_COUNT, LANTERN_POS},
     sim::{Form, Hero, FORMS, SCALE},
@@ -124,7 +125,7 @@ fn unlock_pop(u: f32) -> f32 {
     }
 }
 
-pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+pub fn draw(hero: &Hero, carried: CarriedProp, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
@@ -149,6 +150,30 @@ pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
         diamond(p, 4.5, if hero.jumps > i { ivory } else { ink });
     }
     diamond(P::new(cord_end + 1., 96.), 2.5, gold);
+
+    // Subtle zero-text ink-and-gold carried relic emblem tucked beside the jump cord (replaces head-mounted prop!)
+    if carried != CarriedProp::None {
+        let bp = P::new(cord_end + 20., 96.);
+        circle(bp, 11.5, ink.alpha(0.92));
+        unsafe {
+            rl::DrawRing(bp, 10.2, 11.4, 0., 360., 32, gold.alpha(0.88));
+        }
+        match carried {
+            CarriedProp::FlatStone => {
+                tri(bp + P::new(-6.5, 2.2), bp + P::new(-4.0, -3.5), bp + P::new(5.5, -2.5), rgb(0xd8cfb4));
+                tri(bp + P::new(-6.5, 2.2), bp + P::new(5.5, -2.5), bp + P::new(6.8, 2.8), rgb(0xc4ba9e));
+            }
+            CarriedProp::HardwoodWedge => {
+                tri(bp + P::new(-6.5, 3.8), bp + P::new(6.2, -4.0), bp + P::new(6.2, 3.8), rgb(0xd99e5b));
+            }
+            CarriedProp::ResonantStone => {
+                unsafe {
+                    rl::DrawRing(bp, 3.2, 6.8, 0., 360., 32, rgb(0x98eee8));
+                }
+            }
+            CarriedProp::None => {}
+        }
+    }
 
     let unlocked = hero.unlocked_forms.clamp(1, 5);
     let unlock_t = hero.hud_unlock_timer; // 0 = idle, 0.001..0.75 = active reveal animation
