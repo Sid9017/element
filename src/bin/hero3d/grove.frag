@@ -1,8 +1,8 @@
-// Studio Matte Gouache Storybook World Shader (Style 01):
-// 1. ZERO specular reflection on all solid environment surfaces (terrain, grass, stone, bark, moss)
+// Studio Matte Gouache Storybook World Shader (Style 01 + 4-Band Alpine Biome & Snow/Ice):
+// 1. ZERO specular on matte earth/grass/stone/snow; subtle cool crystalline sheen ONLY on WPE GlazeIce
 // 2. Real 2048x2048 directional PCF soft shadows (`uShadow`) + warm sunlit planes + cool cerulean shadows
-// 3. Silky anime curved light-pool water (ZERO Voronoi crack webs, crisp hand-drawn white shoreline foam)
-// 4. Warm local hearth bounce light from the 2 closest ignited Stone Lanterns (`uLantern0`, `uLantern1`)
+// 3. Silky anime curved light-pool water + hand-drawn white shoreline foam
+// 4. Automatic altitude snow blanket (`snowMask`) & Glaze Ice highlights above +82m!
 in vec3 world;
 in vec3 pigment;
 in float stream;
@@ -12,17 +12,17 @@ in vec3 surfNormal;
 in float propAux;
 in vec4 vLightSpace;
 
-uniform sampler2D uShadow;   // slot 1: 2048x2048 directional shadow map
+uniform sampler2D uShadow;
 uniform vec4 player;
 uniform vec4 forms;
 uniform vec4 grid;
 uniform vec4 view;
-uniform vec4 mergeInfo;      // water_merge, vx, vz, radius
+uniform vec4 mergeInfo;
 uniform vec4 camPos;
-uniform vec4 waterFlow;      // x: river flow (0.06 stagnant Ch.1 -> 1.0 full flow), y: breeze
-uniform vec4 uLantern0;      // xyz = nearest lit lantern hearth pos, w = glow
-uniform vec4 uLantern1;      // xyz = 2nd nearest lit lantern hearth pos, w = glow
-uniform vec4 uCutout;        // x: mode (0=off, 1=opaque cutout, 2=translucent veil), y: heroCenterY, z: heroFeetY, w: strength
+uniform vec4 waterFlow;
+uniform vec4 uLantern0;
+uniform vec4 uLantern1;
+uniform vec4 uCutout;
 out vec4 finalColor;
 
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
@@ -81,8 +81,6 @@ float sampleShadowWater() {
     return (proj.z - 0.0022 <= unpackDepth(texture(uShadow, proj.xy))) ? 1.0 : 0.0;
 }
 
-// Scheme D: Warm local hearth bounce light from the 2 closest ignited Stone Lanterns.
-// Enhanced subtly on tall grass tips & silver pampas plumes so lantern firelight bathes surrounding grass!
 vec3 computeLanternGlow(vec3 pos, bool isBlade, float tipFactor, float t) {
     if (uLantern0.w <= 0.01 && uLantern1.w <= 0.01) {
         return vec3(0.0);
@@ -90,37 +88,35 @@ vec3 computeLanternGlow(vec3 pos, bool isBlade, float tipFactor, float t) {
     vec3 glow = vec3(0.0);
     float flicker = 0.92 + 0.08 * sin(t * 5.2 + pos.x * 0.9);
     float bladeBoost = isBlade ? mix(0.85, 2.35, smoothstep(0.15, 0.90, tipFactor)) : 1.0;
-    float reach = isBlade ? 5.0 : 4.0;
+    float reach = isBlade ? 5.2 : 4.4;
     if (uLantern0.w > 0.01) {
         float d0 = length(pos - uLantern0.xyz);
         if (d0 < reach) {
-            float g0 = exp(-d0 * (isBlade ? 0.68 : 0.92)) * (1.0 - smoothstep(0.1, reach, d0)) * uLantern0.w;
+            float g0 = exp(-d0 * (isBlade ? 0.65 : 0.88)) * (1.0 - smoothstep(0.1, reach, d0)) * uLantern0.w;
             glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * bladeBoost * flicker);
         }
     }
     if (uLantern1.w > 0.01) {
         float d1 = length(pos - uLantern1.xyz);
         if (d1 < reach) {
-            float g1 = exp(-d1 * (isBlade ? 0.68 : 0.92)) * (1.0 - smoothstep(0.1, reach, d1)) * uLantern1.w;
+            float g1 = exp(-d1 * (isBlade ? 0.65 : 0.88)) * (1.0 - smoothstep(0.1, reach, d1)) * uLantern1.w;
             glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * bladeBoost * flicker);
         }
     }
     return glow;
 }
 
-// Painterly Anime / Matte Gouache Water: silky curved light-pools, razor-smooth white shoreline meniscus, ZERO Voronoi webs!
 vec3 creek(vec2 p, float t, float depth) {
-    float isUpper = step(1.1, world.y);
-    float isDewBasin = step(0.18, world.y) * (1.0 - isUpper) * (1.0 - step(0.85, world.y));
-    float riverFlow = mix(clamp(waterFlow.x, 0.05, 1.0), 0.65, isUpper);
-    riverFlow = mix(riverFlow, 0.28, isDewBasin);
+    float isUpper = step(8.0, world.y);
+    float isSanctuary = step(-0.10, world.y) * (1.0 - step(0.40, world.y));
+    float riverFlow = mix(clamp(waterFlow.x, 0.12, 1.0), 0.72, isUpper);
+    riverFlow = mix(riverFlow, 0.35, isSanctuary);
     float sunVis = sampleShadowWater();
 
     float n1 = noise(p * 1.85 + vec2(t * 0.22, -t * 0.16));
     float n2 = noise(p * 3.45 - vec2(t * 0.25, t * 0.20));
     vec2 refractP = p + vec2(n1 - 0.5, n2 - 0.5) * 0.14;
 
-    // Bright turquoise gouache water palette matching `tools/scene/preview` Style 01
     vec3 shallowCol = vec3(0.32, 0.85, 0.88);
     vec3 deepCol    = vec3(0.08, 0.52, 0.74);
     vec3 foamCol    = vec3(0.96, 0.99, 1.00);
@@ -128,16 +124,12 @@ vec3 creek(vec2 p, float t, float depth) {
     float depthFac = 1.0 - exp(-depth * 0.95);
     vec3 waterBody = mix(shallowCol, deepCol, smoothstep(0.04, 0.86, depthFac));
 
-    // Soft underwater pebble bed peeking through shallow turquoise water
     float bedN = noise(refractP * 2.2) * 0.65 + noise(refractP * 4.8) * 0.35;
     vec3 bedCol = mix(vec3(0.26, 0.68, 0.74), vec3(0.48, 0.84, 0.80), bedN);
     float bedVis = exp(-depth * 1.10);
     vec3 col = mix(waterBody, mix(bedCol, waterBody, 0.44), clamp(bedVis, 0.20, 0.82));
+    col = mix(col, mix(vec3(0.38, 0.90, 0.94), vec3(0.68, 0.96, 0.99), 1.0 - smoothstep(0.0, 0.55, depth)), isSanctuary * 0.52);
 
-    // Luminous morning-dew clarity inside the Stone Still Ring central basin
-    col = mix(col, mix(vec3(0.38, 0.88, 0.92), vec3(0.62, 0.95, 0.96), 1.0 - smoothstep(0.0, 0.45, depth)), isDewBasin * 0.55);
-
-    // Silky curved anime water light-pools (ZERO Voronoi cracks, ZERO harsh pixel glitter!)
     float poolA = noise(vec2(p.x * 1.15 + n1 * 0.55, p.y * 2.35 - t * 0.12 * (0.4 + riverFlow)));
     float poolB = noise(vec2(p.x * 2.05 - n2 * 0.40, p.y * 3.85 + t * 0.08 * (0.4 + riverFlow)));
     float causticBand = smoothstep(0.56, 0.82, poolA * 0.62 + poolB * 0.38);
@@ -146,7 +138,6 @@ vec3 creek(vec2 p, float t, float depth) {
     col += vec3(0.45, 0.62, 0.62) * brightGlint * mix(0.18, 0.88, sunVis) * 0.24;
     col *= mix(0.76, 1.0, sunVis);
 
-    // Clean hand-drawn thin white shoreline meniscus + inner gentle ripple
     float wob = (n1 - 0.5) * 0.055 + wave.z * 0.28;
     float edgeD = depth + wob;
     float edgeFw = clamp(fwidth(edgeD) * 1.3, 0.010, 0.036);
@@ -155,7 +146,6 @@ vec3 creek(vec2 p, float t, float depth) {
     float innerRipple = (1.0 - smoothstep(0.012, 0.045, abs(edgeD - 0.22))) * 0.42 * brokenWave;
     float foam = clamp(shoreRibbon * 0.92 + innerRipple, 0.0, 1.0);
 
-    // Concentric ripples around hero in water + swimming V-wake
     float m = mergeInfo.x;
     if (m > 0.001) {
         vec2 delta = p - player.xy;
@@ -176,56 +166,52 @@ vec3 creek(vec2 p, float t, float depth) {
             foam += vWake * m * clamp((spd - 0.22) * 0.26, 0.0, 0.58);
         }
     }
-
     return mix(col, foamCol, clamp(foam, 0.0, 1.0));
 }
 
-// Style 01 Matte Gouache Shader for procedural props (flagstones, standing monoliths, ferns, foliage canopies)
 vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, float t, float shadow, vec3 lanternGlow) {
     vec3 L = SUN_DIR;
     vec3 V = normalize(camPos.xyz - pos);
     float ndl = dot(N, L);
     float ndv = clamp(dot(N, V), 0.0, 1.0);
 
-    // 1. Emissive lantern firebox core (warm glowing amber hearth)
     if (matId < -0.225 && matId > -0.275) {
         float pulse = 0.90 + 0.10 * sin(t * 2.8 + pos.x * 1.3 + pos.z * 0.9);
         vec3 core = mix(vec3(1.00, 0.52, 0.10), vec3(1.00, 0.94, 0.64), smoothstep(0.15, 0.85, ndv));
         return core * (1.14 * pulse);
     }
 
-    // Style 01 Matte Gouache light ramp (EXACT match with Tripo PROP_FS!)
     float lit = smoothstep(-0.14, 0.30, ndl) * shadow;
     float topSun = smoothstep(0.48, 0.84, ndl) * shadow;
     vec3 lightCol = mix(vec3(0.42, 0.58, 0.72), vec3(1.02, 0.99, 0.91), lit);
     lightCol = mix(lightCol, vec3(1.12, 1.08, 0.95), topSun * 0.28);
 
-    // 2. Matte Gouache Sculpted Stone & Velvet Moss (-0.20) — ZERO specular rim!
+    // High-altitude snow dusting automatically caps stone & pine props above +82m!
+    float snowCap = smoothstep(80.0, 92.0, pos.y) * smoothstep(0.45, 0.82, N.y);
+
     if (matId > -0.225) {
         float grain = fbm(pos.xz * 1.8 + vec2(pos.y * 1.1, -pos.y * 0.9));
         vec3 stone = baseCol * mix(0.90, 1.09, grain);
         float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
-        float mossMask = smoothstep(0.56, 0.88, N.y + (mossNoise - 0.50) * 0.48) * smoothstep(0.32, 0.78, mossNoise);
+        float mossMask = smoothstep(0.56, 0.88, N.y + (mossNoise - 0.50) * 0.48)
+                       * smoothstep(0.32, 0.78, mossNoise)
+                       * (1.0 - smoothstep(65.0, 84.0, pos.y));
         vec3 mossCol = mix(vec3(0.36, 0.60, 0.22), vec3(0.54, 0.76, 0.28), grain);
         stone = mix(stone, mossCol, mossMask * 0.78);
+        stone = mix(stone, vec3(0.95, 0.97, 0.99), snowCap * 0.92);
         float ao = mix(0.68, 1.0, clamp(aux, 0.0, 1.0));
         return stone * lightCol * ao + stone * lanternGlow;
     }
 
-    // 3. Matte Gouache Gnarled Bark & Mossy Roots (-0.30) — ZERO specular rim!
     if (matId > -0.35) {
         float angleCoord = pos.x * 2.1 + pos.z * 1.9;
         float furrow = fbm(vec2(angleCoord * 2.4, pos.y * 1.25));
         vec3 bark = mix(baseCol * vec3(0.70, 0.64, 0.60), baseCol * vec3(1.14, 1.08, 0.96), smoothstep(0.28, 0.74, furrow));
-        float mossPatch = fbm(pos.xz * 1.85 + pos.y * 0.7);
-        float mossMask = smoothstep(0.42, 0.84, N.y + (mossPatch - 0.48) * 0.42) * smoothstep(0.34, 0.74, mossPatch);
-        vec3 mossCol = mix(vec3(0.34, 0.58, 0.22), vec3(0.52, 0.74, 0.28), lit);
-        bark = mix(bark, mossCol, mossMask * 0.76);
+        bark = mix(bark, vec3(0.95, 0.97, 0.99), snowCap * 0.85);
         float ao = mix(0.60, 1.0, clamp(aux, 0.0, 1.0));
         return bark * lightCol * ao + bark * lanternGlow;
     }
 
-    // 4. Matte Velvet Leaf-Cluster Canopy & Understory Ferns (-0.40)
     float leafDapple = fbm(pos.xz * 2.1 + vec2(pos.y * 1.6, -pos.y * 1.3));
     vec3 deepCanopy = baseCol * vec3(0.46, 0.66, 0.64);
     vec3 midCanopy = baseCol * mix(vec3(0.92, 0.98, 0.82), vec3(1.08, 1.10, 0.84), leafDapple);
@@ -234,6 +220,8 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
     float cTop = smoothstep(0.36, 0.80, ndl + N.y * 0.22) * shadow;
     vec3 col = mix(deepCanopy, midCanopy, cLit);
     col = mix(col, sunLeaf, cTop * 0.52);
+    float leafSnow = smoothstep(82.0, 96.0, pos.y) * smoothstep(0.58, 0.90, N.y);
+    col = mix(col, vec3(0.95, 0.98, 1.00), leafSnow * 0.48);
     float crownAO = mix(0.74, 1.02, clamp(aux, 0.0, 1.0));
     return col * crownAO + col * lanternGlow;
 }
@@ -256,14 +244,11 @@ float foregroundLens(vec3 pos) {
     if (aboveBase <= 0.001) {
         return 0.0;
     }
-    // Screen-aligned basis around sightline: keep cutout open around & above Hero (where valley floor lies behind),
-    // and smoothly close below Hero's feet so underground cliff mass never reveals empty sky void!
     vec3 camRight = normalize(cross(rayDir, vec3(0.0, 1.0, 0.0)));
     vec3 camUp = cross(camRight, rayDir);
     vec3 perpVec = toFrag - rayDir * along;
     float dx = dot(perpVec, camRight);
     float dy = dot(perpVec, camUp);
-    // Shift ellipse slightly upward above Hero's feet & clamp smoothly below Hero's feet
     float ellip = length(vec2(dx / 2.35, (dy - 0.55) / 1.85));
     float radial = 1.0 - smoothstep(0.52, 1.0, ellip);
     float aboveHeroFeetScreen = smoothstep(-0.42, -0.05, dy);
@@ -282,6 +267,7 @@ void main() {
     float t = player.w;
     vec3 color = pigment;
     bool isProp = stream < -0.12 && stream > -0.48;
+    bool isIce = stream < -0.025 && stream > -0.08;
     bool isBlade = stream < -0.5;
     bool isFlower = stream < -1.25 && stream > -1.75;
     bool isPampas = stream < -1.75;
@@ -294,14 +280,11 @@ void main() {
         float shadow = sampleShadow(N, SUN_DIR);
         color = shadeGouacheProp(pigment, stream, propAux, N, world, t, shadow, lanternGlow);
     } else {
-        // Fast 1-tap shadow on thin grass needles (9x fewer shadow reads!) + full 9-tap PCF on terrain!
         float shadow = isBlade ? sampleShadowWater() : sampleShadow(N, SUN_DIR);
-        // Gentle drifting storybook tree-canopy dappled shade across the meadow (1 fast noise tap)
         vec2 q = p + vec2(.08 * sin(t * .28 + p.y * 0.42), .05 * cos(t * .36 + p.x * 0.42));
-        float dapple = smoothstep(.62, .94, noise(q * .32)) * .34;
+        float dapple = smoothstep(.62, .94, noise(q * .32)) * .34 * (1.0 - smoothstep(56.0, 82.0, world.y));
         float sunVis = shadow * (1.0 - dapple * 0.52);
 
-        // Ultra-fast vertex-computed sunlit shimmer wave (ZERO fbm() noise taps per grass pixel -> locked 60 FPS!)
         float waveCrest = isBlade ? wave.x : (sin(dot(p, vec2(-0.19, -0.14)) - t * 0.14) * 0.5 + 0.5);
         float bandMid = smoothstep(0.45, 0.85, waveCrest);
         float bandBright = smoothstep(0.68, 0.96, waveCrest);
@@ -309,12 +292,14 @@ void main() {
         float ndl = dot(N, SUN_DIR);
         float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
         float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
-        vec3 shadowTint = isPampas ? vec3(0.54, 0.64, 0.62) : vec3(0.46, 0.63, 0.74);
-        vec3 gLight = mix(shadowTint, vec3(1.01, 0.99, 0.91), lit);
-        gLight = mix(gLight, vec3(1.06, 1.04, 0.94), topSun * 0.16);
+        float alpineCool = smoothstep(72.0, 96.0, world.y);
+        vec3 shadowTint = isPampas
+            ? vec3(0.54, 0.64, 0.62)
+            : mix(vec3(0.46, 0.63, 0.74), vec3(0.72, 0.82, 0.93), alpineCool);
+        vec3 gLight = mix(shadowTint, mix(vec3(1.01, 0.99, 0.91), vec3(1.00, 1.02, 1.05), alpineCool), lit);
+        gLight = mix(gLight, vec3(1.06, 1.06, 1.02), topSun * 0.16);
 
         if (isPampas) {
-            // Option 2: Slender silky champagne-wheat plumes (soft matte sheen, zero per-pixel noise overhead!)
             float plume = smoothstep(0.48, 0.72, propAux);
             vec3 baseLit = pigment * gLight * 0.95;
             vec3 backlitGold = vec3(0.98, 0.94, 0.80) * plume * (0.03 + 0.05 * bandMid) * sunVis;
@@ -322,24 +307,39 @@ void main() {
         } else if (isFlower) {
             color = pigment * gLight + pigment * lanternGlow;
         } else if (isBlade) {
-            // Soft low-contrast emerald meadow with calm sunlit green shimmer (ZERO screen flicker, 60 FPS!)
             float tipMask = smoothstep(0.22, 0.90, propAux);
             float rootAO = mix(0.92, 1.02, propAux);
             vec3 baseEmerald = pigment * gLight * rootAO;
-            vec3 celMidCol = mix(baseEmerald, vec3(0.46, 0.78, 0.32), 0.30);
-            vec3 celCrestCol = mix(baseEmerald, vec3(0.58, 0.84, 0.38), 0.34);
-            vec3 windLit = mix(baseEmerald, celMidCol, bandMid * tipMask * sunVis * 0.30);
-            windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.22);
+            vec3 celMidCol = mix(baseEmerald, vec3(0.46, 0.78, 0.32), 0.28);
+            vec3 celCrestCol = mix(baseEmerald, vec3(0.58, 0.84, 0.38), 0.30);
+            vec3 windLit = mix(baseEmerald, celMidCol, bandMid * tipMask * sunVis * 0.28);
+            windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.20);
             color = windLit + pigment * lanternGlow;
+        } else if (isIce) {
+            // WPE GlazeIce: crisp translucent pale-cyan alpine ice sheen!
+            vec3 V = normalize(camPos.xyz - world);
+            float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+            float streak = noise(p * 2.6 + vec2(world.y * 0.8, 0.0));
+            vec3 iceCol = mix(vec3(0.72, 0.91, 0.98), vec3(0.92, 0.98, 1.00), smoothstep(0.35, 0.78, streak));
+            color = iceCol * gLight + vec3(0.24, 0.36, 0.42) * fresnel * sunVis + iceCol * lanternGlow;
         } else {
-            vec3 baseGround = pigment * gLight;
-            float flatGrass = smoothstep(0.84, 0.96, N.y) * smoothstep(0.32, 0.55, pigment.g - pigment.r * 0.45);
-            vec3 subtleWave = mix(baseGround, vec3(0.46, 0.78, 0.32), bandMid * flatGrass * sunVis * 0.06);
-            color = subtleWave + pigment * lanternGlow;
+            // Terrain with automatic altitude snow blanket & wind-scoured alpine rock!
+            vec3 groundPig = pigment;
+            float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
+            float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
+                           * smoothstep(0.42, 0.78, N.y + (snowNoise - 0.45) * 0.25);
+            // Subtle pale-cyan wind-glaze ice veins above +94m
+            float iceVein = smoothstep(93.0, 102.0, world.y) * smoothstep(0.62, 0.86, sin(p.x * 0.22 + p.y * 0.19) * 0.5 + 0.5);
+            groundPig = mix(groundPig, vec3(0.95, 0.97, 0.99), snowMask);
+            groundPig = mix(groundPig, vec3(0.76, 0.92, 0.98), iceVein * 0.55);
+
+            vec3 baseGround = groundPig * gLight;
+            float flatGrass = smoothstep(0.84, 0.96, N.y) * (1.0 - snowMask) * (1.0 - smoothstep(50.0, 68.0, world.y));
+            vec3 subtleWave = mix(baseGround, vec3(0.46, 0.78, 0.32), bandMid * flatGrass * sunVis * 0.05);
+            color = subtleWave + groundPig * lanternGlow;
         }
     }
 
-    // Interactive elemental moisture, char & embers on meadow/grass (fast-path skipped when dry/unburned!)
     if (stream < 0. && !isProp) {
         if (growth.z > 0.005) {
             color = mix(color, color * vec3(.57, .83, .96), growth.z * .66);
@@ -354,7 +354,6 @@ void main() {
         }
     }
 
-    // Soft Hero contact & directional ground shadow
     vec2 delta = p - player.xy;
     float h = player.z;
     float r = grid.z;
@@ -371,10 +370,11 @@ void main() {
     color = mix(color, color * vec3(.34, .48, .64), occlude);
     color += vec3(.38, .11, .025) * forms.z * (1. - smoothstep(.0, 2.23 * r, length(delta))) / (1. + h);
 
-    // Gentle distant spring mist far from camera focus (keeps foreground vibrant & crisp!)
+    // Wide alpine horizon haze so the +116m snow summit gleams in soft Ghibli cerulean mist!
     float distFromTarget = length(world.xz - view.xy);
-    float haze = smoothstep(22.0, 44.0, distFromTarget) * 0.26;
-    color = mix(color, vec3(0.68, 0.86, 0.84), haze);
+    float haze = smoothstep(58.0, 230.0, distFromTarget) * 0.40;
+    vec3 mistCol = mix(vec3(0.70, 0.87, 0.86), vec3(0.80, 0.90, 0.96), smoothstep(45.0, 100.0, world.y));
+    color = mix(color, mistCol, haze);
     float outAlpha = (uCutout.x > 1.5) ? mix(1.0, 0.24, lens) : 1.0;
     finalColor = vec4(color, outAlpha);
 }

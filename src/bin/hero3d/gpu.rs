@@ -41,6 +41,7 @@ impl Triangles {
         self.vertex(point, color, [flex, -2.]);
     }
 
+    #[allow(dead_code)]
     pub fn place(&mut self, pose: super::scene::Placement, y: f32, build: impl FnOnce(&mut Self)) {
         let first = self.points.len();
         let first_n = self.roots.len();

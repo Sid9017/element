@@ -22,6 +22,7 @@ mod sound;
 mod story;
 mod vfx;
 mod water_fx;
+mod world_spec;
 mod wpe;
 
 use input::{ActionInput, Controls};
@@ -70,7 +71,7 @@ fn draw(
     hero: &Hero,
     env: &Environment,
     story: &Story,
-    garden: &garden::Garden,
+    garden: &mut garden::Garden,
     gouache: &mut gouache::GouachePipeline,
     water_fx: &water_fx::WaterFx,
     vfx_fx: &mut vfx::VfxRenderer,
@@ -88,6 +89,7 @@ fn draw(
 
         let dir = story.camera_directive(hero);
         let (cam, view_h) = camera(dir.target, dir.zoom, w / h);
+        garden.update_streaming(cam.target, story.encounters.unlocked_platforms, capture.is_some());
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
         gouache.prepare_frame(cam.target, hero, story);
@@ -103,14 +105,14 @@ fn draw(
         }
         let cutout = *cutout_strength;
         gouache.render_shadow_pass(cam.target, garden.props_mesh());
-        gouache.render_gbuf_pass(cam, hero, cutout, garden.ground_mesh(), garden.props_mesh());
+        gouache.render_gbuf_pass(cam, hero, cutout, garden);
 
-        // PASS 3: Full 3D Matte Gouache world pass (terrain, grass, 28 Tripo hero GLBs, story, water FX, hero, petals)
+        // PASS 3: Full 3D Matte Gouache world pass (560m chunked LOD terrain, grass, Tripo GLBs, story, water FX, hero, petals/snow)
         let use_tripo = gouache.has_tripo_props();
         gouache.begin_scene_pass(cam);
         garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, cutout);
         gouache.draw_tripo_props(cam.position, cam.target, hero, cutout, hero.time);
-        story.draw(hero, use_tripo);
+        story.draw(hero, cam.target, use_tripo);
         water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
         actor.draw(hero, env, cam.position);
         vfx_fx.draw(hero, env, story, cam.position, cam.target);
@@ -262,7 +264,7 @@ fn main() {
         let mut sounds = audio.then(|| sound::Sounds::with_ambience_and_bgm(false, bgm_path.as_deref()));
         let mut controls = Controls::new();
         let mut gouache = gouache::GouachePipeline::new();
-        let garden = garden::Garden::new(gouache.has_tripo_props());
+        let mut garden = garden::Garden::new(gouache.has_tripo_props());
         let water_fx = water_fx::WaterFx::new();
         let mut vfx_fx = vfx::VfxRenderer::new();
         let actor = actor::Actor::new();
@@ -282,80 +284,53 @@ fn main() {
         }
 
         if let Some(path) = capture {
+            let ws = world_spec::world_spec();
             if let Some(shot) = capture_shot.as_deref() {
                 match shot {
-                    "ring" => {
+                    "hub" | "ring" => {
+                        hero.teleport_to(0.0, 2.8);
+                        story.encounters.sprites[0].rescued = true;
+                        story.encounters.sprites[0].delivered = false;
+                        story.encounters.warp_following_sprites_to(hero.x, hero.floor(), hero.z);
                         story.skip_opening(&hero);
                     }
-                    "mushrooms" => {
-                        let (mx, mz) = encounters::MUSHROOMS[0];
-                        hero.teleport_to(mx - 1.2, mz + 0.8);
-                        story.skip_opening(&hero);
-                        story.encounters.shrooms[0].ring_age = 0.02;
-                    }
-                    "pebble" => {
-                        let (px, pz) = encounters::PEBBLE_POS[0];
-                        hero.teleport_to(px - 0.9, pz + 0.9);
+                    "east_foot" => {
+                        let m0 = ws.mushrooms[1];
+                        hero.teleport_to_xyz(m0.x - 1.5, m0.y + 0.5, m0.z + 1.5);
                         story.skip_opening(&hero);
                     }
-                    "bud" => {
-                        let (bx, bz) = encounters::BRITTLE_POD_POS;
-                        hero.teleport_to(bx + 1.4, bz + 1.0);
+                    "east_mid" => {
+                        let l1 = ws.lanterns[1];
+                        hero.teleport_to_xyz(l1.x - 1.2, l1.y + 0.5, l1.z + 1.6);
+                        story.lanterns_lit[1] = true;
+                        story.lantern_glow[1] = 1.0;
                         story.skip_opening(&hero);
                     }
-                    "lantern1" => {
-                        let (lx, lz) = scene::LANTERN_POS[0];
-                        hero.teleport_to(lx + 0.6, lz + 0.85);
+                    "east_snow" => {
+                        let l2 = ws.lanterns[2];
+                        hero.teleport_to_xyz(l2.x - 1.8, l2.y + 0.5, l2.z + 2.2);
                         story.lanterns_lit[0] = true;
-                        story.lantern_glow[0] = 1.0;
-                        story.near_lit_lantern = Some(0);
+                        story.lanterns_lit[2] = true;
+                        story.lantern_glow[2] = 1.0;
                         story.skip_opening(&hero);
                     }
-                    "cliff_occlude" => {
-                        hero.teleport_to(35.0, 32.8);
-                        story.lanterns_lit[0] = true;
-                        story.lantern_glow[0] = 1.0;
-                        story.encounters.carried = encounters::CarriedProp::FlatStone;
+                    "west_creek" => {
+                        let (rx, rz) = ws.west_raft_starts[0];
+                        hero.teleport_to(rx + 2.2, rz + 1.5);
                         story.skip_opening(&hero);
                     }
-                    "seesaw_dewling" => {
-                        hero.teleport_to(encounters::SEESAW_NEAR.0, encounters::SEESAW_NEAR.1);
-                        story.skip_opening(&hero);
-                        story.encounters.carried = encounters::CarriedProp::HardwoodWedge;
-                    }
-                    "root_forest" => {
-                        hero.teleport_to(scene::ROOT_HOLLOW_POS.0 - 1.8, scene::ROOT_HOLLOW_POS.1 + 1.4);
+                    "nw_ruins" => {
+                        let (cx, cz) = ws.nw_cage_pos;
+                        hero.teleport_to(cx + 2.2, cz + 2.8);
                         story.skip_opening(&hero);
                     }
-                    "sw_cove" => {
-                        hero.teleport_to(scene::SW_COVE_CENTER.0 + 2.4, scene::SW_COVE_CENTER.1 - 1.2);
+                    "north_gate" => {
+                        hero.teleport_to(scene::GATE_POS.0, scene::GATE_POS.1 + 3.2);
                         story.skip_opening(&hero);
                     }
-                    "boss_gate" => {
-                        hero.teleport_to(encounters::MOTH_POS.0, encounters::MOTH_POS.1 + 1.2);
+                    _ => {
                         story.skip_opening(&hero);
                     }
-                    "chimes" => {
-                        let (cx, cz) = encounters::CHIME_POS[1];
-                        hero.teleport_to(cx, cz + 1.8);
-                        story.skip_opening(&hero);
-                    }
-                    "fissure" => {
-                        let (fx, fz) = encounters::FISSURE_POS;
-                        hero.teleport_to(fx + 0.6, fz + 1.6);
-                        story.skip_opening(&hero);
-                    }
-                    "waterwheel" => {
-                        let (wx, wz) = scene::WHEEL_PLUNGE;
-                        hero.teleport_to(wx - 2.6, wz + 0.4);
-                        story.skip_opening(&hero);
-                    }
-                    "cliff_finale" => {
-                        let (lx, lz) = scene::LANTERN_POS[7];
-                        hero.teleport_to(lx - 0.5, lz + 0.5);
-                        story.skip_opening(&hero);
-                    }
-                    _ => {}
                 }
             }
             let mut cutout_strength = 0.0_f32;
@@ -368,16 +343,16 @@ fn main() {
                 } else {
                     align_input(raw)
                 };
-                hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
+                hero.extra_floor = story.dynamic_floor_for_hero(&hero);
                 env.step(1. / 60., &mut hero, action, |_| {});
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&filename));
+                    draw(&hero, &env, &story, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&filename));
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&path));
+                draw(&hero, &env, &story, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&path));
             }
         } else {
             #[cfg(target_os = "emscripten")]
@@ -444,7 +419,7 @@ fn main() {
                         ..raw
                     })
                 };
-                hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
+                hero.extra_floor = story.dynamic_floor_for_hero(&hero);
                 env.step(dt, &mut hero, action, |effect| {
                     if let Some(sound) = &sounds {
                         sound.play(effect);
@@ -468,7 +443,7 @@ fn main() {
                         sound.play_breeze(0.86);
                     }
                 }
-                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, dt, None);
+                draw(&hero, &env, &story, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, dt, None);
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!

@@ -1,9 +1,9 @@
-//! Stylized multi-tier waterfalls, hollowed-log stream ribbon, spinning raw-clay/wood
-//! waterwheel, plunge-pool foam collars and single cliff droplet for Zone 8 Cliff Spring.
+//! Stylized North Double Waterfall, Water-Curtain Portal Veil (at North Gate, passable in Water form!),
+//! and West Gorge Wooden Waterwheel cascade.
 use super::{
     garden::{rgb, tint},
     gpu::{Material, Mesh, Triangles},
-    scene::{CASCADE_PLUNGE, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WHEEL_PLUNGE},
+    scene::{terrain, CASCADE_PLUNGE, GATE_POS, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WHEEL_PLUNGE},
     sim::Hero,
 };
 use raylib_sys::{self as rl, Color, Vector3 as V};
@@ -12,6 +12,7 @@ use std::f32::consts::TAU;
 pub struct WaterFx {
     ribbons: Mesh,
     plunge_foam: Mesh,
+    gate_curtain: Mesh,
     mat: Material,
 }
 
@@ -62,44 +63,47 @@ impl WaterFx {
     pub fn new() -> Self {
         let mut ribbons = Triangles::default();
         let mut plunge_foam = Triangles::default();
+        let mut gate_curtain = Triangles::default();
 
-        let trough_start = V::new(UPPER_POOL_X - 0.5, UPPER_WATER_LEVEL + 0.04, UPPER_POOL_Z + 2.1);
-        let trough_end = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.35, WHEEL_PLUNGE.1);
-        let l_dir = V::new(trough_end.x - trough_start.x, 0., trough_end.z - trough_start.z).normalize();
-        let l_side = V::new(-l_dir.z, 0., l_dir.x).normalize();
-        let mut log_pts = Vec::new();
+        // 1. North Towering Double Waterfall tumbling from Upper Spring Pool (0, -56, +15.1m) -> Plunge (3, -46, +6.2m)
+        let top = V::new(UPPER_POOL_X + 2.2, UPPER_WATER_LEVEL - 0.1, UPPER_POOL_Z + 4.5);
+        let bot = V::new(CASCADE_PLUNGE.0, terrain(CASCADE_PLUNGE.0, CASCADE_PLUNGE.1) + 0.1, CASCADE_PLUNGE.1);
+        let mut wf_pts = Vec::new();
         for i in 0..=14 {
-            let t = i as f32 / 14.;
-            log_pts.push((trough_start.lerp(trough_end, t), 0.16, V::new(0., 1., 0.)));
+            let t = i as f32 / 14.0;
+            let p = V::new(
+                top.x + (bot.x - top.x) * t,
+                top.y + (bot.y - top.y) * (t * t * 0.65 + t * 0.35),
+                top.z + (bot.z - top.z) * t,
+            );
+            wf_pts.push((p, 1.35 + 0.45 * t, V::new(0.15, 0.25, 0.95).normalize()));
         }
-        ribbon(&mut ribbons, &log_pts, l_side, 0.5);
-        foam_disc(
-            &mut plunge_foam,
-            V::new(CASCADE_PLUNGE.0, UPPER_WATER_LEVEL - 1.5, CASCADE_PLUNGE.1),
-            0.7,
-            0.65,
-            0.2,
-        );
+        ribbon(&mut ribbons, &wf_pts, V::new(1., 0., 0.), 0.2);
+        foam_disc(&mut plunge_foam, bot + V::new(0., 0.08, 0.), 2.4, 2.0, 0.3);
+
+        // 2. Shimmering Vertical Water-Curtain Veil filling North Archway Gate (passable ONLY in Water form!)
+        let gy = terrain(GATE_POS.0, GATE_POS.1);
+        let mut gate_pts = Vec::new();
+        for i in 0..=8 {
+            let t = i as f32 / 8.0;
+            gate_pts.push((V::new(GATE_POS.0, gy + 2.55 - t * 2.55, GATE_POS.1), 1.48, V::new(0., 0., 1.)));
+        }
+        ribbon(&mut gate_curtain, &gate_pts, V::new(1., 0., 0.), 0.65);
 
         Self {
             ribbons: ribbons.upload(),
             plunge_foam: plunge_foam.upload(),
+            gate_curtain: gate_curtain.upload(),
             mat: Material::new(include_str!("waterfall.vert"), include_str!("waterfall.frag")),
         }
     }
 
     pub fn draw(&self, hero: &Hero, cam_pos: V, water_flow: f32, use_tripo_props: bool) {
         let t = hero.time;
-        let flow = water_flow.clamp(0.0, 1.0);
-        // Chapter 1 remains dry/stagnant (flow ~ 0.06): waterwheel stands still, single droplet falls into dry trough!
+        let flow = water_flow.clamp(0.25, 1.0);
         if !use_tripo_props {
-            let wheel_spin = if flow > 0.15 { t * 2.35 * flow } else { 0.42 };
-            draw_waterwheel(wheel_spin);
-        }
-
-        if flow < 0.15 {
-            draw_single_cliff_drop(t);
-            return;
+            let wheel_spin = t * 2.2 * flow;
+            draw_west_waterwheel(wheel_spin);
         }
 
         unsafe {
@@ -108,10 +112,14 @@ impl WaterFx {
             rl::rlDisableDepthMask();
         }
         self.mat.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
-        self.mat.set(c"timeFlow", [t, 0.45 + 0.55 * flow, flow, 1.0]);
+        self.mat.set(c"timeFlow", [t, 0.55 + 0.45 * flow, flow, 1.0]);
         self.mat.draw(&self.plunge_foam);
-        self.mat.set(c"timeFlow", [t, 0.45 + 0.55 * flow, flow, 0.0]);
+        self.mat.set(c"timeFlow", [t, 0.55 + 0.45 * flow, flow, 0.0]);
         self.mat.draw(&self.ribbons);
+        // Gate water-curtain softens slightly when Hero is in Water form to visually invite gliding right through!
+        let curtain_alpha = if hero.form == super::sim::Form::Water { 0.48 } else { 0.92 };
+        self.mat.set(c"timeFlow", [t, 0.65, curtain_alpha, 0.0]);
+        self.mat.draw(&self.gate_curtain);
         unsafe {
             rl::rlDrawRenderBatchActive();
             rl::rlEnableDepthMask();
@@ -120,37 +128,15 @@ impl WaterFx {
     }
 }
 
-/// Occasional glistening single droplet slipping from the brimming Zone 8 upper spring into the dry log trough.
-fn draw_single_cliff_drop(t: f32) {
-    let period = 3.4;
-    let u = (t % period) / period;
-    if u < 0.28 {
-        let f = u / 0.28;
-        let start = V::new(UPPER_POOL_X - 0.5, UPPER_WATER_LEVEL - 0.01, UPPER_POOL_Z + 2.1);
-        let end = V::new(UPPER_POOL_X - 0.7, UPPER_WATER_LEVEL - 0.28, UPPER_POOL_Z + 2.85);
-        let pos = V::new(
-            start.x + (end.x - start.x) * f,
-            start.y + (end.y - start.y) * (f * f),
-            start.z + (end.z - start.z) * f,
-        );
-        let r = 0.042 * (1.0 - 0.25 * f);
-        unsafe {
-            rl::DrawSphereEx(pos, r, 8, 8, rgb(0xc8f9ff));
-        }
-    }
-}
-
-fn draw_waterwheel(spin: f32) {
-    let log_dir = V::new(WHEEL_PLUNGE.0 - (UPPER_POOL_X - 0.5), 0., WHEEL_PLUNGE.1 - (UPPER_POOL_Z + 2.1)).normalize();
-    let axle = V::new(-log_dir.z, 0., log_dir.x).normalize();
-    let center = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.28, WHEEL_PLUNGE.1);
-    let r_outer = 0.42;
-    let r_inner = 0.28;
-    let half_w = 0.24;
-
+fn draw_west_waterwheel(spin: f32) {
+    let center = V::new(WHEEL_PLUNGE.0, terrain(WHEEL_PLUNGE.0, WHEEL_PLUNGE.1) + 1.25, WHEEL_PLUNGE.1);
+    let axle = V::new(0., 0., 1.);
+    let dir_a = V::new(1., 0., 0.);
+    let r_outer = 1.35;
+    let r_inner = 0.95;
+    let half_w = 0.55;
     let wood = rgb(0x7c5a3d);
     let clay_rim = rgb(0xa37c5b);
-    let clay_dark = rgb(0x6e5138);
 
     let quad = |a: V, b: V, c: V, d: V, col: Color| unsafe {
         rl::DrawTriangle3D(a, b, c, col);
@@ -163,26 +149,20 @@ fn draw_waterwheel(spin: f32) {
         for i in 0..segs {
             let a0 = spin + i as f32 * TAU / segs as f32;
             let a1 = spin + (i + 1) as f32 * TAU / segs as f32;
-            let dir0 = log_dir * a0.cos() + V::new(0., a0.sin(), 0.);
-            let dir1 = log_dir * a1.cos() + V::new(0., a1.sin(), 0.);
-            let p0_in = center + off + dir0 * r_inner;
-            let p0_out = center + off + dir0 * r_outer;
-            let p1_in = center + off + dir1 * r_inner;
-            let p1_out = center + off + dir1 * r_outer;
-            let shade = 0.82 + 0.22 * a0.sin();
-            quad(p0_in, p0_out, p1_out, p1_in, tint(clay_rim, shade));
+            let d0 = dir_a * a0.cos() + V::new(0., a0.sin(), 0.);
+            let d1 = dir_a * a1.cos() + V::new(0., a1.sin(), 0.);
+            quad(center + off + d0 * r_inner, center + off + d0 * r_outer, center + off + d1 * r_outer, center + off + d1 * r_inner, tint(clay_rim, 0.84 + 0.16 * a0.sin()));
         }
     }
     for i in 0..8 {
         let a = spin + i as f32 * TAU / 8.;
-        let radial = log_dir * a.cos() + V::new(0., a.sin(), 0.);
-        let p_in_l = center - axle * half_w + radial * (r_inner * 0.72);
-        let p_in_r = center + axle * half_w + radial * (r_inner * 0.72);
-        let p_out_l = center - axle * half_w + radial * (r_outer * 1.08);
-        let p_out_r = center + axle * half_w + radial * (r_outer * 1.08);
-        quad(p_in_l, p_out_l, p_out_r, p_in_r, tint(wood, 0.85));
-    }
-    unsafe {
-        rl::DrawCylinderEx(center - axle * 0.4, center + axle * 0.4, 0.06, 0.06, 8, clay_dark);
+        let radial = dir_a * a.cos() + V::new(0., a.sin(), 0.);
+        quad(
+            center - axle * half_w + radial * (r_inner * 0.72),
+            center - axle * half_w + radial * (r_outer * 1.12),
+            center + axle * half_w + radial * (r_outer * 1.12),
+            center + axle * half_w + radial * (r_inner * 0.72),
+            wood,
+        );
     }
 }

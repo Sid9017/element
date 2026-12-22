@@ -38,20 +38,22 @@ WPE 吸收并融合了业界成熟系统化游戏的三大核心实践，并以�
 
 新增或修改任何贴图/材质时，必须归属到下列之一（或在 `wpe.rs` 与 `materials.json` 中同步扩展）：
 
-| `WpeMaterialId` | 对应视觉材质 (`materials.json`) | 密度 (`kg/m³`) | 浓度/粘滞度 (`0..1`) | 重力倍率 | 弹性 `restitution` | 地面摩擦 | 空气阻力 | 浮水 | 元素化学标签 |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :--- |
-| `Stone` | `stone_slab_grey/warm/cool` | `2500` | `1.00` | `1.00` | `0.18` | `0.85` | `0.06` | 否 | 导共振、防火、防水 |
-| `WoodBark` | `wood_bark_warm`, `wood_timber_warm` | `640` | `0.90` | `1.00` | `0.24` | `0.78` | `0.10` | 是 | 可燃、浮水 |
-| `MeadowSoil` | `terrain_meadow_shore` | `1650` | `0.85` | `1.00` | `0.12` | `0.90` | `0.05` | 否 | 吸水、可长草 |
-| `VelvetMoss` | `moss_velvet`, `cliff_turf_green` | `320` | `0.55` | `0.90` | `0.30` | `0.92` | `0.18` | 是 | 吸水、可燃（干燥时）、缓冲落地 |
-| `SoftFoliage` | `meadow_grass_velvet`, `lily_pad_green`, `petal_blossom_pink` | `140` | `0.18` | `0.45` | `0.22` | `0.35` | `0.95` | 是 | 可穿透、受风摆动、可踩压、干燥可燃 |
-| `BounceMushroom` | `20_bounce_mushroom_cluster` | `280` | `0.42` | `1.00` | `1.32` | `0.55` | `0.15` | 是 | **主动弹性蓄力回弹**：先压缩下陷再高弹发射 + 阻尼余振 |
-| `FloralBud` | 圆形花苞 / 脆果 / 荆棘苞 (`BrittleBurr`, `BramblePod`) | `165` | `0.22` | `0.32` | `0.74` | `1.85` | `0.82` | 是 | **轻飘飘质感**：低有效重力、明显空气阻尼与微飘摆、多次弹跳后自然落停不消失、受风推动、落水漂浮 |
-| `SporePuff` | 浮空孢子球 / 喷气菇 (`SporePuff`, `Puffshroom`, `VineNode`) | `110` | `0.15` | `0.24` | `0.78` | `1.60` | `1.05` | 是 | 超轻飘浮、高回弹、强受风、落水漂浮 |
-| `ChitinShell` | 鹅卵甲虫 / 钳蟹 (`PebbleBeetle`, `SnapCrab`) | `1350` | `0.88` | `0.88` | `0.46` | `2.60` | `0.18` | 否 | 硬壳弹射、撞击破木栅、停于地面不消失 |
-| `MossCritter` | 苔藓蛭 / 岩角羊 (`MossLeech`, `RockRam`) | `920` | `0.62` | `0.78` | `0.52` | `2.35` | `0.28` | 是 | 软弹受击抛飞、可落水漂浮或停于地面不消失 |
-| `SpringWater` | `water_spring_turquoise`, `water_cascade_foam` | `1000` | `0.25` | `1.00` | `0.08` | `0.22` | `0.00` | — | 熄灭火焰、润湿草地、浮起低密度物体、产生水波 |
-| `OriginInk` | `actor_ink_black` | `1080` | `0.68` | `1.00` | `0.28` | `0.80` | `0.12` | 否 | 粘弹性主体、可蓄力压缩与高弹跳 |
+| `WpeMaterialId` | 对应视觉材质 (`materials.json`) | 密度 (`kg/m³`) | 浓度/粘滞度 (`0..1`) | 重力倍率 | 弹性 `restitution` | 地面摩擦 | 起跳抓地 `jump_traction` | 空气阻力 | 浮水 | 元素化学标签 |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :--- |
+| `Stone` | `stone_slab_grey/warm/cool` | `2500` | `1.00` | `1.00` | `0.18` | `0.85` | `1.00` | `0.06` | 否 | 导共振、防火、防水 |
+| `WoodBark` | `wood_bark_warm`, `wood_timber_warm` | `640` | `0.90` | `1.00` | `0.24` | `0.78` | `1.00` | `0.10` | 是 | 可燃、浮水 |
+| `MeadowSoil` | `terrain_meadow_shore` | `1650` | `0.85` | `1.00` | `0.12` | `0.90` | `1.00` | `0.05` | 否 | 吸水、可长草 |
+| `VelvetMoss` | `moss_velvet`, `cliff_turf_green` | `320` | `0.55` | `0.90` | `0.30` | `0.92` | `1.00` | `0.18` | 是 | 吸水、可燃（干燥时）、缓冲落地 |
+| `PackedSnow` | 高海拔积雪（`y >= +82 m`） | `420` | `0.36` | `1.00` | `0.06` | `0.28` | `0.84` | `0.22` | 是 | **低摩擦微打滑 + 一段起跳发力衰减（84%）**：起跳蹬雪吃力，高台需精准连贯二段跳（空中二段跳全额发力） |
+| `GlazeIce` | 峰顶冰釉坡/冰台（`y >= +94 m`） | `917` | `0.08` | `1.00` | `0.12` | `0.09` | `0.76` | `0.02` | 是 | **强滑行惯性 + 坡面重力下滑 + 一段起跳衰减（76%）**：极易打滑，冲坡必须借初速或连贯二段跳 |
+| `SoftFoliage` | `meadow_grass_velvet`, `lily_pad_green`, `petal_blossom_pink` | `140` | `0.18` | `0.45` | `0.22` | `0.35` | `1.00` | `0.95` | 是 | 可穿透、受风摆动、可踩压、干燥可燃 |
+| `BounceMushroom` | `20_bounce_mushroom_cluster` / 霜雪弹菌 | `280` | `0.42` | `1.00` | `1.32` | `0.55` | `1.00` | `0.15` | 是 | **主动弹性蓄力回弹**：先压缩下陷再以 `MUSHROOM_LAUNCH_VY = 11.2 m/s` 高弹发射 + 阻尼余振 |
+| `FloralBud` | 圆形花苞 / 脆果 / 荆棘苞 (`BrittleBurr`, `BramblePod`) | `165` | `0.22` | `0.32` | `0.74` | `1.85` | `1.00` | `0.82` | 是 | **轻飘飘质感**：低有效重力、明显空气阻尼与微飘摆、多次弹跳后自然落停不消失、受风推动、落水漂浮 |
+| `SporePuff` | 浮空孢子球 / 喷气菇 (`SporePuff`, `Puffshroom`, `VineNode`) | `110` | `0.15` | `0.24` | `0.78` | `1.60` | `1.00` | `1.05` | 是 | 超轻飘浮、高回弹、强受风、落水漂浮 |
+| `ChitinShell` | 鹅卵甲虫 / 苔藓滚甲虫 (`MossyShellBeetle`) | `1350` | `0.88` | `0.88` | `0.46` | `2.60` | `1.00` | `0.18` | 否 | 马里奥式踩背缩壳 + 踢飞台球弹射破墙/敲钟/破笼 |
+| `MossCritter` | 苔藓蛭 / 岩角羊 (`MossLeech`, `RockRam`) | `920` | `0.62` | `0.78` | `0.52` | `2.35` | `1.00` | `0.28` | 是 | 软弹受击抛飞、可落水漂浮或停于地面不消失 |
+| `SpringWater` | `water_spring_turquoise`, `water_cascade_foam` | `1000` | `0.25` | `1.00` | `0.08` | `0.22` | `0.92` | `0.00` | — | 熄灭火焰、润湿草地、浮起低密度物体、产生水波 |
+| `OriginInk` | `actor_ink_black` | `1080` | `0.68` | `1.00` | `0.28` | `0.80` | `1.00` | `0.12` | 否 | 粘弹性主体、可蓄力压缩与高弹跳 |
 
 > **如何判断新资产的物理材质？**
 > 1. 岩石/石碑/石门/石灯/卵石 → `Stone`
@@ -117,7 +119,11 @@ WPE 在两个层面自动发现并修复穿模：
 - **视觉与碰撞一致**：蘑菇顶面物理支撑高度严格等于当前缩放后的伞盖顶高（不穿入蘑菇体内）。
 - **两阶段清晰弹感（「站上去弹一下」）**：
   1. **蓄力下压阶段（`0.085 s`）**：主角走上或落上伞盖即触发；伞盖明显下压变扁变宽（`sy: 1.0 → 0.56`, `sxz: 1.0 → 1.34`），动态支撑面随之同步下沉，主角跟着下压蓄力（`squish` + 向下压感）。
-  2. **爆发回弹 + 阻尼余振阶段（`0.95 s`）**：蓄力结束瞬间触发高弹发射（`vy >= 9.4 m/s`，远高于普通跳跃 `6.5`），恢复双段跳，主角纵向拉长并伴随短促打击停顿、弹性音效（`SquishBoing`）与伞盖向外扩散的孢子光环；蘑菇本体冲高过冲（`sy → 1.32`）并以阻尼正弦振荡回稳。
+  2. **爆发回弹 + 阻尼余振阶段（`0.95 s`）**：蓄力结束瞬间触发高弹发射（`MUSHROOM_LAUNCH_VY = 11.2 m/s`，单次弹高 `~3.30 m`、配合空中二段跳可达 `~4.4 m`，严格突破 `3.35..3.55 m` 必经高崖门坎），恢复双段跳，主角纵向拉长并伴随短促打击停顿、弹性音效（`SquishBoing`）与伞盖向外扩散的孢子光环；蘑菇本体冲高过冲（`sy → 1.32`）并以阻尼正弦振荡回稳。
+
+### 6.1b 高海拔冰雪物理（`PackedSnow` / `GlazeIce`）与大地图工程约束
+- **冰雪打滑与蹬雪起跳衰减**：`sim.rs` 每帧读取当前立足面的 `WpeMaterial`（通过 `scene::floor_below` 混合高度场 + 3D `SolidPlatform` 叠层查询）。在 `PackedSnow`（`y >= +82 m`）上地面加速度与减速摩擦骤降为 `0.28`、一段起跳冲量乘 `jump_traction = 0.84`；在 `GlazeIce`（`y >= +94 m`）上摩擦低至 `0.09`、叠加顺坡重力下滑分量、一段起跳乘 `0.76`，而**空中二段跳保持 100% 全额推力**，从而自然塑造“山顶打滑、需反复找准二段跳节奏才能登顶”的手感。
+- **560m × 520m 流式分块与滑窗物理**：渲染层使用 `32m × 32m` LRU 流式地块 + `4.0m` 远景全景网格，环境物理场（风/草压弯/水波）使用跟随主角动态滑动的 `80m × 80m`（`160 × 160`）滑窗 Clipmap，确保大地图恒定锁定 **60 FPS**。
 
 ### 6.2 轻飘可弹跳圆形花苞（`WpeBody` — `FloralBud` / `SporePuff`）
 - **轻飘飘质感**：使用 `FloralBud` 材质（`gravity_scale = 0.32`, `air_drag = 0.82`, `restitution = 0.74`），击飞后空中滞空轻盈并带微弱风漂与柔和摇曳。
@@ -135,10 +141,10 @@ WPE 在两个层面自动发现并修复穿模：
 所有玩家可修改的地图交互状态均通过 `src/save.rs` 原子落盘（写 `progress.txt.tmp` 后原子重命名为 `progress.txt`）：
 
 - **必须落盘的内容**：
-  - 全部 8 座石灯点燃状态与最近存档点；
-  - 主角上次安全落脚坐标与露芽同伴位置/状态；
-  - 全部 34 处机关与探索状态（滚石位移、压板/桥、碎裂石板、断崖捷径、平石、木楔与跷跷板、碎石块、树根杠杆、倒木桥、三音石磬、双压板门、害羞苔龟、湿石隙、钳蟹受击数、共振石与双柱、钟摆岩与破墙、风哨、荆棘 Boss、3 枚卵石与浮雕暗室、手持道具）；
-  - **全部 `WpeBody` 动态物体的实时/落停状态**（`active`、`settled`、最终坐标 `(x, y, z)` 与速度 `(vx, vy, vz)`），包括圆形花苞及所有被击飞的自然物体。
+  - 全部 5 座战略石灯点燃状态与最近存档点（含山顶/翼区石灯一键传回山脚中央圣池）；
+  - 主角上次安全落脚坐标、当前解锁元素形态（`unlocked_forms`，拯救 8 只水元素子嗣唤醒水元素母灵后永久解锁 `Form::Water`）；
+  - 全部 12 只水元素子嗣的拯救与送回状态、水元素母灵唤醒状态、三翼机关状态（东翼 2 处捷径倒木、西翼木楔/60m 滚石/荆棘栅/双水车浮台、西北翼破石墙/双石磬/破石笼/露水石盆）；
+  - **全部 `WpeBody` 动态物体的实时/落停状态**（`active`、`settled`、最终坐标 `(x, y, z)` 与速度 `(vx, vy, vz)`），包括可击飞圆形花苞与西翼巨型滚石。
 - **写入时机**：每次交互状态发生变更后节流自动落盘（`~0.5 s`），关键节点（石灯点燃、花苞落停、机关解开）及退出窗口时立即强制落盘。
 - **兼容与隔离**：读取旧存档保持向后兼容；截图模式（`ELEMENT_CAPTURE`）不读写玩家存档以保持确定性。
 
@@ -157,13 +163,14 @@ WPE 在两个层面自动发现并修复穿模：
    ./scripts/dev.sh test
    ```
    必须确认以下全部测试项通过：
+   - `world_spec::tests::east_snow_mountain_meets_36_layer_110m_10min_volume_budget` — 校验东翼雪峰 `>= 36` 层、垂直落差 `>= 110 m`、盘山展长 `>= 1,200 m`、不间断攀爬预算 `>= 10 min`；
    - `wpe::tests::all_28_tripo_props_have_valid_wpe_specs_and_match_catalog` — 全部 28 资产均已注册且物理参数合法、与 GLB/目录一致；
-   - `wpe::tests::all_ch1_static_props_and_tree_roots_are_grounded_without_floating` — 含所有 `CliffTree`、`CanopyTree` 及 `shrine.rs` 树根拱在内零浮空；
-   - `wpe::tests::wpe_auto_detects_and_fixes_floating_roots_and_solid_clipping` — 故意注入浮空树根与穿模实体时，WPE 能准确检测并自动修复为零缺陷；
-   - `wpe::tests::resolved_ch1_layout_has_zero_clipping_and_clear_corridors` — 全图静态布局零穿模，且所有主路径、出生点、石灯与机关触发点不被实体碰撞体阻塞；
-   - `wpe::tests::every_rigid_opaque_prop_has_physical_collider_or_deck` — 严禁任何刚性/实心材质（`Stone`/`WoodBark`/`MeadowSoil`/`VelvetMoss`）且高度 `> 0.35 m` 的道具误标为 `SoftFoliage`；
-   - `wpe::tests::hero_cannot_clip_into_any_rigid_prop_in_ch1` — 模拟主角从四向直冲全图每一个刚体道具（含全部 `EarthCliff`、`MossVines`、`HollowTrough`、巨岩、立石、树干等），严格验证侧向零穿模且可站立顶面承托正确；
-   - `wpe::tests::mushroom_bounce_compresses_launches_high_and_prevents_cap_clipping` — 蘑菇顶面与主角脚底对齐无穿模，站上即先压扁再高弹并伴随弹性余振；
-   - `wpe::tests::floral_bud_has_floaty_gravity_bounces_settles_and_never_vanishes` — 圆形花苞具备轻飘重力、多次弹性弹跳、碰撞不穿模、最终落停在地图上永不消失且可再次弹开；
-   - `wpe::tests::full_world_interaction_state_round_trips_to_disk` — 全地图交互内容（含花苞最终落点、石灯、滚石、机关、手持物等）完整序列化落盘并无损还原；
-   - `vfx::tests::vfx_emits_bounded_finite_particles_and_ribbons_for_lanterns_pebbles_wayfinding_and_mushrooms` — 验证石灯、卵石收集物、引路风息与蘑菇弹射均输出柔边粒子与卷曲烟带且受顶点数上限保护。
+   - `wpe::tests::chemistry_rules_and_snow_ice_materials_are_consistent` — 校验 `PackedSnow` / `GlazeIce` 与元素化学矩阵常数一致性；
+   - `wpe::tests::snow_and_ice_materials_reduce_grip_and_first_jump_impulse_in_hero_sim` — 校验主角在积雪与冰面滑行距离显著更长且一段起跳高度严格低于草地；
+   - `wpe::tests::east_mountain_hard_mushroom_gates_exceed_hero_double_jump_yet_clear_with_mushroom` — 校验东翼必经蘑菇高崖严格超出二段跳上限，且借弹性蘑菇可稳定跃上；
+   - `wpe::tests::mushroom_bounce_compresses_and_launches_hero_end_to_end` — 端到端校验站上蘑菇触发两阶段压缩下压与高弹发射；
+   - `wpe::tests::all_ch1_static_props_are_grounded_with_zero_clipping` — 校验 `560m × 520m` 全图静态道具及古树根拱零浮空、零穿模；
+   - `wpe::tests::wpe_auto_detects_and_fixes_floating_roots_and_solid_clipping` — 故意注入浮空树根与穿模实体时，WPE 自动检测并修复为零缺陷；
+   - `wpe::tests::rescuing_sprites_awakens_water_mother_and_unlocks_water_morph_exit` — 校验救回 8 只水元素子嗣唤醒水元素母灵、教会水形态及全地图交互状态（含花苞落停）原子落盘无损往返；
+   - `sim::tests::valley_of_water_spirit_lantern_teleport_combat_and_water_exit_work` — 端到端校验石灯点燃与雪峰一键传送回山脚、甲虫踩壳战斗、水幕门阻挡原墨/放行水形态通关；
+   - `vfx::tests::vfx_emits_bounded_finite_particles_and_ribbons_for_lanterns_sprites_and_mushrooms` — 验证石灯、水元素母灵/子嗣与蘑菇弹射柔边粒子及烟带受顶点上限保护。

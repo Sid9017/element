@@ -1,5 +1,5 @@
-//! Fixed-rate interactions in world space, with isolated multi-tier 2D wave fields
-//! for both the lower curving creek and the upper cliff spring pool.
+//! Fixed-rate sliding local `80m × 80m` physics clipmap (wind, grass bending, water waves,
+//! moisture & snow/grass trample) centered dynamically around Hero anywhere in the 560m × 520m world.
 use super::{
     input::ActionInput,
     scene::{scene, smooth, water_tier_at, Rng, CASCADE_PLUNGE, POST, WHEEL_PLUNGE},
@@ -7,11 +7,12 @@ use super::{
     sound::Sfx,
 };
 
-pub const N: usize = 280;
-pub const DX: f32 = 0.58;
+/// 160 × 160 cells @ 0.50m = 80m × 80m high-precision sliding window (3x faster CPU, constant O(1) cost!).
+pub const N: usize = 160;
+pub const DX: f32 = 0.50;
 const CELLS: usize = N * N;
 const STEP: f32 = 1. / 60.;
-const ORIGIN: f32 = -(N as f32) * DX * 0.5;
+const SNAP: f32 = 4.0; // Snap sliding window origin in 4m increments (8 cells)
 
 #[derive(Default, Clone, Copy)]
 struct Site {
@@ -37,11 +38,11 @@ struct Cell {
 }
 
 pub struct Environment {
+    origin: [f32; 2],
     sites: Vec<Site>,
     cells: Vec<Cell>,
     next: Vec<Cell>,
     rng: Rng,
-    /// Stochastic full-valley breeze wave state driven purely by physics (non-periodic, natural variance).
     breeze_min_quiet: f32,
     breeze_age: f32,
     breeze_dur: f32,
@@ -51,7 +52,6 @@ pub struct Environment {
     breeze_just_started: bool,
     breeze_level: f32,
     breeze_enabled: bool,
-    /// 0.06 = Chapter 1 stagnant shallow water, 1.0 = full flowing river & waterfall.
     pub water_flow: f32,
     elapsed: f32,
     sim_time: f32,
@@ -59,47 +59,38 @@ pub struct Environment {
     pub samples: Vec<[f32; 4]>,
 }
 
-fn position(i: usize) -> (f32, f32) {
-    (ORIGIN + (i % N) as f32 * DX, ORIGIN + (i / N) as f32 * DX)
-}
-
-fn index(x: f32, z: f32) -> usize {
-    let cell = |v: f32| ((v - ORIGIN) / DX).round().clamp(1., (N - 2) as f32) as usize;
-    cell(z) * N + cell(x)
+fn sample_site(x: f32, z: f32, col: usize, row: usize) -> Site {
+    let map = scene();
+    let ground = map.terrain(x, z);
+    let water_tier = water_tier_at(x, z);
+    let (u, v) = map.gate.local(x, z);
+    let post = (u.abs() - POST).hypot(v) < 0.34;
+    let lamp = map.lamps.iter().any(|lamp| (x - lamp.x).hypot(z - lamp.z) < 0.38);
+    let slope = (map.terrain(x + DX, z) - ground).hypot(map.terrain(x, z + DX) - ground) / DX;
+    let rim = col.min(N - 1 - col).min(row).min(N - 1 - row) as f32;
+    Site {
+        water_tier,
+        fuel: water_tier == 0 && !post && !lamp && slope < 1.2 && ground < 82.0,
+        shelter: if lamp || post {
+            0.12
+        } else {
+            1. - 0.68 * smooth(0.63, 2.7, slope)
+        },
+        damping: 0.968 - 0.25 * (1. - smooth(1., 12., rim)),
+    }
 }
 
 impl Environment {
     pub fn new() -> Self {
-        let map = scene();
-        let sites = (0..CELLS)
-            .map(|i| {
-                let (x, z) = position(i);
-                let ground = map.terrain(x, z);
-                let h = map.floor(x, z);
-                let water_tier = water_tier_at(x, z);
-                let (u, v) = map.gate.local(x, z);
-                let post = (u.abs() - POST).hypot(v) < 0.34;
-                let lamp = map.lamps.iter().any(|lamp| (x - lamp.x).hypot(z - lamp.z) < 0.38);
-                let slope = (map.terrain(x + DX, z) - ground).hypot(map.terrain(x, z + DX) - ground) / DX;
-                let rim = (i % N).min(N - 1 - i % N).min(i / N).min(N - 1 - i / N) as f32;
-                Site {
-                    water_tier,
-                    fuel: water_tier == 0 && h <= ground + 0.02 && !post && !lamp && slope < 1.2,
-                    shelter: if lamp || post {
-                        0.12
-                    } else {
-                        1. - 0.68 * smooth(0.63, 2.7, slope)
-                    },
-                    damping: 0.968 - 0.25 * (1. - smooth(1., 12., rim)),
-                }
-            })
-            .collect();
+        let half = (N as f32) * DX * 0.5;
+        let ox = (super::scene::RING_CENTER.0 / SNAP).round() * SNAP - half;
+        let oz = (super::scene::RING_CENTER.1 / SNAP).round() * SNAP - half;
         let mut env = Self {
-            sites,
+            origin: [ox, oz],
+            sites: vec![Site::default(); CELLS],
             cells: vec![Cell::default(); CELLS],
             next: vec![Cell::default(); CELLS],
             rng: Rng(0x93affa13),
-            // Randomized lull + stochastic Poisson trigger so gusts feel organic, never metronomic.
             breeze_min_quiet: 4.5,
             breeze_age: 0.,
             breeze_dur: 7.4,
@@ -109,33 +100,98 @@ impl Environment {
             breeze_just_started: false,
             breeze_level: 0.,
             breeze_enabled: false,
-            water_flow: 0.06,
+            water_flow: 0.22,
             elapsed: 0.,
             sim_time: 0.,
             wet_feet: 0.,
             samples: vec![[0.; 4]; CELLS * 2],
         };
-        for c in &mut env.cells {
-            c.wind = [0.0, 0.0];
-            c.bend = [0.0, 0.0];
-        }
+        env.rebuild_sites();
         env
+    }
+
+    pub fn origin(&self) -> [f32; 2] {
+        self.origin
+    }
+
+    #[inline]
+    fn position(&self, i: usize) -> (f32, f32) {
+        (
+            self.origin[0] + (i % N) as f32 * DX,
+            self.origin[1] + (i / N) as f32 * DX,
+        )
+    }
+
+    #[inline]
+    fn index(&self, x: f32, z: f32) -> usize {
+        let col = ((x - self.origin[0]) / DX).round().clamp(1., (N - 2) as f32) as usize;
+        let row = ((z - self.origin[1]) / DX).round().clamp(1., (N - 2) as f32) as usize;
+        row * N + col
+    }
+
+    fn rebuild_sites(&mut self) {
+        for row in 0..N {
+            let z = self.origin[1] + row as f32 * DX;
+            for col in 0..N {
+                let x = self.origin[0] + col as f32 * DX;
+                self.sites[row * N + col] = sample_site(x, z, col, row);
+            }
+        }
+    }
+
+    /// Recenter sliding 80m × 80m clipmap around Hero when Hero moves > 10m from center.
+    fn maybe_recenter(&mut self, hero_x: f32, hero_z: f32) {
+        let half = (N as f32) * DX * 0.5;
+        let cx = self.origin[0] + half;
+        let cz = self.origin[1] + half;
+        if (hero_x - cx).abs() < 10.0 && (hero_z - cz).abs() < 10.0 {
+            return;
+        }
+        let new_ox = (hero_x / SNAP).round() * SNAP - half;
+        let new_oz = (hero_z / SNAP).round() * SNAP - half;
+        let shift_x = ((new_ox - self.origin[0]) / DX).round() as isize;
+        let shift_z = ((new_oz - self.origin[1]) / DX).round() as isize;
+        if shift_x == 0 && shift_z == 0 {
+            return;
+        }
+        let mut shifted_cells = vec![Cell::default(); CELLS];
+        let mut shifted_sites = vec![Site::default(); CELLS];
+        for row in 0..N {
+            let src_row = row as isize + shift_z;
+            let wz = new_oz + row as f32 * DX;
+            for col in 0..N {
+                let src_col = col as isize + shift_x;
+                let dst = row * N + col;
+                if src_row >= 0 && src_row < N as isize && src_col >= 0 && src_col < N as isize {
+                    let src = (src_row as usize) * N + (src_col as usize);
+                    shifted_cells[dst] = self.cells[src];
+                    shifted_sites[dst] = self.sites[src];
+                } else {
+                    let wx = new_ox + col as f32 * DX;
+                    shifted_sites[dst] = sample_site(wx, wz, col, row);
+                }
+            }
+        }
+        self.origin = [new_ox, new_oz];
+        self.cells = shifted_cells;
+        self.sites = shifted_sites;
     }
 
     pub fn breeze_intensity(&self) -> f32 {
         self.breeze_level
     }
 
+    #[allow(dead_code)]
     pub fn set_breeze_enabled(&mut self, enabled: bool) {
         self.breeze_enabled = enabled;
     }
 
+    #[allow(dead_code)]
     pub fn trigger_breeze(&mut self) {
         self.breeze_active = true;
         self.breeze_age = 0.;
         self.breeze_dur = self.rng.range(6.2, 8.8);
         self.breeze_strength = self.rng.range(0.68, 1.12);
-        // Subtle random oblique angle around SE -> NW (-152° ± 20°), never pure horizontal/vertical.
         let ang = -2.65 + self.rng.range(-0.34, 0.34);
         self.breeze_dir = [ang.cos(), ang.sin()];
         self.breeze_just_started = true;
@@ -148,11 +204,12 @@ impl Environment {
     }
 
     pub fn wind(&self, x: f32, z: f32) -> [f32; 2] {
-        self.cells[index(x, z)].wind
+        self.cells[self.index(x, z)].wind
     }
 
+    #[allow(dead_code)]
     pub fn surface(&self, x: f32, z: f32) -> f32 {
-        self.cells[index(x, z)].height
+        self.cells[self.index(x, z)].height
     }
 
     pub fn step(&mut self, dt: f32, hero: &mut Hero, mut input: ActionInput, mut play: impl FnMut(Sfx)) {
@@ -161,6 +218,7 @@ impl Environment {
             *self = Self::new();
             return;
         }
+        self.maybe_recenter(hero.x, hero.z);
         let mut left = dt;
         while left > 0.000001 {
             let h = left.min(STEP);
@@ -188,7 +246,6 @@ impl Environment {
         }
     }
 
-    /// Full-valley breeze decay (periodic auto-trigger disabled; only manual/puzzle wind triggers run).
     fn update_breeze(&mut self) {
         if self.breeze_active {
             self.breeze_age += STEP;
@@ -217,7 +274,6 @@ impl Environment {
         self.update_breeze();
         let breeze = self.breeze_level;
         let [bdx, bdz] = self.breeze_dir;
-        let front_s = -82.0 + (self.breeze_age / self.breeze_dur.max(1.)).clamp(0., 1.) * 164.0;
         let [water, air, fire, earth] = hero.weights;
         let wet = hero.wet();
         if wet {
@@ -238,7 +294,6 @@ impl Environment {
         let radius = hero.radius();
         let active = hero.height < 0.10;
         let t = self.sim_time;
-        // Plunge ripples scale smoothly with river water_flow (near-zero in stagnant Ch.1, lively when restored!).
         let flow_k = smooth(0.15, 0.85, self.water_flow);
         let cascade_pulse = ((t * 14.2).sin() * 0.0055 + (t * 21.7).cos() * 0.0032) * flow_k;
         let wheel_pulse = ((t * 16.5).sin() * 0.0046 + (t * 9.8).cos() * 0.0028) * flow_k;
@@ -247,131 +302,126 @@ impl Environment {
             for k in 1..N - 1 {
                 let i = j * N + k;
                 let site = self.sites[i];
-                let (x, z) = position(i);
+                let (x, z) = self.position(i);
                 let (dx, dz) = (x - hero.x, z - hero.z);
                 let d2 = dx * dx + dz * dz;
-                let near = d2 < 2.9;
+                let near = d2 < 3.2;
                 let d = if near { d2.sqrt() } else { 2. };
-                let touch = proximity * (1. - smooth(0.14, radius + 0.23, d));
+                let touch = proximity * (1. - smooth(0.14, radius + 0.25, d));
                 let mut c = self.cells[i];
 
                 let [wx, wz] = c.wind;
                 let sx = if wx < 0. { i + 1 } else { i - 1 };
                 let sz = if wz < 0. { i + N } else { i - N };
-                let a = (wx.abs() * STEP / DX).min(1.);
-                let b = (wz.abs() * STEP / DX).min(1.);
-                let mut force = [0.; 2];
-                if near {
-                    let push = 1. - smooth(0.04, 0.91 + air * 0.75, d);
-                    let radial = push * proximity / (0.23 + d);
-                    let burst = hero.impact * (1. + earth * 1.4) * 9.;
-                    let drag = 3.3 * proximity * push;
-                    let spread = radial * (pace * 2.6 + air * 16. + burst);
-                    let spin = air * radial * 19.;
-                    force = [
-                        hero.vx * drag + dx * spread + dz * spin,
-                        hero.vz * drag + dz * spread - dx * spin,
-                    ];
+                let advect = |a: [f32; 2], b: [f32; 2], s: f32| {
+                    let s = (s * STEP / DX).min(0.45);
+                    [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]
+                };
+                let mut w = advect(c.wind, self.cells[sx].wind, wx.abs());
+                w = advect(w, self.cells[sz].wind, wz.abs());
+                let neighbors = [i - 1, i + 1, i - N, i + N];
+                let avg = neighbors.iter().fold([0., 0.], |a, &n| [a[0] + self.cells[n].wind[0], a[1] + self.cells[n].wind[1]]);
+                w[0] += (avg[0] * 0.25 - w[0]) * 0.16;
+                w[1] += (avg[1] * 0.25 - w[1]) * 0.16;
+
+                let mut target_w = [0.0_f32, 0.0_f32];
+                if breeze > 0.005 {
+                    let w_boost = breeze * 3.8 * site.shelter;
+                    target_w[0] += bdx * w_boost;
+                    target_w[1] += bdz * w_boost;
                 }
-                // Full-valley physics wind wave along randomized oblique direction [bdx, bdz].
-                let s_coord = bdx * x + bdz * z;
-                let cross = -bdz * x + bdx * z;
-                let wave_band = if self.breeze_active {
-                    let ds = (s_coord - front_s + 3.2 * (cross * 0.16 + t * 0.85).sin()) / 18.0;
-                    (-ds * ds).exp()
+                w[0] += (target_w[0] - w[0]) * 0.07;
+                w[1] += (target_w[1] - w[1]) * 0.07;
+                if near {
+                    let swirl = (1. - smooth(0., 1.85, d)) * (0.28 + air * 1.45);
+                    w[0] += (hero.vx * 0.55 + dx * air * 1.2) * swirl * STEP * 8.0;
+                    w[1] += (hero.vz * 0.55 + dz * air * 1.2) * swirl * STEP * 8.0;
+                }
+                c.wind = [w[0].clamp(-6.5, 6.5), w[1].clamp(-6.5, 6.5)];
+
+                let push_x = c.wind[0] * 0.24 * site.shelter;
+                let push_z = c.wind[1] * 0.24 * site.shelter;
+                let (mut bx, mut bz) = (c.bend[0], c.bend[1]);
+                let (mut rx, mut rz) = (c.rate[0], c.rate[1]);
+                rx += ((push_x - bx) * 26. - rx * 6.8) * STEP;
+                rz += ((push_z - bz) * 26. - rz * 6.8) * STEP;
+                if near && touch > 0.01 {
+                    let inv = 1. / d.max(0.18);
+                    rx += dx * inv * touch * 11. * STEP;
+                    rz += dz * inv * touch * 11. * STEP;
+                }
+                bx = (bx + rx * STEP).clamp(-1.4, 1.4);
+                bz = (bz + rz * STEP).clamp(-1.4, 1.4);
+                c.bend = [bx, bz];
+                c.rate = [rx, rz];
+
+                let press_target = if near && active {
+                    (1. - smooth(0.10, radius * 1.25, d)) * (0.55 + 0.35 * earth)
                 } else {
                     0.
                 };
-                let full_breeze = breeze * (0.62 + 1.55 * wave_band) * (0.85 + 0.15 * (s_coord * 0.62 - t * 2.2).sin());
-                let eddy = 0.32 * full_breeze * (cross * 0.44 + t * 1.5).cos();
-                let target_wind = [
-                    bdx * 2.75 * full_breeze - bdz * eddy,
-                    bdz * 2.75 * full_breeze + bdx * eddy,
-                ];
-                for axis in 0..2 {
-                    let advect = |p: usize| self.cells[p].wind[axis];
-                    let from = (advect(i) * (1. - a) + advect(sx) * a) * (1. - b)
-                        + (advect(sz) * (1. - a) + advect(sx + sz - i) * a) * b;
-                    let blend = if self.breeze_active { 0.045 } else { 0.022 };
-                    let velocity = (from + (target_wind[axis] - from) * blend + STEP * force[axis]) * site.shelter;
-                    c.wind[axis] = velocity.clamp(-5., 5.);
+                if press_target > c.pressed {
+                    c.pressed = press_target;
+                } else {
+                    c.pressed = (c.pressed - STEP * 0.32).max(0.);
                 }
 
                 if site.water_tier > 0 {
-                    let tier = site.water_tier;
-                    let difference = |q: usize| {
-                        if self.sites[q].water_tier == tier {
-                            self.cells[q].height - c.height
-                        } else {
-                            0.
-                        }
-                    };
-                    let axial = difference(i - 1) + difference(i + 1) + difference(i - N) + difference(i + N);
-                    let diagonals =
-                        difference(i - N - 1) + difference(i - N + 1) + difference(i + N - 1) + difference(i + N + 1);
-                    let laplacian = (4. * axial + diagonals) / 6.;
-                    // Tighter, crisper low-viscosity ripple footprint for hero & plunge points.
-                    let same_tier = if tier == hero_tier { 1. } else { 0. };
-                    let merge_soft = 1. - 0.45 * hero.water_merge;
-                    let pressure = same_tier
-                        * immersion
-                        * (1. - smooth(0., radius * 0.90 + 0.18, d))
-                        * (1. + earth * 0.55)
-                        * merge_soft;
-                    let displaced = pressure - c.pressure;
-                    c.pressure = pressure;
-
-                    let mut inflow = 0.;
-                    if tier == 1 {
-                        let dc = (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1);
-                        if dc < 0.62 {
-                            inflow += cascade_pulse * (1. - smooth(0.08, 0.62, dc));
-                        }
-                        let dw = (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1);
-                        if dw < 0.52 {
-                            inflow += wheel_pulse * (1. - smooth(0.06, 0.52, dw));
+                    let mut sum = 0.;
+                    let mut count = 0.;
+                    for &n in &neighbors {
+                        if self.sites[n].water_tier == site.water_tier {
+                            sum += self.cells[n].height;
+                            count += 1.;
                         }
                     }
-
-                    let wave_accel = 3.25_f32.powi(2) * laplacian / (DX * DX);
-                    let shear = (self.cells[i - 1].wind[0] - self.cells[i + 1].wind[0] + self.cells[i - N].wind[1]
-                        - self.cells[i + N].wind[1])
-                        * 0.025;
-                    c.vertical = (c.vertical + STEP * (wave_accel + shear)) * site.damping;
-                    c.height = (c.height + STEP * c.vertical + displaced * (0.042 + hero.splash * 0.028) + inflow)
-                        .clamp(-0.075, 0.075);
+                    let lap = if count > 0. { sum / count - c.height } else { 0. };
+                    let mut v = (c.vertical + lap * 46. * STEP) * site.damping;
+                    if near && site.water_tier == hero_tier && immersion > 0.01 {
+                        let ring = 1. - smooth(0.12, radius + 0.35, d);
+                        v -= (pace * 0.42 + hero.splash * 2.8) * ring * immersion * STEP * 5.2;
+                    }
+                    if (x - CASCADE_PLUNGE.0).hypot(z - CASCADE_PLUNGE.1) < 1.35 {
+                        v += cascade_pulse;
+                    }
+                    if (x - WHEEL_PLUNGE.0).hypot(z - WHEEL_PLUNGE.1) < 1.35 {
+                        v += wheel_pulse;
+                    }
+                    c.vertical = v.clamp(-1.8, 1.8);
+                    c.height = (c.height + c.vertical * STEP).clamp(-0.22, 0.22);
                     c.moisture = 1.;
-                } else if site.fuel {
-                    c.moisture = (c.moisture - STEP * 0.15).max(touch * (water + 0.64 * self.wet_feet).min(1.));
-                    let warmth = if active && !wet {
-                        fire * touch * (1. - c.moisture).powi(2)
+                } else {
+                    c.height = 0.;
+                    c.vertical = 0.;
+                    let add_wet = if near && (water > 0.15 || self.wet_feet > 0.05) {
+                        touch * (water * 0.9 + self.wet_feet * 0.45)
                     } else {
                         0.
                     };
-                    c.heat = (c.heat + STEP * (warmth * 17. - c.heat * (2.05 + 16. * c.moisture))).clamp(0., 1.);
-                    if c.heat > 0.33 {
-                        c.charred = (c.charred + STEP * (c.heat - 0.33) * 9.).min(1.);
-                        c.recovery = 2.6;
-                    } else {
-                        c.recovery = (c.recovery - STEP).max(0.);
-                        if c.recovery == 0. {
-                            c.charred = (c.charred - STEP * (0.18 + 0.24 * c.moisture)).max(0.);
-                        }
-                    }
-                    c.pressed = (c.pressed - STEP * (1.1 - 0.45 * earth)).max(touch * (0.70 + earth * 0.30));
-                    for axis in 0..2 {
-                        let w = c.wind[axis];
-                        let dir = [dx, dz][axis] / (d + 0.04);
-                        let target = (w * (0.17 + 0.050 * w.abs()) + 1.6 * touch * dir).clamp(-1.3, 1.3);
-                        c.rate[axis] += STEP * (145. * (target - c.bend[axis]) - 12.5 * c.rate[axis]);
-                        c.bend[axis] += STEP * c.rate[axis];
-                    }
+                    c.moisture = (c.moisture + add_wet * STEP * 2.5 - STEP * 0.11).clamp(0., 1.);
                 }
+
+                if site.fuel && fire > 0.2 && near && touch > 0.05 {
+                    c.heat = (c.heat + fire * touch * STEP * 2.2 * (1. - c.moisture * 0.7)).min(1.);
+                } else {
+                    c.heat = (c.heat - STEP * 0.55).max(0.);
+                }
+                if c.heat > 0.25 {
+                    c.charred = (c.charred + c.heat * STEP * 1.1).min(1.);
+                    c.recovery = 0.;
+                } else if c.charred > 0. {
+                    c.recovery += STEP * 0.08;
+                    c.charred = (c.charred - STEP * 0.045 * c.recovery.min(1.)).max(0.);
+                }
+
+                c.pressure = 0.;
                 self.next[i] = c;
-                self.samples[i] = [c.bend[0], c.bend[1], c.charred, c.heat];
-                self.samples[CELLS + i] = [c.height, c.moisture, c.pressed, c.vertical];
             }
         }
         std::mem::swap(&mut self.cells, &mut self.next);
+        for (i, c) in self.cells.iter().enumerate() {
+            self.samples[i] = [c.bend[0], c.bend[1], c.charred, c.heat];
+            self.samples[CELLS + i] = [c.height, c.moisture, c.pressed, 0.];
+        }
     }
 }

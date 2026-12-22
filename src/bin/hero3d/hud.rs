@@ -1,11 +1,11 @@
 //! Dynamic dry-brush ink HUD: starts short with only Origin Black, smoothly extends
 //! its brush stroke and blooms each newly unlocked element icon (no red tassel, zero text).
 use super::{
-    encounters::CarriedProp,
     garden::rgb,
-    scene::{LANTERN_COUNT, LANTERN_POS},
+    scene::{lantern_positions, LANTERN_COUNT},
     sim::{Form, Hero, FORMS, SCALE},
     story::{InteractivePrompt, PromptKey, Story},
+    world_spec::SPRITE_GOAL,
 };
 use raylib_sys::{self as rl, Camera3D, Color, Vector2 as P, Vector3 as V};
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -126,7 +126,6 @@ fn unlock_pop(u: f32) -> f32 {
 }
 
 pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
-    let carried = story.encounters.carried;
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
@@ -152,27 +151,22 @@ pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale
     }
     diamond(P::new(cord_end + 1., 96.), 2.5, gold);
 
-    // Subtle zero-text ink-and-gold carried relic emblem tucked beside the jump cord (replaces head-mounted prop!)
-    if carried != CarriedProp::None {
-        let bp = P::new(cord_end + 20., 96.);
-        circle(bp, 11.5, ink.alpha(0.92));
-        unsafe {
-            rl::DrawRing(bp, 10.2, 11.4, 0., 360., 32, gold.alpha(0.88));
-        }
-        match carried {
-            CarriedProp::FlatStone => {
-                tri(bp + P::new(-6.5, 2.2), bp + P::new(-4.0, -3.5), bp + P::new(5.5, -2.5), rgb(0xd8cfb4));
-                tri(bp + P::new(-6.5, 2.2), bp + P::new(5.5, -2.5), bp + P::new(6.8, 2.8), rgb(0xc4ba9e));
-            }
-            CarriedProp::HardwoodWedge => {
-                tri(bp + P::new(-6.5, 3.8), bp + P::new(6.2, -4.0), bp + P::new(6.2, 3.8), rgb(0xd99e5b));
-            }
-            CarriedProp::ResonantStone => {
-                unsafe {
-                    rl::DrawRing(bp, 3.2, 6.8, 0., 360., 32, rgb(0x98eee8));
-                }
-            }
-            CarriedProp::None => {}
+    // Zero-text Water Sprite Rescue Counter right beside jump cord: 8 turquoise droplets (goal = 8!)
+    {
+        let delivered = story.encounters.delivered_count();
+        let following = story.encounters.rescued_count().saturating_sub(delivered);
+        let base_x = cord_end + 18.0;
+        for i in 0..SPRITE_GOAL {
+            let dp = P::new(base_x + i as f32 * 13.5, 96.0);
+            let col = if i < delivered {
+                rgb(0x4be6ff)
+            } else if i < delivered + following {
+                rgb(0xfff1a8)
+            } else {
+                ink.alpha(0.55)
+            };
+            circle(dp, 5.2, ink.alpha(0.9));
+            circle(dp, 3.8, col);
         }
     }
 
@@ -432,29 +426,31 @@ pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
         );
     }
 
-    // Project 8 winding lantern world coordinates cleanly onto the zero-text ink vein card!
+    // Project 5 Strategic Stone Lanterns (Hub Foot Anchor + 3 Wing Summits + Mid-Camp) onto zero-text ink map!
+    let lpos = lantern_positions();
     let to_pt = |(lx, lz): (f32, f32)| -> P {
-        let u = (lx + 50.0) / 110.0;
-        let v = (lz + 60.0) / 110.0;
+        let u = (lx + 240.0) / 480.0;
+        let v = (lz + 230.0) / 340.0;
         P::new(
-            cx - map_w * 0.45 + u.clamp(0.0, 1.0) * map_w * 0.90,
+            cx - map_w * 0.44 + u.clamp(0.0, 1.0) * map_w * 0.88,
             cy - map_h * 0.42 + v.clamp(0.0, 1.0) * map_h * 0.84,
         )
     };
 
-    for i in 0..LANTERN_COUNT - 1 {
-        let a = to_pt(LANTERN_POS[i]);
-        let b = to_pt(LANTERN_POS[i + 1]);
-        let col = if story.lanterns_lit[i] && story.lanterns_lit[i + 1] {
-            gold.alpha(0.75)
+    // Draw hub-and-spoke golden teleport lines linking Hub Anchor #0 to every wing lantern!
+    let hub_pt = to_pt(lpos[0]);
+    for i in 1..LANTERN_COUNT {
+        let b = to_pt(lpos[i]);
+        let col = if story.lanterns_lit[0] && story.lanterns_lit[i] {
+            gold.alpha(0.80)
         } else {
             dim.alpha(0.45)
         };
-        line(a, b, 3.2, col);
+        line(hub_pt, b, 3.2, col);
     }
 
     for i in 0..LANTERN_COUNT {
-        let p = to_pt(LANTERN_POS[i]);
+        let p = to_pt(lpos[i]);
         let lit = story.lanterns_lit[i];
         let selected = story.fast_travel_cursor == i;
         let current = story.near_lit_lantern == Some(i);
@@ -466,7 +462,7 @@ pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
         }
         if lit {
             circle(p, 13.5, amber.alpha(0.32));
-            circle(p, 9.5, gold);
+            circle(p, 9.5, if i == 0 { rgb(0x63e8ff) } else { gold });
             if current {
                 diamond(p, 4.5, ink);
             }
@@ -478,11 +474,11 @@ pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
         }
     }
 
-    // 3 tiny blossom diamonds at bottom-center showing collected River-Etched Pebbles (zero text!)
-    for i in 0..3 {
-        let p = P::new(cx + (i as f32 - 1.0) * 26.0, cy + map_h * 0.5 + 4.0);
-        let found = story.encounters.pebbles_found[i];
-        diamond(p, 7.0, if found { ivory } else { dim.alpha(0.45) });
+    // 8 tiny turquoise droplets at bottom-center showing rescued/delivered Water Sprites (zero text!)
+    let delivered = story.encounters.delivered_count();
+    for i in 0..SPRITE_GOAL {
+        let p = P::new(cx + (i as f32 - 3.5) * 20.0, cy + map_h * 0.5 + 4.0);
+        circle(p, 5.5, if i < delivered { rgb(0x52e8ff) } else { dim.alpha(0.45) });
     }
 
     unsafe {

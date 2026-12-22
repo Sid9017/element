@@ -7,30 +7,24 @@
 //!   3. Opaque + transparent world color pass (`rt_scene`: terrain, grass, 28 Tripo GLBs, hero, story, water)
 //!   4. Fullscreen Matte Gouache post-process (warm-slate micro-outline + storybook vignette + gentle ACES)
 use super::{
-    encounters::{
-        lerp2, B2_SHORTCUT_END, B2_SHORTCUT_START, BRAMBLE_GATE_POS, CHAIN1_END, CHAIN1_START, CHAIN2_END,
-        CHAIN2_START, CRACKED_SLAB_POS, CRUMBLE_STONES, DEADFALL_END, DEADFALL_PUSH, MUSHROOMS, PAD_POS, PEBBLE_POS,
-        RIDGE_STONE_END, RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, WEIGHT_STONE_START,
-    },
-    scene::{
-        smooth, terrain, LANTERN_COUNT, LANTERN_POS, RESONANCE_PILLAR_POS, SW_COVE_CENTER, Z4_WATER_LEVEL,
-    },
+    garden::Garden,
+    scene::{terrain, LANTERN_COUNT},
     sim::Hero,
     story::Story,
+    world_spec::world_spec,
     wpe::{
         ch1_layout, PropKind, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, PROP_COUNT,
     },
 };
 use raylib_sys::{self as rl, Camera3D, Matrix, Vector3 as V};
-use std::f32::consts::TAU;
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
 pub const SHADOW_SIZE: i32 = 2048;
-const SHADOW_EXTENT: f32 = 14.5;
-const SHADOW_DIST: f32 = 26.0;
+const SHADOW_EXTENT: f32 = 18.0;
+const SHADOW_DIST: f32 = 42.0;
 const SHADOW_NEAR: f32 = 1.0;
-const SHADOW_FAR: f32 = 60.0;
+const SHADOW_FAR: f32 = 110.0;
 
 pub const SUN_DIR_RAW: [f32; 3] = [-0.56, 0.74, -0.37];
 
@@ -282,10 +276,11 @@ void main() {
     light = mix(light, vec3(1.12, 1.08, 0.95), topSun * 0.28);
     vec3 color = albedo * light * ao + albedo * lanternGlow;
 
-    // Gentle distant spring mist far from camera focus (keeps foreground 100% crisp)
+    // Wide alpine horizon mist matching `grove.frag` (keeps +116m snow summit visible!)
     float distFromTarget = length(vWorldPos.xz - uParams.zw);
-    float haze = smoothstep(22.0, 44.0, distFromTarget) * 0.26;
-    color = mix(color, vec3(0.68, 0.86, 0.84), haze);
+    float haze = smoothstep(58.0, 230.0, distFromTarget) * 0.40;
+    vec3 mistCol = mix(vec3(0.70, 0.87, 0.86), vec3(0.80, 0.90, 0.96), smoothstep(45.0, 100.0, vWorldPos.y));
+    color = mix(color, mistCol, haze);
     float outAlpha = (uHeroFeet.y > 1.5) ? mix(1.0, 0.24, lens) : 1.0;
     finalColor = vec4(color, outAlpha);
 }
@@ -571,10 +566,9 @@ fn build_ch1_instances() -> Vec<PropInstance> {
         })
         .collect()
 }
-fn populate_dynamic_instances(out: &mut Vec<PropInstance>, hero: &Hero, story: &Story) {
+fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: &Story) {
     out.clear();
     let enc = &story.encounters;
-    let t = hero.time;
     let mut push = |kind: PropKind, pos: V, rot_rad: V, scale: V, tint: [f32; 3], cull: f32| {
         out.push(PropInstance {
             kind,
@@ -586,155 +580,67 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, hero: &Hero, story: &
         });
     };
 
-    // #5 Branch 1: 3 Springy Bounce-Cap Mushroom Clusters (`20_bounce_mushroom_cluster`)
-    // Driven by WPE ElasticPadState (compression dip -> launch overshoot -> damped wobble)
-    // aligned strictly with `dynamic_floor` cap height so Hero never clips into the cap!
-    for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
-        let y = terrain(mx, mz);
-        let (sxz_m, sy_m) = enc.shrooms[i].scale_factors();
+    // Dynamic Bounce-Cap Mushrooms (red foothill/mid-mountain & ice-tinted alpine Frost Mushrooms use Tripo GLB #20 until Tripo #34!)
+    for (i, sh) in enc.shrooms.iter().enumerate() {
+        let (sxz_m, sy_m) = sh.pad.scale_factors();
         let sy = MUSHROOM_BASE_SCALE_Y * sy_m;
         let sxz = MUSHROOM_BASE_SCALE_XZ * sxz_m;
+        let tint_col = if sh.frost { [0.52, 0.96, 1.38] } else { [1.0, 1.0, 1.0] };
         push(
             PropKind::Mushroom,
-            V::new(mx, y - MUSHROOM_EMBED_M, mz),
+            V::new(sh.x, sh.base_y - MUSHROOM_EMBED_M, sh.z),
             V::new(0.0, i as f32 * 1.45 + 0.3, 0.0),
             V::new(sxz, sy, sxz),
-            [1.0, 1.0, 1.0],
-            2.0,
+            tint_col,
+            2.4,
         );
     }
 
-    // #3/#6/#10/#12: All 5 Pushable Rolling Counterweight Boulders (`12_rolling_counterweight_stone`)
-    for &(start, end, slide, r) in &[
-        (RIDGE_STONE_START, RIDGE_STONE_END, enc.ridge_slide, 0.48_f32),
-        (WEIGHT_STONE_START, PAD_POS, enc.weight_slide, 0.46),
-        (B2_SHORTCUT_START, B2_SHORTCUT_END, enc.b2_shortcut_slide, 0.52),
-        (CHAIN1_START, CHAIN1_END, enc.chain1_slide, 0.48),
-        (CHAIN2_START, CHAIN2_END, enc.chain2_slide, 0.52),
-    ] {
-        let (x, z) = lerp2(start, end, slide);
-        let sc = (r * 2.0 / 0.96).clamp(0.82, 1.20);
-        let roll = slide * TAU * 1.4;
+    // West Creek Ridable Vine Wooden Rafts (`05_vine_wooden_raft.glb`)
+    for (i, raft) in enc.rafts.iter().enumerate() {
         push(
-            PropKind::RollingBoulder,
-            V::new(x, terrain(x, z) - 0.05, z),
-            V::new(roll * 0.45, (end.0 - start.0).atan2(end.1 - start.1), 0.0),
-            V::new(sc, sc, sc),
+            PropKind::VineRaft,
+            V::new(raft.x, crate::scene::CREEK_WATER_LEVEL - 0.14, raft.z),
+            V::new(0.0, if i == 0 { 0.08 } else { -0.10 }, 0.0),
+            V::new(1.12, 1.05, 1.12),
             [1.0, 1.0, 1.0],
-            2.0,
-        );
-    }
-
-    // #8 Cracked Weathered Cap Slab (`13_cracked_weather_slab`)
-    if !enc.slab_broken {
-        let (sx, sz) = CRACKED_SLAB_POS;
-        push(
-            PropKind::CrackedSlab,
-            V::new(sx, terrain(sx, sz) - 0.04, sz),
-            V::new(0.0, 0.25, 0.0),
-            V::new(1.22, 1.05, 1.15),
-            [1.0, 1.0, 1.0],
-            2.5,
-        );
-    }
-    // #10 Branch 2: 3 Shaking Crumbling Stepping Stones (`13_cracked_weather_slab`)
-    for (i, &(cx, cz)) in CRUMBLE_STONES.iter().enumerate() {
-        if enc.crumble_timer[i] < 0.8 {
-            let shake = if enc.crumble_timer[i] > 0.0 { (t * 45.0).sin() * 0.08 } else { 0.0 };
-            push(
-                PropKind::CrackedSlab,
-                V::new(cx + shake, terrain(cx, cz) + 0.05, cz),
-                V::new(0.0, i as f32 * 1.1, 0.0),
-                V::new(0.95, 0.90, 0.95),
-                [1.0, 1.0, 1.0],
-                2.0,
-            );
-        }
-    }
-
-    // #15/#20 Zone 4: Live Tilting Cedar Seesaw Balance Log (`26_seesaw_log_wedge`)
-    {
-        let ax = SEESAW_FAR.0 - SEESAW_NEAR.0;
-        let az = SEESAW_FAR.1 - SEESAW_NEAR.1;
-        let yaw = (-az).atan2(ax);
-        push(
-            PropKind::SeesawLog,
-            V::new(SEESAW_PIVOT.0, Z4_WATER_LEVEL + 0.02, SEESAW_PIVOT.1),
-            V::new(0.0, yaw, -enc.seesaw_angle),
-            V::new(2.05, 0.92, 0.95),
-            [1.0, 1.0, 1.0],
-            4.8,
-        );
-    }
-    // #19 Branch 3: Toppling Deadfall Shortcut Log (`26_seesaw_log_wedge`)
-    {
-        let u = smooth(0.0, 1.0, enc.deadfall_anim);
-        let a = V::new(DEADFALL_PUSH.0, terrain(DEADFALL_PUSH.0, DEADFALL_PUSH.1) + 0.20, DEADFALL_PUSH.1);
-        let b_rest = V::new(DEADFALL_END.0, terrain(DEADFALL_END.0, DEADFALL_END.1) + 0.14, DEADFALL_END.1);
-        let mid = a.lerp(b_rest, 0.14);
-        let dir = b_rest - a;
-        let yaw = (-dir.z).atan2(dir.x);
-        let tilt = (1.0 - u) * 0.52;
-        push(
-            PropKind::SeesawLog,
-            mid,
-            V::new(0.0, yaw, tilt),
-            V::new(1.55, 0.85, 0.85),
-            [1.0, 1.0, 1.0],
-            4.5,
-        );
-    }
-
-    // #32 Boss Bramble Barrier (`21_moss_cushion_vines`)
-    if !enc.boss_cleared {
-        let (bx, bz) = BRAMBLE_GATE_POS;
-        push(
-            PropKind::MossVines,
-            V::new(bx, terrain(bx, bz) - 0.10, bz),
-            V::new(0.0, 0.35, 0.0),
-            V::new(1.55, 1.45, 1.25),
-            [0.88, 0.92, 0.82],
             3.2,
         );
     }
 
-    // #33 Three Collectible River-Etched Pebbles (`11_river_pebble_cluster`)
-    for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
-        if !enc.pebbles_found[i] {
-            let bob = (t * 2.5 + i as f32).sin() * 0.03;
-            push(
-                PropKind::RiverPebble,
-                V::new(px, terrain(px, pz) + 0.08 + bob, pz),
-                V::new(0.0, t * 0.7 + i as f32, 0.0),
-                V::new(0.75, 0.78, 0.75),
-                [1.08, 1.12, 1.10],
-                1.4,
-            );
-        }
-    }
+    // West Gorge Seesaw Wedge (`26_seesaw_log_wedge.glb`) & Waterwheel Mill (`27_wooden_waterwheel_mill.glb`)
+    let ws = world_spec();
+    let (wx, wz) = ws.west_wedge_pos;
+    let tilt = if enc.west_wedge_flipped { 0.24 } else { -0.24 };
+    push(
+        PropKind::SeesawLog,
+        V::new(wx, terrain(wx, wz) - 0.08, wz),
+        V::new(0.0, 0.12, tilt),
+        V::new(1.15, 1.15, 1.15),
+        [1.0, 1.0, 1.0],
+        3.5,
+    );
+    let (mx, mz) = ws.west_waterwheel_pos;
+    push(
+        PropKind::Waterwheel,
+        V::new(mx, terrain(mx, mz) - 0.12, mz),
+        V::new(0.0, 0.42, 0.0),
+        V::new(1.25, 1.25, 1.25),
+        [1.0, 1.0, 1.0],
+        4.2,
+    );
 
-    // #27/#28/#29 Pierced Resonant River Stone (`28_resonant_stone_key`: pedestal or socketed; never balanced on Hero's head!)
-    if !enc.resonant_taken && !enc.resonance_unlocked {
-        let bob = (t * 2.0).sin() * 0.03;
-        push(
-            PropKind::ResonantStone,
-            V::new(SW_COVE_CENTER.0, terrain(SW_COVE_CENTER.0, SW_COVE_CENTER.1) + 0.18 + bob, SW_COVE_CENTER.1),
-            V::new(0.0, t * 0.6, 0.0),
-            V::new(0.95, 0.95, 0.95),
-            [1.05, 1.08, 1.06],
-            1.6,
-        );
-    } else if enc.resonance_unlocked {
-        let (px, pz) = RESONANCE_PILLAR_POS;
-        push(
-            PropKind::ResonantStone,
-            V::new(px, terrain(px, pz) + 0.22, pz),
-            V::new(0.0, 0.3, 0.0),
-            V::new(1.05, 1.05, 1.05),
-            [1.08, 1.12, 1.12],
-            1.8,
-        );
-    }
+    // West Gorge Rolling Counterweight Boulder (`12_rolling_counterweight_stone`)
+    let wb = &enc.west_boulder;
+    let sc = (wb.radius * 2.0 / 0.96).clamp(1.2, 2.4);
+    push(
+        PropKind::RollingBoulder,
+        V::new(wb.x, wb.y - wb.radius * 0.35, wb.z),
+        V::new(wb.x * 0.35, wb.z * 0.25, 0.0),
+        V::new(sc, sc, sc),
+        [1.0, 1.0, 1.0],
+        3.2,
+    );
 }
 
 pub struct GouachePipeline {
@@ -851,16 +757,17 @@ impl GouachePipeline {
             populate_dynamic_instances(&mut self.dynamic_instances, hero, story);
         }
 
+        let ws = world_spec();
         let mut best: [(f32, [f32; 4]); 2] = [(f32::INFINITY, [0.0; 4]), (f32::INFINITY, [0.0; 4])];
         for idx in 0..LANTERN_COUNT {
             let glow = story.lantern_glow[idx];
             if glow <= 0.02 {
                 continue;
             }
-            let (lx, lz) = LANTERN_POS[idx];
-            let ly = terrain(lx, lz) + if idx % 2 == 0 { 1.13 } else { 1.02 };
-            let d2 = (lx - focus.x).powi(2) + (lz - focus.z).powi(2);
-            let entry = [lx, ly, lz, glow];
+            let l = ws.lanterns[idx];
+            let ly = terrain(l.x, l.z) + if idx % 2 == 0 { 1.13 } else { 1.02 };
+            let d2 = (l.x - focus.x).powi(2) + (l.z - focus.z).powi(2);
+            let entry = [l.x, ly, l.z, glow];
             if d2 < best[0].0 {
                 best[1] = best[0];
                 best[0] = (d2, entry);
@@ -939,8 +846,7 @@ impl GouachePipeline {
         cam: Camera3D,
         hero: &Hero,
         cutout_strength: f32,
-        garden_ground: rl::Mesh,
-        garden_props: rl::Mesh,
+        garden: &Garden,
     ) {
         let focus = cam.target;
         let hero_feet = hero.floor() + hero.height;
@@ -948,7 +854,7 @@ impl GouachePipeline {
         unsafe {
             rl::BeginTextureMode(self.rt_gbuf);
             rl::ClearBackground(rl::Color::new(128, 255, 128, 255));
-            rl::rlSetClipPlanes(1.5, 220.0);
+            rl::rlSetClipPlanes(1.0, 620.0);
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
@@ -957,12 +863,12 @@ impl GouachePipeline {
             set_vec4(self.mat_gbuf.shader, c"uHeroCutout", [hero.x, hero_center_y, hero.z, cutout_strength]);
             set_vec4(self.mat_gbuf.shader, c"uHeroFeet", [hero_feet, 1.0, 0.0, 0.0]);
 
-            rl::DrawMesh(garden_ground, self.mat_gbuf, Matrix::identity());
-            rl::DrawMesh(garden_props, self.mat_gbuf, Matrix::identity());
+            garden.draw_ground_for_gbuf(self.mat_gbuf, focus);
+            rl::DrawMesh(garden.props_mesh(), self.mat_gbuf, Matrix::identity());
             if let Some(props) = &self.props {
                 for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
                     let asset = &props[ins.kind as usize];
-                    if asset.writes_gbuf && (ins.pos.x - focus.x).hypot(ins.pos.z - focus.z) <= 32.0 + ins.cull_radius {
+                    if asset.writes_gbuf && (ins.pos.x - focus.x).hypot(ins.pos.z - focus.z) <= 44.0 + ins.cull_radius {
                         draw_model_meshes(&asset.model, self.mat_gbuf, ins.xform);
                     }
                 }
@@ -977,8 +883,8 @@ impl GouachePipeline {
     pub fn begin_scene_pass(&self, cam: Camera3D) {
         unsafe {
             rl::BeginTextureMode(self.rt_scene);
-            rl::ClearBackground(rl::Color::new(146, 198, 190, 255));
-            rl::rlSetClipPlanes(1.5, 220.0);
+            rl::ClearBackground(rl::Color::new(152, 206, 212, 255));
+            rl::rlSetClipPlanes(1.0, 620.0);
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
         }
@@ -1039,7 +945,7 @@ impl GouachePipeline {
         let white_tex = self.white_tex;
         let hero_feet = hero.floor() + hero.height;
         let hero_center_y = hero_feet + 0.36;
-        let max_dist = if pass_mode > 1.5 { 14.0 } else { 36.0 };
+        let max_dist = if pass_mode > 1.5 { 14.0 } else { 56.0 };
         unsafe {
             rl::rlDrawRenderBatchActive();
             rl::rlEnableShader(self.sh_prop.id);
@@ -1216,14 +1122,14 @@ mod tests {
             "Open Still Ring must not falsely trigger foreground terrain cutout"
         );
 
-        // 2. Hero tucked right along the steep southern canyon wall SW of Dolmen Arch (Zone 2 south rim)
-        let (hx, hz) = (35.0_f32, 32.8_f32);
+        // 2. Hero standing right behind the steep north-facing cliff of the East Mountain massif!
+        let (hx, hz) = (150.0_f32, -88.0_f32);
         let hy = terrain(hx, hz);
         let cliff_hero = V::new(hx, hy + 0.36, hz);
         let cliff_cam = cliff_hero + cam_dir * 20.5;
         assert!(
             terrain_occludes_hero(cliff_hero, cliff_cam),
-            "Foreground southern canyon wall blocking Hero must trigger local translucent cutout"
+            "Foreground mountain cliff blocking Hero must trigger local translucent cutout"
         );
     }
 }

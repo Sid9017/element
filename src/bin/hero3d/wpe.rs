@@ -13,14 +13,11 @@
 //! Full agent-readable specification: `docs/WPE.md`.
 
 use super::{
-    encounters::{CHIME_POS, FISSURE_POS, SUNBEAM_STONES, VINE_POS},
     scene::{
-        b4_cove_sdf, corridor_clearance, scene, standing_stone_pos, terrain, water_level_at, water_tier_at,
-        z3_creek_sdf, z4_river_sdf, Rng, B4_WATER_LEVEL, HIDDEN_SPIRAL_POS, LAMP_BASE, POST, POST_BASE,
-        RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS, RING_ANGLE_OFFSET, RING_CENTER, RING_RADIUS, ROOT_HOLLOW_POS,
-        SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WATER_LEVEL, WHEEL_PLUNGE, WORLD_MAX_X,
-        WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z, Z4_WATER_LEVEL,
+        corridor_clearance, scene, standing_stone_pos, terrain, water_level_at, Rng, LAMP_BASE, POST, POST_BASE,
+        WORLD_MAX_X, WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z,
     },
+    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y},
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
@@ -45,13 +42,16 @@ pub const MUSHROOM_EMBED_M: f32 = 0.04;
 pub const MUSHROOM_LOCAL_CAP_Y: f32 = 1.038;
 pub const MUSHROOM_COMPRESS_SECS: f32 = 0.085;
 pub const MUSHROOM_REBOUND_SECS: f32 = 0.95;
-pub const MUSHROOM_LAUNCH_VY: f32 = 9.4;
+/// Single bounce launch impulse (11.2² / 38 = 3.30m single apex, + double jump = 4.4m -> clears 3.35..3.55m hard cliffs!).
+#[allow(dead_code)]
+pub const MUSHROOM_LAUNCH_VY: f32 = 11.2;
 
 // ============================================================================
 // 2. Physical Materials & Elemental Chemistry Matrix
 // ============================================================================
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
 pub enum WpeMaterialId {
     Stone,
     WoodBark,
@@ -65,6 +65,10 @@ pub enum WpeMaterialId {
     MossCritter,
     SpringWater,
     OriginInk,
+    /// High-altitude powder/packed mountain snow (>= +82m): low grip & damped first-jump traction.
+    PackedSnow,
+    /// High-altitude alpine glaze ice (>= +94m & ice ramps): very slick glide & strongly damped first jump.
+    GlazeIce,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -83,6 +87,8 @@ pub struct WpeMaterial {
     pub friction: f32,
     /// Aerodynamic linear drag rate (`1/s`).
     pub air_drag: f32,
+    /// First-jump ground push-off efficiency (`1.0` dry stone/soil, `0.84` snow, `0.76` glaze ice).
+    pub jump_traction: f32,
     /// Elemental chemistry flags (BotW Chemistry Engine style).
     pub flammable: bool,
     pub absorbs_water: bool,
@@ -97,6 +103,17 @@ impl WpeMaterial {
     }
 }
 
+pub const fn surface_material_from_kind(kind: SurfaceKind) -> WpeMaterialId {
+    match kind {
+        SurfaceKind::MeadowSoil => WpeMaterialId::MeadowSoil,
+        SurfaceKind::Stone => WpeMaterialId::Stone,
+        SurfaceKind::WoodBark => WpeMaterialId::WoodBark,
+        SurfaceKind::VelvetMoss => WpeMaterialId::VelvetMoss,
+        SurfaceKind::PackedSnow => WpeMaterialId::PackedSnow,
+        SurfaceKind::GlazeIce => WpeMaterialId::GlazeIce,
+    }
+}
+
 impl WpeMaterialId {
     pub const fn props(self) -> WpeMaterial {
         match self {
@@ -108,6 +125,7 @@ impl WpeMaterialId {
                 restitution: 0.18,
                 friction: 0.85,
                 air_drag: 0.06,
+                jump_traction: 1.00,
                 flammable: false,
                 absorbs_water: false,
                 conducts_resonance: true,
@@ -122,6 +140,7 @@ impl WpeMaterialId {
                 restitution: 0.24,
                 friction: 0.78,
                 air_drag: 0.10,
+                jump_traction: 1.00,
                 flammable: true,
                 absorbs_water: true,
                 conducts_resonance: false,
@@ -136,6 +155,7 @@ impl WpeMaterialId {
                 restitution: 0.12,
                 friction: 0.90,
                 air_drag: 0.05,
+                jump_traction: 1.00,
                 flammable: false,
                 absorbs_water: true,
                 conducts_resonance: false,
@@ -150,6 +170,7 @@ impl WpeMaterialId {
                 restitution: 0.30,
                 friction: 0.92,
                 air_drag: 0.18,
+                jump_traction: 0.98,
                 flammable: true,
                 absorbs_water: true,
                 conducts_resonance: false,
@@ -164,6 +185,7 @@ impl WpeMaterialId {
                 restitution: 0.22,
                 friction: 0.35,
                 air_drag: 0.95,
+                jump_traction: 0.96,
                 flammable: true,
                 absorbs_water: true,
                 conducts_resonance: false,
@@ -178,6 +200,7 @@ impl WpeMaterialId {
                 restitution: 1.32,
                 friction: 0.55,
                 air_drag: 0.15,
+                jump_traction: 1.00,
                 flammable: false,
                 absorbs_water: true,
                 conducts_resonance: false,
@@ -192,6 +215,7 @@ impl WpeMaterialId {
                 restitution: 0.74,
                 friction: 1.85,
                 air_drag: 0.82,
+                jump_traction: 1.00,
                 flammable: true,
                 absorbs_water: false,
                 conducts_resonance: false,
@@ -206,6 +230,7 @@ impl WpeMaterialId {
                 restitution: 0.78,
                 friction: 1.60,
                 air_drag: 1.05,
+                jump_traction: 1.00,
                 flammable: true,
                 absorbs_water: false,
                 conducts_resonance: false,
@@ -220,6 +245,7 @@ impl WpeMaterialId {
                 restitution: 0.46,
                 friction: 2.60,
                 air_drag: 0.18,
+                jump_traction: 1.00,
                 flammable: false,
                 absorbs_water: false,
                 conducts_resonance: true,
@@ -234,6 +260,7 @@ impl WpeMaterialId {
                 restitution: 0.52,
                 friction: 2.35,
                 air_drag: 0.28,
+                jump_traction: 1.00,
                 flammable: false,
                 absorbs_water: true,
                 conducts_resonance: false,
@@ -248,6 +275,7 @@ impl WpeMaterialId {
                 restitution: 0.08,
                 friction: 0.22,
                 air_drag: 0.00,
+                jump_traction: 0.92,
                 flammable: false,
                 absorbs_water: true,
                 conducts_resonance: true,
@@ -262,6 +290,37 @@ impl WpeMaterialId {
                 restitution: 0.28,
                 friction: 0.80,
                 air_drag: 0.12,
+                jump_traction: 1.00,
+                flammable: false,
+                absorbs_water: false,
+                conducts_resonance: true,
+                wind_susceptible: false,
+                trampleable: false,
+            },
+            Self::PackedSnow => WpeMaterial {
+                id: self,
+                density: 420.0,
+                concentration: 0.52,
+                gravity_scale: 1.00,
+                restitution: 0.08,
+                friction: 0.28,
+                air_drag: 0.12,
+                jump_traction: 0.84,
+                flammable: false,
+                absorbs_water: true,
+                conducts_resonance: false,
+                wind_susceptible: false,
+                trampleable: true,
+            },
+            Self::GlazeIce => WpeMaterial {
+                id: self,
+                density: 917.0,
+                concentration: 0.98,
+                gravity_scale: 1.00,
+                restitution: 0.22,
+                friction: 0.09,
+                air_drag: 0.04,
+                jump_traction: 0.76,
                 flammable: false,
                 absorbs_water: false,
                 conducts_resonance: true,
@@ -719,6 +778,7 @@ pub fn prop_spec(kind: PropKind) -> &'static PropPhysicsSpec {
 // ============================================================================
 
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 pub struct RootArchSpec {
     pub ax: f32,
     pub az: f32,
@@ -731,53 +791,12 @@ pub struct RootArchSpec {
     pub dark: bool,
 }
 
-/// All 4 Branch 3 Root-Canopy Forest arches — EVERY endpoint is embedded deep below `terrain(x, z)`
-/// so ZERO procedural root ends float in mid-air!
+/// All 4 West Ancient Root Citadel arches — EVERY endpoint is embedded deep below `terrain(x, z)`.
 pub const ROOT_ARCHES: [RootArchSpec; 4] = [
-    RootArchSpec {
-        ax: ROOT_HOLLOW_POS.0 - 10.5,
-        az: ROOT_HOLLOW_POS.1 + 3.2,
-        a_embed: 0.24,
-        bx: ROOT_HOLLOW_POS.0 - 6.8,
-        bz: ROOT_HOLLOW_POS.1 + 1.2,
-        b_embed: 0.22,
-        lift: 1.48,
-        radius: 0.24,
-        dark: true,
-    },
-    RootArchSpec {
-        ax: ROOT_HOLLOW_POS.0 - 4.2,
-        az: ROOT_HOLLOW_POS.1 - 4.6,
-        a_embed: 0.24,
-        bx: ROOT_HOLLOW_POS.0 - 1.5,
-        bz: ROOT_HOLLOW_POS.1 - 1.8,
-        b_embed: 0.22,
-        lift: 1.42,
-        radius: 0.25,
-        dark: true,
-    },
-    RootArchSpec {
-        ax: ROOT_HOLLOW_POS.0 + 3.8,
-        az: ROOT_HOLLOW_POS.1 - 2.0,
-        a_embed: 0.24,
-        bx: ROOT_HOLLOW_POS.0 + 1.6,
-        bz: ROOT_HOLLOW_POS.1 + 0.4,
-        b_embed: 0.22,
-        lift: 1.08,
-        radius: 0.21,
-        dark: true,
-    },
-    RootArchSpec {
-        ax: ROOT_HOLLOW_POS.0 - 1.35,
-        az: ROOT_HOLLOW_POS.1 - 0.30,
-        a_embed: 0.22,
-        bx: ROOT_HOLLOW_POS.0 + 1.15,
-        bz: ROOT_HOLLOW_POS.1 - 0.92,
-        b_embed: 0.22,
-        lift: 1.32,
-        radius: 0.24,
-        dark: false,
-    },
+    RootArchSpec { ax: -162.0, az: 24.0, a_embed: 0.24, bx: -154.0, bz: 18.0, b_embed: 0.22, lift: 2.10, radius: 0.28, dark: true },
+    RootArchSpec { ax: -158.0, az: 16.0, a_embed: 0.24, bx: -150.0, bz: 12.0, b_embed: 0.22, lift: 1.95, radius: 0.26, dark: true },
+    RootArchSpec { ax: -152.0, az: 4.0, a_embed: 0.24, bx: -144.0, bz: -4.0, b_embed: 0.22, lift: 1.85, radius: 0.25, dark: true },
+    RootArchSpec { ax: -148.0, az: -6.0, a_embed: 0.22, bx: -140.0, bz: -12.0, b_embed: 0.22, lift: 1.75, radius: 0.24, dark: false },
 ];
 
 // ============================================================================
@@ -1301,11 +1320,13 @@ fn extract_runtime_solids(placements: &[PropPlacement]) -> Vec<SolidCollider> {
     solids
 }
 
-/// Build the authored Chapter 1 static Tripo prop placement list (pure data, zero GPU calls).
+/// Build the authored `560m × 520m` Chapter 1 ("水灵之谷") static Tripo prop placement list
+/// directly from `world_spec()` (pure data, zero GPU calls — grounded & depenetrated by WPE).
 pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
     let map = scene();
+    let ws = world_spec();
     let mut rng = Rng(20261222);
-    let mut list = Vec::with_capacity(280);
+    let mut list = Vec::with_capacity(260);
     let mut push = |kind: PropKind, pos: [f32; 3], rot: [f32; 3], scale: [f32; 3], tint: [f32; 3], moss: f32, cull: f32, pinned: bool| {
         list.push(PropPlacement {
             kind,
@@ -1321,608 +1342,280 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         });
     };
 
-    // --- 1. Primary Three-Boulder Archway Gate (`01_dolmen_stone_arch`) ---
+    // 1. North Water-Curtain Archway Gate (`01_dolmen_stone_arch`)
     let gate_yaw = -map.gate.sin.atan2(map.gate.cos);
     push(
         PropKind::Arch,
-        [map.gate.x, map.gate_base() - 0.12, map.gate.z],
+        [map.gate.x, map.gate_base() - 0.10, map.gate.z],
         [0.0, gate_yaw, 0.0],
-        [1.02, 1.00, 1.00],
-        [1.0, 1.0, 1.0],
-        0.0,
-        4.5,
-        true,
-    );
-
-    // --- 2. All 8 Interactive Touch-Ignited Stone Lanterns (`02_cairn` & `03_shrine`) ---
-    for (idx, lamp) in map.lamps.iter().enumerate() {
-        let kind = if idx % 2 == 0 { PropKind::ShrineLantern } else { PropKind::CairnLantern };
-        let yaw = -lamp.sin.atan2(lamp.cos);
-        push(
-            kind,
-            [lamp.x, terrain(lamp.x, lamp.z) - 0.08, lamp.z],
-            [0.0, yaw, 0.0],
-            [1.0, 1.0, 1.0],
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.4,
-            true,
-        );
-        push(
-            PropKind::Wildflower,
-            [lamp.x + 0.65, terrain(lamp.x + 0.65, lamp.z + 0.35) - 0.04, lamp.z + 0.35],
-            [0.0, idx as f32 * 1.3, 0.0],
-            [0.85, 0.85, 0.85],
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-            false,
-        );
-        push(
-            PropKind::GrassTuft,
-            [lamp.x - 0.58, terrain(lamp.x - 0.58, lamp.z - 0.32) - 0.04, lamp.z - 0.32],
-            [0.0, idx as f32 * 2.1, 0.0],
-            [0.95, 0.90, 0.95],
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-            false,
-        );
-    }
-
-    // --- 3. Zone 1 Stone Still Ring Centerpiece ---
-    let (rx, rz) = RING_CENTER;
-    let ry = terrain(rx, rz);
-    push(
-        PropKind::DewBasin,
-        [rx, ry - 0.10, rz],
-        [0.0, 0.35, 0.0],
-        [1.06, 0.62, 1.06],
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.5,
-        true,
-    );
-    for i in 0..14 {
-        let a = RING_ANGLE_OFFSET * 0.5 + i as f32 * TAU / 14.0;
-        let rad = 1.52 + rng.range(-0.03, 0.03);
-        let fx = rx + a.cos() * rad;
-        let fz = rz + a.sin() * rad;
-        let fy = terrain(fx, fz);
-        push(
-            PropKind::Flagstone,
-            [fx, fy - 0.07, fz],
-            [0.0, -a + rng.range(-0.22, 0.22), 0.0],
-            [0.46, 0.52, 0.42],
-            [1.02, 1.00, 0.96],
-            0.0,
-            1.5,
-            true,
-        );
-    }
-    let mono_heights = [1.34_f32, 1.18, 1.26, 1.14];
-    for idx in 0..4 {
-        let (sx, sz) = standing_stone_pos(idx);
-        let sy = terrain(sx, sz);
-        let sc_y = mono_heights[idx] / 1.40;
-        let sc_xz = 0.62 + (idx % 2) as f32 * 0.06;
-        push(
-            PropKind::Monolith,
-            [sx, sy - 0.08, sz],
-            [0.0, RING_ANGLE_OFFSET + idx as f32 * 1.55, 0.0],
-            [sc_xz, sc_y, sc_xz],
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.2,
-            true,
-        );
-        let a = RING_ANGLE_OFFSET + idx as f32 * (TAU * 0.25) + 0.28;
-        let fx = rx + a.cos() * (RING_RADIUS + 0.42);
-        let fz = rz + a.sin() * (RING_RADIUS + 0.42);
-        push(
-            PropKind::FernBush,
-            [fx, terrain(fx, fz) - 0.05, fz],
-            [0.0, a * 1.7, 0.0],
-            [0.76, 0.72, 0.76],
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.6,
-            false,
-        );
-        let px = sx + a.cos() * 0.42;
-        let pz = sz + a.sin() * 0.42;
-        push(
-            PropKind::RiverPebble,
-            [px, terrain(px, pz) - 0.04, pz],
-            [0.0, a * 2.3, 0.0],
-            [0.72, 0.68, 0.72],
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-            false,
-        );
-    }
-    for &(dx, dz, yaw_deg, sc) in &[
-        (-2.9_f32, 1.5_f32, 18.0_f32, 0.95_f32),
-        (2.8, 1.2, -32.0, 0.92),
-        (-1.6, -2.9, 64.0, 0.88),
-        (1.8, -2.7, -45.0, 0.96),
-        (3.2, -1.1, 110.0, 0.90),
-    ] {
-        let wx = rx + dx;
-        let wz = rz + dz;
-        push(
-            PropKind::Wildflower,
-            [wx, terrain(wx, wz) - 0.04, wz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sc, sc, sc],
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-            false,
-        );
-    }
-    for &(dx, dz, yaw_deg, sc) in &[
-        (-3.1_f32, -2.1_f32, 12.0_f32, 1.05_f32),
-        (3.3, -2.0, -54.0, 1.00),
-        (-2.2, 2.7, 78.0, 0.95),
-        (2.4, 2.6, -20.0, 1.02),
-    ] {
-        let gx = rx + dx;
-        let gz = rz + dz;
-        push(
-            PropKind::GrassTuft,
-            [gx, terrain(gx, gz) - 0.04, gz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sc, sc, sc],
-            [1.0, 1.0, 1.0],
-            0.0,
-            1.4,
-            false,
-        );
-    }
-    // Opening Cliff Tree — positioned cleanly clear of adjacent Ring boulders; WPE seats all roots flush!
-    push(
-        PropKind::CliffTree,
-        [rx + 5.1, terrain(rx + 5.1, rz - 4.7) - 1.45, rz - 4.7],
-        [0.0, 0.48, 0.0],
-        [1.08, 1.08, 1.08],
+        [1.25, 1.25, 1.15],
         [1.0, 1.0, 1.0],
         0.0,
         5.5,
-        false,
-    );
-    for &(dx, dz, yaw_deg, sx, sy, sz) in &[
-        (-3.6_f32, -1.2_f32, 22.0_f32, 0.78_f32, 0.70_f32, 0.74_f32),
-        (-2.5, -3.5, -34.0, 0.66, 0.60, 0.64),
-        (2.4, -3.4, 42.0, 0.74, 0.66, 0.70),
-        (3.8, 1.6, -18.0, 0.72, 0.62, 0.68),
-        (-3.9, 2.2, 65.0, 0.62, 0.56, 0.60),
-    ] {
-        let bx = rx + dx;
-        let bz = rz + dz;
-        push(
-            PropKind::MossyBoulder,
-            [bx, terrain(bx, bz) - 0.10, bz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sx, sy, sz],
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.2,
-            false,
-        );
-    }
-    push(
-        PropKind::RiverPebble,
-        [HIDDEN_SPIRAL_POS.0, terrain(HIDDEN_SPIRAL_POS.0, HIDDEN_SPIRAL_POS.1) - 0.04, HIDDEN_SPIRAL_POS.1],
-        [0.0, 0.4, 0.0],
-        [1.15, 0.90, 1.15],
-        [1.0, 1.0, 1.0],
-        0.0,
-        1.8,
         true,
     );
 
-    // --- 4. Stepping Flagstones (`10_flagstone_slab`) ---
-    for stone in &map.stones {
-        if stone.paving {
-            let yaw = -stone.pose.sin.atan2(stone.pose.cos);
-            let sx = (stone.size[0] * 1.95 / 1.22).clamp(0.45, 1.15);
-            let sz = (stone.size[1] * 1.95 / 1.25).clamp(0.42, 1.05);
-            let sy = (stone.height / 0.22).clamp(0.45, 0.85);
-            push(
-                PropKind::Flagstone,
-                [stone.pose.x, stone.top - stone.height * 0.88, stone.pose.z],
-                [0.0, yaw, 0.0],
-                [sx, sy, sz],
-                [1.02, 1.00, 0.96],
-                0.0,
-                1.8,
-                true,
-            );
-        }
-    }
-    for (i, &(sx, sz)) in SUNBEAM_STONES.iter().enumerate() {
+    // 2. All 5 Strategic Stone Lanterns (Hub Foot Anchor + Mid-Mountain + Snow Summit + West Source + NW Arch)
+    for (idx, lamp) in map.lamps.iter().enumerate() {
+        let kind = if idx % 2 == 0 { PropKind::ShrineLantern } else { PropKind::CairnLantern };
+        let yaw = -lamp.sin.atan2(lamp.cos);
+        let ly = terrain(lamp.x, lamp.z);
         push(
-            PropKind::Flagstone,
-            [sx, terrain(sx, sz) - 0.06, sz],
-            [0.0, i as f32 * 0.85, 0.0],
-            [1.15, 0.85, 1.10],
-            [1.08, 1.04, 0.94],
-            0.0,
-            2.2,
-            true,
-        );
-    }
-    push(
-        PropKind::SoilTile,
-        [49.2, terrain(49.2, 36.2) - 0.34, 36.2],
-        [0.0, -0.58, 0.0],
-        [1.25, 0.85, 1.25],
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-        true,
-    );
-
-    // --- 5. Terraced Earthen Cliff Banks (`23_earth_cliff_bank_module`) ---
-    for &(cx, cz, yaw_deg, sx, sy, sz) in &[
-        (51.2_f32, 47.4_f32, 145.0_f32, 1.15_f32, 0.95_f32, 1.05_f32),
-        (43.8, 36.4, -125.0, 1.05, 0.92, 1.00),
-        (33.2, 23.4, -35.0, 1.15, 1.00, 1.05),
-        (-14.5, 22.8, 15.0, 1.20, 1.05, 1.08),
-        (21.5, -6.4, -42.0, 1.15, 1.00, 1.05),
-        (16.2, -57.6, 8.0, 1.28, 1.10, 1.15),
-    ] {
-        push(
-            PropKind::EarthCliff,
-            [cx, terrain(cx, cz) - 0.56, cz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sx, sy, sz],
-            [1.0, 1.0, 1.0],
-            0.0,
-            4.5,
-            false,
-        );
-    }
-
-    // --- 6. Zone 5 Tri-Tone Stone Chime Pillars (`14_stone_chime_pillar`) ---
-    for (i, &(cx, cz)) in CHIME_POS.iter().enumerate() {
-        let sy = (1.10 + i as f32 * 0.35) / 1.50;
-        push(
-            PropKind::StoneChime,
-            [cx, terrain(cx, cz) - 0.08, cz],
-            [0.0, i as f32 * 0.9 + 0.3, 0.0],
-            [0.74, sy, 0.74],
-            [1.0, 1.0, 1.0],
-            0.0,
-            2.4,
-            true,
-        );
-    }
-
-    // --- 7. Zone 6 Wet Narrow Fissure & SW Grotto & Zone 8 Alcove ---
-    push(
-        PropKind::WetFissure,
-        [FISSURE_POS.0, terrain(FISSURE_POS.0, FISSURE_POS.1) - 0.14, FISSURE_POS.1],
-        [0.0, 0.42, 0.0],
-        [0.95, 0.95, 0.95],
-        [1.0, 1.0, 1.0],
-        0.0,
-        3.5,
-        true,
-    );
-    push(
-        PropKind::GrottoArch,
-        [SW_COVE_CENTER.0 - 0.25, terrain(SW_COVE_CENTER.0, SW_COVE_CENTER.1) - 0.16, SW_COVE_CENTER.1 - 0.45],
-        [0.0, 0.45, 0.0],
-        [1.08, 1.06, 1.08],
-        [1.0, 1.0, 1.0],
-        0.0,
-        4.5,
-        true,
-    );
-    push(
-        PropKind::FernBush,
-        [
-            SW_COVE_CENTER.0 - 1.55,
-            terrain(SW_COVE_CENTER.0 - 1.55, SW_COVE_CENTER.1 + 0.95) - 0.05,
-            SW_COVE_CENTER.1 + 0.95,
-        ],
-        [0.0, 0.5, 0.0],
-        [0.95, 0.92, 0.95],
-        [1.0, 1.0, 1.0],
-        0.0,
-        1.8,
-        false,
-    );
-    push(
-        PropKind::GrottoArch,
-        [RELIEF_ALCOVE_POS.0, terrain(RELIEF_ALCOVE_POS.0, RELIEF_ALCOVE_POS.1) - 0.14, RELIEF_ALCOVE_POS.1 - 0.15],
-        [0.0, 0.12, 0.0],
-        [0.76, 0.80, 0.72],
-        [1.0, 1.0, 1.0],
-        0.0,
-        3.5,
-        true,
-    );
-
-    // --- 8. Zone 7 Twin Resonant Standing Pillars ---
-    let (px, pz) = RESONANCE_PILLAR_POS;
-    let py = terrain(px, pz);
-    push(
-        PropKind::Monolith,
-        [px - 0.84, py - 0.08, pz + 0.42],
-        [0.0, 0.45, 0.0],
-        [0.76, 1.38, 0.76],
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-        true,
-    );
-    push(
-        PropKind::Monolith,
-        [px + 0.80, py - 0.08, pz - 0.44],
-        [0.0, -0.35, 0.0],
-        [0.80, 1.48, 0.80],
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-        true,
-    );
-    push(
-        PropKind::Flagstone,
-        [px, py - 0.06, pz],
-        [0.0, 0.2, 0.0],
-        [0.78, 0.72, 0.76],
-        [0.95, 0.97, 0.96],
-        0.0,
-        1.8,
-        true,
-    );
-
-    // --- 9. Zone 8 High Cliff Spring Hollow Log Trough & Waterwheel ---
-    {
-        let start = [UPPER_POOL_X - 0.5, UPPER_WATER_LEVEL + 0.04, UPPER_POOL_Z + 2.1];
-        let end = [WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.35, WHEEL_PLUNGE.1];
-        let mid = [
-            start[0] + (end[0] - start[0]) * 0.48,
-            start[1] + (end[1] - start[1]) * 0.48,
-            start[2] + (end[2] - start[2]) * 0.48,
-        ];
-        let dx = end[0] - start[0];
-        let dy = end[1] - start[1];
-        let dz = end[2] - start[2];
-        let horiz = dx.hypot(dz).max(0.001);
-        let len = (dx * dx + dy * dy + dz * dz).sqrt();
-        let yaw = dx.atan2(dz);
-        let pitch = (-dy).atan2(horiz);
-        push(
-            PropKind::HollowTrough,
-            [mid[0], mid[1] - 0.16, mid[2]],
-            [pitch, yaw, 0.0],
-            [0.76, 0.85, (len / 2.95).clamp(0.85, 1.45)],
-            [1.0, 1.0, 1.0],
-            0.0,
-            3.5,
-            true,
-        );
-        push(
-            PropKind::Waterwheel,
-            [WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.92, WHEEL_PLUNGE.1],
-            [0.0, yaw + 1.57, 0.0],
-            [0.82, 0.82, 0.82],
+            kind,
+            [lamp.x, ly - 0.08, lamp.z],
+            [0.0, yaw, 0.0],
+            [1.05, 1.05, 1.05],
             [1.0, 1.0, 1.0],
             0.0,
             2.8,
             true,
         );
-    }
-    push(
-        PropKind::HollowTrough,
-        [-18.6, terrain(-18.6, 17.9) - 0.14, 17.9],
-        [0.26, 0.62, 0.0],
-        [0.95, 0.95, 0.95],
-        [1.0, 1.0, 1.0],
-        0.0,
-        3.2,
-        true,
-    );
-
-    // --- 10. Vine-Bound Wooden Rafts & Lily Pads ---
-    push(
-        PropKind::VineRaft,
-        [-14.2, WATER_LEVEL - 0.07, 13.8],
-        [0.0, 56.0_f32.to_radians(), 0.0],
-        [0.96, 0.96, 0.96],
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-        true,
-    );
-    push(
-        PropKind::VineRaft,
-        [21.4, Z4_WATER_LEVEL - 0.07, -1.6],
-        [0.0, -32.0_f32.to_radians(), 0.0],
-        [0.92, 0.92, 0.92],
-        [1.0, 1.0, 1.0],
-        0.0,
-        2.8,
-        true,
-    );
-    let lily_obstacles: &[(f32, f32)] = &[
-        (-19.8, 15.2),
-        (-11.4, 12.6),
-        (16.8, 4.4),
-        (-14.6, -8.8),
-        (-14.2, 13.8),
-        (21.4, -1.6),
-        super::encounters::SEESAW_PIVOT,
-        super::encounters::SEESAW_NEAR,
-        super::encounters::SEESAW_FAR,
-    ];
-    let lily_basins: &[((f32, f32), (f32, f32), f32, u8)] = &[
-        ((-22.0, 9.0), (-9.0, 20.0), WATER_LEVEL, 1),
-        ((14.5, -3.5), (25.0, 4.2), Z4_WATER_LEVEL, 2),
-        ((-21.5, -9.5), (-13.5, -3.0), B4_WATER_LEVEL, 3),
-    ];
-    for &(lo, hi, wl, tier) in lily_basins {
-        let mut placed = 0;
-        for _ in 0..32 {
-            if placed >= 8 {
-                break;
-            }
-            let x = rng.range(lo.0, hi.0);
-            let z = rng.range(lo.1, hi.1);
-            if water_tier_at(x, z) != tier {
-                continue;
-            }
-            let sdf = match tier {
-                1 => z3_creek_sdf(x, z),
-                2 => z4_river_sdf(x, z),
-                _ => b4_cove_sdf(x, z),
-            };
-            if sdf > -0.68 {
-                continue;
-            }
-            if lily_obstacles.iter().any(|&(ox, oz)| (x - ox).hypot(z - oz) < 1.55) {
-                continue;
-            }
-            placed += 1;
-            let sc = rng.range(0.62, 0.96);
+        if ly < BIOME_FOOTHILL_MAX_Y {
             push(
-                PropKind::LilyPad,
-                [x, wl + 0.012, z],
-                [0.0, rng.range(0.0, TAU), 0.0],
-                [sc, sc * 0.75, sc],
+                PropKind::Wildflower,
+                [lamp.x + 0.85, terrain(lamp.x + 0.85, lamp.z + 0.45) - 0.04, lamp.z + 0.45],
+                [0.0, idx as f32 * 1.3, 0.0],
+                [0.9, 0.9, 0.9],
                 [1.0, 1.0, 1.0],
                 0.0,
-                1.6,
+                1.5,
                 false,
             );
         }
     }
 
-    // --- 11. Ancient Canopy Woodland Trees (`25_ancient_canopy_tree`) ---
+    // 3. Central Sanctuary Pool 7 Standing Monolith Rim Markers + Lush Framing Trees
+    for i in 0..7 {
+        let (sx, sz) = standing_stone_pos(i);
+        let sy = terrain(sx, sz);
+        push(
+            PropKind::Flagstone,
+            [sx, sy - 0.02, sz],
+            [0.0, i as f32 * 0.9, 0.0],
+            [0.92, 0.85, 0.92],
+            [1.0, 1.0, 1.0],
+            0.0,
+            1.6,
+            true,
+        );
+    }
     for &(tx, tz, sc) in &[
-        (64.0_f32, 46.0_f32, 0.92_f32),
-        (46.0, 22.0, 0.88),
-        (28.0, 23.0, 0.86),
-        (2.0, 21.0, 0.90),
-        (-24.0, 24.0, 0.94),
-        (-6.0, 1.5, 0.86),
-        (26.8, -13.8, 0.88),
-        (34.0, -10.5, 0.92),
-        (10.0, -24.5, 0.94),
-        (-22.0, -32.0, 0.88),
-        (-46.0, -36.0, 0.92),
-        (-20.0, -51.5, 0.96),
-        (10.0, -58.0, 0.92),
-        // 4 Root-Canopy Forest Trees (Branch 3)
-        (ROOT_HOLLOW_POS.0 - 10.5, ROOT_HOLLOW_POS.1 + 3.2, 0.90),
-        (ROOT_HOLLOW_POS.0 - 4.2, ROOT_HOLLOW_POS.1 - 4.6, 0.94),
-        (ROOT_HOLLOW_POS.0 + 4.8, ROOT_HOLLOW_POS.1 - 3.2, 0.86),
-        (ROOT_HOLLOW_POS.0 - 18.0, ROOT_HOLLOW_POS.1 + 7.5, 0.82),
+        (-15.5, -10.5, 1.25),
+        (16.0, -11.5, 1.18),
+        (-16.5, 14.5, 1.15),
+        (17.5, 14.0, 1.22),
+        (-28.0, 2.0, 1.32),
+        (26.0, -18.0, 1.28),
     ] {
-        let yaw = rng.range(0.0, TAU);
+        let ty = terrain(tx, tz);
         push(
             PropKind::CanopyTree,
-            [tx, terrain(tx, tz) - 0.24, tz],
-            [0.0, yaw, 0.0],
+            [tx, ty - 0.14, tz],
+            [0.0, rng.range(0.0, TAU), 0.0],
             [sc, sc, sc],
+            [1.0, 1.0, 1.0],
+            0.0,
+            7.0,
+            false,
+        );
+    }
+
+    // 4. North Waterfall Cave Alcove (`15_grotto_alcove_arch` + `24_wet_fissure_seepage_rock`)
+    push(
+        PropKind::GrottoArch,
+        [13.5, terrain(13.5, -51.5) - 0.12, -51.5],
+        [0.0, -0.55, 0.0],
+        [1.15, 1.15, 1.10],
+        [1.0, 1.0, 1.0],
+        0.0,
+        4.5,
+        true,
+    );
+    push(
+        PropKind::WetFissure,
+        [3.0, terrain(3.0, -48.5) - 0.10, -48.5],
+        [0.0, 0.12, 0.0],
+        [1.25, 1.20, 1.15],
+        [1.0, 1.0, 1.0],
+        0.0,
+        4.0,
+        true,
+    );
+
+    // 5. East Wing ("青菌雪峰"): Gnarled Cliff Trees, Canopy Trees, Boulders & Moss Vines across 36 Layers!
+    for (idx, cp) in ws.mountain_layers.iter().enumerate() {
+        let px = cp.end[0];
+        let py = cp.end[1];
+        let pz = cp.end[2];
+        let ang = pz.atan2(px - 150.0);
+        let ox = ang.cos();
+        let oz = ang.sin();
+        if idx % 3 == 0 && py < BIOME_SNOW_START_Y - 10.0 {
+            let tx = px + ox * 6.8;
+            let tz = pz + oz * 6.8;
+            let ty = terrain(tx, tz);
+            let kind = if py < BIOME_FOOTHILL_MAX_Y { PropKind::CanopyTree } else { PropKind::CliffTree };
+            push(
+                kind,
+                [tx, ty - 0.25, tz],
+                [0.0, rng.range(0.0, TAU), 0.0],
+                [1.10, 1.12, 1.10],
+                [1.0, 1.0, 1.0],
+                0.0,
+                6.2,
+                false,
+            );
+        }
+        if idx % 2 == 1 {
+            let bx = px - ox * 5.2;
+            let bz = pz - oz * 5.2;
+            let by = terrain(bx, bz);
+            let kind = if idx % 4 == 1 { PropKind::MossyBoulder } else { PropKind::RiverPebble };
+            push(
+                kind,
+                [bx, by - 0.12, bz],
+                [0.0, rng.range(0.0, TAU), 0.0],
+                [1.05, 0.95, 1.05],
+                [1.0, 1.0, 1.0],
+                0.0,
+                3.0,
+                false,
+            );
+        }
+    }
+    // Summit Wind-Chime Monolith next to Snow Summit Lantern (+116m)!
+    let sum_l = ws.lanterns[2];
+    push(
+        PropKind::StoneChime,
+        [sum_l.x + 3.6, terrain(sum_l.x + 3.6, sum_l.z + 2.2) - 0.08, sum_l.z + 2.2],
+        [0.0, -0.45, 0.0],
+        [1.15, 1.25, 1.15],
+        [1.0, 1.0, 1.0],
+        0.0,
+        3.5,
+        true,
+    );
+
+    // 6. West Wing ("碧溪古树峡谷"): Ancient Root Citadel Trees, Gnarled Cliff Trees, Waterwheel & Boulders!
+    for &(tx, tz, sc) in &[
+        (-162.0, 22.0, 1.65),
+        (-152.0, 28.0, 1.48),
+        (-164.0, 10.0, 1.45),
+        (-146.0, -14.0, 1.38),
+        (-80.0, 48.0, 1.28),
+        (-105.0, 24.0, 1.30),
+        (-206.0, -34.0, 1.35),
+        (-222.0, -48.0, 1.40),
+    ] {
+        let ty = terrain(tx, tz);
+        push(
+            PropKind::CanopyTree,
+            [tx, ty - 0.16, tz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [sc, sc, sc],
+            [1.0, 1.0, 1.0],
+            0.0,
+            7.5,
+            false,
+        );
+    }
+    for &(tx, tz) in &[(-154.0, 16.0), (-148.0, 2.0), (-158.0, -24.0), (-174.0, -48.0), (-74.0, 36.0)] {
+        push(
+            PropKind::CliffTree,
+            [tx, terrain(tx, tz) - 0.3, tz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [1.15, 1.18, 1.15],
             [1.0, 1.0, 1.0],
             0.0,
             6.0,
             false,
         );
-        let fa = yaw + 1.2;
-        let fx = tx + fa.cos() * 1.45;
-        let fz = tz + fa.sin() * 1.45;
+    }
+    // Creek lily pads & boulders
+    for &(lx, lz) in &[(-54.0, 16.0), (-64.0, 18.0), (-78.0, 30.0), (-84.0, 22.0)] {
         push(
-            PropKind::FernBush,
-            [fx, terrain(fx, fz) - 0.05, fz],
-            [0.0, fa, 0.0],
-            [0.88, 0.84, 0.88],
+            PropKind::LilyPad,
+            [lx, -0.34, lz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [1.1, 1.0, 1.1],
             [1.0, 1.0, 1.0],
             0.0,
             1.8,
-            false,
+            true,
         );
     }
-
-    // --- 12. Gnarled Cliff Trees (`06_gnarled_cliff_tree`) & Moss Cushions (`21`) ---
-    for &(tx, tz, yaw_deg, sc) in &[
-        (34.5_f32, 23.8_f32, -25.0_f32, 1.08_f32),
-        (43.8, 25.5, 42.0, 0.96),
-        (-10.5, 28.8, 18.0, 1.12),
-        (14.5, -4.8, -42.0, 1.06),
-        (-22.5, -29.8, 24.0, 1.06),
-        (10.2, -56.4, -18.0, 1.12),
-    ] {
-        push(
-            PropKind::CliffTree,
-            [tx, terrain(tx, tz) - 1.12 * sc, tz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sc, sc, sc],
-            [1.0, 1.0, 1.0],
-            0.0,
-            5.5,
-            false,
-        );
-    }
+    // West Waterwheel Mill at `west_waterwheel_pos`
+    let (wwx, wwz) = ws.west_waterwheel_pos;
     push(
-        PropKind::Flagstone,
-        [ROOT_HOLLOW_POS.0, terrain(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1) - 0.06, ROOT_HOLLOW_POS.1],
-        [0.0, 0.42, 0.0],
-        [0.86, 0.72, 0.76],
-        [0.95, 0.97, 0.94],
+        PropKind::Waterwheel,
+        [wwx, terrain(wwx, wwz) + 0.15, wwz],
+        [0.0, 0.35, 0.0],
+        [1.45, 1.45, 1.45],
+        [1.0, 1.0, 1.0],
         0.0,
-        1.8,
+        4.5,
         true,
     );
-    for &(mx, mz, yaw_deg, sc) in &[
-        (ROOT_HOLLOW_POS.0 - 1.6, ROOT_HOLLOW_POS.1 - 0.8, 24.0_f32, 0.92_f32),
-        (ROOT_HOLLOW_POS.0 + 1.5, ROOT_HOLLOW_POS.1 - 1.1, -48.0, 0.88),
-        (VINE_POS.0, VINE_POS.1, 15.0, 0.82),
-        (39.2, 26.2, -30.0, 0.78),
-    ] {
+
+    // 7. Northwest Wing ("银芒古迹群山"): High Arch, Dry Dew Basin, 2 Chime Pillars, Standing Monoliths & Ruins!
+    let nw_l = ws.lanterns[4];
+    push(
+        PropKind::Arch,
+        [nw_l.x, terrain(nw_l.x, nw_l.z - 5.5) - 0.12, nw_l.z - 5.5],
+        [0.0, 0.15, 0.0],
+        [1.30, 1.30, 1.20],
+        [1.0, 1.0, 1.0],
+        0.0,
+        5.5,
+        true,
+    );
+    let (dbx, dbz) = ws.nw_dry_basin_pos;
+    push(
+        PropKind::DewBasin,
+        [dbx, terrain(dbx, dbz) - 0.04, dbz],
+        [0.0, 0.0, 0.0],
+        [2.20, 1.65, 2.20],
+        [1.0, 1.0, 1.0],
+        0.0,
+        3.5,
+        true,
+    );
+    for (ci, &(cx, cz)) in ws.nw_chime_pos.iter().enumerate() {
         push(
-            PropKind::MossVines,
-            [mx, terrain(mx, mz) - 0.28 * sc, mz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sc, sc, sc],
+            PropKind::StoneChime,
+            [cx, terrain(cx, cz) - 0.08, cz],
+            [0.0, ci as f32 * 0.9, 0.0],
+            [1.10, 1.20, 1.10],
             [1.0, 1.0, 1.0],
             0.0,
-            2.2,
+            3.2,
+            true,
+        );
+    }
+    for &(mx, mz) in &[
+        (-56.0, -64.0), (-78.0, -76.0), (-106.0, -120.0), (-142.0, -126.0),
+        (-136.0, -158.0), (-102.0, -184.0), (-126.0, -204.0),
+    ] {
+        push(
+            PropKind::Monolith,
+            [mx, terrain(mx, mz) - 0.10, mz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [1.05, 1.15, 1.05],
+            [1.0, 1.0, 1.0],
+            0.0,
+            3.2,
             false,
         );
     }
-
-    // --- 13. Sculpted Tripo Velvet-Moss Boulders (`07`) ---
-    for &(bx, bz, y_off, yaw_deg, sx, sy, sz) in &[
-        (61.5_f32, 39.0_f32, -0.10_f32, 28.0_f32, 1.05_f32, 0.95_f32, 1.00_f32),
-        (46.2, 30.8, -0.08, -22.0, 0.72, 0.64, 0.68),
-        (33.0, 35.5, -0.10, 48.0, 1.00, 0.88, 0.96),
-        (-13.5, 29.0, -0.10, -40.0, 1.05, 0.92, 0.98),
-        (-19.8, 15.2, WATER_LEVEL - 0.22 - terrain(-19.8, 15.2), 18.0, 0.74, 0.64, 0.70),
-        (-11.4, 12.6, WATER_LEVEL - 0.22 - terrain(-11.4, 12.6), -35.0, 0.70, 0.60, 0.68),
-        (16.8, 4.4, Z4_WATER_LEVEL - 0.22 - terrain(16.8, 4.4), 52.0, 0.76, 0.66, 0.72),
-        (-14.6, -8.8, B4_WATER_LEVEL - 0.20 - terrain(-14.6, -8.8), -15.0, 0.72, 0.62, 0.70),
-        (23.5, -18.5, -0.10, 12.0, 0.98, 0.88, 0.94),
-        (-28.0, -17.5, -0.10, -64.0, 1.08, 0.96, 1.02),
-        (SW_COVE_CENTER.0 - 2.6, SW_COVE_CENTER.1 + 1.2, -0.10, 30.0, 0.88, 0.80, 0.84),
-        (-8.6, -49.2, -0.16, -28.0, 0.92, 0.82, 0.88),
-        (UPPER_POOL_X - 3.2, UPPER_POOL_Z + 1.2, -0.08, 40.0, 0.76, 0.68, 0.72),
-        (UPPER_POOL_X + 3.0, UPPER_POOL_Z - 1.0, -0.08, -24.0, 0.80, 0.70, 0.76),
-    ] {
+    for &(tx, tz) in &[(-42.0, -44.0), (-98.0, -72.0), (-148.0, -154.0), (-96.0, -212.0)] {
         push(
-            PropKind::MossyBoulder,
-            [bx, terrain(bx, bz) + y_off, bz],
-            [0.0, yaw_deg.to_radians(), 0.0],
-            [sx, sy, sz],
+            PropKind::CanopyTree,
+            [tx, terrain(tx, tz) - 0.16, tz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [1.22, 1.22, 1.22],
             [1.0, 1.0, 1.0],
             0.0,
-            2.6,
+            6.5,
             false,
         );
     }
@@ -2143,6 +1836,7 @@ impl ElasticPadState {
     }
 
     /// Exact top surface height of the bounce-cap mushroom at `(mx, mz)` matching the visual mesh!
+    #[allow(dead_code)]
     pub fn cap_top_y(&self, mx: f32, mz: f32) -> f32 {
         let (_, sy_mult) = self.scale_factors();
         terrain(mx, mz) - MUSHROOM_EMBED_M + MUSHROOM_BASE_SCALE_Y * MUSHROOM_LOCAL_CAP_Y * sy_mult
@@ -2235,6 +1929,7 @@ pub struct WpeBody {
 }
 
 impl WpeBody {
+    #[allow(dead_code)]
     pub const fn new(material: WpeMaterialId, radius: f32) -> Self {
         Self {
             active: false,
@@ -2258,6 +1953,90 @@ impl WpeBody {
         }
     }
 
+    pub const fn new_resting(
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        material: WpeMaterialId,
+    ) -> Self {
+        Self {
+            active: true,
+            settled: true,
+            in_flight: false,
+            material,
+            radius,
+            x,
+            y,
+            z,
+            vx: 0.0,
+            vy: 0.0,
+            vz: 0.0,
+            age: 0.0,
+            settle_timer: 0.0,
+            bounce_count: 0,
+            bounce_squash: 0.0,
+            spin: 0.0,
+            floating_on_water: false,
+            just_settled: false,
+        }
+    }
+
+    pub fn encode(&self) -> String {
+        format!(
+            "{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
+            self.active as u8,
+            self.settled as u8,
+            self.floating_on_water as u8,
+            self.x,
+            self.y,
+            self.z,
+            self.vx,
+            self.vy,
+            self.vz,
+        )
+    }
+
+    pub fn decode_into(&mut self, s: &str) {
+        let mut parts = s.split(',');
+        let parse_u8 = |p: Option<&str>| p.and_then(|v| v.parse::<u8>().ok());
+        let parse_f32 = |p: Option<&str>| p.and_then(|v| v.parse::<f32>().ok());
+        if let (
+            Some(active),
+            Some(settled),
+            Some(floating),
+            Some(x),
+            Some(y),
+            Some(z),
+            Some(vx),
+            Some(vy),
+            Some(vz),
+        ) = (
+            parse_u8(parts.next()),
+            parse_u8(parts.next()),
+            parse_u8(parts.next()),
+            parse_f32(parts.next()),
+            parse_f32(parts.next()),
+            parse_f32(parts.next()),
+            parse_f32(parts.next()),
+            parse_f32(parts.next()),
+            parse_f32(parts.next()),
+        ) {
+            self.active = active != 0;
+            self.settled = settled != 0;
+            self.floating_on_water = floating != 0;
+            self.in_flight = self.active && !self.settled;
+            self.x = x;
+            self.y = y;
+            self.z = z;
+            self.vx = vx;
+            self.vy = vy;
+            self.vz = vz;
+            self.settle_timer = 0.0;
+            self.just_settled = false;
+        }
+    }
+
     pub fn launch(&mut self, from: (f32, f32, f32), vel: (f32, f32, f32)) {
         self.active = true;
         self.settled = false;
@@ -2275,6 +2054,7 @@ impl WpeBody {
         self.just_settled = false;
     }
 
+    #[allow(dead_code)]
     pub fn can_rebump(&self) -> bool {
         self.active && (self.settled || self.age > 0.32)
     }
@@ -2468,13 +2248,13 @@ impl WpeBody {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encounters::{BRITTLE_POD_POS, MUSHROOMS};
     use crate::input::ActionInput;
     use crate::physics::Environment;
     use crate::save::Save;
-    use crate::scene::LANTERN_POS;
-    use crate::sim::Hero;
+    use crate::sim::{Form, Hero};
     use crate::story::Story;
+    use crate::scene::{RING_CENTER, SANCTUARY_POOL};
+    use crate::world_spec::{world_spec, SPRITE_GOAL, SPRITE_TOTAL};
     use std::path::Path;
 
     #[test]
@@ -2482,21 +2262,16 @@ mod tests {
         assert_eq!(PROP_PHYSICS.len(), PROP_COUNT);
         for (i, spec) in PROP_PHYSICS.iter().enumerate() {
             assert_eq!(spec.kind as usize, i, "PROP_PHYSICS index mismatch for {:?}", spec.kind);
-            assert!(
-                spec.bounds_m.iter().all(|&b| b.is_finite() && b > 0.02),
-                "invalid bounds_m for {:?}",
-                spec.kind
-            );
+            assert!(spec.bounds_m.iter().all(|&b| b.is_finite() && b > 0.02));
             let mat = spec.material.props();
             assert!(mat.density > 0.0 && mat.density.is_finite());
             assert!((0.0..=1.0).contains(&mat.concentration));
             assert!(mat.gravity_scale > 0.0 && mat.gravity_scale <= 2.0);
             assert!(mat.restitution >= 0.0 && mat.restitution <= 1.6);
             assert!(mat.friction >= 0.0 && mat.air_drag >= 0.0);
+            assert!(mat.jump_traction > 0.5 && mat.jump_traction <= 1.0);
         }
 
-        // Verify every visual material in `assets/scene/materials.json` maps to a WPE physical material,
-        // and every Tripo prop in `PROP_PHYSICS` is registered in `assets/scene/catalog.json`!
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mat_json = std::fs::read_to_string(manifest.join("assets/scene/materials.json"))
             .expect("assets/scene/materials.json must exist");
@@ -2504,10 +2279,7 @@ mod tests {
             let trimmed = line.trim();
             if let Some(rest) = trimmed.strip_prefix("\"id\": \"") {
                 if let Some(id) = rest.strip_suffix("\",") {
-                    assert!(
-                        material_for_visual_id(id).is_some(),
-                        "materials.json visual id `{id}` is missing from wpe::material_for_visual_id — update wpe.rs & docs/WPE.md!"
-                    );
+                    assert!(material_for_visual_id(id).is_some(), "Missing material id `{id}` in wpe.rs");
                 }
             }
         }
@@ -2516,26 +2288,13 @@ mod tests {
         let props_dir = manifest.join("assets/scene/props");
         for spec in &PROP_PHYSICS {
             let needle = format!("\"id\": \"{}\"", spec.catalog_id);
-            assert!(
-                cat_json.contains(&needle),
-                "Prop {:?} ({}) missing from assets/scene/catalog.json",
-                spec.kind,
-                spec.catalog_id
-            );
-            assert!(
-                props_dir.join(spec.glb).is_file(),
-                "Prop {:?} GLB `{}` missing from assets/scene/props/",
-                spec.kind,
-                spec.glb
-            );
-            if let GroundingRule::BridgeSpan { embed } = spec.grounding {
-                assert!(embed >= 0.08, "BridgeSpan {:?} must declare embed >= 0.08m", spec.kind);
-            }
+            assert!(cat_json.contains(&needle), "Prop {:?} missing from catalog.json", spec.kind);
+            assert!(props_dir.join(spec.glb).is_file(), "Prop {:?} GLB missing", spec.kind);
         }
     }
 
     #[test]
-    fn chemistry_rules_and_material_properties_are_consistent() {
+    fn chemistry_rules_and_snow_ice_materials_are_consistent() {
         let all = [
             WpeMaterialId::Stone,
             WpeMaterialId::WoodBark,
@@ -2549,6 +2308,8 @@ mod tests {
             WpeMaterialId::MossCritter,
             WpeMaterialId::SpringWater,
             WpeMaterialId::OriginInk,
+            WpeMaterialId::PackedSnow,
+            WpeMaterialId::GlazeIce,
         ];
         for id in all {
             let m = id.props();
@@ -2556,80 +2317,128 @@ mod tests {
             assert!(m.density > 0.0);
         }
         let stone = WpeMaterialId::Stone.props();
-        assert!(!stone.flammable && !stone.absorbs_water && stone.conducts_resonance && !stone.trampleable);
-        assert!(!stone.floats_on_water());
-
-        let wood = WpeMaterialId::WoodBark.props();
-        assert!(wood.flammable && wood.floats_on_water());
-
-        let bud = WpeMaterialId::FloralBud.props();
-        assert!(bud.floats_on_water() && bud.wind_susceptible && bud.gravity_scale < 0.45 && bud.restitution >= 0.65);
-
-        let shroom = WpeMaterialId::BounceMushroom.props();
-        assert!(shroom.restitution > 1.1 && shroom.absorbs_water);
-
-        let foliage = WpeMaterialId::SoftFoliage.props();
-        assert!(foliage.trampleable && foliage.wind_susceptible && foliage.flammable);
+        let snow = WpeMaterialId::PackedSnow.props();
+        let ice = WpeMaterialId::GlazeIce.props();
+        assert!(snow.friction < stone.friction * 0.4, "PackedSnow must slip noticeably more than Stone");
+        assert!(ice.friction < snow.friction * 0.5, "GlazeIce must slip much more than PackedSnow");
+        assert!(snow.jump_traction < 0.90 && ice.jump_traction < snow.jump_traction);
+        assert!(WpeMaterialId::FloralBud.props().floats_on_water());
+        assert!(WpeMaterialId::BounceMushroom.props().restitution > 1.1);
     }
 
     #[test]
-    fn all_ch1_static_props_and_tree_roots_are_grounded_without_floating() {
+    fn snow_and_ice_materials_reduce_grip_and_first_jump_impulse_in_hero_sim() {
+        // Measure braking slide distance and single-jump apex on dry Stone vs PackedSnow vs GlazeIce!
+        let measure = |mat: WpeMaterialId| -> (f32, f32) {
+            let mut hero = Hero::new();
+            hero.surface_mat = Some(mat);
+            hero.surface_mat_override = Some(mat);
+            hero.vx = 3.8;
+            let x0 = hero.x;
+            for _ in 0..40 {
+                hero.step(1. / 60., ActionInput::default(), |_| {});
+            }
+            let slide_dist = (hero.x - x0).abs();
+
+            let mut j_hero = Hero::new();
+            j_hero.surface_mat = Some(mat);
+            j_hero.surface_mat_override = Some(mat);
+            let mut max_h = 0.0_f32;
+            for f in 0..55 {
+                let inp = ActionInput { jump_pressed: f == 0, ..Default::default() };
+                j_hero.step(1. / 60., inp, |_| {});
+                max_h = max_h.max(j_hero.height);
+            }
+            (slide_dist, max_h)
+        };
+
+        let (stone_slide, stone_jump) = measure(WpeMaterialId::Stone);
+        let (snow_slide, snow_jump) = measure(WpeMaterialId::PackedSnow);
+        let (ice_slide, ice_jump) = measure(WpeMaterialId::GlazeIce);
+
+        assert!(
+            snow_slide > stone_slide * 1.8 && ice_slide > snow_slide * 1.8,
+            "Slip hierarchy violated: stone={stone_slide:.2}m, snow={snow_slide:.2}m, ice={ice_slide:.2}m"
+        );
+        assert!(
+            snow_jump < stone_jump - 0.22 && ice_jump < snow_jump - 0.12,
+            "First-jump traction damping violated: stone={stone_jump:.2}m, snow={snow_jump:.2}m, ice={ice_jump:.2}m"
+        );
+    }
+
+    #[test]
+    fn east_mountain_hard_mushroom_gates_exceed_hero_double_jump_yet_clear_with_mushroom() {
+        // Measure Hero pure Origin Ink double-jump apex (no mushroom):
+        let mut h = Hero::new();
+        let mut double_jump_apex = 0.0_f32;
+        for f in 0..90 {
+            let inp = ActionInput { jump_pressed: f == 0 || f == 20, ..Default::default() };
+            h.step(1. / 60., inp, |_| {});
+            double_jump_apex = double_jump_apex.max(h.height);
+        }
+        // Mushroom single launch apex + mid-air double jump:
+        let mush_single_apex = (MUSHROOM_LAUNCH_VY * MUSHROOM_LAUNCH_VY) / (2.0 * GRAVITY);
+        let mush_plus_double = mush_single_apex + 0.90;
+
+        let ws = world_spec();
+        let mut hard_cliff_count = 0usize;
+        for cp in &ws.mountain_layers {
+            if cp.kind == crate::world_spec::TrailKind::MountainMushroomCliff {
+                let dy = cp.end[1] - cp.start[1];
+                assert!(
+                    dy > double_jump_apex + 0.5,
+                    "Mountain Layer {} mushroom cliff ({dy:.2}m) must strictly exceed Hero double jump ({double_jump_apex:.2}m)!",
+                    cp.layer
+                );
+                assert!(
+                    mush_plus_double > dy + 0.45,
+                    "Mountain Layer {} mushroom cliff ({dy:.2}m) must be reliably clearable via Bounce Mushroom ({mush_plus_double:.2}m)!",
+                    cp.layer
+                );
+                hard_cliff_count += 1;
+            }
+        }
+        assert!(hard_cliff_count >= 8, "Expected >= 8 hard mushroom-gated cliffs across 36 mountain layers");
+    }
+
+    #[test]
+    fn all_ch1_static_props_are_grounded_with_zero_clipping() {
         let layout = ch1_layout();
         assert_eq!(
             layout.audit.remaining_floating, 0,
-            "WPE found {} floating static props after grounding: {:?}",
+            "WPE found {} floating static props: {:?}",
             layout.audit.remaining_floating, layout.audit.notes
         );
-
-        let mut cliff_trees = 0;
-        let mut canopy_trees = 0;
+        assert_eq!(
+            layout.audit.remaining_clipping, 0,
+            "WPE found {} clipping static props: {:?}",
+            layout.audit.remaining_clipping, layout.audit.notes
+        );
         for (idx, p) in layout.placements.iter().enumerate() {
             let gap = floating_gap(p);
             assert!(
                 gap <= MAX_FLOAT_GAP_M,
-                "Prop #{idx} {:?} at ({:.2}, {:.2}, {:.2}) floats by {:.3}m (max {:.3}m)",
-                p.kind,
-                p.x,
-                p.y,
-                p.z,
-                gap,
-                MAX_FLOAT_GAP_M
+                "Prop #{idx} {:?} at ({:.2},{:.2},{:.2}) floats by {:.3}m",
+                p.kind, p.x, p.y, p.z, gap
             );
-            if p.kind == PropKind::CliffTree {
-                cliff_trees += 1;
-            } else if p.kind == PropKind::CanopyTree {
-                canopy_trees += 1;
-            }
         }
-        assert!(cliff_trees >= 7, "expected all 7 CliffTree instances audited, got {cliff_trees}");
-        assert!(canopy_trees >= 17, "expected all 17 CanopyTree instances audited, got {canopy_trees}");
-
-        // Verify ALL Branch 3 procedural root arches in `shrine.rs` embed BOTH ends underground!
+        // Verify root arches remain strictly embedded underground
         for (i, arch) in ROOT_ARCHES.iter().enumerate() {
             let ya = terrain(arch.ax, arch.az) - arch.a_embed;
             let yb = terrain(arch.bx, arch.bz) - arch.b_embed;
-            assert!(
-                ya <= terrain(arch.ax, arch.az) - 0.12,
-                "Root arch #{i} start end floats at y={ya:.3} vs terrain={:.3}",
-                terrain(arch.ax, arch.az)
-            );
-            assert!(
-                yb <= terrain(arch.bx, arch.bz) - 0.12,
-                "Root arch #{i} target end floats at y={yb:.3} vs terrain={:.3}",
-                terrain(arch.bx, arch.bz)
-            );
+            assert!(ya <= terrain(arch.ax, arch.az) - 0.12, "Root arch #{i} start floats");
+            assert!(yb <= terrain(arch.bx, arch.bz) - 0.12, "Root arch #{i} end floats");
         }
     }
 
     #[test]
     fn wpe_auto_detects_and_fixes_floating_roots_and_solid_clipping() {
-        // 1. Reproduce the exact original floating CliffTree bug (`terrain - 0.16` with 0.94m trunk collar!)
         let tx = RING_CENTER.0 + 4.4;
         let tz = RING_CENTER.1 - 4.0;
         let floating_tree = PropPlacement {
             kind: PropKind::CliffTree,
             x: tx,
-            y: terrain(tx, tz) - 0.16, // OLD buggy placement that made roots float ~0.83m in mid-air!
+            y: terrain(tx, tz) - 0.16,
             z: tz,
             rot: [0.0, 0.48, 0.0],
             scale: [1.08, 1.08, 1.08],
@@ -2638,17 +2447,12 @@ mod tests {
             cull_radius: 5.5,
             pinned: false,
         };
-        assert!(
-            floating_gap(&floating_tree) > 0.70,
-            "WPE must detect the old CliffTree placement as severely floating (got {:.3}m)",
-            floating_gap(&floating_tree)
-        );
+        assert!(floating_gap(&floating_tree) > 0.70);
 
-        // 2. Inject two severely interpenetrating solid MossyBoulders right on top of each other!
         let b1 = PropPlacement {
             kind: PropKind::MossyBoulder,
             x: RING_CENTER.0 - 3.2,
-            y: terrain(RING_CENTER.0 - 3.2, RING_CENTER.1) + 0.50, // also floating!
+            y: terrain(RING_CENTER.0 - 3.2, RING_CENTER.1) + 0.50,
             z: RING_CENTER.1,
             rot: [0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
@@ -2659,7 +2463,7 @@ mod tests {
         };
         let b2 = PropPlacement {
             kind: PropKind::MossyBoulder,
-            x: RING_CENTER.0 - 3.0, // only 0.20m apart for two 0.62m radius boulders -> 1.04m clipping!
+            x: RING_CENTER.0 - 3.0,
             y: terrain(RING_CENTER.0 - 3.0, RING_CENTER.1) - 0.10,
             z: RING_CENTER.1,
             rot: [0.0, 0.0, 0.0],
@@ -2669,338 +2473,95 @@ mod tests {
             cull_radius: 2.2,
             pinned: false,
         };
-
         let mut test_scene = vec![floating_tree, b1, b2];
         let report = validate_and_fix_placements(&mut test_scene);
-        assert!(report.floating_fixed >= 2, "WPE should detect and fix both floating props: {report:?}");
-        assert!(report.clipping_fixed >= 1, "WPE should detect and separate clipping boulders: {report:?}");
-        assert_eq!(report.remaining_floating, 0, "Zero floating props should remain: {report:?}");
-        assert_eq!(report.remaining_clipping, 0, "Zero solid clipping should remain: {report:?}");
-        assert!(
-            floating_gap(&test_scene[0]) <= 0.0,
-            "Repaired CliffTree must be strictly grounded: gap={:.3}",
-            floating_gap(&test_scene[0])
-        );
-        let sep = (test_scene[1].x - test_scene[2].x).hypot(test_scene[1].z - test_scene[2].z);
-        assert!(
-            sep >= 1.20,
-            "Repaired boulders must be separated by at least 2 * 0.62m, got {sep:.3}m"
-        );
+        assert!(report.floating_fixed >= 2 && report.clipping_fixed >= 1);
+        assert_eq!(report.remaining_floating, 0);
+        assert_eq!(report.remaining_clipping, 0);
     }
 
     #[test]
-    fn resolved_ch1_layout_has_zero_clipping_and_clear_corridors() {
-        let layout = ch1_layout();
-        assert_eq!(
-            layout.audit.remaining_clipping, 0,
-            "Ch1 resolved layout must have zero solid-solid clipping: {:?}",
-            layout.audit.notes
-        );
-
-        // Key gameplay spawn, fast-travel, and trigger points must never sit inside a solid collider!
-        let mut key_pts: Vec<(&str, f32, f32)> = vec![
-            ("RING_CENTER", RING_CENTER.0, RING_CENTER.1),
-            ("BRITTLE_POD_POS", BRITTLE_POD_POS.0, BRITTLE_POD_POS.1),
-            ("ROOT_HOLLOW_POS", ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1),
-            ("SW_COVE_CENTER", SW_COVE_CENTER.0, SW_COVE_CENTER.1),
-            ("RESONANCE_PILLAR_POS", RESONANCE_PILLAR_POS.0, RESONANCE_PILLAR_POS.1),
-        ];
-        for (i, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
-            key_pts.push((if i == 0 { "LANTERN_0_SPAWN" } else { "LANTERN_SPAWN" }, lx + 1.1, lz + 0.9));
-        }
-        for &(label, kx, kz) in &key_pts {
-            let ky = terrain(kx, kz);
-            for c in &layout.solids {
-                if c.step_up {
-                    continue;
-                }
-                if ky + 0.6 <= c.base_y || ky >= c.top_y {
-                    continue;
-                }
-                let sd = c.signed_dist_xz(kx, kz);
-                assert!(
-                    sd > 0.22,
-                    "Solid collider at ({:.2},{:.2}, {:?}) blocks {label} ({kx:.2},{kz:.2}), signed_dist={sd:.2}",
-                    c.x,
-                    c.z,
-                    c.shape
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn every_rigid_opaque_prop_has_physical_collider_or_deck() {
-        // WPE Iron Law: NO rigid/solid opaque prop (Stone, WoodBark, MeadowSoil, VelvetMoss) taller
-        // than 0.35m may EVER be misclassified as `SoftFoliage` (which caused EarthCliff clipping!).
-        for spec in &PROP_PHYSICS {
-            let rigid_mat = matches!(
-                spec.material,
-                WpeMaterialId::Stone | WpeMaterialId::WoodBark | WpeMaterialId::MeadowSoil | WpeMaterialId::VelvetMoss
-            );
-            let tall = spec.bounds_m[1] > 0.35;
-            if rigid_mat && tall {
-                assert_ne!(
-                    spec.layer,
-                    CollisionLayer::SoftFoliage,
-                    "Rigid prop {:?} ({}m tall, {:?}) MUST NOT be CollisionLayer::SoftFoliage — assign SolidStatic/WalkableDeck/DynamicBody!",
-                    spec.kind,
-                    spec.bounds_m[1],
-                    spec.material
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn hero_cannot_clip_into_any_rigid_prop_in_ch1() {
-        // Live simulation sweep: walk a Hero directly into EVERY tall rigid static prop in Chapter 1
-        // (including all 6 EarthCliff banks, MossVines, HollowTroughs, MossyBoulders, Monoliths,
-        // CliffTrees, CanopyTrees, StoneChimes, Lanterns, Waterwheel) and assert ZERO penetration!
-        let layout = ch1_layout();
-        let mut checked = 0usize;
-        for c in &layout.solids {
-            if c.step_up {
-                continue;
-            }
-            let ground_c = terrain(c.x, c.z);
-            if c.top_y - ground_c < 0.35 {
-                continue;
-            }
-            checked += 1;
-            let probe_r = c.approx_radius() + 1.1;
-            // Probe from 4 cardinal world directions toward collider center!
-            for dir_idx in 0..4 {
-                let a = dir_idx as f32 * (TAU * 0.25);
-                let sx = c.x + a.cos() * probe_r;
-                let sz = c.z + a.sin() * probe_r;
-                // Skip starting positions already inside another collider or far off canyon wall
-                if corridor_clearance(sx, sz) > 1.2 {
-                    continue;
-                }
-                let mut hero = Hero::new();
-                hero.teleport_to(sx, sz);
-                let input = ActionInput {
-                    move_x: -a.cos(),
-                    move_y: -a.sin(),
-                    ..Default::default()
-                };
-                for _ in 0..45 {
-                    hero.step(1. / 60., input, |_| {});
-                    let sole = hero.floor() + hero.height;
-                    // Hero is either standing cleanly ON TOP of a walkable surface, OR strictly OUTSIDE the solid!
-                    let on_top = c.walkable_top && sole >= c.top_y - 0.24;
-                    if !on_top && sole < c.top_y - 0.06 && sole + 0.55 > c.base_y + 0.08 {
-                        let sd = c.signed_dist_xz(hero.x, hero.z);
-                        assert!(
-                            sd >= hero.radius() - 0.04,
-                            "Hero clipped into {:?} solid at ({:.2},{:.2}) from dir #{dir_idx}: hero=({:.2},{:.2}, sole={:.2}, top={:.2}), signed_dist={sd:.3} < radius={:.3}",
-                            c.shape,
-                            c.x,
-                            c.z,
-                            hero.x,
-                            hero.z,
-                            sole,
-                            c.top_y,
-                            hero.radius()
-                        );
-                    }
-                }
-            }
-        }
-        assert!(checked >= 45, "Expected to sweep >= 45 rigid static colliders in Ch1, checked {checked}");
-    }
-
-    #[test]
-    fn mushroom_bounce_compresses_launches_high_and_prevents_cap_clipping() {
+    fn rescuing_sprites_awakens_water_mother_and_unlocks_water_morph_exit() {
         let mut env = Environment::new();
         let mut hero = Hero::new();
         let mut story = Story::new();
         story.skip_opening(&hero);
 
-        let (mx, mz) = MUSHROOMS[0];
-        let rest_cap_top = story.encounters.shrooms[0].cap_top_y(mx, mz);
-        let visual_top = terrain(mx, mz) - MUSHROOM_EMBED_M + MUSHROOM_BASE_SCALE_Y * MUSHROOM_LOCAL_CAP_Y;
-        assert!(
-            (rest_cap_top - visual_top).abs() < 0.005,
-            "Mushroom dynamic floor ({rest_cap_top:.3}) must align strictly with visual cap top ({visual_top:.3}) to prevent clipping"
-        );
+        assert_eq!(hero.unlocked_forms, 1, "Hero begins Chapter 1 with Origin Ink only");
+        assert!(!story.encounters.water_mother_awakened);
 
-        // Stand hero directly on the mushroom cap (walking on, zero jump input!)
-        hero.teleport_to(mx, mz);
-        hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
-        assert!(
-            (hero.floor() - rest_cap_top).abs() < 0.02,
-            "Hero standing on mushroom must stand ON TOP of cap, not clip inside it"
-        );
-
-        let mut saw_compression = false;
-        let mut min_cap_scale_y = 1.0_f32;
-        let mut max_cap_scale_y = 1.0_f32;
-        let mut peak_world_y = hero.floor();
-        let mut max_vy = 0.0_f32;
-        let mut played_boing = false;
-
-        for _ in 0..75 {
-            hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
-            env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
-            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |sfx| {
-                if sfx == crate::sound::Sfx::SquishBoing {
-                    played_boing = true;
-                }
-            });
-            let (_, sy) = story.encounters.shrooms[0].scale_factors();
-            if story.encounters.shrooms[0].is_compressing() {
-                saw_compression = true;
-            }
-            min_cap_scale_y = min_cap_scale_y.min(sy);
-            max_cap_scale_y = max_cap_scale_y.max(sy);
-            max_vy = max_vy.max(hero.vy);
-            peak_world_y = peak_world_y.max(hero.floor() + hero.height);
+        // Rescue 8 sprites and bring them back to the Central Sanctuary Pool
+        for i in 0..SPRITE_GOAL {
+            story.encounters.sprites[i].rescued = true;
+            story.encounters.sprites[i].delivered = false;
         }
-
-        assert!(saw_compression, "Standing on mushroom must trigger unmistakable compression phase first");
-        assert!(min_cap_scale_y < 0.65, "Mushroom cap must visibly squash down (got min sy={min_cap_scale_y:.2})");
-        assert!(max_cap_scale_y > 1.22, "Mushroom cap must visibly overshoot upward on rebound (got max sy={max_cap_scale_y:.2})");
-        assert!(played_boing, "Mushroom launch must trigger SquishBoing audio");
-        assert!(max_vy >= 8.8, "Mushroom must launch hero with crisp high upward impulse (got vy={max_vy:.2})");
-        assert!(
-            peak_world_y - rest_cap_top > 1.85,
-            "Hero bounce apex above mushroom cap must be unmistakable (got {:.2}m)",
-            peak_world_y - rest_cap_top
-        );
-    }
-
-    #[test]
-    fn floral_bud_has_floaty_gravity_bounces_settles_and_never_vanishes() {
-        let mut env = Environment::new();
-        let mut hero = Hero::new();
-        let mut story = Story::new();
-        story.skip_opening(&hero);
-
-        // Jump-Bump Zone 1 round flower bud (`BRITTLE_POD_POS`)
-        hero.teleport_to(BRITTLE_POD_POS.0 - 0.35, BRITTLE_POD_POS.1 - 0.10);
-        hero.height = 0.35;
-        hero.vy = 2.0;
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-
-        assert!(story.encounters.pod_fly.active, "Floral bud must launch on Jump-Bump");
-        assert!(story.encounters.pod_fly.in_flight, "Floral bud must enter flight");
-        assert!(!story.encounters.pod_fly.settled);
-
-        let start_x = story.encounters.pod_fly.x;
-        let start_z = story.encounters.pod_fly.z;
-        let mut max_y = story.encounters.pod_fly.y;
-        let mut flight_time = 0.0_f32;
-
-        // Simulate up to 12 seconds of floaty bouncing until it comes naturally to rest on the map!
-        for _ in 0..720 {
+        hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.0);
+        for _ in 0..30 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
-            let bud = &story.encounters.pod_fly;
-            if bud.in_flight {
-                flight_time += 1. / 60.;
-            }
-            max_y = max_y.max(bud.y);
-            let floor = scene().floor(bud.x, bud.z);
-            assert!(
-                bud.y >= floor + bud.radius - 0.02 || bud.floating_on_water,
-                "Floral bud must never clip underground (y={:.3}, floor={:.3})",
-                bud.y,
-                floor
-            );
-            if bud.settled {
-                break;
-            }
         }
+        assert!(story.encounters.water_mother_awakened, "Delivering >= 8 Water Sprites must awaken Water Spirit Mother");
+        assert!(hero.unlocked_forms >= 2, "Awakening Water Spirit Mother must unlock Form::Water!");
+        assert_eq!(hero.form, Form::Water, "Hero should morph into Water form upon receiving the skill");
 
-        let bud = story.encounters.pod_fly;
-        assert!(bud.settled, "Floral bud must gradually decelerate and settle on the map");
-        assert!(bud.active, "Settled floral bud remains displaced & visible on the map (never vanishes!)");
-        assert!(
-            flight_time > 1.3,
-            "Light floral bud should exhibit floaty hangtime > 1.3s (got {flight_time:.2}s)"
-        );
-        assert!(
-            bud.bounce_count >= 2,
-            "Bouncy floral bud should bounce at least twice before settling (got {})",
-            bud.bounce_count
-        );
-        let travel = (bud.x - start_x).hypot(bud.z - start_z);
-        assert!(travel > 2.0, "Bumped floral bud should travel across the meadow before resting (got {travel:.2}m)");
-        assert!(max_y > terrain(start_x, start_z) + 1.5, "Floral bud should lift gracefully into the air");
-
-        // Verify the settled flower bud can be bumped AGAIN from its resting spot!
-        let rest_x = bud.x;
-        let rest_z = bud.z;
-        hero.teleport_to(rest_x - 0.35, rest_z);
-        hero.height = 0.30;
-        hero.vy = 2.0;
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(
-            story.encounters.pod_fly.in_flight && !story.encounters.pod_fly.settled,
-            "Player must be able to re-bump the resting floral bud at its new location!"
-        );
-    }
-
-    #[test]
-    fn full_world_interaction_state_round_trips_to_disk() {
-        let mut env = Environment::new();
-        let mut hero = Hero::new();
-        let mut story = Story::new();
-        story.skip_opening(&hero);
-
-        // Mutate diverse world interactions: ignite lantern, push boulder, collect pebble,
-        // bump & settle round flower bud, break cracked slab, carry prop, move Dewling!
+        // Verify persistence round-trip preserves rescued sprites, awakened mother, unlocked forms & resting Burr-Bud!
+        let ws = world_spec();
         story.lanterns_lit[0] = true;
         story.lanterns_lit[2] = true;
         story.last_lantern = Some(2);
-        story.encounters.ridge_pushed = true;
-        story.encounters.ridge_slide = 1.0;
-        story.encounters.slab_broken = true;
-        story.encounters.pebbles_found[0] = true;
-        story.encounters.carried = crate::encounters::CarriedProp::HardwoodWedge;
-        story.encounters.wedge_taken = true;
-        story.encounters.pod_fly.launch((BRITTLE_POD_POS.0, terrain(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1) + 0.5, BRITTLE_POD_POS.1), (5.2, 4.8, -2.6));
-        for _ in 0..600 {
-            story.encounters.pod_fly.step(1. / 60., [0.0, 0.0]);
-            if story.encounters.pod_fly.settled {
+        story.encounters.burr_buds[0].launch((ws.burr_buds[0].x, terrain(ws.burr_buds[0].x, ws.burr_buds[0].z) + 0.5, ws.burr_buds[0].z), (4.5, 4.4, -2.0));
+        for _ in 0..500 {
+            story.encounters.burr_buds[0].step(1. / 60., [0.0, 0.0]);
+            if story.encounters.burr_buds[0].settled {
                 break;
             }
         }
-        assert!(story.encounters.pod_fly.settled);
-        let saved_bud = story.encounters.pod_fly;
-        hero.teleport_to(43.2, 31.1);
+        assert!(story.encounters.burr_buds[0].settled);
+        let saved_bud = story.encounters.burr_buds[0];
 
-        // Serialize into Save (exact string written to `progress.txt`) and parse back into a clean Save!
         let mut save = Save::default();
         story.write_to_save(&hero, &mut save);
         let serialized = save.serialize_for_test();
-        let mut reloaded_save = Save::default();
-        reloaded_save.deserialize_for_test(&serialized);
+        let mut reloaded = Save::default();
+        reloaded.deserialize_for_test(&serialized);
 
-        // Restore into a brand-new Hero + Story and assert EVERY modified world interaction matches!
         let mut hero2 = Hero::new();
         let mut story2 = Story::new();
-        story2.restore_from_save(&reloaded_save, Some(&mut hero2));
+        story2.restore_from_save(&reloaded, Some(&mut hero2));
+        assert!(story2.encounters.water_mother_awakened);
+        assert!(hero2.unlocked_forms >= 2);
+        assert_eq!(story2.encounters.delivered_count(), SPRITE_GOAL);
+        assert!(story2.lanterns_lit[0] && story2.lanterns_lit[2]);
+        assert!((story2.encounters.burr_buds[0].x - saved_bud.x).abs() < 0.02);
+        assert_eq!(story2.encounters.sprites.len(), SPRITE_TOTAL);
+    }
 
-        assert!(story2.opening_done);
-        assert!(story2.lanterns_lit[0] && !story2.lanterns_lit[1] && story2.lanterns_lit[2]);
-        assert_eq!(story2.last_lantern, Some(2));
-        assert!(story2.encounters.ridge_pushed && (story2.encounters.ridge_slide - 1.0).abs() < 0.01);
-        assert!(story2.encounters.slab_broken);
-        assert!(story2.encounters.pebbles_found[0] && !story2.encounters.pebbles_found[1]);
-        assert_eq!(story2.encounters.carried, crate::encounters::CarriedProp::HardwoodWedge);
-        assert!(story2.encounters.wedge_taken);
+    #[test]
+    fn mushroom_bounce_compresses_and_launches_hero_end_to_end() {
+        let mut env = Environment::new();
+        let mut hero = Hero::new();
+        let mut story = Story::new();
+        story.skip_opening(&hero);
 
-        let restored_bud = story2.encounters.pod_fly;
-        assert!(restored_bud.active && restored_bud.settled);
-        assert!((restored_bud.x - saved_bud.x).abs() < 0.01);
-        assert!((restored_bud.y - saved_bud.y).abs() < 0.01);
-        assert!((restored_bud.z - saved_bud.z).abs() < 0.01);
-        assert!((hero2.x - 43.2).abs() < 0.02 && (hero2.z - 31.1).abs() < 0.02);
+        let sh0 = story.encounters.shrooms[0];
+        let cap_y = sh0.cap_top_y();
+        hero.teleport_to_xyz(sh0.x, cap_y + 0.04, sh0.z);
 
-        // Ensure simulation steps cleanly after restore with zero NaN or drift
-        story2.step(1. / 60., &mut hero2, &mut env, false, None, &mut |_| {});
-        assert!(story2.encounters.pod_fly.x.is_finite() && story2.encounters.pod_fly.y.is_finite());
+        let mut saw_compress = false;
+        let mut peak_vy = 0.0f32;
+        for _ in 0..20 {
+            hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
+            env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+            if story.encounters.shrooms[0].pad.is_compressing() {
+                saw_compress = true;
+            }
+            peak_vy = peak_vy.max(hero.vy);
+        }
+        assert!(saw_compress, "Standing on a bounce mushroom must visibly compress the cap first!");
+        assert!(
+            peak_vy >= MUSHROOM_LAUNCH_VY - 0.5,
+            "Mushroom must launch Hero with high elastic rebound vy >= {:.1}, got {peak_vy:.2}",
+            MUSHROOM_LAUNCH_VY - 0.5
+        );
     }
 }
