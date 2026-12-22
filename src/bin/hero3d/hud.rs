@@ -5,10 +5,10 @@ use super::{
     garden::rgb,
     scene::{LANTERN_COUNT, LANTERN_POS},
     sim::{Form, Hero, FORMS, SCALE},
-    story::Story,
+    story::{InteractivePrompt, PromptKey, Story},
 };
 use raylib_sys::{self as rl, Camera3D, Color, Vector2 as P, Vector3 as V};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 fn circle(center: P, radius: f32, c: Color) {
     unsafe {
@@ -125,7 +125,8 @@ fn unlock_pop(u: f32) -> f32 {
     }
 }
 
-pub fn draw(hero: &Hero, carried: CarriedProp, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+    let carried = story.encounters.carried;
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
@@ -250,8 +251,86 @@ pub fn draw(hero: &Hero, carried: CarriedProp, cam: Camera3D, w: f32, h: f32, dp
     if hero.wind_ring_alpha > 0.01 {
         draw_wind_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
     }
+    // Ultra-clean flat graphic black-circle white-letter key prompt smoothly fading above interactive objects!
+    if story.prompt.alpha > 0.01 {
+        draw_interact_prompt(story.prompt, cam, w / scale, h / scale, dpi_scale / scale);
+    }
     unsafe {
         rl::EndMode2D();
+    }
+}
+
+/// Pure flat graphic-design black circular button with crisp white vector letter (`A`/`B`),
+/// smoothly fading in/out above the active interactive object (ZERO dry-brush, ZERO `DrawText`).
+fn draw_interact_prompt(prompt: InteractivePrompt, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
+    let raw = prompt.alpha.clamp(0.0, 1.0);
+    let a = raw * raw * (3.0 - 2.0 * raw);
+    if a < 0.005 {
+        return;
+    }
+    let anchor = V::new(prompt.world_pos[0], prompt.world_pos[1], prompt.world_pos[2]);
+    let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
+    let s = 0.90 + 0.10 * a;
+    let r = 17.5 * s;
+    let cx = (screen.x * to_hud).clamp(r + 16.0, vw - r - 16.0);
+    let cy = (screen.y * to_hud + (1.0 - a) * 6.0).clamp(r + 16.0, vh - r - 16.0);
+    let c = P::new(cx, cy);
+
+    // 1. Subtle flat ground-separation shadow + solid matte black circular disc
+    circle(c + P::new(0.0, 1.8 * s), r + 0.8 * s, Color::new(0, 0, 0, (a * 52.0) as u8));
+    circle(c, r, Color::new(15, 18, 24, (a * 242.0) as u8));
+
+    // 2. Crisp pure-white geometric sans-serif vector glyph
+    let white = Color::new(255, 255, 255, (a * 255.0) as u8);
+    match prompt.key {
+        PromptKey::A => {
+            let sw = 2.45 * s;
+            let cap = sw * 0.48;
+            let apex = c + P::new(0.0, -7.1 * s);
+            let bl = c + P::new(-5.7 * s, 6.7 * s);
+            let br = c + P::new(5.7 * s, 6.7 * s);
+            let bar_l = c + P::new(-3.6 * s, 2.3 * s);
+            let bar_r = c + P::new(3.6 * s, 2.3 * s);
+            line(bl, apex, sw, white);
+            line(br, apex, sw, white);
+            line(bar_l, bar_r, sw * 0.88, white);
+            circle(apex, cap, white);
+            circle(bl, cap, white);
+            circle(br, cap, white);
+        }
+        PromptKey::B => {
+            let sw = 2.35 * s;
+            let cap = sw * 0.48;
+            let x_stem = -4.3 * s;
+            let y_top = -6.5 * s;
+            let y_mid = -0.35 * s;
+            let y_bot = 6.5 * s;
+            let top = c + P::new(x_stem, y_top);
+            let mid = c + P::new(x_stem, y_mid);
+            let bot = c + P::new(x_stem, y_bot);
+            let u_cx = 0.7 * s;
+            let l_cx = 1.1 * s;
+            line(top, bot, sw, white);
+            line(top, c + P::new(u_cx, y_top), sw, white);
+            line(mid, c + P::new(l_cx, y_mid), sw, white);
+            line(bot, c + P::new(l_cx, y_bot), sw, white);
+            circle(top, cap, white);
+            circle(bot, cap, white);
+
+            // Upper & lower right semicircular bowls via smooth explicit vector segments
+            let draw_bowl = |cx_off: f32, cy_off: f32, rad: f32| {
+                let segs = 14usize;
+                for i in 0..segs {
+                    let a0 = -FRAC_PI_2 + (i as f32 / segs as f32) * std::f32::consts::PI;
+                    let a1 = -FRAC_PI_2 + ((i + 1) as f32 / segs as f32) * std::f32::consts::PI;
+                    let p0 = c + P::new(cx_off + a0.cos() * rad, cy_off + a0.sin() * rad);
+                    let p1 = c + P::new(cx_off + a1.cos() * rad, cy_off + a1.sin() * rad);
+                    line(p0, p1, sw, white);
+                }
+            };
+            draw_bowl(u_cx, (y_top + y_mid) * 0.5, (y_mid - y_top) * 0.5);
+            draw_bowl(l_cx, (y_mid + y_bot) * 0.5, (y_bot - y_mid) * 0.5);
+        }
     }
 }
 

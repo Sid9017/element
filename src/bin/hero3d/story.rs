@@ -5,10 +5,10 @@
 //! - Player-originating dynamic wayfinding wisps (never spawned off-screen!).
 use super::{
     encounters::{
-        lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS, BRITTLE_POD_POS, CHAIN1_START, CHIME_POS,
-        CRAB_HOME, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS, FLAT_STONE_PICK, FLAT_STONE_SLOT,
-        LEECH_POS, PUFFSHROOM_POS, RAM_HOME, RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS,
-        VINE_POS, WEIGHT_STONE_START,
+        lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS, BRAMBLE_PODS, BRITTLE_POD_POS, CHAIN1_START,
+        CHIME_POS, CRAB_HOME, CRACKED_SLAB_POS, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS,
+        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, MUSHROOMS, PEBBLE_POS, PENDULUM_POS, PUFFSHROOM_POS, RAM_HOME,
+        RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS, VINE_POS, WEIGHT_STONE_START,
     },
     garden::{rgb, tint},
     input::ActionInput,
@@ -16,7 +16,8 @@ use super::{
     save::Save,
     scene::{
         scene, smooth, terrain, LANTERN_COUNT, LANTERN_POS, RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS, RING_CENTER,
-        ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, Z4_WATER_LEVEL,
+        ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WIND_WHISTLE_POS,
+        Z4_WATER_LEVEL,
     },
     sim::{Hero, SCALE},
     sound::Sfx,
@@ -63,6 +64,53 @@ fn smooth_damp(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32) {
     *v = det_v * det_inv;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKey {
+    A,
+    B,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct InteractivePrompt {
+    pub key: PromptKey,
+    pub world_pos: [f32; 3],
+    pub alpha: f32,
+}
+
+/// Smoothly damped 0..1 visibility weights for all interactive VFX (eliminates sudden popping).
+#[derive(Clone, Copy, Debug)]
+pub struct VfxFades {
+    pub lantern_near: [f32; LANTERN_COUNT],
+    pub lantern_beacon: [f32; LANTERN_COUNT],
+    pub socket_flat: f32,
+    pub socket_wedge: f32,
+    pub socket_resonant: f32,
+    pub pebble: [f32; 3],
+    pub pick_flat: f32,
+    pub pick_wedge: f32,
+    pub pick_resonant: f32,
+    pub wayfinding: f32,
+}
+
+impl Default for VfxFades {
+    fn default() -> Self {
+        let mut beacon = [0.0; LANTERN_COUNT];
+        beacon[0] = 1.0;
+        Self {
+            lantern_near: [0.0; LANTERN_COUNT],
+            lantern_beacon: beacon,
+            socket_flat: 0.0,
+            socket_wedge: 0.0,
+            socket_resonant: 0.0,
+            pebble: [0.55; 3],
+            pick_flat: 0.55,
+            pick_wedge: 0.55,
+            pick_resonant: 0.55,
+            wayfinding: 0.0,
+        }
+    }
+}
+
 pub struct Story {
     pub encounters: Encounters,
     pub cutscene: Option<Cutscene>,
@@ -101,6 +149,8 @@ pub struct Story {
     dew_timer: f32,
 
     pub ambient_level: f32,
+    pub prompt: InteractivePrompt,
+    pub vfx_fades: VfxFades,
     save_cd: f32,
 }
 
@@ -137,6 +187,12 @@ impl Story {
             dew_yaw: -1.8,
             dew_timer: 0.,
             ambient_level: 0.,
+            prompt: InteractivePrompt {
+                key: PromptKey::A,
+                world_pos: [RING_CENTER.0, ring_y + 1.4, RING_CENTER.1],
+                alpha: 0.0,
+            },
+            vfx_fades: VfxFades::default(),
             save_cd: 0.,
         };
         s.cutscene = Some(Cutscene {
@@ -627,7 +683,189 @@ impl Story {
         }
 
         self.update_dewling(dt, hero);
+        self.update_prompt_and_vfx_fades(dt, hero);
         self.update_camera_rig(dt, hero);
+    }
+
+    /// Smoothly updates proximity/state fade weights for ALL interactive VFX and the active flat key prompt.
+    fn update_prompt_and_vfx_fades(&mut self, dt: f32, hero: &Hero) {
+        let damp = |cur: &mut f32, target: f32, rate: f32| {
+            *cur += (target - *cur) * (1.0 - (-rate * dt).exp());
+            if target == 0.0 && *cur < 0.004 {
+                *cur = 0.0;
+            }
+        };
+        let next_unlit = self.next_unlit_lantern();
+        for (idx, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
+            let d = (hero.x - lx).hypot(hero.z - lz);
+            let near_goal = if self.lanterns_lit[idx] && self.cutscene.is_none() {
+                1.0 - smooth(1.65, 3.65, d)
+            } else {
+                0.0
+            };
+            damp(&mut self.vfx_fades.lantern_near[idx], near_goal, 4.2);
+
+            let beacon_goal = if !self.lanterns_lit[idx] && next_unlit == Some(idx) { 1.0 } else { 0.0 };
+            damp(&mut self.vfx_fades.lantern_beacon[idx], beacon_goal, 3.2);
+        }
+
+        let e = &self.encounters;
+        damp(&mut self.vfx_fades.socket_flat, if e.carried == CarriedProp::FlatStone { 1.0 } else { 0.0 }, 3.8);
+        damp(&mut self.vfx_fades.socket_wedge, if e.carried == CarriedProp::HardwoodWedge { 1.0 } else { 0.0 }, 3.8);
+        damp(&mut self.vfx_fades.socket_resonant, if e.carried == CarriedProp::ResonantStone { 1.0 } else { 0.0 }, 3.8);
+
+        for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
+            let goal = if e.pebbles_found[i] {
+                0.0
+            } else {
+                let d = (hero.x - px).hypot(hero.z - pz);
+                0.48 + 0.52 * (1.0 - smooth(1.6, 5.5, d))
+            };
+            damp(&mut self.vfx_fades.pebble[i], goal, 4.0);
+        }
+        let pick_fade = |active: bool, pos: (f32, f32)| -> f32 {
+            if !active {
+                0.0
+            } else {
+                let d = (hero.x - pos.0).hypot(hero.z - pos.1);
+                0.45 + 0.55 * (1.0 - smooth(1.6, 5.5, d))
+            }
+        };
+        damp(
+            &mut self.vfx_fades.pick_flat,
+            pick_fade(!e.flat_stone_placed && e.carried != CarriedProp::FlatStone, FLAT_STONE_PICK),
+            4.0,
+        );
+        damp(
+            &mut self.vfx_fades.pick_wedge,
+            pick_fade(!e.wedge_taken && !e.wedge_locked, ROOT_HOLLOW_POS),
+            4.0,
+        );
+        damp(
+            &mut self.vfx_fades.pick_resonant,
+            pick_fade(!e.resonant_taken && !e.resonance_unlocked, SW_COVE_CENTER),
+            4.0,
+        );
+
+        let way_goal = if self.opening_done && !self.chapter_cleared && self.cutscene.is_none() && !self.fast_travel_open {
+            let (gx, gz) = self.current_objective_pos();
+            let d = (gx - hero.x).hypot(gz - hero.z);
+            smooth(2.0, 3.2, d)
+        } else {
+            0.0
+        };
+        damp(&mut self.vfx_fades.wayfinding, way_goal, 3.5);
+
+        // Determine nearest button-interactive object for the flat black-and-white key prompt!
+        let mut best: Option<(f32, PromptKey, [f32; 3])> = None;
+        let mut offer = |dist: f32, max_d: f32, key: PromptKey, pos: [f32; 3]| {
+            if dist < max_d && best.map_or(true, |b| dist < b.0) {
+                best = Some((dist, key, pos));
+            }
+        };
+
+        if self.opening_done && !self.fast_travel_open && self.cutscene.is_none() {
+            // 1. Lit Stone Lantern -> B (open fast-travel map)
+            if let Some(idx) = self.near_lit_lantern {
+                if self.lit_count() >= 1 {
+                    let (lx, lz) = LANTERN_POS[idx];
+                    let d = (hero.x - lx).hypot(hero.z - lz);
+                    offer(d, 2.25, PromptKey::B, [lx, terrain(lx, lz) + 2.05, lz]);
+                }
+            }
+            // 2. Floaty Round Flower Bud (initial or resting after bounce) -> A (Jump-Bump)
+            {
+                let (bx, by, bz) = if e.pod_fly.active {
+                    (e.pod_fly.x, e.pod_fly.y, e.pod_fly.z)
+                } else {
+                    (BRITTLE_POD_POS.0, terrain(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1) + 0.40, BRITTLE_POD_POS.1)
+                };
+                if !e.pod_fly.active || e.pod_fly.settled {
+                    let d = (hero.x - bx).hypot(hero.z - bz);
+                    offer(d, 2.35, PromptKey::A, [bx, by + 0.92, bz]);
+                }
+            }
+            // 3. Bounce-Cap Mushrooms -> A (Jump / Bounce)
+            for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
+                let d = (hero.x - mx).hypot(hero.z - mz);
+                let cap_y = e.shrooms[i].cap_top_y(mx, mz);
+                offer(d, 2.15, PromptKey::A, [mx, cap_y + 0.95, mz]);
+            }
+            // 4. Undefeated Jump-Bump natural enemies -> A
+            for &(active, pos, y_off) in &[
+                (e.beetle_fly.active, BEETLE_START, 1.25_f32),
+                (e.spore_fly.active, SPORE_PUFF_POS, 1.55),
+                (e.leech_fly.active, LEECH_POS, 1.25),
+                (e.puff_fly.active, PUFFSHROOM_POS, 1.28),
+                (e.vine_fly.active, VINE_POS, 1.48),
+                (e.ram_fly.active, RAM_HOME, 1.35),
+                (e.crab_hits >= 2 || e.crab_fly.active, CRAB_HOME, 1.45),
+            ] {
+                if !active {
+                    let d = (hero.x - pos.0).hypot(hero.z - pos.1);
+                    offer(d, 2.40, PromptKey::A, [pos.0, terrain(pos.0, pos.1) + y_off, pos.1]);
+                }
+            }
+            // 5. Boss Bramble Pods -> A
+            for (i, &(bx, bz, bh)) in BRAMBLE_PODS.iter().enumerate() {
+                if !e.pods_fly[i].active {
+                    let d = (hero.x - bx).hypot(hero.z - bz);
+                    offer(d, 2.40, PromptKey::A, [bx, terrain(bx, bz) + bh + 0.90, bz]);
+                }
+            }
+            // 6. Jump-Bump mechanisms (Cracked Slab, Stone Chimes, Pendulum Rock, Wind-Whistle Spur) -> A
+            if !e.slab_broken {
+                let d = (hero.x - CRACKED_SLAB_POS.0).hypot(hero.z - CRACKED_SLAB_POS.1);
+                offer(
+                    d,
+                    2.10,
+                    PromptKey::A,
+                    [CRACKED_SLAB_POS.0, terrain(CRACKED_SLAB_POS.0, CRACKED_SLAB_POS.1) + 1.10, CRACKED_SLAB_POS.1],
+                );
+            }
+            if !e.chime_solved {
+                for (i, &(cx, cz)) in CHIME_POS.iter().enumerate() {
+                    if i >= e.chime_step {
+                        let d = (hero.x - cx).hypot(hero.z - cz);
+                        offer(d, 2.20, PromptKey::A, [cx, terrain(cx, cz) + 1.75 + i as f32 * 0.25, cz]);
+                    }
+                }
+            }
+            if !e.pendulum_wall_broken {
+                let d = (hero.x - PENDULUM_POS.0).hypot(hero.z - PENDULUM_POS.1);
+                offer(
+                    d,
+                    2.35,
+                    PromptKey::A,
+                    [PENDULUM_POS.0, terrain(PENDULUM_POS.0, PENDULUM_POS.1) + 1.65, PENDULUM_POS.1],
+                );
+            }
+            if !e.whistle_heard {
+                let d = (hero.x - WIND_WHISTLE_POS.0).hypot(hero.z - WIND_WHISTLE_POS.1);
+                offer(
+                    d,
+                    2.20,
+                    PromptKey::A,
+                    [WIND_WHISTLE_POS.0, terrain(WIND_WHISTLE_POS.0, WIND_WHISTLE_POS.1) + 1.35, WIND_WHISTLE_POS.1],
+                );
+            }
+        }
+
+        if let Some((_, key, target_pos)) = best {
+            let snap = self.prompt.alpha < 0.05 || self.prompt.key != key;
+            self.prompt.key = key;
+            if snap {
+                self.prompt.world_pos = target_pos;
+            } else {
+                let follow = 1.0 - (-12.0 * dt).exp();
+                for k in 0..3 {
+                    self.prompt.world_pos[k] += (target_pos[k] - self.prompt.world_pos[k]) * follow;
+                }
+            }
+            damp(&mut self.prompt.alpha, 1.0, 7.5);
+        } else {
+            damp(&mut self.prompt.alpha, 0.0, 6.5);
+        }
     }
 
     fn update_dewling(&mut self, dt: f32, hero: &Hero) {

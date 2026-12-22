@@ -97,10 +97,10 @@ pub fn emit_ch1_vfx(
     let in_range = |x: f32, z: f32| (x - focus.x).hypot(z - focus.z) <= VFX_CULL_DIST;
 
     // -------------------------------------------------------------------------
-    // 1. Stone Lanterns (Lit hearth glow + gold-leaf embers + near fast-travel
-    //    curling celadon-gold incense mist; Next unlit lantern rising temple smoke)
+    // 1. Stone Lanterns (Lit hearth glow + gold-leaf embers + smoothly faded
+    //    near fast-travel incense mist; Next unlit lantern smoothly faded smoke)
     // -------------------------------------------------------------------------
-    let next_unlit = story.next_unlit_lantern();
+    let fades = &story.vfx_fades;
     for (idx, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
         if !in_range(lx, lz) {
             continue;
@@ -192,9 +192,9 @@ pub fn emit_ch1_vfx(
                 });
             }
 
-            // Near lit lantern fast-travel resonance (replaces flat yellow ground ring!):
-            // 3 graceful curling celadon-gold incense ribbons embracing the lantern + ascending gold flakes
-            if story.near_lit_lantern == Some(idx) {
+            // Near lit lantern fast-travel resonance (smooth proximity + time fade, zero sudden popping!)
+            let near_f = fades.lantern_near[idx];
+            if near_f > 0.01 {
                 for r in 0..3 {
                     let fr = r as f32;
                     let mut pts = Vec::with_capacity(13);
@@ -202,19 +202,19 @@ pub fn emit_ch1_vfx(
                     for s in 0..=12 {
                         let u = s as f32 / 12.0;
                         let ang = start_ang + u * 2.45;
-                        let rad = 0.92 + 0.22 * (u * PI).sin() - u * 0.16;
+                        let rad = (0.92 + 0.22 * (u * PI).sin() - u * 0.16) * (0.86 + 0.14 * near_f);
                         let px = lx + ang.cos() * rad;
                         let pz = lz + ang.sin() * rad;
                         let py = terrain(px, pz) + 0.22 + u * 0.72 + (u * TAU - t * 1.8).sin() * 0.06;
-                        let hw = 0.11 + 0.08 * (u * PI).sin();
+                        let hw = (0.11 + 0.08 * (u * PI).sin()) * (0.85 + 0.15 * near_f);
                         pts.push((V::new(px, py, pz), hw));
                     }
                     out.push_ribbon(VfxRibbon {
                         points: pts,
                         color: if r == 0 {
-                            Color::new(252, 234, 168, 128)
+                            Color::new(252, 234, 168, (128.0 * near_f * glow) as u8)
                         } else {
-                            Color::new(212, 242, 230, 114)
+                            Color::new(212, 242, 230, (114.0 * near_f * glow) as u8)
                         },
                         seed: idx as f32 * 4.7 + fr * 2.9,
                         scroll_speed: 0.58,
@@ -229,21 +229,24 @@ pub fn emit_ch1_vfx(
                     let px = lx + ang.cos() * rad;
                     let pz = lz + ang.sin() * rad;
                     let py = terrain(px, pz) + 0.22 + u * 1.15;
-                    let a = (smooth(0.0, 0.18, u) * (1.0 - smooth(0.7, 1.0, u)) * 238.0) as u8;
-                    out.push_billboard(VfxBillboard {
-                        pos: V::new(px, py, pz),
-                        radius: 0.064 + 0.028 * hash1(seed + 2.4),
-                        color: Color::new(255, 214, 92, a),
-                        kind: VFX_KIND_GOLD_LEAF,
-                        seed,
-                        rot: t * 1.8 + seed,
-                        additive: false,
-                    });
+                    let a = (smooth(0.0, 0.18, u) * (1.0 - smooth(0.7, 1.0, u)) * 238.0 * near_f * glow) as u8;
+                    if a > 3 {
+                        out.push_billboard(VfxBillboard {
+                            pos: V::new(px, py, pz),
+                            radius: 0.064 + 0.028 * hash1(seed + 2.4),
+                            color: Color::new(255, 214, 92, a),
+                            kind: VFX_KIND_GOLD_LEAF,
+                            seed,
+                            rot: t * 1.8 + seed,
+                            additive: false,
+                        });
+                    }
                 }
             }
-        } else if next_unlit == Some(idx) {
-            // Next unlit lantern beacon (replaces translucent spheres!):
-            // 2 tall curling celadon-white temple-incense ribbons + tiny silver-gold motes
+        }
+        let beacon_f = fades.lantern_beacon[idx];
+        if beacon_f > 0.01 {
+            // Next unlit lantern beacon (smoothly cross-fades out when lit!)
             let [wx, wz] = env.wind(lx, lz);
             for r in 0..2 {
                 let fr = r as f32;
@@ -260,7 +263,7 @@ pub fn emit_ch1_vfx(
                 }
                 out.push_ribbon(VfxRibbon {
                     points: pts,
-                    color: Color::new(210, 244, 240, 124),
+                    color: Color::new(210, 244, 240, (124.0 * beacon_f) as u8),
                     seed: idx as f32 * 7.3 + fr * 4.1,
                     scroll_speed: 0.52,
                     additive: false,
@@ -273,104 +276,98 @@ pub fn emit_ch1_vfx(
                 let px = lx + sway + wx * u * 0.28;
                 let pz = lz - sway * 0.65 + wz * u * 0.28;
                 let py = ly + 1.20 + u * 2.05;
-                let a = (smooth(0.0, 0.18, u) * (1.0 - smooth(0.72, 1.0, u)) * 185.0) as u8;
-                out.push_billboard(VfxBillboard {
-                    pos: V::new(px, py, pz),
-                    radius: 0.042 + 0.020 * hash1(seed + 1.9),
-                    color: Color::new(224, 250, 244, a),
-                    kind: if k % 2 == 0 { VFX_KIND_GOLD_LEAF } else { VFX_KIND_POLLEN },
-                    seed,
-                    rot: t * 1.4 + seed,
-                    additive: true,
-                });
+                let a = (smooth(0.0, 0.18, u) * (1.0 - smooth(0.72, 1.0, u)) * 185.0 * beacon_f) as u8;
+                if a > 3 {
+                    out.push_billboard(VfxBillboard {
+                        pos: V::new(px, py, pz),
+                        radius: 0.042 + 0.020 * hash1(seed + 1.9),
+                        color: Color::new(224, 250, 244, a),
+                        kind: if k % 2 == 0 { VFX_KIND_GOLD_LEAF } else { VFX_KIND_POLLEN },
+                        seed,
+                        rot: t * 1.4 + seed,
+                        additive: true,
+                    });
+                }
             }
         }
     }
 
     // -------------------------------------------------------------------------
-    // 2. Carried Prop Target Sockets (replaces flat ground rings!)
+    // 2. Carried Prop Target Sockets (smoothly faded in/out!)
     // -------------------------------------------------------------------------
-    let socket: Option<(f32, f32, f32, Color, Color)> = match story.encounters.carried {
-        CarriedProp::FlatStone => Some((
-            FLAT_STONE_SLOT.0,
-            terrain(FLAT_STONE_SLOT.0, FLAT_STONE_SLOT.1),
-            FLAT_STONE_SLOT.1,
-            Color::new(236, 244, 212, 130),
-            Color::new(255, 232, 148, 215),
-        )),
-        CarriedProp::HardwoodWedge => Some((
-            SEESAW_PIVOT.0,
-            Z4_WATER_LEVEL + 0.10,
-            SEESAW_PIVOT.1,
-            Color::new(252, 230, 168, 135),
-            Color::new(255, 214, 110, 225),
-        )),
-        CarriedProp::ResonantStone => {
-            let (px, pz) = RESONANCE_PILLAR_POS;
-            Some((
-                px,
-                terrain(px, pz),
-                pz,
-                Color::new(178, 244, 240, 142),
-                Color::new(222, 252, 248, 225),
-            ))
-        }
-        CarriedProp::None => None,
-    };
-    if let Some((sx, sy, sz, mist_col, flake_col)) = socket {
-        if in_range(sx, sz) {
-            emit_socket_swirl(out, V::new(sx, sy, sz), mist_col, flake_col, t, 0.85);
-        }
+    if fades.socket_flat > 0.01 && in_range(FLAT_STONE_SLOT.0, FLAT_STONE_SLOT.1) {
+        let f = fades.socket_flat;
+        emit_socket_swirl(
+            out,
+            V::new(FLAT_STONE_SLOT.0, terrain(FLAT_STONE_SLOT.0, FLAT_STONE_SLOT.1), FLAT_STONE_SLOT.1),
+            Color::new(236, 244, 212, (130.0 * f) as u8),
+            Color::new(255, 232, 148, (215.0 * f) as u8),
+            t,
+            0.85,
+        );
+    }
+    if fades.socket_wedge > 0.01 && in_range(SEESAW_PIVOT.0, SEESAW_PIVOT.1) {
+        let f = fades.socket_wedge;
+        emit_socket_swirl(
+            out,
+            V::new(SEESAW_PIVOT.0, Z4_WATER_LEVEL + 0.10, SEESAW_PIVOT.1),
+            Color::new(252, 230, 168, (135.0 * f) as u8),
+            Color::new(255, 214, 110, (225.0 * f) as u8),
+            t,
+            0.85,
+        );
+    }
+    if fades.socket_resonant > 0.01 && in_range(RESONANCE_PILLAR_POS.0, RESONANCE_PILLAR_POS.1) {
+        let f = fades.socket_resonant;
+        let (px, pz) = RESONANCE_PILLAR_POS;
+        emit_socket_swirl(
+            out,
+            V::new(px, terrain(px, pz), pz),
+            Color::new(178, 244, 240, (142.0 * f) as u8),
+            Color::new(222, 252, 248, (225.0 * f) as u8),
+            t,
+            0.85,
+        );
     }
 
     // -------------------------------------------------------------------------
-    // 3. Uncollected Hidden-A River-Etched Pebbles & Key Pickups (replaces cyan
-    //    ground rings with Scheme D sunlit crystalline glints + Scheme C mist!)
+    // 3. Uncollected Hidden-A River-Etched Pebbles & Key Pickups (smoothly
+    //    brightening as Hero approaches & smoothly fading away on pickup!)
     // -------------------------------------------------------------------------
     for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
-        if story.encounters.pebbles_found[i] || !in_range(px, pz) {
+        let f = fades.pebble[i];
+        if f <= 0.01 || !in_range(px, pz) {
             continue;
         }
         let py = terrain(px, pz);
-        emit_collectible_aura(out, V::new(px, py, pz), i as f32 * 5.7 + 1.0, t, true);
+        emit_collectible_aura(out, V::new(px, py, pz), i as f32 * 5.7 + 1.0, t, true, f);
     }
-    // Restrained sunlit glint on key interactive pickups before they are collected
-    if !story.encounters.flat_stone_placed
-        && story.encounters.carried != CarriedProp::FlatStone
-        && in_range(FLAT_STONE_PICK.0, FLAT_STONE_PICK.1)
-    {
+    if fades.pick_flat > 0.01 && in_range(FLAT_STONE_PICK.0, FLAT_STONE_PICK.1) {
         let (px, pz) = FLAT_STONE_PICK;
-        emit_collectible_aura(out, V::new(px, terrain(px, pz), pz), 31.4, t, false);
+        emit_collectible_aura(out, V::new(px, terrain(px, pz), pz), 31.4, t, false, fades.pick_flat);
     }
-    if !story.encounters.wedge_taken
-        && !story.encounters.wedge_locked
-        && in_range(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1)
-    {
+    if fades.pick_wedge > 0.01 && in_range(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1) {
         let (px, pz) = ROOT_HOLLOW_POS;
-        emit_collectible_aura(out, V::new(px, terrain(px, pz), pz), 47.2, t, false);
+        emit_collectible_aura(out, V::new(px, terrain(px, pz), pz), 47.2, t, false, fades.pick_wedge);
     }
-    if !story.encounters.resonant_taken
-        && !story.encounters.resonance_unlocked
-        && in_range(SW_COVE_CENTER.0, SW_COVE_CENTER.1)
-    {
+    if fades.pick_resonant > 0.01 && in_range(SW_COVE_CENTER.0, SW_COVE_CENTER.1) {
         let (px, pz) = SW_COVE_CENTER;
-        emit_collectible_aura(out, V::new(px, terrain(px, pz), pz), 63.8, t, true);
+        emit_collectible_aura(out, V::new(px, terrain(px, pz), pz), 63.8, t, true, fades.pick_resonant);
     }
 
     // -------------------------------------------------------------------------
-    // 4. Player-Originating Wayfinding Breeze (replaces floating spheres!):
-    //    2 graceful curling celadon-white & warm-gold spirit-mist ribbons gliding
-    //    from Hero toward the active objective + trailing gold-leaf & pollen motes
+    // 4. Player-Originating Wayfinding Breeze (smoothly faded in/out!)
     // -------------------------------------------------------------------------
-    if story.opening_done && !story.chapter_cleared {
+    let way_f = fades.wayfinding;
+    if way_f > 0.01 {
         let (gx, gz) = story.current_objective_pos();
         let dx = gx - hero.x;
         let dz = gz - hero.z;
         let dist = dx.hypot(dz);
-        if dist > 2.2 {
+        if dist > 0.6 {
             let (nx, nz) = (dx / dist, dz / dist);
             let (px_perp, pz_perp) = (-nz, nx);
-            let boost = 0.58 + 0.42 * story.guide_pulse;
+            let boost = (0.58 + 0.42 * story.guide_pulse) * way_f;
             let reach = dist.min(5.8 + 1.2 * story.guide_pulse);
             let cool = story.encounters.carried == CarriedProp::ResonantStone || story.encounters.fissure_tried;
             let mist_primary = if cool {
@@ -554,14 +551,14 @@ pub fn emit_ch1_vfx(
     }
 }
 
-fn emit_collectible_aura(out: &mut VfxFrame, base: V, seed_base: f32, t: f32, with_mist: bool) {
+fn emit_collectible_aura(out: &mut VfxFrame, base: V, seed_base: f32, t: f32, with_mist: bool, fade: f32) {
     // Scheme D: 3 restrained pulsing sunlit crystalline diamond glints dancing above the river stones
     // (Paired alpha crisp star + soft additive radiance so morning-dew glints pop cleanly in daylight!)
     for k in 0..3 {
         let fk = k as f32;
         let seed = seed_base + fk * 3.17;
         let phase = (t * 0.52 + fk * 0.33 + hash1(seed)).fract();
-        let pulse = 0.25 + 0.75 * smooth(0.0, 0.24, phase) * (1.0 - smooth(0.58, 1.0, phase));
+        let pulse = (0.25 + 0.75 * smooth(0.0, 0.24, phase) * (1.0 - smooth(0.58, 1.0, phase))) * fade;
         let ang = fk * 2.1 + (t * 0.35 + seed).sin() * 0.45;
         let rad = 0.16 + 0.22 * hash1(seed + 1.4);
         let px = base.x + ang.cos() * rad;
@@ -596,7 +593,7 @@ fn emit_collectible_aura(out: &mut VfxFrame, base: V, seed_base: f32, t: f32, wi
         let px = base.x + ang.cos() * rad;
         let pz = base.z + ang.sin() * rad;
         let py = base.y + 0.22 + u * 0.78;
-        let a = (smooth(0.0, 0.18, u) * (1.0 - smooth(0.7, 1.0, u)) * 225.0) as u8;
+        let a = (smooth(0.0, 0.18, u) * (1.0 - smooth(0.7, 1.0, u)) * 225.0 * fade) as u8;
         if a > 4 {
             out.push_billboard(VfxBillboard {
                 pos: V::new(px, py, pz),
@@ -627,7 +624,7 @@ fn emit_collectible_aura(out: &mut VfxFrame, base: V, seed_base: f32, t: f32, wi
             }
             out.push_ribbon(VfxRibbon {
                 points: pts,
-                color: Color::new(212, 248, 236, 138),
+                color: Color::new(212, 248, 236, (138.0 * fade) as u8),
                 seed: seed_base + fr * 4.3,
                 scroll_speed: 0.50,
                 additive: false,
@@ -951,15 +948,32 @@ mod tests {
         let mut story = Story::new();
         story.skip_opening(&hero);
 
-        // 1. Near lit lantern #0 -> emits hearth glow + gold-leaf embers + curling mist ribbons
+        // 1. Near lit lantern #0 -> smooth proximity fade ramps up (no single-frame pop!) and emits ribbons + prompt
         let (lx, lz) = LANTERN_POS[0];
         story.lanterns_lit[0] = true;
         story.lantern_glow[0] = 1.0;
         story.near_lit_lantern = Some(0);
         hero.teleport_to(lx + 0.5, lz + 0.5);
+        let mut env_mut = Environment::new();
+        story.step(1.0 / 60.0, &mut hero, &mut env_mut, false, None, &mut |_| {});
+        let fade_1 = story.vfx_fades.lantern_near[0];
+        let prompt_1 = story.prompt.alpha;
+        assert!(
+            fade_1 > 0.0 && fade_1 < 0.35,
+            "Lantern proximity VFX must ramp smoothly, not pop straight to 1.0 (got {fade_1})"
+        );
+        assert!(
+            prompt_1 > 0.0 && prompt_1 < 0.35,
+            "Button prompt must fade in smoothly, not pop straight to 1.0 (got {prompt_1})"
+        );
+        assert_eq!(story.prompt.key, crate::story::PromptKey::B);
+        for _ in 0..40 {
+            story.step(1.0 / 60.0, &mut hero, &mut env_mut, false, None, &mut |_| {});
+        }
+        assert!(story.vfx_fades.lantern_near[0] > 0.85 && story.prompt.alpha > 0.90);
 
         let mut frame = VfxFrame::default();
-        emit_ch1_vfx(&mut frame, &hero, &env, &story, V::new(lx, terrain(lx, lz), lz));
+        emit_ch1_vfx(&mut frame, &hero, &env_mut, &story, V::new(lx, terrain(lx, lz), lz));
         assert!(
             frame.billboards.iter().any(|b| b.kind == VFX_KIND_HEARTH_GLOW),
             "Lit lantern must emit soft Gaussian hearth glow"
@@ -972,6 +986,22 @@ mod tests {
             frame.ribbons.len() >= 4,
             "Near lit lantern + wayfinding must emit curling celadon/gold spirit-mist ribbons (got {})",
             frame.ribbons.len()
+        );
+
+        // 1b. Approach interactive Flower Bud -> switches prompt smoothly to Key A, then fades out on departure
+        let (bx, bz) = crate::encounters::BRITTLE_POD_POS;
+        hero.teleport_to(bx + 1.1, bz + 0.9);
+        for _ in 0..35 {
+            story.step(1.0 / 60.0, &mut hero, &mut env_mut, false, None, &mut |_| {});
+        }
+        assert_eq!(story.prompt.key, crate::story::PromptKey::A);
+        assert!(story.prompt.alpha > 0.85, "Flower bud proximity must fade in A prompt");
+        hero.teleport_to(RING_CENTER.0, RING_CENTER.1);
+        story.step(1.0 / 60.0, &mut hero, &mut env_mut, false, None, &mut |_| {});
+        assert!(
+            story.prompt.alpha > 0.5 && story.prompt.alpha < 0.98,
+            "Leaving interactive object must fade prompt smoothly, not vanish in 1 frame (got {})",
+            story.prompt.alpha
         );
 
         // 2. Uncollected pebble -> emits Scheme D sunlit crystalline glints + Scheme C mist

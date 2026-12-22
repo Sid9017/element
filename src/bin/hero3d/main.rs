@@ -127,10 +127,10 @@ fn draw(
         rl::ClearBackground(rl::Color::BLACK);
         gouache.present_post_pass(dpi_scale);
         if cfg!(target_os = "macos") {
-            hud::draw(hero, story.encounters.carried, cam, rw, rh, dpi_scale);
+            hud::draw(hero, story, cam, rw, rh, dpi_scale);
             hud::draw_fast_travel(story, rw, rh);
         } else {
-            hud::draw(hero, story.encounters.carried, cam, w, h, 1.0);
+            hud::draw(hero, story, cam, w, h, 1.0);
             hud::draw_fast_travel(story, w, h);
         }
         if let Some(path) = capture {
