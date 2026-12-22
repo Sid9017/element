@@ -1,55 +1,175 @@
 {
-  "version": 3,
-  "generator": "Blender 5.1 V5 Studio Gouache Baker + Zelda Normal-Transfer Pipeline",
-  "total_assets": 29,
+  "version": 4,
+  "generator": "Tripo Studio (H3.0 / P2.0) + Blender 5.1 import_prop.py & build_env.py -> Rust GLES 3.0 Matte Gouache Pipeline",
+  "total_assets": 24,
   "assets": [
     {
-      "id": "arch_pillar_l",
+      "id": "tripo_01_arch",
       "category": "stone",
-      "mesh": "meshes/stone/arch_pillar_l.glb",
-      "texture": "materials/textures/arch_pillar_l_gouache.png",
-      "tris": 1980,
+      "mesh": "props/01_dolmen_stone_arch.glb",
+      "texture": "props/01_dolmen_stone_arch_rgba.png",
+      "tris": 4500,
       "default_material": "stone_slab_grey",
       "supports_moss": true,
       "casts_shadow": true,
       "bounds_m": [
-        1.307,
-        2.041,
-        1.108
+        3.8,
+        2.819,
+        1.425
       ],
-      "description": "设计稿石门高模手凿立柱（含风化凹痕与水粉笔触烘焙）"
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "7a4680a7-825c-4998-b8c5-c96aea570b46",
+        "concept": "concepts/01_dolmen_stone_arch.jpg",
+        "glb_bytes": 804680,
+        "rgba_png_bytes": 1077246
+      },
+      "description": "3 块式巨石门（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
-      "id": "arch_pillar_r",
+      "id": "tripo_02_cairn",
       "category": "stone",
-      "mesh": "meshes/stone/arch_pillar_r.glb",
-      "texture": "materials/textures/arch_pillar_r_gouache.png",
-      "tris": 1980,
+      "mesh": "props/02_stone_lantern_cairn.glb",
+      "texture": "props/02_stone_lantern_cairn_rgba.png",
+      "tris": 4000,
       "default_material": "stone_slab_grey",
       "supports_moss": true,
       "casts_shadow": true,
       "bounds_m": [
-        1.283,
-        2.044,
-        1.082
+        0.899,
+        1.599,
+        0.892
       ],
-      "description": "设计稿石门高模手凿立柱（含风化凹痕与水粉笔触烘焙）"
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "6c08e2c8-1824-476d-88b7-e37696412a9d",
+        "concept": "concepts/02_stone_lantern_cairn.jpg",
+        "glb_bytes": 998076,
+        "rgba_png_bytes": 1435698
+      },
+      "description": "堆石底座暖光石灯笼（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
-      "id": "arch_lintel",
+      "id": "tripo_03_shrine",
       "category": "stone",
-      "mesh": "meshes/stone/arch_lintel.glb",
-      "texture": "materials/textures/arch_lintel_gouache.png",
-      "tris": 2484,
+      "mesh": "props/03_stone_lantern_shrine.glb",
+      "texture": "props/03_stone_lantern_shrine_rgba.png",
+      "tris": 2799,
       "default_material": "stone_slab_grey",
       "supports_moss": true,
       "casts_shadow": true,
       "bounds_m": [
-        4.094,
-        0.59,
-        1.317
+        0.609,
+        1.599,
+        0.611
       ],
-      "description": "设计稿石门高模大顶板横梁（含青苔与边缘干刷高光）"
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "eac31f14-274a-4b40-a923-7dd375b1f55e",
+        "concept": "concepts/03_stone_lantern_shrine.jpg",
+        "glb_bytes": 948832,
+        "rgba_png_bytes": 1439710
+      },
+      "description": "神社翘檐石灯笼（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_04_trough",
+      "category": "wood",
+      "mesh": "props/04_hollow_log_trough.glb",
+      "texture": "props/04_hollow_log_trough_rgba.png",
+      "tris": 3999,
+      "default_material": "wood_bark_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.319,
+        0.664,
+        2.951
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "P2.0 Smart Mesh",
+        "task_uuid": "cab38d94-8b43-403d-aad2-bf5c36411248",
+        "concept": "concepts/04_hollow_log_trough.jpg",
+        "glb_bytes": 976940,
+        "rgba_png_bytes": 1324771
+      },
+      "description": "中空苔藓木槽（Tripo P2.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_05_raft",
+      "category": "wood",
+      "mesh": "props/05_vine_wooden_raft.glb",
+      "texture": "props/05_vine_wooden_raft_rgba.png",
+      "tris": 4494,
+      "default_material": "wood_timber_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.783,
+        0.338,
+        2.15
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "P2.0 Smart Mesh",
+        "task_uuid": "2642c8eb-225e-4f0c-b982-ae9d81e8ae2f",
+        "concept": "concepts/05_vine_wooden_raft.jpg",
+        "glb_bytes": 1242760,
+        "rgba_png_bytes": 1471353
+      },
+      "description": "原木麻绳藤蔓木筏（Tripo P2.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_06_tree",
+      "category": "wood",
+      "mesh": "props/06_gnarled_cliff_tree.glb",
+      "texture": "props/06_gnarled_cliff_tree_rgba.png",
+      "tris": 4999,
+      "default_material": "wood_bark_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.173,
+        3.446,
+        3.762
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "P2.0 Smart Mesh",
+        "task_uuid": "eac7c7df-5034-4325-a6d0-9388e968cdf7",
+        "concept": "concepts/06_gnarled_cliff_tree.jpg",
+        "glb_bytes": 1011056,
+        "rgba_png_bytes": 1306651
+      },
+      "description": "盘根抓崖古树桩（Tripo P2.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_07_boulder",
+      "category": "stone",
+      "mesh": "props/07_mossy_boulder_hero.glb",
+      "texture": "props/07_mossy_boulder_hero_rgba.png",
+      "tris": 2500,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.543,
+        1.027,
+        1.553
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "6be1800c-3bac-4ee8-9703-a83c99fbcdb8",
+        "concept": "concepts/07_mossy_boulder_hero.jpg",
+        "glb_bytes": 796180,
+        "rgba_png_bytes": 1078135
+      },
+      "description": "手雕天鹅绒青苔巨岩（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
       "id": "slab_step_a",
@@ -100,54 +220,6 @@
       "description": "长条高模石阶/静环石板 C"
     },
     {
-      "id": "boulder_faceted_a",
-      "category": "stone",
-      "mesh": "meshes/stone/boulder_faceted_a.glb",
-      "texture": "materials/textures/boulder_faceted_a_gouache.png",
-      "tris": 3402,
-      "default_material": "stone_slab_grey",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        1.37,
-        0.492,
-        1.583
-      ],
-      "description": "高模平顶手凿巨岩 A（水岸/石坝/崖石）"
-    },
-    {
-      "id": "moss_cap_boulder",
-      "category": "moss",
-      "mesh": "meshes/moss/moss_cap_boulder.glb",
-      "texture": null,
-      "tris": 7950,
-      "default_material": "moss_velvet",
-      "supports_moss": false,
-      "casts_shadow": true,
-      "bounds_m": [
-        1.125,
-        0.309,
-        1.217
-      ],
-      "description": "3D 立体天鹅绒巨岩青苔帽（可独立叠放于岩石顶面）"
-    },
-    {
-      "id": "boulder_faceted_b",
-      "category": "stone",
-      "mesh": "meshes/stone/boulder_faceted_b.glb",
-      "texture": "materials/textures/boulder_faceted_b_gouache.png",
-      "tris": 3492,
-      "default_material": "stone_slab_grey",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        1.263,
-        0.632,
-        1.122
-      ],
-      "description": "高模棱角切面巨岩 B（悬崖/瀑边）"
-    },
-    {
       "id": "pebble_faceted",
       "category": "stone",
       "mesh": "meshes/stone/pebble_faceted.glb",
@@ -164,38 +236,6 @@
       "description": "高模切面卵石/水下河石"
     },
     {
-      "id": "stone_lantern_shrine",
-      "category": "stone",
-      "mesh": "meshes/stone/stone_lantern_shrine.glb",
-      "texture": "materials/textures/stone_lantern_shrine_gouache.png",
-      "tris": 944,
-      "default_material": "stone_slab_grey",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        0.668,
-        1.561,
-        0.667
-      ],
-      "description": "高模翘檐神社石灯笼（对应概念图 03）"
-    },
-    {
-      "id": "stone_lantern_cairn",
-      "category": "stone",
-      "mesh": "meshes/stone/stone_lantern_cairn.glb",
-      "texture": "materials/textures/stone_lantern_cairn_gouache.png",
-      "tris": 10416,
-      "default_material": "stone_slab_grey",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        1.016,
-        1.55,
-        0.972
-      ],
-      "description": "高模堆石底座翘檐石灯笼（对应概念图 02）"
-    },
-    {
       "id": "lantern_glow_core",
       "category": "props",
       "mesh": "meshes/props/lantern_glow_core.glb",
@@ -210,70 +250,6 @@
         0.22
       ],
       "description": "暖琥珀灯火自发光模块"
-    },
-    {
-      "id": "log_trough_hollow",
-      "category": "wood",
-      "mesh": "meshes/wood/log_trough_hollow.glb",
-      "texture": "materials/textures/log_trough_gouache.png",
-      "tris": 4184,
-      "default_material": "wood_bark_warm",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        1.712,
-        0.635,
-        2.85
-      ],
-      "description": "高模中空苔藓树干水槽（对应概念图 04）"
-    },
-    {
-      "id": "raft_logs_7",
-      "category": "wood",
-      "mesh": "meshes/wood/raft_logs_7.glb",
-      "texture": "materials/textures/raft_logs_gouache.png",
-      "tris": 12412,
-      "default_material": "wood_timber_warm",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        2.125,
-        0.273,
-        1.528
-      ],
-      "description": "高模 7 原木紧扎麻绳木筏（对应概念图 05）"
-    },
-    {
-      "id": "vine_garland_raft",
-      "category": "moss",
-      "mesh": "meshes/moss/vine_garland_raft.glb",
-      "texture": null,
-      "tris": 1140,
-      "default_material": "moss_velvet",
-      "supports_moss": false,
-      "casts_shadow": true,
-      "bounds_m": [
-        1.871,
-        0.052,
-        1.267
-      ],
-      "description": "木筏缠绕 3D 绿藤与叶片群"
-    },
-    {
-      "id": "tree_trunk_gnarled",
-      "category": "wood",
-      "mesh": "meshes/wood/tree_trunk_gnarled.glb",
-      "texture": "materials/textures/tree_trunk_gouache.png",
-      "tris": 3094,
-      "default_material": "wood_bark_warm",
-      "supports_moss": true,
-      "casts_shadow": true,
-      "bounds_m": [
-        3.547,
-        3.305,
-        3.612
-      ],
-      "description": "高模盘根古树干（含纵向树皮水粉烘焙）"
     },
     {
       "id": "tree_root_cliff",

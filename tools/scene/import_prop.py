@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""
+Standardized Blender 5.1 prop importer for Elements (Rust + raylib-sys 6.0 / GLES 3.0).
+
+Converts raw Tripo Studio GLB hero assets into game-ready pure-matte assets:
+  1. Joins multi-mesh hierarchies, applies transforms, normalizes Y-up meter scale & bottom-center pivot (0, 0, 0).
+  2. Welds unwelded UV-seam vertices (Merge by Distance) so decimation never cracks seams.
+  3. Collapse-decimates to the Gizlet OS triangle budget (default 2,500-5,000 tris).
+  4. Smart UV unwraps and bakes 1024x1024 pure-matte diffuse albedo (High -> Low)
+     + Cycles Metal GPU raytraced Ambient Occlusion into Alpha (`RGB = albedo, A = AO`).
+  5. Exports raylib-compatible PNG-embedded GLB (zero JPEG warnings in raylib-sys) + `<id>_rgba.png`.
+
+Single-prop incremental usage (standard workflow for new/replaced props):
+  blender --background --python tools/scene/import_prop.py -- \\
+    --id 08_stone_bell --input path/to/raw.glb --tris 4000 --axis y --size 2.2
+
+Batch re-import usage (re-processes Chapter 1 hero props 01..07):
+  blender --background --python tools/scene/import_prop.py -- \\
+    --batch-dir path/to/raw_dir [--out-dir assets/scene/props]
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+import bpy
+import bmesh
+import numpy as np
+from mathutils import Vector
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DEFAULT_PROPS_DIR = os.path.join(REPO_ROOT, "assets", "scene", "props")
+
+# Chapter 1 batch specs: (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg)
+CH1_BATCH_SPECS = [
+    ("01_dolmen_stone_arch", ["01_dolmen_stone_arch.glb"], 4500, "x", 3.80, 0.0),
+    ("02_stone_lantern_cairn", ["02_stone_lantern_cairn.glb"], 4000, "y", 1.60, 0.0),
+    ("03_stone_lantern_shrine", ["03_stone_lantern_shrine.glb"], 2800, "y", 1.60, 0.0),
+    ("04_hollow_log_trough", ["04_hollow_log_trough.glb"], 4000, "z", 2.95, 0.0),
+    ("05_vine_wooden_raft", ["05_vine_wooden_raft.glb"], 4500, "max_xz", 2.15, 0.0),
+    ("06_gnarled_cliff_tree", ["06_gnarled_cliff_tree.glb"], 5000, "y", 3.45, 0.0),
+    ("07_mossy_boulder_hero", ["07_mossy_boulder_hero_h3_clean.glb", "07_mossy_boulder_hero.glb"], 2500, "max_xz", 1.55, 0.0),
+]
+
+
+def configure_cycles_metal():
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        prefs.compute_device_type = "METAL"
+        prefs.get_devices()
+        used_gpu = False
+        for dev in prefs.devices:
+            if dev.type == "METAL":
+                dev.use = True
+                used_gpu = True
+            else:
+                dev.use = False
+        scene.cycles.device = "GPU" if used_gpu else "CPU"
+    except Exception:
+        scene.cycles.device = "CPU"
+    scene.cycles.samples = 16
+    scene.cycles.use_denoising = False
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    return scene
+
+
+def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len, rot_y_deg=0.0, tex_size=1024):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = configure_cycles_metal()
+
+    bpy.ops.import_scene.gltf(filepath=in_glb)
+    meshes = [o for o in scene.objects if o.type == "MESH"]
+    if not meshes:
+        raise RuntimeError(f"No mesh objects found in {in_glb}")
+    bpy.context.view_layer.update()
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for m in meshes:
+        m.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    high = bpy.context.view_layer.objects.active
+    high.name = "HighPoly"
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    if abs(rot_y_deg) > 1e-3:
+        high.rotation_euler = (0.0, 0.0, math.radians(rot_y_deg))
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+
+    pts = [high.matrix_world @ Vector(v) for v in high.bound_box]
+    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    sz = mx - mn
+    axis_map = {"x": sz.x, "y": sz.z, "z": sz.y, "max_xz": max(sz.x, sz.y), "max": max(sz.x, sz.y, sz.z)}
+    scale = target_len / max(axis_map[target_axis], 1e-5)
+
+    cx, cy, bz = (mn.x + mx.x) * 0.5, (mn.y + mx.y) * 0.5, mn.z
+    high.location = (-cx * scale, -cy * scale, -bz * scale)
+    high.scale = (scale, scale, scale)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    for slot in high.material_slots:
+        mat = slot.material
+        if not mat or not mat.node_tree:
+            continue
+        nt = mat.node_tree
+        for node in nt.nodes:
+            if node.type == "BSDF_PRINCIPLED":
+                for inp_name, val in [("Metallic", 0.0), ("Roughness", 1.0), ("Specular IOR Level", 0.0), ("Specular", 0.0)]:
+                    if inp_name in node.inputs:
+                        for link in list(node.inputs[inp_name].links):
+                            nt.links.remove(link)
+                        node.inputs[inp_name].default_value = val
+
+    low = high.copy()
+    low.data = high.data.copy()
+    low.name = asset_id
+    scene.collection.objects.link(low)
+
+    diag = max((mx - mn).length * scale, 0.5)
+    bm = bmesh.new()
+    bm.from_mesh(low.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=diag * 0.00035)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(low.data)
+    bm.free()
+    low.data.update()
+
+    welded_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+
+    if welded_tris > target_tris:
+        mod = low.modifiers.new("Decimate", "DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = max(0.001, min(1.0, target_tris / float(welded_tris)))
+        mod.use_collapse_triangulate = True
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.015)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    low.data.polygons.foreach_set("use_smooth", [True] * len(low.data.polygons))
+    low.data.update()
+
+    # Pass 1: Pure-matte diffuse albedo bake (High -> Low)
+    albedo_img = bpy.data.images.new(f"{asset_id}_albedo", width=tex_size, height=tex_size, alpha=False)
+    bake_mat = bpy.data.materials.new(f"{asset_id}_matte")
+    nt = bake_mat.node_tree
+    nt.nodes.clear()
+    out_n = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = 1.0
+    bsdf.inputs["Metallic"].default_value = 0.0
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.0
+    tex_n = nt.nodes.new("ShaderNodeTexImage")
+    tex_n.image = albedo_img
+    nt.links.new(tex_n.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(bsdf.outputs["BSDF"], out_n.inputs["Surface"])
+    nt.nodes.active = tex_n
+    low.data.materials.clear()
+    low.data.materials.append(bake_mat)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    high.select_set(True)
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    scene.render.bake.use_selected_to_active = True
+    scene.render.bake.cage_extrusion = diag * 0.018
+    scene.render.bake.max_ray_distance = diag * 0.08
+    scene.render.bake.margin = 10
+    scene.render.bake.use_pass_direct = False
+    scene.render.bake.use_pass_indirect = False
+    scene.render.bake.use_pass_color = True
+    bpy.ops.object.bake(type="DIFFUSE")
+
+    # Pass 2: Cycles raytraced AO on low-poly alone (hide HighPoly so it does not self-occlude!)
+    high.hide_render = True
+    high.hide_viewport = True
+    ao_img = bpy.data.images.new(f"{asset_id}_ao", width=tex_size, height=tex_size, alpha=False)
+    ao_img.colorspace_settings.name = "Non-Color"
+    ao_n = nt.nodes.new("ShaderNodeTexImage")
+    ao_n.image = ao_img
+    nt.nodes.active = ao_n
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    scene.render.bake.use_selected_to_active = False
+    scene.render.bake.margin = 10
+    bpy.ops.object.bake(type="AO")
+
+    alb_arr = np.array(albedo_img.pixels[:], dtype=np.float32).reshape((tex_size, tex_size, 4))
+    ao_arr = np.array(ao_img.pixels[:], dtype=np.float32).reshape((tex_size, tex_size, 4))[:, :, 0]
+    rgba_arr = alb_arr.copy()
+    rgba_arr[:, :, 3] = np.clip(ao_arr, 0.0, 1.0)
+
+    os.makedirs(out_dir, exist_ok=True)
+    out_png = os.path.join(out_dir, f"{asset_id}_rgba.png")
+    save_img = bpy.data.images.new(os.path.basename(out_png), width=tex_size, height=tex_size, alpha=True)
+    save_img.colorspace_settings.name = "sRGB"
+    save_img.pixels.foreach_set(np.clip(rgba_arr, 0.0, 1.0).astype(np.float32).ravel())
+    save_img.filepath_raw = out_png
+    save_img.file_format = "PNG"
+    save_img.save()
+
+    # Pack RGB PNG into GLB so raylib-sys loads with zero JPEG warnings
+    rgb_png_img = bpy.data.images.new(f"{asset_id}_rgb.png", width=tex_size, height=tex_size, alpha=False)
+    rgb_png_img.colorspace_settings.name = "sRGB"
+    rgb_arr = alb_arr.copy()
+    rgb_arr[:, :, 3] = 1.0
+    rgb_png_img.pixels.foreach_set(np.clip(rgb_arr, 0.0, 1.0).astype(np.float32).ravel())
+    rgb_png_img.pack()
+    tex_n.image = rgb_png_img
+    nt.nodes.remove(ao_n)
+    nt.nodes.active = tex_n
+
+    out_glb = os.path.join(out_dir, f"{asset_id}.glb")
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    bpy.ops.export_scene.gltf(
+        filepath=out_glb,
+        export_format="GLB",
+        use_selection=True,
+        export_image_format="AUTO",
+    )
+
+    pts2 = [low.matrix_world @ Vector(v) for v in low.bound_box]
+    mn2 = Vector((min(p.x for p in pts2), min(p.y for p in pts2), min(p.z for p in pts2)))
+    mx2 = Vector((max(p.x for p in pts2), max(p.y for p in pts2), max(p.z for p in pts2)))
+    sz2 = mx2 - mn2
+    final_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
+    return {
+        "id": asset_id,
+        "verts": len(low.data.vertices),
+        "tris": final_tris,
+        "bounds_m": [round(sz2.x, 3), round(sz2.z, 3), round(sz2.y, 3)],
+        "glb_bytes": os.path.getsize(out_glb),
+        "png_bytes": os.path.getsize(out_png),
+        "ao_mean": round(float(ao_arr.mean()), 3),
+    }
+
+
+def main():
+    raw_args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser(description="Import & normalize Tripo GLB prop(s) for Elements.")
+    ap.add_argument("--id", help="Single prop ID (e.g. 08_stone_bell)")
+    ap.add_argument("--input", help="Path to raw Tripo .glb (single-prop mode)")
+    ap.add_argument("--tris", type=int, default=4000, help="Target triangle budget (default: 4000)")
+    ap.add_argument("--axis", choices=["x", "y", "z", "max_xz", "max"], default="y", help="Axis to normalize length on")
+    ap.add_argument("--size", type=float, default=1.6, help="Target size in meters along --axis")
+    ap.add_argument("--rot-y", type=float, default=0.0, help="Optional Y-up yaw rotation in degrees")
+    ap.add_argument("--tex-size", type=int, default=1024, help="Baked RGBA texture size (default: 1024)")
+    ap.add_argument("--batch-dir", help="Batch directory containing raw Chapter 1 Tripo GLBs")
+    ap.add_argument("--out-dir", default=DEFAULT_PROPS_DIR, help="Output directory (default: assets/scene/props)")
+    args = ap.parse_args(raw_args)
+
+    results = []
+    if args.batch_dir:
+        for asset_id, candidates, tris, axis, length, rot_y in CH1_BATCH_SPECS:
+            src = next((os.path.join(args.batch_dir, c) for c in candidates if os.path.exists(os.path.join(args.batch_dir, c))), None)
+            if not src:
+                print(f"SKIP {asset_id}: not found in {args.batch_dir}", flush=True)
+                continue
+            info = process_one(asset_id, src, args.out_dir, tris, axis, length, rot_y, args.tex_size)
+            results.append(info)
+            print(f"IMPORTED {asset_id}: tris={info['tris']} bounds={info['bounds_m']} glb={info['glb_bytes']}B png={info['png_bytes']}B ao_mean={info['ao_mean']}", flush=True)
+    elif args.id and args.input:
+        info = process_one(args.id, args.input, args.out_dir, args.tris, args.axis, args.size, args.rot_y, args.tex_size)
+        results.append(info)
+        print(f"IMPORTED {args.id}: tris={info['tris']} bounds={info['bounds_m']} glb={info['glb_bytes']}B png={info['png_bytes']}B ao_mean={info['ao_mean']}", flush=True)
+    else:
+        ap.error("Specify either (--id AND --input) for single-prop import, or --batch-dir for batch import.")
+
+    print("SUMMARY_JSON " + json.dumps(results), flush=True)
+
+
+if __name__ == "__main__":
+    main()

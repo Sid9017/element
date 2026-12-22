@@ -1,5 +1,6 @@
 /target
-/tools/scene_pipeline/rust_renderer/target
+/tools/scene/preview/target
+/tools/scene/preview/Cargo.lock
 /dist
 /save
 .DS_Store
