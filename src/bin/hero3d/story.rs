@@ -490,7 +490,8 @@ impl Story {
         }
 
         // Valley wakes from stillness once opening completes or Lantern #1 ignites
-        env.set_breeze_enabled(self.opening_done);
+        // Periodic full-screen wind gusts stay disabled (gentle ambient wind only).
+        env.set_breeze_enabled(false);
         env.water_flow = 0.06; // Chapter 1 valley water stays stagnant until Ch.2!
         let target_amb = if self.opening_done { 0.78 } else { 0.0 };
         self.ambient_level += (target_amb - self.ambient_level) * (1. - (-1.4 * dt).exp());

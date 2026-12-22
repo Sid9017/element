@@ -108,7 +108,7 @@ impl Environment {
             breeze_active: false,
             breeze_just_started: false,
             breeze_level: 0.,
-            breeze_enabled: true,
+            breeze_enabled: false,
             water_flow: 0.06,
             elapsed: 0.,
             sim_time: 0.,
@@ -116,8 +116,8 @@ impl Environment {
             samples: vec![[0.; 4]; CELLS * 2],
         };
         for c in &mut env.cells {
-            c.wind = [-0.26, -0.10];
-            c.bend = [-0.04, -0.015];
+            c.wind = [0.0, 0.0];
+            c.bend = [0.0, 0.0];
         }
         env
     }
@@ -188,25 +188,18 @@ impl Environment {
         }
     }
 
-    /// Organic, non-periodic full-valley breeze driven purely through the 2D wind velocity field.
+    /// Full-valley breeze decay (periodic auto-trigger disabled; only manual/puzzle wind triggers run).
     fn update_breeze(&mut self) {
-        if !self.breeze_enabled {
-            self.breeze_level *= 0.94;
-            return;
-        }
         if self.breeze_active {
             self.breeze_age += STEP;
             if self.breeze_age >= self.breeze_dur {
                 self.breeze_active = false;
                 self.breeze_age = 0.;
-                // Minimum quiet rest (7..14s) before stochastic probability can spark the next breeze.
-                self.breeze_min_quiet = self.rng.range(7.0, 14.0);
             }
-        } else if self.breeze_min_quiet > 0. {
-            self.breeze_min_quiet -= STEP;
-        } else {
-            // Memoryless Poisson chance (~mean wait 13s after quiet rest -> natural unpredictable lulls of 8–35s!).
-            if self.rng.next() < STEP / 13.0 {
+        } else if self.breeze_enabled {
+            if self.breeze_min_quiet > 0. {
+                self.breeze_min_quiet -= STEP;
+            } else if self.rng.next() < STEP / 13.0 {
                 self.trigger_breeze();
             }
         }
@@ -292,8 +285,8 @@ impl Environment {
                 let full_breeze = breeze * (0.62 + 1.55 * wave_band) * (0.85 + 0.15 * (s_coord * 0.62 - t * 2.2).sin());
                 let eddy = 0.32 * full_breeze * (cross * 0.44 + t * 1.5).cos();
                 let target_wind = [
-                    -0.18 + bdx * 2.75 * full_breeze - bdz * eddy,
-                    -0.07 + bdz * 2.75 * full_breeze + bdx * eddy,
+                    bdx * 2.75 * full_breeze - bdz * eddy,
+                    bdz * 2.75 * full_breeze + bdx * eddy,
                 ];
                 for axis in 0..2 {
                     let advect = |p: usize| self.cells[p].wind[axis];

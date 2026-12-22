@@ -101,14 +101,18 @@ void main() {
             float across = dot(vertexNormal.xz, windPerp);
             float waveWarp = sin(across * 0.26 + t * 0.42) * 1.45
                            + sin(along * 0.14 - across * 0.19 + t * 0.25) * 1.25;
-            float gustSpeed = 2.05 + breeze * 2.4;
-            float gustPhase = (along + waveWarp) * 0.48 - t * gustSpeed * 0.48;
+            // Slow, peaceful centered upright breathing sway (ZERO permanent upper-left lean, ZERO flicker!)
+            float gustSpeed = 0.60 + breeze * 1.2;
+            float gustPhase = (along + waveWarp) * 0.24 - t * gustSpeed * 0.24;
             float gustWave = sin(gustPhase) * 0.5 + 0.5;
-            float flutter = sin(t * (isPampas ? 3.2 : 2.5) + seed * 6.283 + along * 1.6) * (isPampas ? 0.085 : 0.045);
+            float flutter = sin(t * (isPampas ? 1.55 : 1.25) + seed * 6.283 + along * 0.9) * (isPampas ? 0.048 : 0.026);
+            float crossSway = cos(t * 1.05 + seed * 9.1 + across * 0.7) * (isPampas ? 0.042 : 0.024);
 
-            // Combine physics field bend + synchronized rolling wind gust wave
-            vec2 gustVec = windDir * ((0.22 + 0.34 * gustWave) * (1.0 + 0.85 * breeze) + flutter);
-            vec2 totalBend = state.xy + gustVec * (isPampas ? 1.25 : 0.88);
+            // Centered around zero at rest so blades grow upright & sway smoothly without flickering
+            float calmSway = (gustWave - 0.5) * 0.14 + flutter;
+            float gustPush = (0.08 + 0.22 * gustWave) * breeze;
+            vec2 gustVec = windDir * (calmSway + gustPush) + windPerp * crossSway;
+            vec2 totalBend = state.xy + gustVec * (isPampas ? 1.0 : 0.75);
 
             // Smooth interactive Hero parting + gentle foreground camera-ray parting so Hero's eyes stay 100% clear!
             vec2 fromHero = vertexNormal.xz - player.xy;
@@ -136,9 +140,9 @@ void main() {
             p.xz += direction * reach * sin(angle);
             float squashY = 1.0 - (isPampas ? 0.56 : 0.74) * max(surface.z, max(partMask, fgMask) * 0.58);
             p.y = vertexNormal.y + reach * cos(angle) * squashY;
-            // Subtle sunlit wind-bend modulation
-            float glint = sin(angle) * (.42 - .34 * direction.x);
-            pigment *= .96 + .14 * glint * flex + .05 * flex;
+            // Subtle sunlit wind-bend modulation (ultra-low contrast so blades never flicker!)
+            float glint = sin(angle) * (.32 - .24 * direction.x);
+            pigment *= .98 + .06 * glint * flex + .03 * flex;
             wave = vec3(gustWave, partMask, angle);
         }
     }

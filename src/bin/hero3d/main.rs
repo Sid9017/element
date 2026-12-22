@@ -268,7 +268,6 @@ fn main() {
                 match shot {
                     "ring" => {
                         story.skip_opening(&hero);
-                        env.trigger_breeze();
                     }
                     "mushrooms" => {
                         let (mx, mz) = encounters::MUSHROOMS[0];
@@ -293,7 +292,6 @@ fn main() {
                         story.lantern_glow[0] = 1.0;
                         story.near_lit_lantern = Some(0);
                         story.skip_opening(&hero);
-                        env.trigger_breeze();
                     }
                     "seesaw_dewling" => {
                         hero.teleport_to(encounters::SEESAW_NEAR.0, encounters::SEESAW_NEAR.1);

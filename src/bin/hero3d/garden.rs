@@ -64,9 +64,9 @@ fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
     let patch = noise(x * 0.24 + 27., z * 0.28 + 5.) * 0.6 + noise(x * 0.75, z * 0.85) * 0.4;
     let tuft = noise(x * 2.1, z * 2.4);
     let dry = (patch + tuft * 0.15 - 0.08).clamp(0., 1.);
-    // Deep rich Option 7 emerald meadow base so crisp pale-lime cel wind-highlight ribbons pop dramatically!
-    let mut root = rgb(0x217331).lerp(rgb(0x4b9933), dry);
-    let tip = rgb(0x45a736).lerp(rgb(0x9bd142), smooth(0.20, 0.94, dry));
+    // Balanced luminous spring matte gouache emerald meadow (soft harmonious contrast!)
+    let mut root = rgb(0x2b8236).lerp(rgb(0x57a638), dry);
+    let tip = rgb(0x4cb03a).lerp(rgb(0x98cf46), smooth(0.20, 0.94, dry));
     let dirt = path(x, z);
     root = root.lerp(rgb(0xc89d56), dirt);
     (
@@ -197,12 +197,12 @@ fn ground(mesh: &mut Triangles) {
     }
 }
 
-/// Option 7 lush dense tall meadow emerald grass tuft (0.34..0.60 m tall, seamless root blend).
+/// Option 7 lush dense tall meadow emerald grass tuft (0.34..0.60 m tall, natural upright radial splay).
 fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, edge_scale: f32) {
     let (root, tip, lush) = lawn(x, z);
     let length = rng.range(0.32, 0.58) * lush * edge_scale;
-    let wind_tilt_x = rng.range(-0.34, -0.02);
-    let wind_tilt_z = rng.range(-0.22, 0.04);
+    let tilt_x = rng.range(-0.14, 0.14);
+    let tilt_z = rng.range(-0.14, 0.14);
     let tinting = rng.range(0.92, 1.06);
     for _ in 0..4 {
         let dx = rng.range(-0.14, 0.14);
@@ -212,7 +212,7 @@ fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, edge_scale: f32) {
         let width = rng.range(0.042, 0.068) * lush.clamp(0.72, 1.15);
         let (s, c) = rng.range(-1.35, 1.35).sin_cos();
         let cross = V::new(c * width, 0., s * width);
-        let lean = V::new(dx * 0.92 + h * wind_tilt_x, 0., dz * 0.92 + h * wind_tilt_z);
+        let lean = V::new(dx * 1.15 + h * tilt_x, 0., dz * 1.15 + h * tilt_z);
         // Tight root-to-terrain color match so zero bare seams show between blades and ground
         let base = tint(root, tinting * 0.94);
         let end = tint(tip, tinting * rng.range(0.94, 1.08));
@@ -245,9 +245,9 @@ fn pampas(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
         let (s, c) = rng.range(-1.4, 1.4).sin_cos();
         let cross = V::new(c * width, 0., s * width);
         let lean = V::new(
-            dx * 1.4 - h * rng.range(0.28, 0.54),
+            dx * 1.7 + h * rng.range(-0.16, 0.16),
             0.,
-            dz * 1.4 - h * rng.range(0.18, 0.40),
+            dz * 1.7 + h * rng.range(-0.16, 0.16),
         );
         let base = tint(root, 0.90);
         let end = rgb(0x7daa4c).lerp(rgb(0xb4b86a), rng.next());
@@ -270,16 +270,13 @@ fn pampas(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
         let dz = rng.range(-0.11, 0.11);
         let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.024, z + dz);
         let h = rng.range(0.68, 1.02) * lush.clamp(0.84, 1.10);
-        let arch_dir = V::new(
-            -0.78 + rng.range(-0.24, 0.24),
-            0.0,
-            -0.56 + rng.range(-0.24, 0.24),
-        )
-        .normalize();
-        let arch_reach = h * rng.range(0.46, 0.72);
+        // Natural 360° organic arching direction at rest; wind gusts bend all plumes together dynamically!
+        let arch_ang = rng.range(0.0, TAU);
+        let arch_dir = V::new(arch_ang.cos(), 0.0, arch_ang.sin());
+        let arch_reach = h * rng.range(0.18, 0.36);
         let spine = |t: f32| -> V {
-            let y = h * (t * 1.18 - 0.34 * t * t * t);
-            let bend = arch_reach * (t * t * 0.82 + t * t * t * 0.18);
+            let y = h * (t * 1.12 - 0.20 * t * t * t);
+            let bend = arch_reach * (t * t * 0.80 + t * t * t * 0.20);
             foot + V::new(arch_dir.x * bend, y, arch_dir.z * bend)
         };
 
