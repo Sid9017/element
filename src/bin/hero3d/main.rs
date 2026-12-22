@@ -195,12 +195,8 @@ fn main() {
                 break;
             }
         }
-        cli_bgm
-            .or_else(|| std::env::var("ELEMENT_BGM").ok().filter(|v| !v.is_empty()))
-            .or_else(|| {
-                let default = "assets/audio/ch1/ch1_bgm.ogg";
-                std::path::Path::new(default).is_file().then(|| default.to_string())
-            })
+        // BGM disabled by default (wind-only ambience); still opt-in via `--bgm` or `ELEMENT_BGM`.
+        cli_bgm.or_else(|| std::env::var("ELEMENT_BGM").ok().filter(|v| !v.is_empty()))
     };
     let capture = std::env::var("ELEMENT_CAPTURE").ok();
     let capture_shot = std::env::var("HERO_SHOT").ok();

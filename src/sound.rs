@@ -566,7 +566,7 @@ pub(crate) fn ambient_samples() -> Vec<i16> {
             out.r[i] = raw.r[i];
         }
     }
-    out.finish(0.24)
+    out.finish(0.30)
 }
 
 pub(crate) fn breeze_samples() -> Vec<i16> {
@@ -626,20 +626,9 @@ pub(crate) fn breeze_samples() -> Vec<i16> {
         buf.r[i] = (air_r + leaf_r) * (0.45 + 0.75 * gr);
     }
 
-    // Gossamer meadow harp cascade drifting right-to-left with the blossom petals!
-    let harp = [
-        (1.30, 293.66, 0.58, 0.24),
-        (1.72, 440.00, 0.36, 0.26),
-        (2.10, 659.25, 0.16, 0.26),
-        (2.50, 739.99, -0.06, 0.28),
-        (2.94, 880.00, -0.28, 0.25),
-        (3.42, 1174.66, -0.52, 0.22),
-    ];
-    for &(ts, f, pan, amp) in &harp {
-        add_harp_pluck(&mut buf, ts, f, 0.9974, amp, pan, &mut rng);
-    }
-    buf.apply_valley_reverb(0.42, 0.66, 0.44);
-    buf.finish(0.56)
+    // Pure natural sweeping valley wind & tall-grass rustle (no musical BGM/harp overlay).
+    buf.apply_valley_reverb(0.38, 0.62, 0.48);
+    buf.finish(0.54)
 }
 
 // ---------- Approved Style A (Jump/Land) + Style B (Pure Tactile Nature Foley) ----------
