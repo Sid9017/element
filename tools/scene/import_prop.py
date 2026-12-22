@@ -32,7 +32,7 @@ from mathutils import Vector
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_PROPS_DIR = os.path.join(REPO_ROOT, "assets", "scene", "props")
 
-# Chapter 1 batch specs: (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg)
+# Chapter 1 batch specs (28 props): (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg)
 CH1_BATCH_SPECS = [
     ("01_dolmen_stone_arch", ["01_dolmen_stone_arch.glb"], 4500, "x", 3.80, 0.0),
     ("02_stone_lantern_cairn", ["02_stone_lantern_cairn.glb"], 4000, "y", 1.60, 0.0),
@@ -41,6 +41,27 @@ CH1_BATCH_SPECS = [
     ("05_vine_wooden_raft", ["05_vine_wooden_raft.glb"], 4500, "max_xz", 2.15, 0.0),
     ("06_gnarled_cliff_tree", ["06_gnarled_cliff_tree.glb"], 5000, "y", 3.45, 0.0),
     ("07_mossy_boulder_hero", ["07_mossy_boulder_hero_h3_clean.glb", "07_mossy_boulder_hero.glb"], 2500, "max_xz", 1.55, 0.0),
+    ("08_dew_stone_basin", ["08_dew_stone_basin.glb"], 3000, "max_xz", 1.65, 0.0),
+    ("09_standing_monolith", ["09_standing_monolith.glb"], 2600, "y", 1.40, 0.0),
+    ("10_flagstone_slab", ["10_flagstone_slab.glb"], 1600, "max_xz", 1.25, 0.0),
+    ("11_river_pebble_cluster", ["11_river_pebble_cluster.glb"], 1800, "max_xz", 0.68, 0.0),
+    ("12_rolling_counterweight_stone", ["12_rolling_counterweight_stone.glb"], 2200, "max_xz", 0.96, 0.0),
+    ("13_cracked_weather_slab", ["13_cracked_weather_slab.glb"], 2600, "max_xz", 1.60, 0.0),
+    ("14_stone_chime_pillar", ["14_stone_chime_pillar.glb"], 2800, "y", 1.50, 0.0),
+    ("15_grotto_alcove_arch", ["15_grotto_alcove_arch.glb"], 4500, "max_xz", 3.20, 0.0),
+    ("16_meadow_grass_tuft", ["16_meadow_grass_tuft.glb"], 2200, "max_xz", 0.55, 0.0),
+    ("17_wildflower_cluster", ["17_wildflower_cluster.glb"], 2600, "max_xz", 0.62, 0.0),
+    ("18_fern_understory_bush", ["18_fern_understory_bush.glb"], 2800, "max_xz", 1.05, 0.0),
+    ("19_lily_pad_duckweed", ["19_lily_pad_duckweed.glb"], 2200, "max_xz", 0.85, 0.0),
+    ("20_bounce_mushroom_cluster", ["20_bounce_mushroom_cluster.glb"], 2800, "max_xz", 0.95, 0.0),
+    ("21_moss_cushion_vines", ["21_moss_cushion_vines.glb"], 3600, "max_xz", 1.35, 0.0),
+    ("22_meadow_soil_path_tile", ["22_meadow_soil_path_tile.glb"], 2400, "max_xz", 2.00, 0.0),
+    ("23_earth_cliff_bank_module", ["23_earth_cliff_bank_module.glb"], 3200, "max_xz", 3.20, 0.0),
+    ("24_wet_fissure_seepage_rock", ["24_wet_fissure_seepage_rock.glb"], 3600, "max_xz", 2.60, 0.0),
+    ("25_ancient_canopy_tree", ["25_ancient_canopy_tree.glb"], 4800, "y", 4.90, 0.0),
+    ("26_seesaw_log_wedge", ["26_seesaw_log_wedge.glb"], 3200, "max_xz", 3.60, 0.0),
+    ("27_wooden_waterwheel_mill", ["27_wooden_waterwheel_mill.glb"], 4500, "max_xz", 1.65, 0.0),
+    ("28_resonant_stone_key", ["28_resonant_stone_key.glb"], 2000, "max_xz", 0.68, 0.0),
 ]
 
 
@@ -125,8 +146,8 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
     diag = max((mx - mn).length * scale, 0.5)
     bm = bmesh.new()
     bm.from_mesh(low.data)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=diag * 0.00035)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # Weld exact UV-seam duplicate vertices only; preserve Tripo's outward face winding
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=max(1e-5, diag * 0.00005))
     bm.to_mesh(low.data)
     bm.free()
     low.data.update()
@@ -143,10 +164,78 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
         mod.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=mod.name)
 
+    # Clean degenerate/loose geometry and ensure every connected mesh island has outward-facing normals
+    low.data.validate(verbose=False)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.delete_loose()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    low.data.validate(verbose=False)
+
+    # Orient face normals consistently outward per connected face island using ray-parity check
+    bm_n = bmesh.new()
+    bm_n.from_mesh(low.data)
+    bm_n.faces.ensure_lookup_table()
+    visited = set()
+    islands = []
+    for f in bm_n.faces:
+        if f.index in visited:
+            continue
+        stack = [f]
+        comp = []
+        visited.add(f.index)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.edges:
+                if len(e.link_faces) == 2:
+                    for nf in e.link_faces:
+                        if nf.index not in visited:
+                            visited.add(nf.index)
+                            stack.append(nf)
+        islands.append(comp)
+    island_idxs = [[c.index for c in comp] for comp in islands]
+    for comp in islands:
+        bmesh.ops.recalc_face_normals(bm_n, faces=comp)
+    bm_n.to_mesh(low.data)
+    bm_n.free()
+    low.data.update()
+
+    # Verify each island's winding against outward ray-hits on the mesh itself (catches double-shell / concave flips)
+    bm_v = bmesh.new()
+    bm_v.from_mesh(low.data)
+    bm_v.faces.ensure_lookup_table()
+    eps = max(1e-4, diag * 0.001)
+    flipped_any = False
+    for idxs in island_idxs:
+        sample_idxs = idxs[::max(1, len(idxs) // 24)][:24]
+        inward_votes = 0
+        outward_votes = 0
+        for fi in sample_idxs:
+            f = bm_v.faces[fi]
+            c_pt = f.calc_center_median()
+            n_dir = f.normal.normalized()
+            if n_dir.length < 0.5:
+                continue
+            hit_pos, _, _, _ = low.ray_cast(c_pt + n_dir * eps, n_dir)
+            hit_neg, _, _, _ = low.ray_cast(c_pt - n_dir * eps, -n_dir)
+            if hit_pos and not hit_neg:
+                inward_votes += 1
+            elif hit_neg and not hit_pos:
+                outward_votes += 1
+        if inward_votes > outward_votes + 2:
+            bmesh.ops.reverse_faces(bm_v, faces=[bm_v.faces[fi] for fi in idxs])
+            flipped_any = True
+    if flipped_any:
+        bm_v.to_mesh(low.data)
+    bm_v.free()
+    low.data.update()
+
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.015)
     bpy.ops.object.mode_set(mode="OBJECT")
+    low.data.validate(verbose=False)
 
     low.data.polygons.foreach_set("use_smooth", [True] * len(low.data.polygons))
     low.data.update()

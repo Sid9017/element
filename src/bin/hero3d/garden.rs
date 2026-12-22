@@ -257,7 +257,9 @@ impl Garden {
         let mut rng = Rng(178920);
         let mut scenery = Triangles::default();
         ground(&mut scenery);
-        shrine::build_lily_pads(&mut scenery, &mut Rng(175));
+        if !use_tripo_props {
+            shrine::build_lily_pads(&mut scenery, &mut Rng(175));
+        }
         let mut props_tri = Triangles::default();
         shrine::build_props(&mut props_tri, &mut Rng(83417), use_tripo_props);
         let mut meadow = Vec::new();

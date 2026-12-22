@@ -1086,9 +1086,11 @@ impl Encounters {
         };
     }
 
-    pub fn draw(&self, t: f32) {
+    pub fn draw(&self, t: f32, use_tripo_props: bool) {
         // #3 Ridge stone
-        draw_rolling_stone(RIDGE_STONE_START, RIDGE_STONE_END, self.ridge_slide, 0.48);
+        if !use_tripo_props {
+            draw_rolling_stone(RIDGE_STONE_START, RIDGE_STONE_END, self.ridge_slide, 0.48);
+        }
         // #4 Enemy 1: Brittle Burr
         if !self.pod_fly.done {
             let p = if self.pod_fly.active {
@@ -1099,12 +1101,14 @@ impl Encounters {
             draw_enemy_orb(p, 0.42, rgb(0xb8683a), rgb(0xffe198), t);
         }
         // #5 Bounce-Cap Mushrooms
-        for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
-            let y = terrain(mx, mz);
-            let s = 1.0 + self.shroom_pulse[i] * 0.25;
-            unsafe {
-                rl::DrawCylinderEx(V::new(mx, y, mz), V::new(mx, y + 0.36 * s, mz), 0.14, 0.12, 8, rgb(0xe7dec8));
-                rl::DrawSphereEx(V::new(mx, y + 0.40 * s, mz), 0.44 * s, 10, 8, rgb(0xd46a4e));
+        if !use_tripo_props {
+            for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
+                let y = terrain(mx, mz);
+                let s = 1.0 + self.shroom_pulse[i] * 0.25;
+                unsafe {
+                    rl::DrawCylinderEx(V::new(mx, y, mz), V::new(mx, y + 0.36 * s, mz), 0.14, 0.12, 8, rgb(0xe7dec8));
+                    rl::DrawSphereEx(V::new(mx, y + 0.40 * s, mz), 0.44 * s, 10, 8, rgb(0xd46a4e));
+                }
             }
         }
         // #6 Pressure pad & counterweight stone + raised slab
@@ -1112,7 +1116,9 @@ impl Encounters {
         unsafe {
             rl::DrawCylinder(V::new(PAD_POS.0, py + 0.04, PAD_POS.1), 0.72, 0.75, 0.08, 12, if self.weight_on_pad { rgb(0x88c488) } else { rgb(0x9a9f98) });
         }
-        draw_rolling_stone(WEIGHT_STONE_START, PAD_POS, self.weight_slide, 0.46);
+        if !use_tripo_props {
+            draw_rolling_stone(WEIGHT_STONE_START, PAD_POS, self.weight_slide, 0.46);
+        }
         if self.weight_slide > 0.2 {
             let wy = terrain(WEIGHT_BRIDGE_POS.0, WEIGHT_BRIDGE_POS.1) - 0.3 + 0.65 * self.weight_slide;
             draw_slab(V::new(WEIGHT_BRIDGE_POS.0, wy, WEIGHT_BRIDGE_POS.1), 1.25, 0.22, 1.15, rgb(0x9ea59a));
@@ -1131,7 +1137,7 @@ impl Encounters {
             draw_barrier_gate(BEETLE_BARRIER, rgb(0x6e4e34));
         }
         // #8 Cracked Slab
-        if !self.slab_broken {
+        if !self.slab_broken && !use_tripo_props {
             let sy = terrain(CRACKED_SLAB_POS.0, CRACKED_SLAB_POS.1);
             draw_slab(V::new(CRACKED_SLAB_POS.0, sy + 0.14, CRACKED_SLAB_POS.1), 1.05, 0.18, 0.95, rgb(0xc4b79c));
         }
@@ -1154,13 +1160,15 @@ impl Encounters {
             }
         }
         // #10 Branch 2 Crumbling stones + shortcut
-        for (i, &(cx, cz)) in CRUMBLE_STONES.iter().enumerate() {
-            if self.crumble_timer[i] < 0.8 {
-                let shake = if self.crumble_timer[i] > 0.0 { (t * 45.0).sin() * 0.08 } else { 0.0 };
-                draw_slab(V::new(cx + shake, terrain(cx, cz) + 0.24, cz), 0.78, 0.18, 0.78, rgb(0xb8ad98));
+        if !use_tripo_props {
+            for (i, &(cx, cz)) in CRUMBLE_STONES.iter().enumerate() {
+                if self.crumble_timer[i] < 0.8 {
+                    let shake = if self.crumble_timer[i] > 0.0 { (t * 45.0).sin() * 0.08 } else { 0.0 };
+                    draw_slab(V::new(cx + shake, terrain(cx, cz) + 0.24, cz), 0.78, 0.18, 0.78, rgb(0xb8ad98));
+                }
             }
+            draw_rolling_stone(B2_SHORTCUT_START, B2_SHORTCUT_END, self.b2_shortcut_slide, 0.52);
         }
-        draw_rolling_stone(B2_SHORTCUT_START, B2_SHORTCUT_END, self.b2_shortcut_slide, 0.52);
 
         // #11 Flat stone pick/slot
         if !self.flat_stone_placed && self.carried != CarriedProp::FlatStone {
@@ -1169,8 +1177,10 @@ impl Encounters {
             draw_slab(V::new(FLAT_STONE_SLOT.0, terrain(FLAT_STONE_SLOT.0, FLAT_STONE_SLOT.1) + 0.22, FLAT_STONE_SLOT.1), 0.58, 0.18, 0.52, rgb(0xd2c8b0));
         }
         // #12 Domino boulders
-        draw_rolling_stone(CHAIN1_START, CHAIN1_END, self.chain1_slide, 0.48);
-        draw_rolling_stone(CHAIN2_START, CHAIN2_END, self.chain2_slide, 0.52);
+        if !use_tripo_props {
+            draw_rolling_stone(CHAIN1_START, CHAIN1_END, self.chain1_slide, 0.48);
+            draw_rolling_stone(CHAIN2_START, CHAIN2_END, self.chain2_slide, 0.52);
+        }
 
         // #13 Enemy 4: Moss-Leech
         if !self.leech_fly.done {
@@ -1194,7 +1204,7 @@ impl Encounters {
         }
 
         // #15/#20 Seesaw, Wedge & Dewling's Seepage Pool
-        draw_seesaw(self.seesaw_angle, self.wedge_locked, &self.cobbles_cleared, &self.cobble_fall);
+        draw_seesaw(self.seesaw_angle, self.wedge_locked, &self.cobbles_cleared, &self.cobble_fall, use_tripo_props);
         unsafe {
             rl::DrawCylinder(
                 V::new(SEEPAGE_POOL.0, terrain(SEEPAGE_POOL.0, SEEPAGE_POOL.1) + 0.04, SEEPAGE_POOL.1),
@@ -1246,21 +1256,25 @@ impl Encounters {
         draw_enemy_orb(burr_pos, 0.36, rgb(0x8e4c36), rgb(0xffcfa0), t * 3.0);
 
         // #19 Deadfall shortcut
-        let u = smooth(0., 1., self.deadfall_anim);
-        let a = V::new(DEADFALL_PUSH.0, terrain(DEADFALL_PUSH.0, DEADFALL_PUSH.1) + 0.34, DEADFALL_PUSH.1);
-        let b_rest = V::new(DEADFALL_END.0, terrain(DEADFALL_END.0, DEADFALL_END.1) + 0.24, DEADFALL_END.1);
-        let b_up = a + V::new(-2.4, 2.2, 0.6);
-        unsafe {
-            rl::DrawCylinderEx(a, b_up.lerp(b_rest, u), 0.28, 0.22, 8, rgb(0x6b4b32));
+        if !use_tripo_props {
+            let u = smooth(0., 1., self.deadfall_anim);
+            let a = V::new(DEADFALL_PUSH.0, terrain(DEADFALL_PUSH.0, DEADFALL_PUSH.1) + 0.34, DEADFALL_PUSH.1);
+            let b_rest = V::new(DEADFALL_END.0, terrain(DEADFALL_END.0, DEADFALL_END.1) + 0.24, DEADFALL_END.1);
+            let b_up = a + V::new(-2.4, 2.2, 0.6);
+            unsafe {
+                rl::DrawCylinderEx(a, b_up.lerp(b_rest, u), 0.28, 0.22, 8, rgb(0x6b4b32));
+            }
         }
 
         // #21 Tri-Tone Stone Chimes & Gate
-        for (i, &(cx, cz)) in CHIME_POS.iter().enumerate() {
-            let h = 1.1 + i as f32 * 0.35;
-            let lit = self.chime_solved || i < self.chime_step;
-            let col = if lit { rgb(0xaee6d8) } else { rgb(0x889492) };
-            unsafe {
-                rl::DrawCylinderEx(V::new(cx, terrain(cx, cz), cz), V::new(cx, terrain(cx, cz) + h, cz), 0.22, 0.18, 8, col);
+        if !use_tripo_props {
+            for (i, &(cx, cz)) in CHIME_POS.iter().enumerate() {
+                let h = 1.1 + i as f32 * 0.35;
+                let lit = self.chime_solved || i < self.chime_step;
+                let col = if lit { rgb(0xaee6d8) } else { rgb(0x889492) };
+                unsafe {
+                    rl::DrawCylinderEx(V::new(cx, terrain(cx, cz), cz), V::new(cx, terrain(cx, cz) + h, cz), 0.22, 0.18, 8, col);
+                }
             }
         }
         if self.chime_gate_anim < 0.95 {
@@ -1291,10 +1305,12 @@ impl Encounters {
         // #24 Branch 4: Shy Moss-Shell Critter
         draw_moss_shell(self.turtle_x, self.turtle_z, self.turtle_shy, self.turtle_bridge, self.driftwood_nudged, t);
         // #25 Narrow Wet Fissure
-        draw_narrow_fissure(t);
+        draw_narrow_fissure(t, use_tripo_props);
         // #26 Sunbeam Flagstones
-        for &(sx, sz) in &SUNBEAM_STONES {
-            draw_slab(V::new(sx, terrain(sx, sz) + 0.14, sz), 0.88, 0.16, 0.88, rgb(0xd8cfa8));
+        if !use_tripo_props {
+            for &(sx, sz) in &SUNBEAM_STONES {
+                draw_slab(V::new(sx, terrain(sx, sz) + 0.14, sz), 0.88, 0.16, 0.88, rgb(0xd8cfa8));
+            }
         }
         // #27 Enemy 8: Snap-Crab Elite + Resonant Stone
         if !self.crab_fly.done {
@@ -1306,12 +1322,12 @@ impl Encounters {
             let col = if self.crab_exposed > 0.0 { rgb(0xe0824a) } else { rgb(0x9a4638) };
             draw_enemy_orb(p, 0.56, col, rgb(0xffd296), t * 2.0);
         }
-        if !self.resonant_taken && !self.resonance_unlocked {
+        if !use_tripo_props && !self.resonant_taken && !self.resonance_unlocked {
             let cy = terrain(SW_COVE_CENTER.0, SW_COVE_CENTER.1) + 0.34 + (t * 2.0).sin() * 0.03;
             draw_resonant_torus(V::new(SW_COVE_CENTER.0, cy, SW_COVE_CENTER.1));
         }
         // #29 Twin Pillars & Cliff Blockage
-        if self.resonance_unlocked {
+        if !use_tripo_props && self.resonance_unlocked {
             let (px, pz) = RESONANCE_PILLAR_POS;
             draw_resonant_torus(V::new(px, terrain(px, pz) + 0.38, pz));
         }
@@ -1333,7 +1349,9 @@ impl Encounters {
         if !self.boss_cleared {
             let mp = V::new(MOTH_POS.0, terrain(MOTH_POS.0, MOTH_POS.1) + 0.95 + self.moth_bob, MOTH_POS.1);
             draw_enemy_orb(mp, 0.32, rgb(0xe8e4a8), rgb(0xffffff), t * 3.5);
-            draw_barrier_gate(BRAMBLE_GATE_POS, rgb(0x4c5e3a));
+            if !use_tripo_props {
+                draw_barrier_gate(BRAMBLE_GATE_POS, rgb(0x4c5e3a));
+            }
         }
         for (i, &(bx, bz, bh)) in BRAMBLE_PODS.iter().enumerate() {
             if !self.pods_fly[i].done {
@@ -1346,18 +1364,29 @@ impl Encounters {
             }
         }
         // #33 3 River-Etched Pebbles + Relief Alcove
-        for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
-            if !self.pebbles_found[i] {
-                let py = terrain(px, pz) + 0.20 + (t * 2.5 + i as f32).sin() * 0.03;
-                unsafe {
-                    rl::DrawSphereEx(V::new(px, py, pz), 0.22, 10, 8, rgb(0xd8f2e8));
+        if !use_tripo_props {
+            for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
+                if !self.pebbles_found[i] {
+                    let py = terrain(px, pz) + 0.20 + (t * 2.5 + i as f32).sin() * 0.03;
+                    unsafe {
+                        rl::DrawSphereEx(V::new(px, py, pz), 0.22, 10, 8, rgb(0xd8f2e8));
+                    }
                 }
             }
         }
         let (ax, az) = RELIEF_ALCOVE_POS;
         let ay = terrain(ax, az);
         if self.alcove_open < 0.96 {
-            draw_slab(V::new(ax + self.alcove_open * 1.5, ay + 0.52, az + 0.08), 0.72, 0.56, 0.32, rgb(0x748870));
+            let col = if use_tripo_props { rgb(0x7c8a86) } else { rgb(0x748870) };
+            unsafe {
+                rl::DrawCube(
+                    V::new(ax + self.alcove_open * 1.5, ay + 0.44, az + 0.04),
+                    1.18,
+                    0.96,
+                    0.34,
+                    col,
+                );
+            }
         } else {
             let cols = [rgb(0x7cd8e6), rgb(0xd4eadf), rgb(0xe6b57c), rgb(0xa89b7e)];
             for i in 0..4 {
@@ -1463,10 +1492,12 @@ pub fn draw_resonant_torus(center: V) {
     }
 }
 
-fn draw_seesaw(angle: f32, wedge_locked: bool, cleared: &[bool; 2], fall: &[f32; 2]) {
+fn draw_seesaw(angle: f32, wedge_locked: bool, cleared: &[bool; 2], fall: &[f32; 2], use_tripo_props: bool) {
     let pivot = V::new(SEESAW_PIVOT.0, Z4_WATER_LEVEL + 0.22, SEESAW_PIVOT.1);
-    unsafe {
-        rl::DrawSphereEx(pivot - V::new(0., 0.08, 0.), 0.30, 8, 8, rgb(0x7f888b));
+    if !use_tripo_props {
+        unsafe {
+            rl::DrawSphereEx(pivot - V::new(0., 0.08, 0.), 0.30, 8, 8, rgb(0x7f888b));
+        }
     }
     if wedge_locked {
         draw_wedge_mesh(pivot + V::new(0.22, 0.02, 0.18), 1.0);
@@ -1478,8 +1509,10 @@ fn draw_seesaw(angle: f32, wedge_locked: bool, cleared: &[bool; 2], fall: &[f32;
     let half = alen * 0.54;
     let a = pivot - dir * half + V::new(0., angle * half + 0.12, 0.);
     let b = pivot + dir * half + V::new(0., -angle * half + 0.12, 0.);
-    unsafe {
-        rl::DrawCylinderEx(a, b, 0.20, 0.18, 8, rgb(0x735237));
+    if !use_tripo_props {
+        unsafe {
+            rl::DrawCylinderEx(a, b, 0.20, 0.18, 8, rgb(0x735237));
+        }
     }
     for k in 0..2 {
         let drop = smooth(0., 1., fall[k]);
@@ -1492,12 +1525,14 @@ fn draw_seesaw(angle: f32, wedge_locked: bool, cleared: &[bool; 2], fall: &[f32;
     }
 }
 
-fn draw_narrow_fissure(t: f32) {
+fn draw_narrow_fissure(t: f32, use_tripo_props: bool) {
     let y = terrain(FISSURE_POS.0, FISSURE_POS.1);
     let c = V::new(FISSURE_POS.0, y + 0.38, FISSURE_POS.1);
     unsafe {
-        rl::DrawSphereEx(c + V::new(-0.48, 0., 0.22), 0.48, 8, 8, rgb(0x6b7c74));
-        rl::DrawSphereEx(c + V::new(0.45, 0., -0.22), 0.48, 8, 8, rgb(0x76887c));
+        if !use_tripo_props {
+            rl::DrawSphereEx(c + V::new(-0.48, 0., 0.22), 0.48, 8, 8, rgb(0x6b7c74));
+            rl::DrawSphereEx(c + V::new(0.45, 0., -0.22), 0.48, 8, 8, rgb(0x76887c));
+        }
         for k in 0..3 {
             let f = (t * 2.2 + k as f32 * 0.33).fract();
             let p = c + V::new((k as f32 - 1.) * 0.06, 0.32 - f * 0.58, 0.);

@@ -646,21 +646,23 @@ fn still_ring(m: &mut Triangles, rng: &mut Rng) {
 }
 
 /// Branch 3: East Root-Canopy Moss Forest — ancient trees, arching roots, mossy pedestal for Hardwood Wedge!
-fn root_forest(m: &mut Triangles, rng: &mut Rng) {
-    let bark = rgb(0x6a4d36);
-    let bark_dark = rgb(0x543c2a);
+fn root_forest(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
+    let bark = rgb(0x88684c);
+    let bark_dark = rgb(0x745840);
     let (rx, rz) = ROOT_HOLLOW_POS;
     let ry = terrain(rx, rz);
 
-    // 4 ancient trees framing the Root-Canopy Forest branch (wide-open sightline to Hardwood Wedge).
-    let trunks = [
-        (rx - 10.5, rz + 3.2, 0.66_f32, 4.8_f32),
-        (rx - 4.2, rz - 4.6, 0.72, 5.1),
-        (rx + 4.4, rz - 2.4, 0.64, 4.6),
-        (rx - 18.0, rz + 7.5, 0.56, 4.1),
-    ];
-    for &(tx, tz, r, h) in &trunks {
-        botw_tree(m, rng, tx, tz, r, h);
+    if !use_tripo_props {
+        // 4 ancient trees framing the Root-Canopy Forest branch (replaced by Tripo `25_ancient_canopy_tree` when loaded).
+        let trunks = [
+            (rx - 10.5, rz + 3.2, 0.66_f32, 4.8_f32),
+            (rx - 4.2, rz - 4.6, 0.72, 5.1),
+            (rx + 4.4, rz - 2.4, 0.64, 4.6),
+            (rx - 18.0, rz + 7.5, 0.56, 4.1),
+        ];
+        for &(tx, tz, r, h) in &trunks {
+            botw_tree(m, rng, tx, tz, r, h);
+        }
     }
 
     let arches = [
@@ -680,9 +682,11 @@ fn root_forest(m: &mut Triangles, rng: &mut Rng) {
         0.24,
         bark,
     );
-    beveled_flagstone(m, V::new(rx, ry, rz), 0.56, 0.48, 0.15, -0.08, 0.42, rgb(0x88938b), 5.1);
-    fern_rosette(m, V::new(rx - 0.85, terrain(rx - 0.85, rz - 0.35), rz - 0.35), 1.0, rng);
-    fern_rosette(m, V::new(rx + 0.88, terrain(rx + 0.88, rz - 0.68), rz - 0.68), 0.95, rng);
+    if !use_tripo_props {
+        beveled_flagstone(m, V::new(rx, ry, rz), 0.56, 0.48, 0.15, -0.08, 0.42, rgb(0x88938b), 5.1);
+        fern_rosette(m, V::new(rx - 0.85, terrain(rx - 0.85, rz - 0.35), rz - 0.35), 1.0, rng);
+        fern_rosette(m, V::new(rx + 0.88, terrain(rx + 0.88, rz - 0.68), rz - 0.68), 0.95, rng);
+    }
 
     // Sculpted gnarled stump supporting the one-way deadfall shortcut at (57.5, -13.8).
     let sx = 57.5_f32;
@@ -729,28 +733,30 @@ fn sw_cove_arch(m: &mut Triangles, rng: &mut Rng) {
 }
 
 /// Zone 6b + Hidden A + Hidden D: Twin Resonant Standing Pillars, Ancient Relief Alcove, & Wind-Whistle Rock!
-fn cliff_landmarks(m: &mut Triangles, rng: &mut Rng) {
+fn cliff_landmarks(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
     let stone_a = rgb(0x889290);
     let stone_b = rgb(0xa0a79e);
     let stone_dark = rgb(0x626d70);
 
-    // 1. Twin Tall Carved Resonant Standing Pillars flanking the socket altar at RESONANCE_PILLAR_POS (-2.6, -7.8).
-    let (px, pz) = RESONANCE_PILLAR_POS;
-    let py = terrain(px, pz);
-    carved_monolith(m, V::new(px - 0.84, py, pz + 0.42), 0.34, 0.28, 1.92, 0.06, -0.04, 0.45, stone_a, 1.5);
-    carved_monolith(m, V::new(px + 0.80, py, pz - 0.44), 0.36, 0.29, 2.08, -0.05, 0.05, -0.35, stone_b, 2.8);
-    beveled_flagstone(m, V::new(px, py, pz), 0.48, 0.46, 0.20, -0.08, 0.2, stone_dark, 3.3);
-    fern_rosette(m, V::new(px - 1.18, terrain(px - 1.18, pz + 0.65), pz + 0.65), 0.85, rng);
+    if !use_tripo_props {
+        // 1. Twin Tall Carved Resonant Standing Pillars flanking the socket altar at RESONANCE_PILLAR_POS.
+        let (px, pz) = RESONANCE_PILLAR_POS;
+        let py = terrain(px, pz);
+        carved_monolith(m, V::new(px - 0.84, py, pz + 0.42), 0.34, 0.28, 1.92, 0.06, -0.04, 0.45, stone_a, 1.5);
+        carved_monolith(m, V::new(px + 0.80, py, pz - 0.44), 0.36, 0.29, 2.08, -0.05, 0.05, -0.35, stone_b, 2.8);
+        beveled_flagstone(m, V::new(px, py, pz), 0.48, 0.46, 0.20, -0.08, 0.2, stone_dark, 3.3);
+        fern_rosette(m, V::new(px - 1.18, terrain(px - 1.18, pz + 0.65), pz + 0.65), 0.85, rng);
 
-    // 2. Hidden Branch A: Deep sculpted Ancient Spring Relief Alcove at RELIEF_ALCOVE_POS (-1.2, -13.4).
-    let (ax, az) = RELIEF_ALCOVE_POS;
-    let ay = terrain(ax, az);
-    carved_monolith(m, V::new(ax - 0.92, ay, az - 0.22), 0.46, 0.40, 1.54, 0.04, 0.0, 0.2, stone_dark, 4.1);
-    carved_monolith(m, V::new(ax + 0.92, ay, az + 0.20), 0.46, 0.40, 1.54, -0.04, 0.0, -0.2, stone_a, 5.2);
-    sculpted_boulder(m, V::new(ax, ay + 0.72, az - 0.62), 1.05, 0.82, 0.46, 0.15, stone_b, 6.3);
-    sculpted_boulder(m, V::new(ax, ay + 1.56, az - 0.16), 1.24, 0.36, 0.68, 0.08, stone_a, 7.4);
+        // 2. Hidden Branch A: Deep sculpted Ancient Spring Relief Alcove at RELIEF_ALCOVE_POS.
+        let (ax, az) = RELIEF_ALCOVE_POS;
+        let ay = terrain(ax, az);
+        carved_monolith(m, V::new(ax - 0.92, ay, az - 0.22), 0.46, 0.40, 1.54, 0.04, 0.0, 0.2, stone_dark, 4.1);
+        carved_monolith(m, V::new(ax + 0.92, ay, az + 0.20), 0.46, 0.40, 1.54, -0.04, 0.0, -0.2, stone_a, 5.2);
+        sculpted_boulder(m, V::new(ax, ay + 0.72, az - 0.62), 1.05, 0.82, 0.46, 0.15, stone_b, 6.3);
+        sculpted_boulder(m, V::new(ax, ay + 1.56, az - 0.16), 1.24, 0.36, 0.68, 0.08, stone_a, 7.4);
+    }
 
-    // 3. Hidden Branch D: Leeward Pierced Wind-Whistle Rock fin on the cliff spur WIND_WHISTLE_POS (-0.4, -14.8).
+    // 3. Hidden Branch D: Leeward Pierced Wind-Whistle Rock fin on the cliff spur WIND_WHISTLE_POS.
     let (wx, wz) = WIND_WHISTLE_POS;
     let wy = terrain(wx, wz);
     carved_monolith(m, V::new(wx - 0.26, wy, wz + 0.12), 0.20, 0.17, 1.05, 0.06, -0.03, 0.3, stone_b, 8.1);
@@ -760,6 +766,9 @@ fn cliff_landmarks(m: &mut Triangles, rng: &mut Rng) {
 
 /// Natural perimeter ancient woods & mossy ridge framing key bends of the 160m × 110m winding valley.
 fn perimeter_woods(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
+    if use_tripo_props {
+        return;
+    }
     let stone = rgb(0x7c8684);
     for &(tx, tz, r, h) in &[
         (64.0_f32, 46.0_f32, 0.68_f32, 4.8_f32),
@@ -778,17 +787,15 @@ fn perimeter_woods(m: &mut Triangles, rng: &mut Rng, use_tripo_props: bool) {
     ] {
         botw_tree(m, rng, tx, tz, r, h);
     }
-    if !use_tripo_props {
-        for &(bx, bz, rx, ry) in &[
-            (61.5_f32, 39.0_f32, 1.15_f32, 0.85_f32),
-            (33.0, 35.5, 1.10, 0.80),
-            (-13.5, 29.0, 1.15, 0.88),
-            (23.5, -18.5, 1.10, 0.82),
-            (-28.0, -17.5, 1.20, 0.90),
-            (-8.0, -52.5, 1.18, 0.88),
-        ] {
-            sculpted_boulder(m, V::new(bx, terrain(bx, bz) + ry * 0.45, bz), rx, ry, rx * 0.82, bx * 0.5, stone, bx + bz);
-        }
+    for &(bx, bz, rx, ry) in &[
+        (61.5_f32, 39.0_f32, 1.15_f32, 0.85_f32),
+        (33.0, 35.5, 1.10, 0.80),
+        (-13.5, 29.0, 1.15, 0.88),
+        (23.5, -18.5, 1.10, 0.82),
+        (-28.0, -17.5, 1.20, 0.90),
+        (-8.0, -52.5, 1.18, 0.88),
+    ] {
+        sculpted_boulder(m, V::new(bx, terrain(bx, bz) + ry * 0.45, bz), rx, ry, rx * 0.82, bx * 0.5, stone, bx + bz);
     }
 }
 
@@ -856,19 +863,19 @@ fn log_trough(m: &mut Triangles, use_tripo_props: bool) {
                 );
             }
         }
-    }
-    // Weathered driftwood support posts holding the waterwheel axle
-    for offset in [-0.36_f32, 0.36] {
-        let post_base = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.72, WHEEL_PLUNGE.1) + side * offset;
-        gnarled_tube(
-            m,
-            &[post_base, post_base + V::new(0., 0.62, 0.)],
-            &[0.085, 0.068],
-            &[0.45, 0.90],
-            7,
-            rgb(0x553b27),
-            MAT_BARK,
-        );
+        // Weathered driftwood support posts holding the waterwheel axle (replaced by Tripo `27_wooden_waterwheel_mill` stand)
+        for offset in [-0.36_f32, 0.36] {
+            let post_base = V::new(WHEEL_PLUNGE.0, UPPER_WATER_LEVEL - 1.72, WHEEL_PLUNGE.1) + side * offset;
+            gnarled_tube(
+                m,
+                &[post_base, post_base + V::new(0., 0.62, 0.)],
+                &[0.085, 0.068],
+                &[0.45, 0.90],
+                7,
+                rgb(0x553b27),
+                MAT_BARK,
+            );
+        }
     }
 }
 
@@ -904,14 +911,17 @@ pub(super) fn build_props(m: &mut Triangles, rng: &mut Rng, use_tripo_props: boo
         for lamp in map.lamps {
             m.place(lamp, terrain(lamp.x, lamp.z), |m| lantern(m, V::ZERO));
         }
+        still_ring(m, rng);
+        sw_cove_arch(m, rng);
     }
     for stone in &map.stones {
+        if use_tripo_props && stone.paving {
+            continue;
+        }
         m.place(stone.pose, stone.top - stone.height, |m| rock(m, stone));
     }
-    still_ring(m, rng);
-    root_forest(m, rng);
-    sw_cove_arch(m, rng);
-    cliff_landmarks(m, rng);
+    root_forest(m, rng, use_tripo_props);
+    cliff_landmarks(m, rng, use_tripo_props);
     perimeter_woods(m, rng, use_tripo_props);
     log_trough(m, use_tripo_props);
 }

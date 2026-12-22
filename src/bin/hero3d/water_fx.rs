@@ -88,12 +88,14 @@ impl WaterFx {
         }
     }
 
-    pub fn draw(&self, hero: &Hero, cam_pos: V, water_flow: f32) {
+    pub fn draw(&self, hero: &Hero, cam_pos: V, water_flow: f32, use_tripo_props: bool) {
         let t = hero.time;
         let flow = water_flow.clamp(0.0, 1.0);
         // Chapter 1 remains dry/stagnant (flow ~ 0.06): waterwheel stands still, single droplet falls into dry trough!
-        let wheel_spin = if flow > 0.15 { t * 2.35 * flow } else { 0.42 };
-        draw_waterwheel(wheel_spin);
+        if !use_tripo_props {
+            let wheel_spin = if flow > 0.15 { t * 2.35 * flow } else { 0.42 };
+            draw_waterwheel(wheel_spin);
+        }
 
         if flow < 0.15 {
             draw_single_cliff_drop(t);
