@@ -619,7 +619,7 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         glb: "21_moss_cushion_vines.glb",
         bounds_m: [1.348, 0.853, 1.075],
         material: WpeMaterialId::VelvetMoss,
-        layer: CollisionLayer::SoftFoliage,
+        layer: CollisionLayer::SolidStatic,
         // One side of the vine drape hangs down ~0.40m below the cushion base; seat cushion base!
         grounding: GroundingRule::CliffDrapedRoot {
             collar_radius: 0.50,
@@ -627,8 +627,8 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
             front_root_y: 0.04,
             embed: 0.08,
         },
-        solid_radius: 0.0,
-        solid_height: 0.85,
+        solid_radius: 0.52,
+        solid_height: 0.80,
     },
     PropPhysicsSpec {
         kind: PropKind::SoilTile,
@@ -639,7 +639,7 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         layer: CollisionLayer::WalkableDeck,
         grounding: GroundingRule::FootprintGrounded { radius: 0.90, embed: 0.14 },
         solid_radius: 0.0,
-        solid_height: 0.50,
+        solid_height: 0.44,
     },
     PropPhysicsSpec {
         kind: PropKind::EarthCliff,
@@ -647,10 +647,10 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         glb: "23_earth_cliff_bank_module.glb",
         bounds_m: [3.201, 1.467, 2.115],
         material: WpeMaterialId::MeadowSoil,
-        layer: CollisionLayer::SoftFoliage, // Embedded canyon rim dressing
+        layer: CollisionLayer::SolidStatic,
         grounding: GroundingRule::FootprintGrounded { radius: 1.15, embed: 0.20 },
-        solid_radius: 0.0,
-        solid_height: 1.47,
+        solid_radius: 1.10, // OBB half-extents (1.50 x 0.96) + walkable grassy top built in extract_runtime_solids!
+        solid_height: 1.42,
     },
     PropPhysicsSpec {
         kind: PropKind::WetFissure,
@@ -801,13 +801,60 @@ pub struct PropPlacement {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum SolidShape {
+    Cylinder { radius: f32 },
+    /// Oriented bounding box centered at `(x, z)` rotated by `yaw` (radians around +Y).
+    Obb { hx: f32, hz: f32, yaw: f32 },
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct SolidCollider {
     pub x: f32,
     pub z: f32,
     pub base_y: f32,
     pub top_y: f32,
-    pub radius: f32,
+    pub shape: SolidShape,
+    /// When true, approaching from above (`foot_y >= top_y - 0.22`) lands smoothly on top instead of clipping.
+    pub walkable_top: bool,
+    /// When true, low step-up deck (raft / soil path tile): player steps smoothly onto the top without side wall block.
+    pub step_up: bool,
     pub material: WpeMaterialId,
+}
+
+impl SolidCollider {
+    /// Horizontal bounding radius (for quick broad-phase checks & tests).
+    #[allow(dead_code)]
+    pub fn approx_radius(&self) -> f32 {
+        match self.shape {
+            SolidShape::Cylinder { radius } => radius,
+            SolidShape::Obb { hx, hz, .. } => hx.hypot(hz),
+        }
+    }
+
+    /// True if `(px, pz)` lies horizontally inside the collider's footprint (with optional margin).
+    pub fn contains_xz(&self, px: f32, pz: f32, margin: f32) -> bool {
+        match self.shape {
+            SolidShape::Cylinder { radius } => (px - self.x).hypot(pz - self.z) <= radius + margin,
+            SolidShape::Obb { hx, hz, yaw } => {
+                let (lx, lz) = rotate_y(px - self.x, pz - self.z, -yaw);
+                lx.abs() <= hx + margin && lz.abs() <= hz + margin
+            }
+        }
+    }
+
+    /// Signed horizontal penetration distance (`< 0` inside solid, `> 0` clearance outside).
+    #[allow(dead_code)]
+    pub fn signed_dist_xz(&self, px: f32, pz: f32) -> f32 {
+        match self.shape {
+            SolidShape::Cylinder { radius } => (px - self.x).hypot(pz - self.z) - radius,
+            SolidShape::Obb { hx, hz, yaw } => {
+                let (lx, lz) = rotate_y(px - self.x, pz - self.z, -yaw);
+                let qx = lx.abs() - hx;
+                let qz = lz.abs() - hz;
+                qx.max(0.0).hypot(qz.max(0.0)) + qx.max(qz).min(0.0)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1102,22 +1149,123 @@ pub fn validate_and_fix_placements(placements: &mut [PropPlacement]) -> WpeAudit
     report
 }
 
-/// Build the unified runtime solid collider list from resolved static placements (excluding Arch jambs,
-/// Lamps, and scene boulders which `sim.rs` already resolves explicitly with exact gameplay radii).
+/// Build the unified runtime solid collider + walkable deck list from resolved static placements.
+/// Every rigid prop (EarthCliff, MossVines, HollowTrough, VineRaft, SoilTile, WetFissure, GrottoArch,
+/// MossyBoulder, Monolith, StoneChime, CliffTree, CanopyTree, Waterwheel) gets an accurate 3D collider!
 fn extract_runtime_solids(placements: &[PropPlacement]) -> Vec<SolidCollider> {
-    let mut solids = Vec::with_capacity(placements.len());
+    let mut solids = Vec::with_capacity(placements.len() + 24);
     for p in placements {
         let spec = prop_spec(p.kind);
-        if spec.layer != CollisionLayer::SolidStatic {
-            continue;
-        }
+        let yaw = p.rot[1];
+        let s_xz = p.scale[0].max(p.scale[2]);
         match p.kind {
             // Arch jambs & 8 Stone Lantern pedestals are resolved with exact POST_BASE / LAMP_BASE in sim.rs
-            // (still mirrored into `all_solids_for_bodies` via `scene()` below).
+            // (and mirrored into `depenetrate_against_solids` when `include_lamps_and_gate == true`).
             PropKind::Arch | PropKind::CairnLantern | PropKind::ShrineLantern => {}
+            PropKind::EarthCliff => {
+                // Exact rotated OBB matching 23_earth_cliff_bank_module.glb (x: ±1.50, z: ±0.96, top: 1.42)
+                // Side dirt walls block cleanly; flat grassy top is walkable if the player jumps up onto it!
+                solids.push(SolidCollider {
+                    x: p.x,
+                    z: p.z,
+                    base_y: p.y,
+                    top_y: p.y + 1.42 * p.scale[1],
+                    shape: SolidShape::Obb {
+                        hx: 1.50 * p.scale[0],
+                        hz: 0.96 * p.scale[2],
+                        yaw,
+                    },
+                    walkable_top: true,
+                    step_up: false,
+                    material: spec.material,
+                });
+            }
+            PropKind::MossVines => {
+                // Solid velvet-moss cushion mound (x: ±0.56, z: ±0.44, top: 0.78) — jumpable onto top!
+                solids.push(SolidCollider {
+                    x: p.x,
+                    z: p.z,
+                    base_y: p.y,
+                    top_y: p.y + 0.78 * p.scale[1],
+                    shape: SolidShape::Obb {
+                        hx: 0.56 * p.scale[0],
+                        hz: 0.44 * p.scale[2],
+                        yaw,
+                    },
+                    walkable_top: true,
+                    step_up: false,
+                    material: spec.material,
+                });
+            }
+            PropKind::HollowTrough => {
+                // Solid hollow cedar log trough (x: ±0.52, z: ±1.44, top: 0.62) — walkable along top!
+                solids.push(SolidCollider {
+                    x: p.x,
+                    z: p.z,
+                    base_y: p.y,
+                    top_y: p.y + 0.62 * p.scale[1],
+                    shape: SolidShape::Obb {
+                        hx: 0.52 * p.scale[0],
+                        hz: 1.44 * p.scale[2],
+                        yaw,
+                    },
+                    walkable_top: true,
+                    step_up: false,
+                    material: spec.material,
+                });
+            }
+            PropKind::VineRaft => {
+                // Floating wooden raft deck (x: ±0.78, z: ±1.02, top: 0.30) — smooth step-on deck above water!
+                solids.push(SolidCollider {
+                    x: p.x,
+                    z: p.z,
+                    base_y: p.y,
+                    top_y: p.y + 0.30 * p.scale[1],
+                    shape: SolidShape::Obb {
+                        hx: 0.78 * p.scale[0],
+                        hz: 1.02 * p.scale[2],
+                        yaw,
+                    },
+                    walkable_top: true,
+                    step_up: true,
+                    material: spec.material,
+                });
+            }
+            PropKind::SoilTile => {
+                // Raised soil-path terrace pad (x: ±0.94, z: ±0.92, top: 0.44) — smooth step-on deck!
+                solids.push(SolidCollider {
+                    x: p.x,
+                    z: p.z,
+                    base_y: p.y,
+                    top_y: p.y + 0.44 * p.scale[1],
+                    shape: SolidShape::Obb {
+                        hx: 0.94 * p.scale[0],
+                        hz: 0.92 * p.scale[2],
+                        yaw,
+                    },
+                    walkable_top: true,
+                    step_up: true,
+                    material: spec.material,
+                });
+            }
+            PropKind::WetFissure => {
+                // Two flanking wet canyon rock cheeks leaving the central fissure narrow slot for squish-bounce!
+                for &lx in &[-0.78_f32, 0.78] {
+                    let (wx, wz) = rotate_y(lx * p.scale[0], 0.0, yaw);
+                    solids.push(SolidCollider {
+                        x: p.x + wx,
+                        z: p.z + wz,
+                        base_y: p.y,
+                        top_y: p.y + spec.solid_height * p.scale[1],
+                        shape: SolidShape::Cylinder { radius: 0.46 * s_xz },
+                        walkable_top: false,
+                        step_up: false,
+                        material: spec.material,
+                    });
+                }
+            }
             PropKind::GrottoArch => {
-                // Two solid side-wall rock colliders leaving the front grotto mouth walkable!
-                let yaw = p.rot[1];
+                // Two solid side-wall rock colliders + back wall leaving the front grotto mouth walkable!
                 for &(lx, lz, rad) in &[(-1.28, -0.15, 0.42_f32), (1.28, -0.15, 0.42), (0.0, -1.02, 0.52)] {
                     let (wx, wz) = rotate_y(lx * p.scale[0], lz * p.scale[2], yaw);
                     solids.push(SolidCollider {
@@ -1125,12 +1273,14 @@ fn extract_runtime_solids(placements: &[PropPlacement]) -> Vec<SolidCollider> {
                         z: p.z + wz,
                         base_y: p.y,
                         top_y: p.y + spec.solid_height * p.scale[1],
-                        radius: rad * p.scale[0].max(p.scale[2]),
+                        shape: SolidShape::Cylinder { radius: rad * s_xz },
+                        walkable_top: false,
+                        step_up: false,
                         material: spec.material,
                     });
                 }
             }
-            _ => {
+            _ if spec.layer == CollisionLayer::SolidStatic => {
                 let r = placement_solid_radius(p);
                 if r > 0.0 {
                     solids.push(SolidCollider {
@@ -1138,11 +1288,14 @@ fn extract_runtime_solids(placements: &[PropPlacement]) -> Vec<SolidCollider> {
                         z: p.z,
                         base_y: p.y,
                         top_y: p.y + spec.solid_height * p.scale[1],
-                        radius: r,
+                        shape: SolidShape::Cylinder { radius: r },
+                        walkable_top: matches!(p.kind, PropKind::MossyBoulder),
+                        step_up: false,
                         material: spec.material,
                     });
                 }
             }
+            _ => {}
         }
     }
     solids
@@ -1792,8 +1945,29 @@ pub fn ch1_layout() -> &'static ResolvedLayout {
     })
 }
 
-/// Resolve horizontal circular penetration against all WPE static solids (trees, boulders, monoliths,
-/// chimes, grotto walls, waterwheel). When `restitution > 0`, reflects velocity elastically!
+/// Walkable upper deck height from WPE static solids (EarthCliff grassy top, VineRaft, SoilTile,
+/// HollowTrough, MossVines, MossyBoulder) when `foot_y` clears the step lip (`>= top_y - 0.26`) or
+/// the deck is a low step-up pad (`top_y - terrain <= 0.34`).
+pub fn static_deck_floor(x: f32, z: f32, foot_y: f32) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    for c in &ch1_layout().solids {
+        if !c.walkable_top {
+            continue;
+        }
+        let margin = if c.step_up { 0.14 } else { 0.06 };
+        if !c.contains_xz(x, z, margin) {
+            continue;
+        }
+        if c.step_up || foot_y >= c.top_y - 0.26 {
+            best = Some(best.map_or(c.top_y, |cur| cur.max(c.top_y)));
+        }
+    }
+    best
+}
+
+/// Resolve horizontal circular penetration against all WPE static solids (cylinders AND rotated OBBs:
+/// EarthCliff, MossVines, HollowTrough, trees, boulders, monoliths, chimes, grotto walls, wet fissure,
+/// waterwheel). When `restitution > 0`, reflects velocity elastically!
 pub fn depenetrate_against_solids(
     x: &mut f32,
     z: &mut f32,
@@ -1806,7 +1980,7 @@ pub fn depenetrate_against_solids(
     include_lamps_and_gate: bool,
 ) -> bool {
     let mut hit = false;
-    let resolve_circle = |x: &mut f32, z: &mut f32, vx: &mut f32, vz: &mut f32, cx: f32, cz: f32, cr: f32| -> bool {
+    let resolve_circle = |x: &mut f32, z: &mut f32, vx: &mut f32, vz: &mut f32, cx: f32, cz: f32, cr: f32, e: f32| -> bool {
         let dx = *x - cx;
         let dz = *z - cz;
         let d = dx.hypot(dz);
@@ -1819,7 +1993,46 @@ pub fn depenetrate_against_solids(
         *z = cz + nz * min_d;
         let vn = *vx * nx + *vz * nz;
         if vn < 0.0 {
-            let factor = 1.0 + restitution;
+            let factor = 1.0 + e;
+            *vx -= factor * vn * nx;
+            *vz -= factor * vn * nz;
+        }
+        true
+    };
+
+    let resolve_obb = |x: &mut f32, z: &mut f32, vx: &mut f32, vz: &mut f32, cx: f32, cz: f32, hx: f32, hz: f32, yaw: f32, e: f32| -> bool {
+        let (lx, lz) = rotate_y(*x - cx, *z - cz, -yaw);
+        let qx = lx.clamp(-hx, hx);
+        let qz = lz.clamp(-hz, hz);
+        let dx = lx - qx;
+        let dz = lz - qz;
+        let d = dx.hypot(dz);
+        let (new_lx, new_lz, nlx, nlz) = if d > 0.00005 {
+            if d >= radius {
+                return false;
+            }
+            let nx = dx / d;
+            let nz = dz / d;
+            (qx + nx * radius, qz + nz * radius, nx, nz)
+        } else {
+            // Center is strictly inside the OBB — push out through the nearest side face!
+            let pen_x = hx - lx.abs();
+            let pen_z = hz - lz.abs();
+            if pen_x < pen_z {
+                let s = if lx >= 0.0 { 1.0 } else { -1.0 };
+                (s * (hx + radius), lz, s, 0.0)
+            } else {
+                let s = if lz >= 0.0 { 1.0 } else { -1.0 };
+                (lx, s * (hz + radius), 0.0, s)
+            }
+        };
+        let (wx, wz) = rotate_y(new_lx, new_lz, yaw);
+        let (nx, nz) = rotate_y(nlx, nlz, yaw);
+        *x = cx + wx;
+        *z = cz + wz;
+        let vn = *vx * nx + *vz * nz;
+        if vn < 0.0 {
+            let factor = 1.0 + e;
             *vx -= factor * vn * nx;
             *vz -= factor * vn * nz;
         }
@@ -1827,7 +2040,13 @@ pub fn depenetrate_against_solids(
     };
 
     for c in &ch1_layout().solids {
-        if foot_y + body_h <= c.base_y + 0.06 || foot_y >= c.top_y - 0.05 {
+        // Low step-up walkable decks (VineRaft / SoilTile) let player board cleanly onto the top.
+        if c.step_up {
+            continue;
+        }
+        // If entity clears the walkable top lip, don't push it off sideways!
+        let top_clearance = if c.walkable_top { 0.22 } else { 0.05 };
+        if foot_y + body_h <= c.base_y + 0.06 || foot_y >= c.top_y - top_clearance {
             continue;
         }
         let surface_e = if restitution > 0.0 {
@@ -1835,20 +2054,11 @@ pub fn depenetrate_against_solids(
         } else {
             0.0
         };
-        let dx = *x - c.x;
-        let dz = *z - c.z;
-        let d = dx.hypot(dz);
-        let min_d = c.radius + radius;
-        if d < min_d {
-            let (nx, nz) = if d > 0.00005 { (dx / d, dz / d) } else { (0.0, 1.0) };
-            *x = c.x + nx * min_d;
-            *z = c.z + nz * min_d;
-            let vn = *vx * nx + *vz * nz;
-            if vn < 0.0 {
-                let factor = 1.0 + surface_e;
-                *vx -= factor * vn * nx;
-                *vz -= factor * vn * nz;
-            }
+        let collided = match c.shape {
+            SolidShape::Cylinder { radius: cr } => resolve_circle(x, z, vx, vz, c.x, c.z, cr, surface_e),
+            SolidShape::Obb { hx, hz, yaw } => resolve_obb(x, z, vx, vz, c.x, c.z, hx, hz, yaw, surface_e),
+        };
+        if collided {
             hit = true;
         }
     }
@@ -1858,7 +2068,7 @@ pub fn depenetrate_against_solids(
         for lamp in map.lamps {
             let ly = terrain(lamp.x, lamp.z);
             if foot_y < ly + 1.65 && foot_y + body_h > ly {
-                if resolve_circle(x, z, vx, vz, lamp.x, lamp.z, LAMP_BASE) {
+                if resolve_circle(x, z, vx, vz, lamp.x, lamp.z, LAMP_BASE, restitution) {
                     hit = true;
                 }
             }
@@ -1867,14 +2077,14 @@ pub fn depenetrate_against_solids(
         if foot_y < gy + 2.8 && foot_y + body_h > gy {
             for u in [-POST, POST] {
                 let (px, pz) = map.gate.world(u, 0.0);
-                if resolve_circle(x, z, vx, vz, px, pz, POST_BASE) {
+                if resolve_circle(x, z, vx, vz, px, pz, POST_BASE, restitution) {
                     hit = true;
                 }
             }
         }
         for b in &map.stones {
             if !b.paving && foot_y < b.top - 0.04 {
-                if resolve_circle(x, z, vx, vz, b.pose.x, b.pose.z, b.size[0] * 0.85) {
+                if resolve_circle(x, z, vx, vz, b.pose.x, b.pose.z, b.size[0] * 0.85, restitution) {
                     hit = true;
                 }
             }
@@ -2198,8 +2408,10 @@ impl WpeBody {
                 }
             }
 
-            // 7. Ground surface elastic bounce, slope rolling, and friction settle (ZERO underground clipping!)
-            let ground_y = scene().floor(self.x, self.z);
+            // 7. Ground & walkable-deck elastic bounce, slope rolling, and friction settle (ZERO underground/deck clipping!)
+            let base_floor = scene().floor(self.x, self.z);
+            let deck = static_deck_floor(self.x, self.z, self.y - self.radius);
+            let ground_y = deck.map_or(base_floor, |d| base_floor.max(d));
             let min_y = ground_y + self.radius;
             let on_ground = self.y <= min_y + 0.004;
             if self.y <= min_y {
@@ -2233,7 +2445,9 @@ impl WpeBody {
                     self.vy = 0.0;
                     self.vz = 0.0;
                     if !self.floating_on_water {
-                        self.y = scene().floor(self.x, self.z) + self.radius;
+                        let base_f = scene().floor(self.x, self.z);
+                        let deck_f = static_deck_floor(self.x, self.z, self.y - self.radius);
+                        self.y = deck_f.map_or(base_f, |d| base_f.max(d)) + self.radius;
                     }
                     self.in_flight = false;
                     self.settled = true;
@@ -2497,19 +2711,104 @@ mod tests {
         for &(label, kx, kz) in &key_pts {
             let ky = terrain(kx, kz);
             for c in &layout.solids {
+                if c.step_up {
+                    continue;
+                }
                 if ky + 0.6 <= c.base_y || ky >= c.top_y {
                     continue;
                 }
-                let d = (kx - c.x).hypot(kz - c.z);
+                let sd = c.signed_dist_xz(kx, kz);
                 assert!(
-                    d > c.radius + 0.25,
-                    "Solid collider at ({:.2},{:.2}, r={:.2}) blocks {label} ({kx:.2},{kz:.2}), dist={d:.2}",
+                    sd > 0.22,
+                    "Solid collider at ({:.2},{:.2}, {:?}) blocks {label} ({kx:.2},{kz:.2}), signed_dist={sd:.2}",
                     c.x,
                     c.z,
-                    c.radius
+                    c.shape
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_rigid_opaque_prop_has_physical_collider_or_deck() {
+        // WPE Iron Law: NO rigid/solid opaque prop (Stone, WoodBark, MeadowSoil, VelvetMoss) taller
+        // than 0.35m may EVER be misclassified as `SoftFoliage` (which caused EarthCliff clipping!).
+        for spec in &PROP_PHYSICS {
+            let rigid_mat = matches!(
+                spec.material,
+                WpeMaterialId::Stone | WpeMaterialId::WoodBark | WpeMaterialId::MeadowSoil | WpeMaterialId::VelvetMoss
+            );
+            let tall = spec.bounds_m[1] > 0.35;
+            if rigid_mat && tall {
+                assert_ne!(
+                    spec.layer,
+                    CollisionLayer::SoftFoliage,
+                    "Rigid prop {:?} ({}m tall, {:?}) MUST NOT be CollisionLayer::SoftFoliage — assign SolidStatic/WalkableDeck/DynamicBody!",
+                    spec.kind,
+                    spec.bounds_m[1],
+                    spec.material
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hero_cannot_clip_into_any_rigid_prop_in_ch1() {
+        // Live simulation sweep: walk a Hero directly into EVERY tall rigid static prop in Chapter 1
+        // (including all 6 EarthCliff banks, MossVines, HollowTroughs, MossyBoulders, Monoliths,
+        // CliffTrees, CanopyTrees, StoneChimes, Lanterns, Waterwheel) and assert ZERO penetration!
+        let layout = ch1_layout();
+        let mut checked = 0usize;
+        for c in &layout.solids {
+            if c.step_up {
+                continue;
+            }
+            let ground_c = terrain(c.x, c.z);
+            if c.top_y - ground_c < 0.35 {
+                continue;
+            }
+            checked += 1;
+            let probe_r = c.approx_radius() + 1.1;
+            // Probe from 4 cardinal world directions toward collider center!
+            for dir_idx in 0..4 {
+                let a = dir_idx as f32 * (TAU * 0.25);
+                let sx = c.x + a.cos() * probe_r;
+                let sz = c.z + a.sin() * probe_r;
+                // Skip starting positions already inside another collider or far off canyon wall
+                if corridor_clearance(sx, sz) > 1.2 {
+                    continue;
+                }
+                let mut hero = Hero::new();
+                hero.teleport_to(sx, sz);
+                let input = ActionInput {
+                    move_x: -a.cos(),
+                    move_y: -a.sin(),
+                    ..Default::default()
+                };
+                for _ in 0..45 {
+                    hero.step(1. / 60., input, |_| {});
+                    let sole = hero.floor() + hero.height;
+                    // Hero is either standing cleanly ON TOP of a walkable surface, OR strictly OUTSIDE the solid!
+                    let on_top = c.walkable_top && sole >= c.top_y - 0.24;
+                    if !on_top && sole < c.top_y - 0.06 && sole + 0.55 > c.base_y + 0.08 {
+                        let sd = c.signed_dist_xz(hero.x, hero.z);
+                        assert!(
+                            sd >= hero.radius() - 0.04,
+                            "Hero clipped into {:?} solid at ({:.2},{:.2}) from dir #{dir_idx}: hero=({:.2},{:.2}, sole={:.2}, top={:.2}), signed_dist={sd:.3} < radius={:.3}",
+                            c.shape,
+                            c.x,
+                            c.z,
+                            hero.x,
+                            hero.z,
+                            sole,
+                            c.top_y,
+                            hero.radius()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(checked >= 45, "Expected to sweep >= 45 rigid static colliders in Ch1, checked {checked}");
     }
 
     #[test]

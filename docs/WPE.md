@@ -106,7 +106,8 @@ WPE 在两个层面自动发现并修复穿模：
    - **Step 2（实体去穿模）**：扫描全部非同组 `SolidStatic` 实例对，若水平碰撞圆重叠且垂直区间相交（穿透 `> MAX_SOLID_CLIP_M`），按质量/优先级沿最小分离向量自动推离并重新接地，记录 `clipping_fixed`。
    - **Step 3（测试断言守门）**：单元测试同时验证「修复后零浮空、零穿模」以及「原始人工摆放坐标本身无严重设计穿模或阻断主路径」。
 2. **运行时物理子步（`Hero` 与 `WpeBody`）**：
-   - 主角与所有动态物体每帧子步均调用 `wpe::depenetrate_circle(...)` 与 `wpe::world_solids()` 解算，防止角色穿入树干、巨岩、立石、石磬、石门柱脚或石洞墙；同时确保主角与弹性蘑菇顶面高度完全对齐，不穿入伞盖内部。
+   - 主角与所有动态物体每帧子步均调用 `wpe::depenetrate_against_solids(...)`（同时支持**圆柱体**与**旋转 OBB 包围盒**，覆盖 `EarthCliff` 断崖块、`MossVines` 青苔堆、`HollowTrough` 木槽、`WetFissure` 湿石隙、树干、巨岩、立石、石磬、石门柱脚与石洞墙）；对可站立顶面（如 `EarthCliff` 草皮顶面、`VineRaft` 木筏、`SoilTile` 土路砖、`MossyBoulder` 巨岩顶），跳上顶面时自动由 `wpe::static_deck_floor` 承托，侧向接近则严格阻挡防穿模。
+   - **严禁刚体误标为软植被**：任何刚性/实心材质（`Stone`、`WoodBark`、`MeadowSoil`、`VelvetMoss`）且高度 `> 0.35 m` 的道具，严禁声明为 `SoftFoliage`；单元测试会自动遍历全图刚体并用模拟主角从四向直冲验证零穿模。
 
 ---
 
@@ -156,6 +157,8 @@ WPE 在两个层面自动发现并修复穿模：
    - `wpe::tests::all_ch1_static_props_and_tree_roots_are_grounded_without_floating` — 含所有 `CliffTree`、`CanopyTree` 及 `shrine.rs` 树根拱在内零浮空；
    - `wpe::tests::wpe_auto_detects_and_fixes_floating_roots_and_solid_clipping` — 故意注入浮空树根与穿模实体时，WPE 能准确检测并自动修复为零缺陷；
    - `wpe::tests::resolved_ch1_layout_has_zero_clipping_and_clear_corridors` — 全图静态布局零穿模，且所有主路径、出生点、石灯与机关触发点不被实体碰撞体阻塞；
+   - `wpe::tests::every_rigid_opaque_prop_has_physical_collider_or_deck` — 严禁任何刚性/实心材质（`Stone`/`WoodBark`/`MeadowSoil`/`VelvetMoss`）且高度 `> 0.35 m` 的道具误标为 `SoftFoliage`；
+   - `wpe::tests::hero_cannot_clip_into_any_rigid_prop_in_ch1` — 模拟主角从四向直冲全图每一个刚体道具（含全部 `EarthCliff`、`MossVines`、`HollowTrough`、巨岩、立石、树干等），严格验证侧向零穿模且可站立顶面承托正确；
    - `wpe::tests::mushroom_bounce_compresses_launches_high_and_prevents_cap_clipping` — 蘑菇顶面与主角脚底对齐无穿模，站上即先压扁再高弹并伴随弹性余振；
    - `wpe::tests::floral_bud_has_floaty_gravity_bounces_settles_and_never_vanishes` — 圆形花苞具备轻飘重力、多次弹性弹跳、碰撞不穿模、最终落停在地图上永不消失且可再次弹开；
    - `wpe::tests::full_world_interaction_state_round_trips_to_disk` — 全地图交互内容（含花苞最终落点、石灯、滚石、机关、手持物等）完整序列化落盘并无损还原。

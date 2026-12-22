@@ -89,6 +89,7 @@ pub struct Hero {
     pub hitstop: f32,
     pub carry_weight: f32,
     pub extra_floor: Option<f32>,
+    pub deck_floor: Option<f32>,
     pub jumps: u8,
     pub time: f32,
     pub blink: f32,
@@ -154,8 +155,9 @@ impl Hero {
         self.vz = 0.0;
         self.vy = 0.0;
         self.height = 0.0;
+        self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, scene().floor(self.x, self.z));
         self.jumps = 2;
-        let fy = scene().floor(self.x, self.z);
+        let fy = self.floor();
         self.camera = [self.x, fy, self.z];
     }
 
@@ -206,7 +208,10 @@ impl Hero {
     }
 
     pub fn floor(&self) -> f32 {
-        let base = scene().floor(self.x, self.z);
+        let mut base = scene().floor(self.x, self.z);
+        if let Some(y) = self.deck_floor {
+            base = base.max(y);
+        }
         self.extra_floor.map_or(base, |y| base.max(y))
     }
 
@@ -479,6 +484,8 @@ impl Hero {
             self.vz += self.air_velocity[1] * dt * drag;
         }
         let ceiling = self.move_across(dt, sole);
+        // Update WPE walkable static deck support (EarthCliff grassy top, VineRaft, SoilTile, MossyBoulder)
+        self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, sole);
         // Physical no-slip rolling for polygonal Earth stone boulder!
         if earth > 0.05 {
             let roll_speed = self.vx.hypot(self.vz);
