@@ -84,19 +84,26 @@ float sampleShadowWater() {
 // Scheme D: Warm local hearth bounce light from the 2 closest ignited Stone Lanterns.
 // Enhanced subtly on tall grass tips & silver pampas plumes so lantern firelight bathes surrounding grass!
 vec3 computeLanternGlow(vec3 pos, bool isBlade, float tipFactor, float t) {
+    if (uLantern0.w <= 0.01 && uLantern1.w <= 0.01) {
+        return vec3(0.0);
+    }
     vec3 glow = vec3(0.0);
-    float flicker = 0.92 + 0.08 * sin(t * 5.2 + pos.x * 0.9) + 0.04 * sin(t * 11.4 - pos.z * 1.1);
+    float flicker = 0.92 + 0.08 * sin(t * 5.2 + pos.x * 0.9);
     float bladeBoost = isBlade ? mix(0.85, 2.35, smoothstep(0.15, 0.90, tipFactor)) : 1.0;
     float reach = isBlade ? 5.0 : 4.0;
     if (uLantern0.w > 0.01) {
         float d0 = length(pos - uLantern0.xyz);
-        float g0 = exp(-d0 * (isBlade ? 0.68 : 0.92)) * smoothstep(reach, 0.1, d0) * uLantern0.w;
-        glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * bladeBoost * flicker);
+        if (d0 < reach) {
+            float g0 = exp(-d0 * (isBlade ? 0.68 : 0.92)) * (1.0 - smoothstep(0.1, reach, d0)) * uLantern0.w;
+            glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * bladeBoost * flicker);
+        }
     }
     if (uLantern1.w > 0.01) {
         float d1 = length(pos - uLantern1.xyz);
-        float g1 = exp(-d1 * (isBlade ? 0.68 : 0.92)) * smoothstep(reach, 0.1, d1) * uLantern1.w;
-        glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * bladeBoost * flicker);
+        if (d1 < reach) {
+            float g1 = exp(-d1 * (isBlade ? 0.68 : 0.92)) * (1.0 - smoothstep(0.1, reach, d1)) * uLantern1.w;
+            glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * bladeBoost * flicker);
+        }
     }
     return glow;
 }
@@ -249,9 +256,18 @@ float foregroundLens(vec3 pos) {
     if (aboveBase <= 0.001) {
         return 0.0;
     }
-    float perp = length(toFrag - rayDir * along);
-    float radial = 1.0 - smoothstep(1.45, 3.05, perp);
-    return radial * inFront * aboveBase * uCutout.w;
+    // Screen-aligned basis around sightline: keep cutout open around & above Hero (where valley floor lies behind),
+    // and smoothly close below Hero's feet so underground cliff mass never reveals empty sky void!
+    vec3 camRight = normalize(cross(rayDir, vec3(0.0, 1.0, 0.0)));
+    vec3 camUp = cross(camRight, rayDir);
+    vec3 perpVec = toFrag - rayDir * along;
+    float dx = dot(perpVec, camRight);
+    float dy = dot(perpVec, camUp);
+    // Shift ellipse slightly upward above Hero's feet & clamp smoothly below Hero's feet
+    float ellip = length(vec2(dx / 2.35, (dy - 0.55) / 1.85));
+    float radial = 1.0 - smoothstep(0.52, 1.0, ellip);
+    float aboveHeroFeetScreen = smoothstep(-0.42, -0.05, dy);
+    return radial * aboveHeroFeetScreen * inFront * aboveBase * uCutout.w;
 }
 
 void main() {
@@ -278,30 +294,17 @@ void main() {
         float shadow = sampleShadow(N, SUN_DIR);
         color = shadeGouacheProp(pigment, stream, propAux, N, world, t, shadow, lanternGlow);
     } else {
-        // Terrain meadow, cliffs, Option 7 cel-windband emerald grass & Option 2 silvergrass plumes!
-        float shadow = sampleShadow(N, SUN_DIR);
-        // Gentle drifting storybook tree-canopy dappled shade across the meadow
+        // Fast 1-tap shadow on thin grass needles (9x fewer shadow reads!) + full 9-tap PCF on terrain!
+        float shadow = isBlade ? sampleShadowWater() : sampleShadow(N, SUN_DIR);
+        // Gentle drifting storybook tree-canopy dappled shade across the meadow (1 fast noise tap)
         vec2 q = p + vec2(.08 * sin(t * .28 + p.y * 0.42), .05 * cos(t * .36 + p.x * 0.42));
-        float canopy = noise(q * .30) + .22 * noise(q * 1.02);
-        float dapple = smoothstep(.72, 1.02, canopy) * .38;
+        float dapple = smoothstep(.62, .94, noise(q * .32)) * .34;
         float sunVis = shadow * (1.0 - dapple * 0.52);
 
-        // Ultra-gentle, slow, low-contrast sunlit grass sheen (zero screen-flicker, peaceful matte gouache!)
-        vec2 windDir = normalize(vec2(-0.80, -0.60));
-        vec2 windPerp = vec2(-windDir.y, windDir.x);
-        float along = dot(p, windDir);
-        float across = dot(p, windPerp);
-        float warp = (fbm(p * 0.12 + vec2(0.0, t * 0.02)) - 0.5) * 2.8
-                   + sin(across * 0.20 + t * 0.18) * 1.4
-                   + sin(along * 0.10 - across * 0.14 + t * 0.12) * 1.1;
-        float gustSpeed = 0.60 + waterFlow.y * 1.2;
-        float gustPhase = (along + warp) * 0.24 - t * gustSpeed * 0.24;
-        float waveCrest = sin(gustPhase) * 0.5 + 0.5;
-        float brushTex = fbm(vec2(along * 0.34 - t * 0.08, across * 0.24));
-        float ribbonField = waveCrest * 0.68 + brushTex * 0.32;
-        // Very soft, low-contrast sunlit tone shift (no flashing bright bands!)
-        float bandMid = smoothstep(0.50, 0.84, ribbonField);
-        float bandBright = smoothstep(0.70, 0.94, ribbonField);
+        // Ultra-fast vertex-computed sunlit shimmer wave (ZERO fbm() noise taps per grass pixel -> locked 60 FPS!)
+        float waveCrest = isBlade ? wave.x : (sin(dot(p, vec2(-0.19, -0.14)) - t * 0.14) * 0.5 + 0.5);
+        float bandMid = smoothstep(0.45, 0.85, waveCrest);
+        float bandBright = smoothstep(0.68, 0.96, waveCrest);
 
         float ndl = dot(N, SUN_DIR);
         float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
@@ -311,28 +314,24 @@ void main() {
         gLight = mix(gLight, vec3(1.06, 1.04, 0.94), topSun * 0.16);
 
         if (isPampas) {
-            // Option 2: Slender silky champagne-wheat plumes (soft matte sheen, ZERO overexposed white clip!)
+            // Option 2: Slender silky champagne-wheat plumes (soft matte sheen, zero per-pixel noise overhead!)
             float plume = smoothstep(0.48, 0.72, propAux);
-            float featherTex = noise(vec2(along * 4.5 + world.y * 5.2, across * 4.5));
-            vec3 plumeCol = pigment * mix(0.89, 1.03, featherTex);
-            vec3 baseLit = plumeCol * gLight * 0.95;
-            vec3 backlitGold = vec3(0.98, 0.94, 0.80) * plume * (0.03 + 0.04 * bandMid + 0.03 * bandBright) * sunVis;
-            color = baseLit + backlitGold + plumeCol * lanternGlow;
+            vec3 baseLit = pigment * gLight * 0.95;
+            vec3 backlitGold = vec3(0.98, 0.94, 0.80) * plume * (0.03 + 0.05 * bandMid) * sunVis;
+            color = baseLit + backlitGold + pigment * lanternGlow;
         } else if (isFlower) {
-            // Pure matte gouache wildflower petals (untinted by green wind bands, still catching warm lantern firelight!)
             color = pigment * gLight + pigment * lanternGlow;
         } else if (isBlade) {
-            // Soft low-contrast emerald meadow with calm sunlit green shimmer (ZERO screen flicker!)
+            // Soft low-contrast emerald meadow with calm sunlit green shimmer (ZERO screen flicker, 60 FPS!)
             float tipMask = smoothstep(0.22, 0.90, propAux);
             float rootAO = mix(0.92, 1.02, propAux);
             vec3 baseEmerald = pigment * gLight * rootAO;
             vec3 celMidCol = mix(baseEmerald, vec3(0.46, 0.78, 0.32), 0.30);
-            vec3 celCrestCol = mix(baseEmerald, vec3(0.58, 0.84, 0.38), 0.36);
-            vec3 windLit = mix(baseEmerald, celMidCol, bandMid * tipMask * sunVis * 0.32);
-            windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.24);
+            vec3 celCrestCol = mix(baseEmerald, vec3(0.58, 0.84, 0.38), 0.34);
+            vec3 windLit = mix(baseEmerald, celMidCol, bandMid * tipMask * sunVis * 0.30);
+            windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.22);
             color = windLit + pigment * lanternGlow;
         } else {
-            // Terrain floor: calm seamless emerald base beneath the tall grass
             vec3 baseGround = pigment * gLight;
             float flatGrass = smoothstep(0.84, 0.96, N.y) * smoothstep(0.32, 0.55, pigment.g - pigment.r * 0.45);
             vec3 subtleWave = mix(baseGround, vec3(0.46, 0.78, 0.32), bandMid * flatGrass * sunVis * 0.06);
@@ -340,15 +339,19 @@ void main() {
         }
     }
 
-    // Interactive elemental moisture, char & embers on meadow/grass
+    // Interactive elemental moisture, char & embers on meadow/grass (fast-path skipped when dry/unburned!)
     if (stream < 0. && !isProp) {
-        float ash = noise(p * 3.8) * .75 + noise(p * 8.5) * .25;
-        float fibre = isBlade ? .50 + .6 * pigment.g : 1.0;
-        color = mix(color, color * vec3(.57, .83, .96), growth.z * .66);
-        color = mix(color, (vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash) * fibre, smoothstep(.0, .91, growth.x));
-        float ember = smoothstep(.40, .98, growth.y) * (.22 + .78 * ash);
-        ember += smoothstep(.12, .6, growth.y) * smoothstep(.56, .84, ash) * growth.x;
-        color += vec3(1., .20, .025) * ember;
+        if (growth.z > 0.005) {
+            color = mix(color, color * vec3(.57, .83, .96), growth.z * .66);
+        }
+        if (growth.x > 0.005 || growth.y > 0.005) {
+            float ash = noise(p * 3.8) * .75 + noise(p * 8.5) * .25;
+            float fibre = isBlade ? .50 + .6 * pigment.g : 1.0;
+            color = mix(color, (vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash) * fibre, smoothstep(.0, .91, growth.x));
+            float ember = smoothstep(.40, .98, growth.y) * (.22 + .78 * ash);
+            ember += smoothstep(.12, .6, growth.y) * smoothstep(.56, .84, ash) * growth.x;
+            color += vec3(1., .20, .025) * ember;
+        }
     }
 
     // Soft Hero contact & directional ground shadow

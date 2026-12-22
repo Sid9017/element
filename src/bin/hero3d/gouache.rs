@@ -96,23 +96,8 @@ const GBUF_FS: &str = r#"
 in vec3 vWorldPos;
 in vec3 vNormal;
 in float vLinDepth;
-uniform vec4 uCamPos;
-uniform vec4 uHeroCutout; // xyz = heroCenter, w = strength (0..1)
-uniform vec4 uHeroFeet;   // x = heroFeetY, y = mode
 out vec4 finalColor;
 void main() {
-    if (uHeroCutout.w > 0.004) {
-        vec3 toHero = uHeroCutout.xyz - uCamPos.xyz;
-        float heroDist = length(toHero);
-        vec3 rayDir = toHero / max(heroDist, 0.001);
-        vec3 toFrag = vWorldPos - uCamPos.xyz;
-        float along = dot(toFrag, rayDir);
-        float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
-        float aboveBase = smoothstep(uHeroFeet.x - 0.02, uHeroFeet.x + 0.42, vWorldPos.y);
-        float perp = length(toFrag - rayDir * along);
-        float lens = (1.0 - smoothstep(1.45, 3.05, perp)) * inFront * aboveBase * uHeroCutout.w;
-        if (lens > 0.22) discard;
-    }
     vec3 n = normalize(vNormal) * 0.5 + 0.5;
     finalColor = vec4(n, vLinDepth);
 }
@@ -214,8 +199,15 @@ void main() {
         float along = dot(toFrag, rayDir);
         float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
         float aboveBase = smoothstep(uHeroFeet.x - 0.02, uHeroFeet.x + 0.42, vWorldPos.y);
-        float perp = length(toFrag - rayDir * along);
-        lens = (1.0 - smoothstep(1.45, 3.05, perp)) * inFront * aboveBase * uHeroCutout.w;
+        vec3 camRight = normalize(cross(rayDir, vec3(0.0, 1.0, 0.0)));
+        vec3 camUp = cross(camRight, rayDir);
+        vec3 perpVec = toFrag - rayDir * along;
+        float dx = dot(perpVec, camRight);
+        float dy = dot(perpVec, camUp);
+        float ellip = length(vec2(dx / 2.35, (dy - 0.55) / 1.85));
+        float radial = 1.0 - smoothstep(0.52, 1.0, ellip);
+        float aboveHeroFeetScreen = smoothstep(-0.42, -0.05, dy);
+        lens = radial * aboveHeroFeetScreen * inFront * aboveBase * uHeroCutout.w;
     }
     if (uHeroFeet.y > 0.5 && uHeroFeet.y < 1.5 && lens > 0.004) {
         discard;

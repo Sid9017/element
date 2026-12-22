@@ -7,7 +7,7 @@ use super::{
     encounters::{
         lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS, BRAMBLE_PODS, BRITTLE_POD_POS, CHAIN1_START,
         CHIME_POS, CRAB_HOME, CRACKED_SLAB_POS, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS,
-        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, MUSHROOMS, PEBBLE_POS, PENDULUM_POS, PUFFSHROOM_POS, RAM_HOME,
+        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, PEBBLE_POS, PENDULUM_POS, PUFFSHROOM_POS, RAM_HOME,
         RIDGE_STONE_START, SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS, VINE_POS, WEIGHT_STONE_START,
     },
     garden::{rgb, tint},
@@ -67,6 +67,7 @@ fn smooth_damp(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptKey {
     A,
+    #[allow(dead_code)]
     B,
 }
 
@@ -117,11 +118,13 @@ pub struct Story {
     pub opening_done: bool,
     pub chapter_cleared: bool,
 
-    // 8 Touch-Ignited Stone Lanterns (checkpoint + zero-text fast travel!)
+    // 8 A-Button Stone Lanterns (press A to ignite/checkpoint save, press A again to open fast travel!)
     pub lanterns_lit: [bool; LANTERN_COUNT],
     pub lantern_glow: [f32; LANTERN_COUNT],
     pub last_lantern: Option<usize>,
     pub near_lit_lantern: Option<usize>,
+    pub near_unlit_lantern: Option<usize>,
+    pending_lantern_save: bool,
     pub fast_travel_open: bool,
     pub fast_travel_cursor: usize,
     nav_cd: f32,
@@ -167,6 +170,8 @@ impl Story {
             lantern_glow: [0.0; LANTERN_COUNT],
             last_lantern: None,
             near_lit_lantern: None,
+            near_unlit_lantern: None,
+            pending_lantern_save: false,
             fast_travel_open: false,
             fast_travel_cursor: 0,
             nav_cd: 0.0,
@@ -356,7 +361,38 @@ impl Story {
         self.cam_vel = [0.; 3];
     }
 
-    /// Handle Stone Lantern zero-text fast-travel modal & manual wayfinding call.
+    fn ignite_lantern(&mut self, idx: usize) {
+        let (lx, lz) = LANTERN_POS[idx];
+        self.lanterns_lit[idx] = true;
+        self.last_lantern = Some(idx);
+        self.near_lit_lantern = Some(idx);
+        self.near_unlit_lantern = None;
+        self.opening_done = true;
+        self.pending_lantern_save = true;
+        let ly = terrain(lx, lz);
+        if idx == LANTERN_COUNT - 1 {
+            // #34 Finale Overlook Lantern #8: ignite close-up -> glide gaze toward Zone 8 Cliff Spring!
+            self.chapter_cleared = true;
+            self.start_cutscene(
+                CutsceneKind::FinaleOverlook,
+                5.2,
+                [(lx + UPPER_POOL_X) * 0.5, UPPER_WATER_LEVEL, (lz + UPPER_POOL_Z) * 0.5],
+                0.76,
+                [0.45, -0.18],
+            );
+        } else {
+            // 2.8s critically-damped close-up ignition cutscene centered on the stone lantern hearth!
+            self.start_cutscene(
+                CutsceneKind::IgniteLantern(idx),
+                2.8,
+                [lx, ly + 1.04, lz],
+                0.88,
+                [0.22, -0.14],
+            );
+        }
+    }
+
+    /// Handle Stone Lantern A-button ignition/fast-travel & manual wayfinding call.
     pub fn handle_ui_input(
         &mut self,
         dt: f32,
@@ -399,18 +435,38 @@ impl Story {
             return true;
         }
 
-        // Open zero-text Stone Lantern Fast-Travel Map when standing near any lit lantern (with >= 1 lit)!
-        if let Some(idx) = self.near_lit_lantern {
-            if (input.fuse_pressed || input.cycle_shape_pressed) && self.lit_count() >= 1 && self.cutscene.is_none() {
-                self.fast_travel_open = true;
-                self.fast_travel_cursor = idx;
-                play(Sfx::SwitchClick);
+        // 1. Press A (`jump_pressed`) near an UNLIT Stone Lantern -> ignite & save checkpoint!
+        if self.cutscene.is_none() && input.jump_pressed {
+            let near_unlit = self.near_unlit_lantern.or_else(|| {
+                LANTERN_POS.iter().enumerate().find_map(|(idx, &(lx, lz))| {
+                    (!self.lanterns_lit[idx] && (hero.x - lx).hypot(hero.z - lz) < 2.25).then_some(idx)
+                })
+            });
+            if let Some(idx) = near_unlit {
+                self.ignite_lantern(idx);
                 return true;
             }
         }
 
+        // 2. Press A (or B/Y) near any LIT Stone Lantern -> open zero-text Stone Lantern Fast-Travel / Save Map!
+        if self.cutscene.is_none() && (input.jump_pressed || input.fuse_pressed || input.cycle_shape_pressed) {
+            let near_lit = self.near_lit_lantern.or_else(|| {
+                LANTERN_POS.iter().enumerate().find_map(|(idx, &(lx, lz))| {
+                    (self.lanterns_lit[idx] && (hero.x - lx).hypot(hero.z - lz) < 2.25).then_some(idx)
+                })
+            });
+            if let Some(idx) = near_lit {
+                if self.lit_count() >= 1 {
+                    self.fast_travel_open = true;
+                    self.fast_travel_cursor = idx;
+                    play(Sfx::SwitchClick);
+                    return true;
+                }
+            }
+        }
+
         // Calling a wayfinding breeze pulse manually with Y (`cycle_shape_pressed`) away from a lantern!
-        if input.cycle_shape_pressed && self.near_lit_lantern.is_none() {
+        if input.cycle_shape_pressed && self.near_lit_lantern.is_none() && self.near_unlit_lantern.is_none() {
             self.guide_pulse = 1.0;
             play(Sfx::StandingStone);
         }
@@ -586,44 +642,18 @@ impl Story {
             }
         }
 
-        // === ACTIVE-TOUCH STONE LANTERN IGNITION (8 Lanterns, Close-Up Cutscene + Checkpoint Save!) ===
-        let mut newly_lit: Option<usize> = None;
+        // === STONE LANTERN PROXIMITY TRACKING (Ignite / Save / Fast-Travel triggered by pressing A!) ===
         self.near_lit_lantern = None;
+        self.near_unlit_lantern = None;
         for (idx, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
             let d = (hero.x - lx).hypot(hero.z - lz);
-            if self.lanterns_lit[idx] {
-                if d < 2.2 {
+            if d < 2.25 {
+                if self.lanterns_lit[idx] {
                     self.near_lit_lantern = Some(idx);
                     self.last_lantern = Some(idx);
-                }
-            } else if d < 1.45 {
-                self.lanterns_lit[idx] = true;
-                self.last_lantern = Some(idx);
-                self.near_lit_lantern = Some(idx);
-                self.opening_done = true;
-                newly_lit = Some(idx);
-                let ly = terrain(lx, lz);
-                if idx == LANTERN_COUNT - 1 {
-                    // #34 Finale Overlook Lantern #8: ignite close-up -> glide gaze toward Zone 8 Cliff Spring!
-                    self.chapter_cleared = true;
-                    self.start_cutscene(
-                        CutsceneKind::FinaleOverlook,
-                        5.2,
-                        [(lx + UPPER_POOL_X) * 0.5, UPPER_WATER_LEVEL, (lz + UPPER_POOL_Z) * 0.5],
-                        0.76,
-                        [0.45, -0.18],
-                    );
                 } else {
-                    // 2.8s critically-damped close-up ignition cutscene centered on the stone lantern hearth!
-                    self.start_cutscene(
-                        CutsceneKind::IgniteLantern(idx),
-                        2.8,
-                        [lx, ly + 1.04, lz],
-                        0.88,
-                        [0.22, -0.14],
-                    );
+                    self.near_unlit_lantern = Some(idx);
                 }
-                break;
             }
         }
 
@@ -670,12 +700,13 @@ impl Story {
 
         // Persist atomic world state save on lantern ignition, bud settle, or any world interaction!
         self.save_cd = (self.save_cd - dt).max(0.0);
-        let force_save = newly_lit.is_some() || self.encounters.immediate_save;
+        let force_save = self.pending_lantern_save || self.encounters.immediate_save;
         let throttled_save = self.encounters.dirty && self.save_cd <= 0.0;
         if force_save || throttled_save {
             if let Some(sv) = save {
                 self.write_to_save(hero, sv);
                 sv.store();
+                self.pending_lantern_save = false;
                 self.encounters.dirty = false;
                 self.encounters.immediate_save = false;
                 self.save_cd = 0.60;
@@ -765,12 +796,17 @@ impl Story {
         };
 
         if self.opening_done && !self.fast_travel_open && self.cutscene.is_none() {
-            // 1. Lit Stone Lantern -> B (open fast-travel map)
+            // 1. Stone Lanterns (UNLIT -> press A to light & save; LIT -> press A for fast-travel/save map!)
+            if let Some(idx) = self.near_unlit_lantern {
+                let (lx, lz) = LANTERN_POS[idx];
+                let d = (hero.x - lx).hypot(hero.z - lz);
+                offer(d, 2.25, PromptKey::A, [lx, terrain(lx, lz) + 2.05, lz]);
+            }
             if let Some(idx) = self.near_lit_lantern {
                 if self.lit_count() >= 1 {
                     let (lx, lz) = LANTERN_POS[idx];
                     let d = (hero.x - lx).hypot(hero.z - lz);
-                    offer(d, 2.25, PromptKey::B, [lx, terrain(lx, lz) + 2.05, lz]);
+                    offer(d, 2.25, PromptKey::A, [lx, terrain(lx, lz) + 2.05, lz]);
                 }
             }
             // 2. Floaty Round Flower Bud (initial or resting after bounce) -> A (Jump-Bump)
@@ -785,13 +821,7 @@ impl Story {
                     offer(d, 2.35, PromptKey::A, [bx, by + 0.92, bz]);
                 }
             }
-            // 3. Bounce-Cap Mushrooms -> A (Jump / Bounce)
-            for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
-                let d = (hero.x - mx).hypot(hero.z - mz);
-                let cap_y = e.shrooms[i].cap_top_y(mx, mz);
-                offer(d, 2.15, PromptKey::A, [mx, cap_y + 0.95, mz]);
-            }
-            // 4. Undefeated Jump-Bump natural enemies -> A
+            // 3. Undefeated Jump-Bump natural enemies -> A (Note: Bounce-Cap Mushrooms auto-bounce on contact, NO prompt!)
             for &(active, pos, y_off) in &[
                 (e.beetle_fly.active, BEETLE_START, 1.25_f32),
                 (e.spore_fly.active, SPORE_PUFF_POS, 1.55),

@@ -908,10 +908,13 @@ mod tests {
         }
         assert!(story.encounters.latch_bridge_down > 0.5);
 
-        // 4. Touch-ignite Lantern #1 and Lantern #2 -> close-up cutscene + zero-text fast travel!
+        // 4. Press A to ignite Lantern #1 and Lantern #2 -> close-up cutscene + zero-text fast travel!
+        let press_a = ActionInput { jump_pressed: true, ..Default::default() };
         let (l0x, l0z) = LANTERN_POS[0];
         hero.teleport_to(l0x + 0.5, l0z + 0.4);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(!story.lanterns_lit[0], "Unlit lantern waits for A-button interaction");
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.lanterns_lit[0]);
         assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::IgniteLantern(0)));
         story.cutscene = None;
@@ -919,17 +922,17 @@ mod tests {
         let (l1x, l1z) = LANTERN_POS[1];
         hero.teleport_to(l1x + 0.5, l1z + 0.4);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.lanterns_lit[1]);
         assert_eq!(story.lit_count(), 2);
         story.cutscene = None;
 
-        // Open fast travel at Lantern #2, navigate back to Lantern #1, and warp!
-        let open = ActionInput { fuse_pressed: true, ..Default::default() };
-        assert!(story.handle_ui_input(1. / 60., open, &mut hero, &mut |_| {}));
+        // Open fast travel at Lantern #2 via A, navigate back to Lantern #1, and warp with A!
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.fast_travel_open);
         story.handle_ui_input(0.3, ActionInput { move_x: -1.0, ..Default::default() }, &mut hero, &mut |_| {});
         assert_eq!(story.fast_travel_cursor, 0);
-        story.handle_ui_input(1. / 60., ActionInput { jump_pressed: true, ..Default::default() }, &mut hero, &mut |_| {});
+        story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {});
         assert!(!story.fast_travel_open);
         assert!((hero.x - l0x).hypot(hero.z - l0z) < 2.2);
 
@@ -967,11 +970,12 @@ mod tests {
         }
         assert!(story.encounters.boss_cleared);
 
-        // 7. Touch Finale Lantern #8 -> Chapter 1 clears with ZERO Water form unlock!
+        // 7. Press A at Finale Lantern #8 -> Chapter 1 clears with ZERO Water form unlock!
         let (l7x, l7z) = LANTERN_POS[LANTERN_COUNT - 1];
         hero.teleport_to(l7x + 0.5, l7z + 0.4);
         story.cutscene = None;
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.chapter_cleared);
         assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::FinaleOverlook));
         assert_eq!(hero.unlocked_forms, 1, "Chapter 1 must stay pure Origin Black (Water awakens in Ch.2!)");

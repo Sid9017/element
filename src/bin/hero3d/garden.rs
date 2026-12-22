@@ -197,19 +197,19 @@ fn ground(mesh: &mut Triangles) {
     }
 }
 
-/// Option 7 lush dense tall meadow emerald grass tuft (0.34..0.60 m tall, natural upright radial splay).
+/// Option 7 lush dense tall meadow emerald grass tuft (3 fuller curved blades/tuft -> lush coverage at 60 FPS!).
 fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, edge_scale: f32) {
     let (root, tip, lush) = lawn(x, z);
-    let length = rng.range(0.32, 0.58) * lush * edge_scale;
+    let length = rng.range(0.32, 0.56) * lush * edge_scale;
     let tilt_x = rng.range(-0.14, 0.14);
     let tilt_z = rng.range(-0.14, 0.14);
     let tinting = rng.range(0.92, 1.06);
-    for _ in 0..4 {
+    for _ in 0..3 {
         let dx = rng.range(-0.14, 0.14);
         let dz = rng.range(-0.13, 0.13);
         let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.020, z + dz);
-        let h = length * rng.range(0.72, 1.18);
-        let width = rng.range(0.042, 0.068) * lush.clamp(0.72, 1.15);
+        let h = length * rng.range(0.74, 1.18);
+        let width = rng.range(0.052, 0.080) * lush.clamp(0.74, 1.15);
         let (s, c) = rng.range(-1.35, 1.35).sin_cos();
         let cross = V::new(c * width, 0., s * width);
         let lean = V::new(dx * 1.15 + h * tilt_x, 0., dz * 1.15 + h * tilt_z);
@@ -339,10 +339,10 @@ fn pampas(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
             mesh.pampas(p, col, foot, fl);
         }
 
-        // 5 graceful ultra-slender feathery side fronds fanning off the arching stem like real susuki grass!
-        for f_idx in 0..5 {
-            let frac = f_idx as f32 / 4.0;
-            let t_root = 0.52 + frac * 0.34;
+        // 3 graceful ultra-slender feathery side fronds fanning off the arching stem (airy susuki silhouette, low tri cost!)
+        for f_idx in 0..3 {
+            let frac = f_idx as f32 / 2.0;
+            let t_root = 0.54 + frac * 0.30;
             let side_sign = if f_idx % 2 == 0 { 1.0 } else { -1.0 };
             let root_p = spine(t_root);
             let frond_len = rng.range(0.16, 0.27) * (1.0 - 0.32 * frac);
@@ -433,8 +433,8 @@ impl Garden {
                     continue;
                 }
                 let mut patch = Triangles::default();
-                // 1. Option 7 Dense Tall Emerald Meadow Carpet (~2.3x tufts × 2x taller blades = lush continuous sea!)
-                for _ in 0..760 {
+                // 1. Dense Tall Emerald Meadow Carpet (480 tufts × 3 fuller blades = lush continuous sea at locked 60 FPS!)
+                for _ in 0..480 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
                     let clr = corridor_clearance(x, z);
@@ -461,9 +461,8 @@ impl Garden {
                         grass(&mut patch, &mut rng, x, z, edge_scale);
                     }
                 }
-                // 2. Option 2 Tall Swaying Silvergrass / Susuki Plumes in poetic localized wind drifts (~28% coverage
-                //    so Option 7 emerald cel wind-highlight ribbons shine across open meadow while silver drifts frame paths!)
-                for _ in 0..105 {
+                // 2. Option 2 Tall Swaying Silvergrass / Susuki Plumes in poetic localized wind drifts
+                for _ in 0..80 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
                     let clr = corridor_clearance(x, z);
@@ -569,19 +568,20 @@ impl Garden {
         self.light.draw(&self.ground);
         self.light.draw(&self.props);
         for (cx, cz, mesh) in &self.meadow {
-            if (x - cx).abs() < width * 1.55 + TILE + 4.0 && (z - cz).abs() < height * 1.95 + TILE + 7.0 {
+            if (x - cx).abs() < width * 0.92 + TILE && (z - cz).abs() < height * 1.25 + TILE {
                 self.light.draw(mesh);
             }
         }
     }
 
-    /// Pass 3b: Renders ONLY the locally cut-out foreground cliff/grass veil smoothly translucent over the Hero!
+    /// Pass 3b: Renders ONLY the locally cut-out foreground cliff/prop veil smoothly translucent over the Hero
+    /// (skips meadow re-draw so cutout keeps locked 60 FPS!).
     pub fn draw_cutout_overlay(
         &self,
         hero: &Hero,
-        cam_target: V,
-        width: f32,
-        height: f32,
+        _cam_target: V,
+        _width: f32,
+        _height: f32,
         cutout_strength: f32,
     ) {
         if cutout_strength <= 0.004 {
@@ -597,12 +597,6 @@ impl Garden {
         }
         self.light.draw(&self.ground);
         self.light.draw(&self.props);
-        let (x, z) = (cam_target.x, cam_target.z);
-        for (cx, cz, mesh) in &self.meadow {
-            if (x - cx).abs() < width * 0.95 + TILE && (z - cz).abs() < height * 1.15 + TILE {
-                self.light.draw(mesh);
-            }
-        }
         unsafe {
             raylib_sys::rlDrawRenderBatchActive();
             raylib_sys::rlEnableDepthMask();

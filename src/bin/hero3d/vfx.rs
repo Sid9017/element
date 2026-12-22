@@ -966,7 +966,7 @@ mod tests {
             prompt_1 > 0.0 && prompt_1 < 0.35,
             "Button prompt must fade in smoothly, not pop straight to 1.0 (got {prompt_1})"
         );
-        assert_eq!(story.prompt.key, crate::story::PromptKey::B);
+        assert_eq!(story.prompt.key, crate::story::PromptKey::A);
         for _ in 0..40 {
             story.step(1.0 / 60.0, &mut hero, &mut env_mut, false, None, &mut |_| {});
         }
