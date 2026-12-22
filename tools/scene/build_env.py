@@ -33,8 +33,9 @@ import bmesh
 import numpy as np
 from mathutils import Vector, Euler, noise
 
-SESSION_DIR = "/Users/grezlu/github/workdb/.local/sessions/8ce46a22-94ac-4410-a148-c8b4ff70bd8f"
-ROOT_DIR = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.join(SESSION_DIR, "game_assets_v5")
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DEFAULT_OUT = os.path.join(REPO_ROOT, "target", "scene_env")
+ROOT_DIR = sys.argv[sys.argv.index("--") + 1] if ("--" in sys.argv and len(sys.argv) > sys.argv.index("--") + 1) else DEFAULT_OUT
 MESH_DIR = os.path.join(ROOT_DIR, "meshes")
 MAT_DIR = os.path.join(ROOT_DIR, "materials")
 TEX_DIR = os.path.join(MAT_DIR, "textures")

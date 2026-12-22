@@ -1,18 +1,17 @@
 {
-  "project": "Elements — Chapter 1 Stylized Scene Pipeline (After The Wind Workflow)",
+  "project": "Elements — Matte Storybook Gouache 3D Scene Pipeline",
   "art_direction": {
     "references": [
       "Studio Ghibli / Legend of Zelda: Breath of the Wild / Mini Ninjas",
-      "After The Wind (Tripo P2 + Blender + Stylized Shader workflow)",
-      "User 5 target concept renders (dolmen stone arch, spring pond & raft, fire-spirit cliff & cairn lantern, waterfall & clay bridge)"
+      "Elements Eight-Chapters Storybook Target Concept Renders"
     ],
     "core_visual_rules": {
       "shading_model": "100% Matte Storybook Gouache — ZERO specular/glossy reflections on solid environment models (stone, wood, moss, earth, grass)",
-      "surface_texture": "Soft hand-painted gouache color gradients, subtle dry-brush bevel edge wear, baked cavity AO, crisp organic velvet moss cushions; STRICTLY ZERO Voronoi turtle-shell crack webs",
-      "geometry_silhouette": "Preserve exact design-sheet morphology: 3-piece megalith Dolmen stone arch (NOT stacked bricks), flat-topped polygonal stepping slabs, clean chiseled bevels, organic gnarled wood & roots",
-      "lighting_and_shadows": "Warm sunlit top planes vs cool slate-blue/teal physical GPU shadows; dappled canopy shadow framing; warm amber local bounce from lit stone lanterns",
+      "surface_texture": "Soft hand-painted gouache color gradients, subtle dry-brush bevel edge wear, Cycles-baked cavity AO in alpha (`RGB = albedo, A = AO`); STRICTLY ZERO Voronoi turtle-shell crack webs",
+      "geometry_silhouette": "Preserve exact concept-sheet morphology: 3-piece megalith Dolmen arch, hollow carved log troughs, lashed vine rafts, gnarled roots, clean faceted boulders",
+      "lighting_and_shadows": "Warm sunlit top planes vs cool slate-blue/teal 2048px PCF directional shadows; dappled canopy shadow framing; warm amber local bounce from lit stone lanterns; subtle G-Buffer depth+normal ink silhouette",
       "foliage_technique": "Zelda-style Normal Transfer (upward spherical normals) + ground-albedo root color sampling + lush wide curved painterly blades",
-      "water_technique": "Silky translucent turquoise spring water with smooth analytic Shore SDF meniscus (zero sawtooth triangles), depth absorption, refracted submerged rocks, and soft painterly caustic bands"
+      "water_technique": "Custom GLES 3.0 water shader on minimal water meshes with smooth baked Shore SDF meniscus, depth absorption, refracted submerged rocks, and soft painterly ripples (never AI-generated 3D meshes)"
     },
     "palette_srgb": {
       "stone_lit": "#9FA69E",
@@ -33,74 +32,80 @@
     }
   },
   "asset_production_split": {
-    "tripo_p2_hero_assets": [
+    "tripo_hero_props": [
       {
-        "id": "dolmen_stone_arch",
-        "category": "stone",
-        "concept_image": "concept_sheets/01_dolmen_stone_arch.png",
-        "target_tris": 4500,
-        "notes": "3-piece megalith stone archway (left pillar + right pillar + overhanging lintel slab) with clean chiseled bevels and velvet top moss"
+        "id": "tripo_01_arch",
+        "concept_image": "concepts/01_dolmen_stone_arch.jpg",
+        "glb": "props/01_dolmen_stone_arch.glb",
+        "rgba_texture": "props/01_dolmen_stone_arch_rgba.png",
+        "model": "H3.0",
+        "target_tris": 4500
       },
       {
-        "id": "stone_lantern_cairn",
-        "category": "stone",
-        "concept_image": "concept_sheets/02_stone_lantern_cairn.png",
-        "target_tris": 4000,
-        "notes": "Stacked smooth river-stone cairn base + carved square firebox chamber + mossy overhanging stone roof"
+        "id": "tripo_02_cairn",
+        "concept_image": "concepts/02_stone_lantern_cairn.jpg",
+        "glb": "props/02_stone_lantern_cairn.glb",
+        "rgba_texture": "props/02_stone_lantern_cairn_rgba.png",
+        "model": "H3.0",
+        "target_tris": 4000
       },
       {
-        "id": "stone_lantern_shrine",
-        "category": "stone",
-        "concept_image": "concept_sheets/03_stone_lantern_shrine.png",
-        "target_tris": 2800,
-        "notes": "Classic weathered shrine stone lantern flanking the Dolmen archway"
+        "id": "tripo_03_shrine",
+        "concept_image": "concepts/03_stone_lantern_shrine.jpg",
+        "glb": "props/03_stone_lantern_shrine.glb",
+        "rgba_texture": "props/03_stone_lantern_shrine_rgba.png",
+        "model": "H3.0",
+        "target_tris": 2800
       },
       {
-        "id": "hollow_log_trough",
-        "category": "wood",
-        "concept_image": "concept_sheets/04_hollow_log_trough.png",
-        "target_tris": 4000,
-        "notes": "Carved hollow fallen tree-trunk water chute with gnarled branch stubs, bark ridges and velvety green moss along upper rims"
+        "id": "tripo_04_trough",
+        "concept_image": "concepts/04_hollow_log_trough.jpg",
+        "glb": "props/04_hollow_log_trough.glb",
+        "rgba_texture": "props/04_hollow_log_trough_rgba.png",
+        "model": "P2.0 Smart Mesh",
+        "target_tris": 4000
       },
       {
-        "id": "vine_wooden_raft",
-        "category": "wood",
-        "concept_image": "concept_sheets/05_vine_wooden_raft.png",
-        "target_tris": 4500,
-        "notes": "7-log lashed wooden raft with hemp cross-ropes and lush 3D green leafy vines draped diagonally across logs"
+        "id": "tripo_05_raft",
+        "concept_image": "concepts/05_vine_wooden_raft.jpg",
+        "glb": "props/05_vine_wooden_raft.glb",
+        "rgba_texture": "props/05_vine_wooden_raft_rgba.png",
+        "model": "P2.0 Smart Mesh",
+        "target_tris": 4500
       },
       {
-        "id": "gnarled_cliff_tree",
-        "category": "wood",
-        "concept_image": "concept_sheets/06_gnarled_cliff_tree.png",
-        "target_tris": 5000,
-        "notes": "Ancient gnarled tree trunk base with thick twisting roots gripping downward over an earth cliff rim, dusted with moss"
+        "id": "tripo_06_tree",
+        "concept_image": "concepts/06_gnarled_cliff_tree.jpg",
+        "glb": "props/06_gnarled_cliff_tree.glb",
+        "rgba_texture": "props/06_gnarled_cliff_tree_rgba.png",
+        "model": "P2.0 Smart Mesh",
+        "target_tris": 5000
       },
       {
-        "id": "mossy_boulder_hero",
-        "category": "stone",
-        "concept_image": "concept_sheets/07_mossy_boulder_hero.png",
-        "target_tris": 2500,
-        "notes": "Hand-sculpted stylized chiseled flat-top boulder with velvety green moss cushion on top, reusable at multiple scales/rotations"
+        "id": "tripo_07_boulder",
+        "concept_image": "concepts/07_mossy_boulder_hero.jpg",
+        "glb": "props/07_mossy_boulder_hero.glb",
+        "rgba_texture": "props/07_mossy_boulder_hero_rgba.png",
+        "model": "H3.0",
+        "target_tris": 2500
       }
     ],
-    "blender_modular_assets": [
+    "blender_env_assets": [
       "slab_step_a/b/c (polygonal flat-topped stepping stones)",
-      "terrain_valley (high-res sculpted meadow + ochre road + wet sand shore + brown earth cliff)",
-      "cliff_turf_overhang (thick scalloped overhanging grass sod lip)",
+      "terrain_valley (sculpted meadow + ochre road + wet sand shore + earth cliff)",
+      "cliff_turf_overhang (scalloped overhanging grass sod lip)",
       "grass_meadow_carpet (Zelda-style wide curved blades with upward Normal Transfer + root albedo matching)",
       "water_pool_lower / water_pool_upper / waterfall_trough + 512x512 smooth shore_sdf.png",
       "lily_pad / petals_drift / lantern_glow_core / hero_black / hero_water / npc_sprout"
     ]
   },
   "target_engine": {
-    "runtime": "Rust + raylib-sys 6.0 (OpenGL 3.3 Desktop / OpenGL ES 3.0 Gizlet OS Handheld)",
-    "coordinate_system": "Y-up right-handed glTF 2.0 (.glb), 1 unit = 1 meter, origin at bottom-center",
-    "tripo_settings": {
-      "model": "P2 (Smart Mesh quad topology)",
-      "pbr": false,
-      "format": "glb",
-      "post_process_in_blender": "Delight albedo, normalize scale & pivot to bottom-center, unify sRGB gouache palette, verify non-reflective matte material, bake subtle contact AO"
+    "runtime": "Rust + raylib-sys 6.0 (OpenGL 3.3 Desktop / OpenGL ES 3.0 Gizlet OS Handheld / WebGL 2)",
+    "coordinate_system": "Y-up right-handed glTF 2.0 (.glb), 1 unit = 1 meter, origin at bottom-center (0, 0, 0)",
+    "prop_import_pipeline": {
+      "concept": "ImageGen / Nano Banana isolated white-background 3/4 matte gouache concept sheet",
+      "tripo": "H3.0 for solid stones/blocks, P2.0 Smart Mesh for open/thin/branching structures; Texture 2K ON, Remove Lighting ON, PBR OFF",
+      "blender_script": "tools/scene/import_prop.py (weld UV seams, decimate 2.5k-5k tris, Smart UV, 1K matte albedo + Cycles Metal GPU AO in alpha, raylib-safe PNG GLB)"
     }
   }
 }

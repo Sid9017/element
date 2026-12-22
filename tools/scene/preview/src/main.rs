@@ -252,32 +252,76 @@ struct LoadedAsset {
     tris: i32,
 }
 
+fn resolve_asset_path(scene_dir: &Path, env_dir: &Path, rel: &str) -> PathBuf {
+    let p_scene = scene_dir.join(rel);
+    if p_scene.exists() {
+        return p_scene;
+    }
+    let p_env = env_dir.join(rel);
+    if p_env.exists() {
+        return p_env;
+    }
+    panic!("Asset file not found in scene_dir ({}) or env_dir ({}): {}", scene_dir.display(), env_dir.display(), rel);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let root_dir = PathBuf::from(args.get(1).expect("Usage: elements_style_lab <game_assets_dir> <out_dir>"));
-    let out_dir = PathBuf::from(args.get(2).expect("Usage: elements_style_lab <game_assets_dir> <out_dir>"));
+    // Modes:
+    //   2 args: <combined_assets_dir> <out_dir>
+    //   3+ args: <repo_scene_dir> <env_build_dir> <out_dir> [scene_rel_json]
+    let (scene_dir, env_dir, out_dir, scene_rel) = if args.len() >= 4 {
+        (
+            PathBuf::from(&args[1]),
+            PathBuf::from(&args[2]),
+            PathBuf::from(&args[3]),
+            args.get(4).cloned().unwrap_or_else(|| "scenes/ch1_showcase.json".to_string()),
+        )
+    } else if args.len() == 3 {
+        let d = PathBuf::from(&args[1]);
+        (d.clone(), d, PathBuf::from(&args[2]), "scenes/showcase_scene.json".to_string())
+    } else {
+        panic!("Usage: elements_style_lab <assets/scene> <env_build_dir> <out_dir> [scenes/ch1_showcase.json]");
+    };
     std::fs::create_dir_all(&out_dir).unwrap();
 
-    let catalog: CatalogDoc = serde_json::from_str(&std::fs::read_to_string(root_dir.join("catalog.json")).unwrap()).unwrap();
-    let mat_doc: MaterialsDoc = serde_json::from_str(&std::fs::read_to_string(root_dir.join("materials/materials.json")).unwrap()).unwrap();
-    let scene_doc: SceneDoc = serde_json::from_str(&std::fs::read_to_string(root_dir.join("scenes/showcase_scene.json")).unwrap()).unwrap();
+    let catalog: CatalogDoc = serde_json::from_str(&std::fs::read_to_string(scene_dir.join("catalog.json")).unwrap()).unwrap();
+    let mat_path = if scene_dir.join("materials.json").exists() {
+        scene_dir.join("materials.json")
+    } else {
+        env_dir.join("materials/materials.json")
+    };
+    let mat_doc: MaterialsDoc = serde_json::from_str(&std::fs::read_to_string(mat_path).unwrap()).unwrap();
+    let scene_json_path = resolve_asset_path(&scene_dir, &env_dir, &scene_rel);
+    let scene_doc: SceneDoc = serde_json::from_str(&std::fs::read_to_string(scene_json_path).unwrap()).unwrap();
+
+    let active_styles: Vec<usize> = match std::env::var("PREVIEW_STYLES") {
+        Ok(val) if !val.trim().is_empty() => val
+            .split(',')
+            .filter_map(|s| s.trim().parse::<usize>().ok())
+            .filter(|&i| i < STYLES.len())
+            .collect(),
+        _ => (0..STYLES.len()).collect(),
+    };
 
     unsafe {
         rl::SetTraceLogLevel(rl::TraceLogLevel::LOG_WARNING as i32);
         rl::SetConfigFlags((F::FLAG_WINDOW_HIDDEN as u32) | (F::FLAG_MSAA_4X_HINT as u32));
-        rl::InitWindow(W, H, c"Elements V4 Studio Gouache Renderer".as_ptr());
+        rl::InitWindow(W, H, c"Elements Matte Gouache Scene Preview".as_ptr());
         assert!(rl::IsWindowReady(), "OpenGL window failed");
     }
 
     let mut tex_cache: HashMap<String, rl::Texture2D> = HashMap::new();
     let mut get_tex = |rel: &str| -> rl::Texture2D {
-        *tex_cache.entry(rel.to_string()).or_insert_with(|| load_tex(&root_dir.join(rel), true))
+        *tex_cache.entry(rel.to_string()).or_insert_with(|| {
+            let full = resolve_asset_path(&scene_dir, &env_dir, rel);
+            load_tex(&full, true)
+        })
     };
 
-    // Load every enumerable GLB asset ONCE + its baked Cycles gouache texture!
+    // Load every enumerable GLB asset ONCE + its RGBA (Albedo + Cycles AO) texture!
     let mut assets: HashMap<String, LoadedAsset> = HashMap::new();
     for a in &catalog.assets {
-        let model = load_glb(&root_dir.join(&a.mesh));
+        let model = load_glb(&resolve_asset_path(&scene_dir, &env_dir, &a.mesh));
         let tex = a.texture.as_deref().map(&mut get_tex);
         assets.insert(
             a.id.clone(),
@@ -432,7 +476,8 @@ fn main() {
             rl::EndTextureMode();
         }
 
-        for st in &STYLES {
+        for &st_idx in &active_styles {
+            let st = &STYLES[st_idx];
             let draw_all_opaque = |mat_op: &mut rl::Material| unsafe {
                 rl::rlEnableShader(sh_opaque.id);
                 set_mat(sh_opaque, c"lightVP", light_vp);

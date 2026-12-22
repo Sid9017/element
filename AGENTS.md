@@ -1,10 +1,10 @@
 # Elements (元素) — Agent Guide
 
-Rules for coding agents working in `Sid9017/element`. See [README.md](README.md) for setup, controls, and design overview.
+Rules for coding agents working in `Sid9017/element`. See [README.md](README.md) for setup/controls and [docs/PIPELINE.md](docs/PIPELINE.md) for the locked 3D rendering and asset production pipeline.
 
 ## Stack & Commands
 
-- Language & engine: Rust (`edition = "2021"`, `rust-version = "1.88"`) + `raylib-sys` 6.0 + `gizlet-device-input` (`v1.4.2`).
+- Language & engine: **Rust** (`edition = "2021"`, `rust-version = "1.88"`) + **`raylib-sys` 6.0** + **`gizlet-device-input`** (`v1.4.2`). Single engine across Desktop (OpenGL 3.3), Gizlet OS (OpenGL ES 3.0), and Web (WebGL 2). Do not introduce external game engines.
 - Common entry points (always prefer these):
   - `./scripts/dev.sh run` — run 3D Elements (`element` binary)
   - `./scripts/dev.sh build` — release build with `--locked`
@@ -13,10 +13,21 @@ Rules for coding agents working in `Sid9017/element`. See [README.md](README.md)
   - `./scripts/dev.sh web` — build `dist/web/` for gizlet.io browser play
   - `./scripts/dev.sh shots` — regenerate `store/` cover and 4:3 screenshots
 
+## Locked 3D Rendering & Asset Pipeline
+
+- **Rendering architecture**: Matte Storybook Gouache pipeline (`tools/scene/preview/` -> to be integrated into `src/bin/hero3d/`): 2048px PCF directional shadows, 100% non-reflective matte environment (`RGB = delighted albedo, A = Cycles AO`), G-Buffer depth+normal subtle 2D ink contour, dedicated 2D-style character shaders, and custom GLES 3.0 water/waterfall/normal-transfer grass shaders.
+- **Hero prop workflow**: ImageGen / Nano Banana isolated white-background matte concept (`assets/scene/concepts/`) → Tripo Studio (`H3.0` for solid stones/blocks, `P2.0 Smart Mesh` for open/thin/branching shapes; `Texture 2K ON`, `Remove Lighting ON`, `PBR OFF`, back-side verified) → `tools/scene/import_prop.py` → `assets/scene/props/<id>.{glb,_rgba.png}` → register in `assets/scene/catalog.json` & `assets/scene/scenes/<chapter>.json` → verify with `tools/scene/preview/`.
+- **Environment base workflow**: Terrain, stepping slabs, 7,200-tuft normal-transfer grass, water/waterfall meshes, and `shore_sdf.png` are generated via `tools/scene/build_env.py` into `target/scene_env/` (gitignored).
+
 ## Non-Negotiable Rules
 
 1. **Zero in-game text**: Never call `DrawText` or `DrawTextEx` anywhere in the game renderer. All menus, tutorials, prompts, NPC cues, and HUD must communicate purely through animation, icons, color, and sound.
 2. **Input via `gizlet-device-input` only**: Read keyboard and controller input exclusively through `gizlet-device-input` in `src/input.rs`. Never add custom key tables or intercept reserved system keys (`Escape`, `Tab`, `F1-F12`).
 3. **Responsive screen layout**: Open Gizlet OS with `InitWindow(0, 0, ...)`, desktop with resizable high-DPI flags, and compute viewport scaling from `GetScreenWidth`/`GetScreenHeight` every frame.
 4. **Pure logic tests**: Keep simulation, morph, physics, and story tests in `src/bin/hero3d/sim.rs` completely decoupled from raylib window creation so `./scripts/dev.sh test` runs headlessly.
-5. **Keep `Cargo.lock` committed** and update `README.md` / `gizlet.toml` when controls or structure change.
+5. **Strict asset hygiene**:
+   - Never commit raw multi-hundred-thousand-tri Tripo `.glb` exports or JPEG-embedded `.glb`s (`raylib-sys` expects PNG; always process through `tools/scene/import_prop.py` to 2,500–5,000 tris + PNG + Cycles AO RGBA).
+   - Never use AI 3D generators for water surfaces, waterfalls, grass carpets, or terrain.
+   - `assets/scene/catalog.json` is the single source of truth for all scene assets and Tripo provenance; never create parallel inventory ledgers.
+   - Never hardcode machine-local or session paths inside `tools/`.
+6. **Keep `Cargo.lock` committed** and update `README.md` / `gizlet.toml` when controls or structure change.
