@@ -1,12 +1,13 @@
 use super::{
+    encounters::{BRITTLE_POD_POS, MUSHROOMS, PEBBLE_POS},
     gpu::{Material, Mesh, Triangles},
     physics::{Environment, DX, N},
     scene::{
         b4_cove_sdf, corridor_clearance, path_center, scene, smooth, standing_stone_pos, terrain, upper_pool_sdf,
         water_level_at, water_tier_at, z3_creek_sdf, z4_river_sdf, Rng, Stone, B4_WATER_LEVEL, GRID, GRID_X, GRID_Z,
-        HIDDEN_SPIRAL_POS, LAMP_BASE, POST, RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS, RING_ANGLE_OFFSET, RING_CENTER,
-        RING_RADIUS, ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WATER_LEVEL,
-        WHEEL_PLUNGE, WIND_WHISTLE_POS, Z4_WATER_LEVEL,
+        HIDDEN_SPIRAL_POS, LAMP_BASE, LANTERN_POS, POST, RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS, RING_ANGLE_OFFSET,
+        RING_CENTER, RING_RADIUS, ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL,
+        WATER_LEVEL, WHEEL_PLUNGE, WIND_WHISTLE_POS, Z4_WATER_LEVEL,
     },
     sim::{Hero, SCALE},
 };
@@ -62,16 +63,16 @@ fn slope(x: f32, z: f32) -> f32 {
 fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
     let patch = noise(x * 0.24 + 27., z * 0.28 + 5.) * 0.6 + noise(x * 0.75, z * 0.85) * 0.4;
     let tuft = noise(x * 2.1, z * 2.4);
-    let dry = (patch + tuft * 0.18 - 0.09).clamp(0., 1.);
-    // Warm spring matte gouache meadow palette matching `tools/scene/preview` Style 01!
-    let mut root = rgb(0x2d7e34).lerp(rgb(0x78b638), dry);
-    let tip = rgb(0x68bc40).lerp(rgb(0xcbe050), smooth(0.18, 0.94, dry));
+    let dry = (patch + tuft * 0.15 - 0.08).clamp(0., 1.);
+    // Deep rich Option 7 emerald meadow base so crisp pale-lime cel wind-highlight ribbons pop dramatically!
+    let mut root = rgb(0x217331).lerp(rgb(0x4b9933), dry);
+    let tip = rgb(0x45a736).lerp(rgb(0x9bd142), smooth(0.20, 0.94, dry));
     let dirt = path(x, z);
     root = root.lerp(rgb(0xc89d56), dirt);
     (
         root,
         tip,
-        (1. - 0.85 * dirt) * (0.63 + 0.57 * tuft + 0.21 * patch),
+        (1. - 0.82 * dirt) * (0.78 + 0.40 * tuft + 0.16 * patch),
     )
 }
 
@@ -196,28 +197,31 @@ fn ground(mesh: &mut Triangles) {
     }
 }
 
-fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
+/// Option 7 lush dense tall meadow emerald grass tuft (0.34..0.60 m tall, seamless root blend).
+fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, edge_scale: f32) {
     let (root, tip, lush) = lawn(x, z);
-    let length = rng.range(0.15, 0.36) * lush;
-    let tilt = rng.range(-0.22, 0.12);
-    let tinting = rng.range(0.91, 1.06);
+    let length = rng.range(0.32, 0.58) * lush * edge_scale;
+    let wind_tilt_x = rng.range(-0.34, -0.02);
+    let wind_tilt_z = rng.range(-0.22, 0.04);
+    let tinting = rng.range(0.92, 1.06);
     for _ in 0..4 {
-        let dx = rng.range(-0.10, 0.10);
-        let dz = rng.range(-0.09, 0.09);
-        let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.014, z + dz);
-        let h = length * rng.range(0.67, 1.23);
-        let width = rng.range(0.030, 0.056) * lush;
-        let (s, c) = rng.range(-1.25, 1.25).sin_cos();
+        let dx = rng.range(-0.14, 0.14);
+        let dz = rng.range(-0.13, 0.13);
+        let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.020, z + dz);
+        let h = length * rng.range(0.72, 1.18);
+        let width = rng.range(0.042, 0.068) * lush.clamp(0.72, 1.15);
+        let (s, c) = rng.range(-1.35, 1.35).sin_cos();
         let cross = V::new(c * width, 0., s * width);
-        let lean = V::new(dx * 0.84 + h * tilt, 0., dz);
-        let base = tint(root, tinting * 0.86);
-        let end = tint(tip, tinting * rng.range(0.91, 1.08));
+        let lean = V::new(dx * 0.92 + h * wind_tilt_x, 0., dz * 0.92 + h * wind_tilt_z);
+        // Tight root-to-terrain color match so zero bare seams show between blades and ground
+        let base = tint(root, tinting * 0.94);
+        let end = tint(tip, tinting * rng.range(0.94, 1.08));
         let joint = |t: f32, side: f32| {
             let p = foot + V::new(0., h * t, 0.) + lean * t * t + cross * (1. - t * t) * side;
             (p, base.lerp(end, t), t)
         };
         let (a, b) = (joint(0., -1.), joint(0., 1.));
-        let (c, d) = (joint(0.45, -1.), joint(0.45, 1.));
+        let (c, d) = (joint(0.46, -1.), joint(0.46, 1.));
         let g = joint(1., 0.);
         for (p, c, t) in [a, b, c, c, b, d, c, d, g] {
             mesh.stem(p, c, foot, t);
@@ -225,15 +229,172 @@ fn grass(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
     }
 }
 
+/// Option 2 tall arching Silvergrass / Susuki reed spray (0.68..1.04 m tall with slender feathery
+/// multi-frond warm-wheat & champagne-silver plumes — never chunky opaque rectangles!).
+fn pampas(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
+    let (root, _, lush) = lawn(x, z);
+    let stalk_count = if rng.next() < 0.35 { 2 } else { 1 };
+
+    // 2 slender arching olive-emerald reed leaves framing the tuft base
+    for _ in 0..2 {
+        let dx = rng.range(-0.10, 0.10);
+        let dz = rng.range(-0.10, 0.10);
+        let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.020, z + dz);
+        let h = rng.range(0.48, 0.72) * lush.clamp(0.80, 1.12);
+        let width = rng.range(0.024, 0.036);
+        let (s, c) = rng.range(-1.4, 1.4).sin_cos();
+        let cross = V::new(c * width, 0., s * width);
+        let lean = V::new(
+            dx * 1.4 - h * rng.range(0.28, 0.54),
+            0.,
+            dz * 1.4 - h * rng.range(0.18, 0.40),
+        );
+        let base = tint(root, 0.90);
+        let end = rgb(0x7daa4c).lerp(rgb(0xb4b86a), rng.next());
+        let joint = |t: f32, side: f32| {
+            let arch_y = h * (t - 0.18 * t * t * t);
+            let p = foot + V::new(0., arch_y, 0.) + lean * (t * t) + cross * (1.0 - t * t) * side;
+            (p, base.lerp(end, t), t)
+        };
+        let (a, b) = (joint(0., -1.), joint(0., 1.));
+        let (c, d) = (joint(0.48, -1.), joint(0.48, 1.));
+        let g = joint(1., 0.);
+        for (p, col, t) in [a, b, c, c, b, d, c, d, g] {
+            mesh.stem(p, col, foot, t);
+        }
+    }
+
+    // 1..2 tall slender arching silvergrass stalks with multi-frond feathery wheat-silver plumes
+    for _ in 0..stalk_count {
+        let dx = rng.range(-0.11, 0.11);
+        let dz = rng.range(-0.11, 0.11);
+        let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.024, z + dz);
+        let h = rng.range(0.68, 1.02) * lush.clamp(0.84, 1.10);
+        let arch_dir = V::new(
+            -0.78 + rng.range(-0.24, 0.24),
+            0.0,
+            -0.56 + rng.range(-0.24, 0.24),
+        )
+        .normalize();
+        let arch_reach = h * rng.range(0.46, 0.72);
+        let spine = |t: f32| -> V {
+            let y = h * (t * 1.18 - 0.34 * t * t * t);
+            let bend = arch_reach * (t * t * 0.82 + t * t * t * 0.18);
+            foot + V::new(arch_dir.x * bend, y, arch_dir.z * bend)
+        };
+
+        let stem_base = rgb(0x3a7632).lerp(root, 0.45);
+        let stem_top = rgb(0x8ea45c);
+        // Warm silky champagne-wheat palette (matches `grass_02_silver_pampas`, zero blown-out white!)
+        let plume_base = rgb(0xb8b278);
+        let plume_mid = rgb(0xdfd6aa);
+        let plume_tip = rgb(0xf2ebd0);
+
+        let horiz_side = V::new(-arch_dir.z, 0.0, arch_dir.x);
+        let up_dir = V::new(0.0, 1.0, 0.0);
+
+        // Slender curved lower culm (t = 0.0 -> 0.58)
+        let stem_side = horiz_side * 0.011;
+        let s0 = spine(0.0);
+        let s1 = spine(0.32);
+        let s2 = spine(0.58);
+        let stem_mid = stem_base.lerp(stem_top, 0.55);
+        for (p, col, fl) in [
+            (s0 - stem_side, stem_base, 0.0),
+            (s0 + stem_side, stem_base, 0.0),
+            (s1 - stem_side * 0.85, stem_mid, 0.32),
+            (s1 - stem_side * 0.85, stem_mid, 0.32),
+            (s0 + stem_side, stem_base, 0.0),
+            (s1 + stem_side * 0.85, stem_mid, 0.32),
+            (s1 - stem_side * 0.85, stem_mid, 0.32),
+            (s1 + stem_side * 0.85, stem_mid, 0.32),
+            (s2 - stem_side * 0.65, stem_top, 0.58),
+            (s2 - stem_side * 0.65, stem_top, 0.58),
+            (s1 + stem_side * 0.85, stem_mid, 0.32),
+            (s2 + stem_side * 0.65, stem_top, 0.58),
+        ] {
+            mesh.pampas(p, col, foot, fl);
+        }
+
+        // Delicate central feathery plume spine (slender 0.022m tapered wisp, NOT a chunky paddle!)
+        let c_axis = (horiz_side * 0.72 + up_dir * 0.69).normalize();
+        let c_w = rng.range(0.019, 0.026);
+        let c_pt = |u: f32, side: f32| {
+            let t = 0.50 + u * 0.50;
+            let prof = (u * std::f32::consts::PI).sin().powf(0.85) * (1.0 - 0.35 * u);
+            let col = if u < 0.45 {
+                plume_base.lerp(plume_mid, u / 0.45)
+            } else {
+                plume_mid.lerp(plume_tip, (u - 0.45) / 0.55)
+            };
+            (spine(t) + c_axis * (c_w * prof * side), col, t)
+        };
+        let cp0 = c_pt(0.0, 0.0);
+        let (cp1l, cp1r) = (c_pt(0.38, -1.0), c_pt(0.38, 1.0));
+        let (cp2l, cp2r) = (c_pt(0.72, -1.0), c_pt(0.72, 1.0));
+        let cp3 = c_pt(1.0, 0.0);
+        for (p, col, fl) in [
+            cp0, cp1l, cp1r,
+            cp1l, cp2l, cp1r,
+            cp1r, cp2l, cp2r,
+            cp2l, cp3, cp2r,
+        ] {
+            mesh.pampas(p, col, foot, fl);
+        }
+
+        // 5 graceful ultra-slender feathery side fronds fanning off the arching stem like real susuki grass!
+        for f_idx in 0..5 {
+            let frac = f_idx as f32 / 4.0;
+            let t_root = 0.52 + frac * 0.34;
+            let side_sign = if f_idx % 2 == 0 { 1.0 } else { -1.0 };
+            let root_p = spine(t_root);
+            let frond_len = rng.range(0.16, 0.27) * (1.0 - 0.32 * frac);
+            let frond_w = rng.range(0.010, 0.015);
+            // Fan gently outward + droop gracefully along the wind arc
+            let dir_f = (arch_dir * 0.78
+                + horiz_side * (side_sign * rng.range(0.28, 0.52))
+                + up_dir * rng.range(0.26, 0.54))
+            .normalize();
+            let droop = V::new(arch_dir.x * 0.08, -0.065, arch_dir.z * 0.08);
+            let f_cross = dir_f.cross(up_dir);
+            let f_side = if f_cross.length() > 0.05 {
+                f_cross.normalize() * frond_w
+            } else {
+                horiz_side * frond_w
+            };
+            let p_mid = root_p + dir_f * (frond_len * 0.52) + droop * 0.30;
+            let p_tip = root_p + dir_f * frond_len + droop;
+            let c_root = plume_base.lerp(plume_mid, frac * 0.65);
+            let c_mid = plume_mid.lerp(plume_tip, 0.40 + frac * 0.35);
+            let c_tip = plume_tip;
+            let t_mid = (t_root + 0.14).min(0.96);
+            let t_tip = (t_root + 0.26).min(1.0);
+            for (p, col, fl) in [
+                (root_p - f_side * 0.45, c_root, t_root),
+                (root_p + f_side * 0.45, c_root, t_root),
+                (p_mid - f_side, c_mid, t_mid),
+                (p_mid - f_side, c_mid, t_mid),
+                (root_p + f_side * 0.45, c_root, t_root),
+                (p_mid + f_side, c_mid, t_mid),
+                (p_mid - f_side, c_mid, t_mid),
+                (p_mid + f_side, c_mid, t_mid),
+                (p_tip, c_tip, t_tip),
+            ] {
+                mesh.pampas(p, col, foot, fl);
+            }
+        }
+    }
+}
+
 fn flower(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, petal: Color) {
     let root = V::new(x, terrain(x, z), z);
-    let center = root + V::new(rng.range(-0.11, 0.11), rng.range(0.24, 0.42), 0.);
-    let size = rng.range(0.030, 0.062);
+    let center = root + V::new(rng.range(-0.14, 0.14), rng.range(0.42, 0.62), 0.);
+    let size = rng.range(0.032, 0.062);
     if path(x, z) > 0.2 || slope(x, z) > 0.65 || water_level_at(x, z).is_some() {
         rng.next();
         return;
     }
-    let mut vertex = |p, c, w| mesh.stem(p, c, root, w);
+    let mut vertex = |p, c, w| mesh.blossom(p, c, root, w);
     vertex(root, rgb(0x296945), 0.);
     vertex(root + V::new(0.022, 0., 0.), rgb(0x296945), 0.);
     vertex(center, rgb(0x82ac44), 1.);
@@ -265,7 +426,7 @@ impl Garden {
         let mut meadow = Vec::new();
 
         // Populate grass & wildflowers strictly on walkable winding corridor & branch tiles (fast startup + 60 FPS!).
-        for i in -13..13 {
+        for i in -13..14 {
             for j in -10..9 {
                 let x0 = i as f32 * TILE;
                 let z0 = j as f32 * TILE;
@@ -275,41 +436,83 @@ impl Garden {
                     continue;
                 }
                 let mut patch = Triangles::default();
-                for _ in 0..340 {
+                // 1. Option 7 Dense Tall Emerald Meadow Carpet (~2.3x tufts × 2x taller blades = lush continuous sea!)
+                for _ in 0..760 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
-                    if corridor_clearance(x, z) > 0.6 || water_level_at(x, z).is_some() {
+                    let clr = corridor_clearance(x, z);
+                    let organic = (noise(x * 1.2, z * 1.2) - 0.5) * 0.48;
+                    if clr + organic * 0.42 > 0.65 || water_level_at(x, z).is_some() {
                         continue;
                     }
-                    let organic = (noise(x * 1.2, z * 1.2) - 0.5) * 0.45;
-                    let in_still_ring = (x - RING_CENTER.0).hypot(z - RING_CENTER.1) < 2.1 + organic;
+                    let edge_scale = 1.0 - 0.48 * smooth(0.05, 0.68, clr + organic * 0.35);
+                    let in_still_ring = (x - RING_CENTER.0).hypot(z - RING_CENTER.1) < 2.15 + organic;
                     let near_landmark = (x - RESONANCE_PILLAR_POS.0).hypot(z - RESONANCE_PILLAR_POS.1) < 1.35
                         || (x - ROOT_HOLLOW_POS.0).hypot(z - ROOT_HOLLOW_POS.1) < 1.25
                         || (x - RELIEF_ALCOVE_POS.0).hypot(z - RELIEF_ALCOVE_POS.1) < 1.25
                         || (x - SW_COVE_CENTER.0).hypot(z - SW_COVE_CENTER.1) < 2.2
-                        || (x - HIDDEN_SPIRAL_POS.0).hypot(z - HIDDEN_SPIRAL_POS.1) < 0.8;
+                        || (x - HIDDEN_SPIRAL_POS.0).hypot(z - HIDDEN_SPIRAL_POS.1) < 0.8
+                        || LANTERN_POS.iter().any(|&(lx, lz)| (x - lx).hypot(z - lz) < 0.52)
+                        || PEBBLE_POS.iter().any(|&(px, pz)| (x - px).hypot(z - pz) < 0.56)
+                        || MUSHROOMS.iter().any(|&(mx, mz)| (x - mx).hypot(z - mz) < 0.62);
                     if !in_still_ring
                         && !near_landmark
-                        && path(x, z) < rng.range(0.12, 0.85)
+                        && path(x, z) < rng.range(0.16, 0.88)
                         && slope(x, z) < 0.72
                         && scene().floor(x, z) < terrain(x, z) + 0.02
                     {
-                        grass(&mut patch, &mut rng, x, z);
+                        grass(&mut patch, &mut rng, x, z, edge_scale);
                     }
                 }
-                for _ in 0..4 {
+                // 2. Option 2 Tall Swaying Silvergrass / Susuki Plumes in poetic localized wind drifts (~28% coverage
+                //    so Option 7 emerald cel wind-highlight ribbons shine across open meadow while silver drifts frame paths!)
+                for _ in 0..105 {
+                    let x = x0 + rng.next() * TILE;
+                    let z = z0 + rng.next() * TILE;
+                    let clr = corridor_clearance(x, z);
+                    let organic = (noise(x * 1.1, z * 1.1) - 0.5) * 0.55;
+                    if clr + organic * 0.4 > 0.35 || water_level_at(x, z).is_some() {
+                        continue;
+                    }
+                    let p_val = path(x, z);
+                    if p_val > 0.40 || slope(x, z) > 0.58 || scene().floor(x, z) >= terrain(x, z) + 0.02 {
+                        continue;
+                    }
+                    // Natural clustered reed drifts + lush framing along trail shoulders
+                    let swath = noise(x * 0.19 + 11.3, z * 0.21 - 7.1) * 0.68
+                        + noise(x * 0.52 - 3.2, z * 0.55 + 4.8) * 0.32;
+                    let trail_edge = if p_val > 0.08 && p_val < 0.38 { 0.16 } else { 0.0 };
+                    if swath + trail_edge < 0.56 {
+                        continue;
+                    }
+                    let in_still_ring = (x - RING_CENTER.0).hypot(z - RING_CENTER.1) < 2.85 + organic;
+                    let near_landmark = (x - RESONANCE_PILLAR_POS.0).hypot(z - RESONANCE_PILLAR_POS.1) < 1.80
+                        || (x - ROOT_HOLLOW_POS.0).hypot(z - ROOT_HOLLOW_POS.1) < 1.65
+                        || (x - RELIEF_ALCOVE_POS.0).hypot(z - RELIEF_ALCOVE_POS.1) < 1.65
+                        || (x - SW_COVE_CENTER.0).hypot(z - SW_COVE_CENTER.1) < 2.5
+                        || (x - HIDDEN_SPIRAL_POS.0).hypot(z - HIDDEN_SPIRAL_POS.1) < 1.2
+                        || (x - BRITTLE_POD_POS.0).hypot(z - BRITTLE_POD_POS.1) < 1.30
+                        || LANTERN_POS.iter().any(|&(lx, lz)| (x - lx).hypot(z - lz) < 1.28)
+                        || PEBBLE_POS.iter().any(|&(px, pz)| (x - px).hypot(z - pz) < 1.45)
+                        || MUSHROOMS.iter().any(|&(mx, mz)| (x - mx).hypot(z - mz) < 1.42);
+                    if !in_still_ring && !near_landmark {
+                        pampas(&mut patch, &mut rng, x, z);
+                    }
+                }
+                // 3. Delicate ivory & golden wildflower accents rising cleanly above the emerald carpet
+                for _ in 0..3 {
                     let x = x0 + rng.next() * TILE;
                     let z = z0 + rng.next() * TILE;
                     if corridor_clearance(x, z) > 0.3 || water_level_at(x, z).is_some() || path(x, z) > 0.2 {
                         continue;
                     }
-                    let color = if rng.next() < 0.72 { rgb(0xfffdea) } else { rgb(0xffc328) };
-                    for _ in 0..8 {
+                    let color = if rng.next() < 0.74 { rgb(0xfffdea) } else { rgb(0xffc834) };
+                    for _ in 0..6 {
                         let fx = x + rng.range(-0.52, 0.52);
                         let fz = z + rng.range(-0.42, 0.42);
                         if corridor_clearance(fx, fz) < 0.2
                             && water_level_at(fx, fz).is_none()
-                            && (fx - RING_CENTER.0).hypot(fz - RING_CENTER.1) > 2.1
+                            && (fx - RING_CENTER.0).hypot(fz - RING_CENTER.1) > 2.2
                             && (fx - SW_COVE_CENTER.0).hypot(fz - SW_COVE_CENTER.1) > 2.0
                             && (fx - WIND_WHISTLE_POS.0).hypot(fz - WIND_WHISTLE_POS.1) > 0.9
                         {

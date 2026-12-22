@@ -1445,12 +1445,8 @@ impl Encounters {
             };
             draw_floral_bud(p, 0.40, rgb(0xd47644), rgb(0xffe9a6), self.pod_fly.bounce_squash, self.pod_fly.spin, t);
         }
-        // #5 Bounce-Cap Mushrooms: expanding spore bounce rings + fallback procedural geometry
+        // #5 Bounce-Cap Mushrooms: fallback procedural geometry (elastic spore bursts & wind ribbons rendered by `vfx`)
         for (i, &(mx, mz)) in MUSHROOMS.iter().enumerate() {
-            let cap_y = self.shrooms[i].cap_top_y(mx, mz);
-            if self.shrooms[i].ring_age > 0.0 {
-                draw_mushroom_bounce_ring(V::new(mx, cap_y + 0.04, mz), self.shrooms[i].ring_age);
-            }
             if !use_tripo_props {
                 let y = terrain(mx, mz);
                 let (sxz_m, sy_m) = self.shrooms[i].scale_factors();
@@ -1823,28 +1819,6 @@ fn draw_floral_bud(pos: V, r: f32, body: Color, crest: Color, squash: f32, spin:
             let a = spin * 0.35 + k as f32 * (TAU * 0.25);
             let off = V::new(a.cos() * r_w * 0.74, r_h * 0.12, a.sin() * r_w * 0.74);
             rl::DrawSphereEx(c + off, r_w * 0.34, 8, 6, petal);
-        }
-    }
-}
-
-/// Crisp expanding golden-cream spore bounce ring bursting off a Bounce-Cap Mushroom on launch!
-fn draw_mushroom_bounce_ring(center: V, age: f32) {
-    let u = age.clamp(0.0, 1.0);
-    let alpha = ((1.0 - u).powi(2) * 215.0) as u8;
-    if alpha < 8 {
-        return;
-    }
-    let rad = 0.42 + u * 1.15;
-    let y = center.y + u * 0.45;
-    let col = Color::new(255, 240, 176, alpha);
-    const SEGS: usize = 16;
-    for k in 0..SEGS {
-        let a0 = k as f32 * TAU / SEGS as f32;
-        let a1 = (k + 1) as f32 * TAU / SEGS as f32;
-        let p0 = V::new(center.x + a0.cos() * rad, y, center.z + a0.sin() * rad);
-        let p1 = V::new(center.x + a1.cos() * rad, y, center.z + a1.sin() * rad);
-        unsafe {
-            rl::DrawCylinderEx(p0, p1, 0.045 * (1.0 - u * 0.6), 0.045 * (1.0 - u * 0.6), 5, col);
         }
     }
 }

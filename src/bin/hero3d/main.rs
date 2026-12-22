@@ -20,6 +20,7 @@ mod sim;
 #[path = "../../sound.rs"]
 mod sound;
 mod story;
+mod vfx;
 mod water_fx;
 mod wpe;
 
@@ -72,6 +73,7 @@ fn draw(
     garden: &garden::Garden,
     gouache: &mut gouache::GouachePipeline,
     water_fx: &water_fx::WaterFx,
+    vfx_fx: &mut vfx::VfxRenderer,
     actor: &actor::Actor,
     capture: Option<&str>,
 ) {
@@ -98,6 +100,7 @@ fn draw(
         story.draw(hero, use_tripo);
         water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
         actor.draw(hero, env, cam.position);
+        vfx_fx.draw(hero, env, story, cam.position, cam.target);
         garden::petals(hero, env, cam.position);
         gouache.end_scene_pass();
 
@@ -247,6 +250,7 @@ fn main() {
         let mut gouache = gouache::GouachePipeline::new();
         let garden = garden::Garden::new(gouache.has_tripo_props());
         let water_fx = water_fx::WaterFx::new();
+        let mut vfx_fx = vfx::VfxRenderer::new();
         let actor = actor::Actor::new();
         let mut hero = Hero::new();
         if all_forms {
@@ -274,6 +278,12 @@ fn main() {
                         let (mx, mz) = encounters::MUSHROOMS[0];
                         hero.teleport_to(mx - 1.2, mz + 0.8);
                         story.skip_opening(&hero);
+                        story.encounters.shrooms[0].ring_age = 0.02;
+                    }
+                    "pebble" => {
+                        let (px, pz) = encounters::PEBBLE_POS[0];
+                        hero.teleport_to(px - 0.9, pz + 0.9);
+                        story.skip_opening(&hero);
                     }
                     "bud" => {
                         let (bx, bz) = encounters::BRITTLE_POD_POS;
@@ -282,8 +292,12 @@ fn main() {
                     }
                     "lantern1" => {
                         let (lx, lz) = scene::LANTERN_POS[0];
-                        hero.teleport_to(lx + 0.6, lz + 0.5);
+                        hero.teleport_to(lx + 0.6, lz + 0.85);
+                        story.lanterns_lit[0] = true;
+                        story.lantern_glow[0] = 1.0;
+                        story.near_lit_lantern = Some(0);
                         story.skip_opening(&hero);
+                        env.trigger_breeze();
                     }
                     "seesaw_dewling" => {
                         hero.teleport_to(encounters::SEESAW_NEAR.0, encounters::SEESAW_NEAR.1);
@@ -339,11 +353,11 @@ fn main() {
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, Some(&filename));
+                    draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, Some(&filename));
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, Some(&path));
+                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, Some(&path));
             }
         } else {
             #[cfg(target_os = "emscripten")]
@@ -433,7 +447,7 @@ fn main() {
                         sound.play_breeze(0.86);
                     }
                 }
-                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &actor, None);
+                draw(&hero, &env, &story, &garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, None);
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!

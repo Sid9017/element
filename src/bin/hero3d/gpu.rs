@@ -31,6 +31,16 @@ impl Triangles {
         self.vertex(point, color, [flex, -1.]);
     }
 
+    pub fn blossom(&mut self, point: Vector3, color: Color, root: Vector3, flex: f32) {
+        self.roots.push(root);
+        self.vertex(point, color, [flex, -1.5]);
+    }
+
+    pub fn pampas(&mut self, point: Vector3, color: Color, root: Vector3, flex: f32) {
+        self.roots.push(root);
+        self.vertex(point, color, [flex, -2.]);
+    }
+
     pub fn place(&mut self, pose: super::scene::Placement, y: f32, build: impl FnOnce(&mut Self)) {
         let first = self.points.len();
         let first_n = self.roots.len();
@@ -221,6 +231,10 @@ impl Material {
 
     pub fn draw(&self, mesh: &Mesh) {
         unsafe { rl::DrawMesh(mesh.0, self.0, rl::Matrix::identity()) };
+    }
+
+    pub fn draw_raw(&self, mesh: rl::Mesh) {
+        unsafe { rl::DrawMesh(mesh, self.0, rl::Matrix::identity()) };
     }
 }
 

@@ -7,7 +7,7 @@ use super::{
     encounters::{
         draw_resonant_torus, draw_wedge_mesh, lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS,
         BRITTLE_POD_POS, CHAIN1_START, CHIME_POS, CRAB_HOME, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS,
-        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, PEBBLE_POS, PUFFSHROOM_POS, RAM_HOME, RIDGE_STONE_START,
+        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, PUFFSHROOM_POS, RAM_HOME, RIDGE_STONE_START,
         SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS, VINE_POS, WEIGHT_STONE_START,
     },
     garden::{rgb, tint},
@@ -746,137 +746,6 @@ impl Story {
         self.encounters.draw(t, use_tripo_props);
         draw_dewling(self.dew_x, self.dew_y, self.dew_z, self.dew_yaw, self.dew_leaf_perk, self.dew_timer);
         draw_carried_prop(self.encounters.carried, hero, use_tripo_props);
-
-        // Alpha-blended Stone Lantern ignition flames, waiting smoke, prop auras & player-origin wayfinding wisps!
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
-            rl::rlDisableDepthMask();
-        }
-        self.draw_lantern_fx_and_wayfinding(hero, t);
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::rlEnableDepthMask();
-            rl::EndBlendMode();
-        }
-    }
-
-    fn draw_lantern_fx_and_wayfinding(&self, hero: &Hero, t: f32) {
-        let next_unlit = self.next_unlit_lantern();
-
-        // 1. Stone Lantern dynamic lighting: ONLY lit lanterns glow warm gold; ONLY the next target unlit lantern
-        //    emits a gentle cool-white rising beacon wisp so the player always spots the active threshold!
-        for (idx, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
-            let ly = terrain(lx, lz);
-            let glow = self.lantern_glow[idx];
-            if glow > 0.02 {
-                let firebox_y = if idx % 2 == 0 { 1.13 } else { 1.02 };
-                let core = V::new(lx, ly + firebox_y, lz);
-                let pulse = (0.90 + 0.12 * (t * 2.8 + idx as f32).sin()) * glow;
-                unsafe {
-                    rl::DrawSphereEx(core, 0.16 * pulse, 10, 10, Color::new(255, 236, 156, (235. * glow) as u8));
-                    rl::DrawSphereEx(core, 0.36 * pulse, 10, 10, Color::new(255, 200, 96, (95. * glow) as u8));
-                    rl::DrawSphereEx(core, 0.65 * pulse, 10, 10, Color::new(255, 186, 78, (35. * glow) as u8));
-                }
-                // Ground checkpoint / fast-travel halo when hero stands close
-                if self.near_lit_lantern == Some(idx) {
-                    draw_ground_ring(V::new(lx, ly + 0.06, lz), 1.35, Color::new(255, 218, 118, 175), t);
-                }
-            } else if next_unlit == Some(idx) {
-                // Waiting cool-silver beacon smoke curling upward above the next unlit lantern!
-                for k in 0..3 {
-                    let u = (t * 0.45 + k as f32 * 0.33).fract();
-                    let sway = (u * TAU + t * 1.4).sin() * 0.14;
-                    let p = V::new(lx + sway, ly + 1.45 + u * 2.2, lz - sway * 0.6);
-                    let a = (smooth(0.0, 0.2, u) * (1.0 - smooth(0.65, 1.0, u)) * 180.0) as u8;
-                    draw_spirit_wisp(p, 0.075, Color::new(210, 242, 248, a), t + k as f32);
-                }
-            }
-        }
-
-        // 2. Matching target-socket resonance halos when Hero carries a prop!
-        match self.encounters.carried {
-            CarriedProp::FlatStone => {
-                draw_ground_ring(V::new(FLAT_STONE_SLOT.0, terrain(FLAT_STONE_SLOT.0, FLAT_STONE_SLOT.1) + 0.08, FLAT_STONE_SLOT.1), 0.95, Color::new(255, 240, 175, 170), t);
-            }
-            CarriedProp::HardwoodWedge => {
-                draw_ground_ring(V::new(SEESAW_PIVOT.0, Z4_WATER_LEVEL + 0.16, SEESAW_PIVOT.1), 1.05, Color::new(255, 214, 118, 185), t);
-            }
-            CarriedProp::ResonantStone => {
-                let (px, pz) = RESONANCE_PILLAR_POS;
-                draw_ground_ring(V::new(px, terrain(px, pz) + 0.12, pz), 1.15, Color::new(158, 246, 245, 195), t);
-            }
-            CarriedProp::None => {}
-        }
-
-        // 3. Subtle silver halos on uncollected Hidden-A Pebbles
-        for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
-            if !self.encounters.pebbles_found[i] {
-                draw_ground_ring(V::new(px, terrain(px, pz) + 0.06, pz), 0.58, Color::new(225, 248, 240, 130), t + i as f32);
-            }
-        }
-
-        // 4. PLAYER-ORIGINATING Dynamic Wayfinding Breeze Wisps (NEVER spawned off-screen!):
-        //    Always originates near Hero and drifts 4.5m toward the true next missing objective!
-        if self.opening_done && !self.chapter_cleared {
-            let (gx, gz) = self.current_objective_pos();
-            let dx = gx - hero.x;
-            let dz = gz - hero.z;
-            let dist = dx.hypot(dz);
-            if dist > 2.2 {
-                let (nx, nz) = (dx / dist, dz / dist);
-                let reach = dist.min(5.8);
-                let boost = 0.58 + 0.42 * self.guide_pulse;
-                let col = if self.encounters.carried == CarriedProp::ResonantStone || self.encounters.fissure_tried {
-                    Color::new(168, 246, 252, (220. * boost) as u8)
-                } else {
-                    Color::new(255, 234, 152, (220. * boost) as u8)
-                };
-                for k in 0..3 {
-                    let u = (t * 0.42 + k as f32 * 0.33).fract();
-                    let d_along = 0.8 + smooth(0.0, 1.0, u) * reach;
-                    let sway = (t * 2.8 + u * 5.0 + k as f32).sin() * 0.24;
-                    let wx = hero.x + nx * d_along - nz * sway;
-                    let wz = hero.z + nz * d_along + nx * sway;
-                    let wy = terrain(wx, wz) + 0.68 + (u * PI).sin() * 0.35;
-                    let fade = smooth(0.0, 0.16, u) * (1.0 - smooth(0.75, 1.0, u));
-                    let c = Color::new(col.r, col.g, col.b, (col.a as f32 * fade) as u8);
-                    draw_spirit_wisp(V::new(wx, wy, wz), 0.082 * (0.75 + 0.35 * boost), c, t + k as f32);
-                }
-            }
-        }
-    }
-}
-
-fn draw_spirit_wisp(pos: V, r: f32, col: Color, t: f32) {
-    if col.a < 5 {
-        return;
-    }
-    let pulse = 0.90 + 0.14 * (t * 4.5).sin();
-    let core_c = Color::new(255, 255, 246, col.a);
-    let halo_c = Color::new(col.r, col.g, col.b, (col.a as f32 * 0.38) as u8);
-    unsafe {
-        rl::DrawSphereEx(pos, r * pulse, 8, 8, core_c);
-        rl::DrawSphereEx(pos, r * 2.2 * pulse, 8, 8, halo_c);
-    }
-}
-
-fn draw_ground_ring(center: V, radius: f32, col: Color, t: f32) {
-    const SEGS: usize = 20;
-    let pulse = 0.94 + 0.08 * (t * 2.8).sin();
-    let r0 = radius * 0.72 * pulse;
-    let r1 = radius * pulse;
-    for i in 0..SEGS {
-        let a0 = i as f32 * TAU / SEGS as f32;
-        let a1 = (i + 1) as f32 * TAU / SEGS as f32;
-        let p00 = center + V::new(a0.cos() * r0, 0., a0.sin() * r0);
-        let p01 = center + V::new(a1.cos() * r0, 0., a1.sin() * r0);
-        let p10 = center + V::new(a0.cos() * r1, 0., a0.sin() * r1);
-        let p11 = center + V::new(a1.cos() * r1, 0., a1.sin() * r1);
-        unsafe {
-            rl::DrawTriangle3D(p00, p10, p11, col);
-            rl::DrawTriangle3D(p00, p11, p01, col);
-        }
     }
 }
 

@@ -80,17 +80,22 @@ float sampleShadowWater() {
     return (proj.z - 0.0022 <= unpackDepth(texture(uShadow, proj.xy))) ? 1.0 : 0.0;
 }
 
-vec3 computeLanternGlow(vec3 pos) {
+// Scheme D: Warm local hearth bounce light from the 2 closest ignited Stone Lanterns.
+// Enhanced subtly on tall grass tips & silver pampas plumes so lantern firelight bathes surrounding grass!
+vec3 computeLanternGlow(vec3 pos, bool isBlade, float tipFactor, float t) {
     vec3 glow = vec3(0.0);
+    float flicker = 0.92 + 0.08 * sin(t * 5.2 + pos.x * 0.9) + 0.04 * sin(t * 11.4 - pos.z * 1.1);
+    float bladeBoost = isBlade ? mix(0.85, 2.35, smoothstep(0.15, 0.90, tipFactor)) : 1.0;
+    float reach = isBlade ? 5.0 : 4.0;
     if (uLantern0.w > 0.01) {
         float d0 = length(pos - uLantern0.xyz);
-        float g0 = exp(-d0 * 0.95) * smoothstep(3.8, 0.1, d0) * uLantern0.w;
-        glow += vec3(1.00, 0.60, 0.18) * (g0 * 0.44);
+        float g0 = exp(-d0 * (isBlade ? 0.68 : 0.92)) * smoothstep(reach, 0.1, d0) * uLantern0.w;
+        glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * bladeBoost * flicker);
     }
     if (uLantern1.w > 0.01) {
         float d1 = length(pos - uLantern1.xyz);
-        float g1 = exp(-d1 * 0.95) * smoothstep(3.8, 0.1, d1) * uLantern1.w;
-        glow += vec3(1.00, 0.60, 0.18) * (g1 * 0.38);
+        float g1 = exp(-d1 * (isBlade ? 0.68 : 0.92)) * smoothstep(reach, 0.1, d1) * uLantern1.w;
+        glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * bladeBoost * flicker);
     }
     return glow;
 }
@@ -231,8 +236,10 @@ void main() {
     vec3 color = pigment;
     bool isProp = stream < -0.12 && stream > -0.48;
     bool isBlade = stream < -0.5;
+    bool isFlower = stream < -1.25 && stream > -1.75;
+    bool isPampas = stream < -1.75;
     vec3 N = isBlade ? vec3(0.0, 1.0, 0.0) : normalize(surfNormal);
-    vec3 lanternGlow = computeLanternGlow(world);
+    vec3 lanternGlow = computeLanternGlow(world, isBlade, propAux, t);
 
     if (stream > 0.) {
         color = creek(p, t, stream - 1.);
@@ -240,20 +247,67 @@ void main() {
         float shadow = sampleShadow(N, SUN_DIR);
         color = shadeGouacheProp(pigment, stream, propAux, N, world, t, shadow, lanternGlow);
     } else {
-        // Terrain meadow, cliffs & velvet grass blades -> unified Style 01 Matte Gouache lighting + 2048 PCF shadows!
+        // Terrain meadow, cliffs, Option 7 cel-windband emerald grass & Option 2 silvergrass plumes!
         float shadow = sampleShadow(N, SUN_DIR);
         // Gentle drifting storybook tree-canopy dappled shade across the meadow
         vec2 q = p + vec2(.08 * sin(t * .28 + p.y * 0.42), .05 * cos(t * .36 + p.x * 0.42));
         float canopy = noise(q * .30) + .22 * noise(q * 1.02);
-        float dapple = smoothstep(.72, 1.02, canopy) * .42;
-        float sunVis = shadow * (1.0 - dapple * 0.56);
+        float dapple = smoothstep(.72, 1.02, canopy) * .38;
+        float sunVis = shadow * (1.0 - dapple * 0.52);
+
+        // Option 7 Crisp Stylized 2-Tone Cel-Shaded Scrolling Wind-Highlight Ribbons
+        vec2 windDir = normalize(vec2(-0.80, -0.60));
+        vec2 windPerp = vec2(-windDir.y, windDir.x);
+        float along = dot(p, windDir);
+        float across = dot(p, windPerp);
+        float warp = (fbm(p * 0.14 + vec2(0.0, t * 0.05)) - 0.5) * 2.6
+                   + sin(across * 0.26 + t * 0.42) * 1.45
+                   + sin(along * 0.14 - across * 0.19 + t * 0.25) * 1.25;
+        float gustSpeed = 2.05 + waterFlow.y * 2.4;
+        float gustPhase = (along + warp) * 0.48 - t * gustSpeed * 0.48;
+        float waveCrest = sin(gustPhase) * 0.5 + 0.5;
+        float brushTex = fbm(vec2(along * 0.46 - t * 0.22, across * 0.30));
+        float ribbonField = waveCrest * 0.76 + brushTex * 0.28;
+        // Crisp stylized 2-tone cel wind ribbon steps (matching `grass_07_cel_windband`!)
+        float bandMid = smoothstep(0.62, 0.71, ribbonField);
+        float bandBright = smoothstep(0.76, 0.84, ribbonField);
 
         float ndl = dot(N, SUN_DIR);
         float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
         float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
-        vec3 gLight = mix(vec3(0.44, 0.60, 0.74), vec3(1.03, 1.00, 0.91), lit);
-        gLight = mix(gLight, vec3(1.12, 1.08, 0.95), topSun * 0.26);
-        color = pigment * gLight + pigment * lanternGlow;
+        vec3 shadowTint = isPampas ? vec3(0.54, 0.64, 0.62) : vec3(0.42, 0.58, 0.72);
+        vec3 gLight = mix(shadowTint, vec3(1.02, 0.99, 0.90), lit);
+        gLight = mix(gLight, vec3(1.10, 1.06, 0.94), topSun * 0.24);
+
+        if (isPampas) {
+            // Option 2: Slender silky champagne-wheat plumes (soft matte sheen, ZERO overexposed white clip!)
+            float plume = smoothstep(0.48, 0.72, propAux);
+            float featherTex = noise(vec2(along * 4.5 + world.y * 5.2, across * 4.5));
+            vec3 plumeCol = pigment * mix(0.86, 1.03, featherTex);
+            vec3 baseLit = plumeCol * gLight * 0.94;
+            vec3 backlitGold = vec3(0.98, 0.94, 0.78) * plume * (0.05 + 0.11 * bandMid + 0.08 * bandBright) * sunVis;
+            color = baseLit + backlitGold + plumeCol * lanternGlow;
+        } else if (isFlower) {
+            // Pure matte gouache wildflower petals (untinted by green wind bands, still catching warm lantern firelight!)
+            color = pigment * gLight + pigment * lanternGlow;
+        } else if (isBlade) {
+            // Option 7: Rich emerald meadow blades with crisp scrolling pale-lime cel wind-gust ribbons!
+            float tipMask = smoothstep(0.14, 0.86, propAux);
+            float rootAO = mix(0.86, 1.04, propAux);
+            vec3 baseEmerald = pigment * gLight * rootAO;
+            // Stylized 2-tone cel wind highlight ribbon sweeping diagonally across sunlit blade tips
+            vec3 celMidCol = vec3(0.60, 0.88, 0.30);
+            vec3 celCrestCol = vec3(0.88, 0.98, 0.52);
+            vec3 windLit = mix(baseEmerald, celMidCol, bandMid * tipMask * sunVis * 0.78);
+            windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.82);
+            color = windLit + pigment * lanternGlow;
+        } else {
+            // Terrain floor: harmonious subtle wind-wave hint on flat grassy meadow so roots vanish seamlessly!
+            vec3 baseGround = pigment * gLight;
+            float flatGrass = smoothstep(0.84, 0.96, N.y) * smoothstep(0.32, 0.55, pigment.g - pigment.r * 0.45);
+            vec3 subtleWave = mix(baseGround, vec3(0.56, 0.84, 0.32), bandMid * flatGrass * sunVis * 0.18);
+            color = subtleWave + pigment * lanternGlow;
+        }
     }
 
     // Interactive elemental moisture, char & embers on meadow/grass

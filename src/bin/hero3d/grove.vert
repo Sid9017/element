@@ -9,7 +9,8 @@
 //      -0.25 = warm living firefly lantern core (emissive)
 //      -0.30 = matte gnarled tree bark & mossy roots/logs
 //      -0.40 = layered painterly leaf-cluster canopy (with gentle wind sway!)
-//   < -0.50 : Velvet grass & wildflower stems (vertexNormal = stalk root)
+//   -1.0    : Lush Option 7 emerald meadow grass & wildflower stems (vertexNormal = stalk root)
+//   -2.0    : Tall Option 2 swaying Silvergrass / Pampas stalks & feathery plumes (vertexNormal = stalk root)
 in vec3 vertexPosition;
 in vec4 vertexColor;
 in vec2 vertexTexCoord;
@@ -20,6 +21,7 @@ uniform sampler2D texture0;
 uniform vec4 grid;      // size, spacing, contact radius, surface elevation
 uniform vec4 player;    // hero.x, hero.z, hero.height, hero.time
 uniform vec4 mergeInfo; // water_merge, vx, vz, radius
+uniform vec4 waterFlow; // x: river flow, y: breeze intensity
 out vec3 world;
 out vec3 pigment;
 out float stream;
@@ -85,19 +87,59 @@ void main() {
         vec4 surface = texture(texture0, low);
         growth = vec3(state.zw, surface.y);
         if (blade) {
+            bool isPampas = stream < -1.75;
+            float t = player.w;
+            float breeze = waterFlow.y;
             vec3 v = p - vertexNormal;
-            float stiffness = .82 + .28 * fract(dot(vertexNormal.xz, vec2(64.26, 33.25)));
-            float magnitude = length(state.xy);
-            vec2 direction = state.xy / max(.001, magnitude);
-            float angle = min(1.44, magnitude * stiffness * (.39 + .61 * flex) + state.z * .51);
+            float seed = fract(dot(vertexNormal.xz, vec2(64.26, 33.25)));
+            float stiffness = .84 + .26 * seed;
+
+            // Synchronized diagonal Option 7 wind-gust wave (matching fragment shader cel highlight ribbons!)
+            vec2 windDir = normalize(vec2(-0.80, -0.60));
+            vec2 windPerp = vec2(-windDir.y, windDir.x);
+            float along = dot(vertexNormal.xz, windDir);
+            float across = dot(vertexNormal.xz, windPerp);
+            float waveWarp = sin(across * 0.26 + t * 0.42) * 1.45
+                           + sin(along * 0.14 - across * 0.19 + t * 0.25) * 1.25;
+            float gustSpeed = 2.05 + breeze * 2.4;
+            float gustPhase = (along + waveWarp) * 0.48 - t * gustSpeed * 0.48;
+            float gustWave = sin(gustPhase) * 0.5 + 0.5;
+            float flutter = sin(t * (isPampas ? 3.2 : 2.5) + seed * 6.283 + along * 1.6) * (isPampas ? 0.085 : 0.045);
+
+            // Combine physics field bend + synchronized rolling wind gust wave
+            vec2 gustVec = windDir * ((0.22 + 0.34 * gustWave) * (1.0 + 0.85 * breeze) + flutter);
+            vec2 totalBend = state.xy + gustVec * (isPampas ? 1.25 : 0.88);
+
+            // Smooth interactive Hero parting + gentle foreground camera-ray parting so Hero's eyes stay 100% clear!
+            vec2 fromHero = vertexNormal.xz - player.xy;
+            float hDist = length(fromHero);
+            float heroLow = 1.0 - smoothstep(0.14, 0.96, player.z);
+            float partRad = isPampas ? 1.55 : 0.76;
+            float partMask = (1.0 - smoothstep(0.16, partRad, hDist)) * heroLow;
+            vec2 partDir = fromHero / max(0.001, hDist);
+            // Also part stalks sitting slightly in front of the Hero toward the SE camera (+0.31, +0.95)
+            vec2 fgAnchor = player.xy + vec2(0.24, 0.72);
+            vec2 fromFg = vertexNormal.xz - fgAnchor;
+            float fgDist = length(fromFg);
+            float fgMask = (1.0 - smoothstep(0.15, isPampas ? 1.15 : 0.62, fgDist)) * heroLow;
+            vec2 fgDir = fromFg / max(0.001, fgDist);
+            totalBend += partDir * partMask * (isPampas ? 1.65 : 1.05) + fgDir * fgMask * (isPampas ? 1.25 : 0.55);
+
+            float magnitude = length(totalBend);
+            vec2 direction = totalBend / max(.001, magnitude);
+            float maxAngle = isPampas ? 1.38 : 1.40;
+            float angle = min(maxAngle, magnitude * stiffness * (.34 + .66 * flex) + state.z * .51);
             float stub = .09 + .20 * fract(dot(vertexNormal.xz, vec2(83.33, 17.7)));
             float reach = v.y * mix(1., stub, state.z);
             pigment *= mix(1., .62, state.z * flex);
             p.xz -= v.xz * state.z * .55;
             p.xz += direction * reach * sin(angle);
-            p.y = vertexNormal.y + reach * cos(angle) * (1. - .83 * surface.z);
-            float glint = sin(angle) * (.49 - .42 * direction.x);
-            pigment *= .94 + .22 * glint * flex + .04 * flex;
+            float squashY = 1.0 - (isPampas ? 0.56 : 0.74) * max(surface.z, max(partMask, fgMask) * 0.58);
+            p.y = vertexNormal.y + reach * cos(angle) * squashY;
+            // Subtle sunlit wind-bend modulation
+            float glint = sin(angle) * (.42 - .34 * direction.x);
+            pigment *= .96 + .14 * glint * flex + .05 * flex;
+            wave = vec3(gustWave, partMask, angle);
         }
     }
     world = p;

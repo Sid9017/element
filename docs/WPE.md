@@ -124,6 +124,10 @@ WPE 在两个层面自动发现并修复穿模：
 - **多次弹跳与碰撞防穿模**：落地按法线/坡度与 `restitution` 连续弹跳，碰撞树干/岩石/石柱等 `SolidStatic` 弹性反弹，遇峡谷边界与峭壁回弹折返，落水则凭借 `density < 1000` 浮于水面轻晃。
 - **逐步停稳永不消失**：随空气阻力与地面摩擦衰减至低于 `SETTLE_SPEED_MPS` 后转为 `Settled`，留在最终落点 `(x, y, z)` 持续渲染；玩家走近可再次击弹挪动位置。
 
+### 6.3 视觉特效与草地渲染准则（VFX Scheme C+D & Meadow Option 2+7）
+- **严禁原始几何特效**：禁止使用硬边圆环（`draw_ground_ring`）、半透明圆球（`DrawSphereEx` 光晕/光点）或圆柱环（`draw_mushroom_bounce_ring`）充当交互高亮或引导特效。所有交互高亮、灯火余烬、收集物微光、引路风息与蘑菇弹射均由 `src/bin/hero3d/vfx.rs` 的柔边着色器粒子与卷曲烟带（**方案 C 东方金箔青烟 + 方案 D 克制自然微光**）驱动。
+- **软植被高密草海规范**：第一章草地严格归属 `SoftFoliage`（绝不产生实体碰撞），由 **Option 7 高密赛璐珞风纹高光草海**（`0.36–0.68 m`，`stream = -1.0`，根部与地表无缝融色）与 **Option 2 银芒细羽长草穗**（`0.76–1.14 m`，`stream = -2.0`，主角走入实时向四周拨开让道、随风浪同步倾伏）组成；石灯火光对邻近草尖与银芒穗施加柔和暖光反弹。
+
 ---
 
 ## 7. 全地图交互状态持久化（落盘契约）
@@ -161,4 +165,5 @@ WPE 在两个层面自动发现并修复穿模：
    - `wpe::tests::hero_cannot_clip_into_any_rigid_prop_in_ch1` — 模拟主角从四向直冲全图每一个刚体道具（含全部 `EarthCliff`、`MossVines`、`HollowTrough`、巨岩、立石、树干等），严格验证侧向零穿模且可站立顶面承托正确；
    - `wpe::tests::mushroom_bounce_compresses_launches_high_and_prevents_cap_clipping` — 蘑菇顶面与主角脚底对齐无穿模，站上即先压扁再高弹并伴随弹性余振；
    - `wpe::tests::floral_bud_has_floaty_gravity_bounces_settles_and_never_vanishes` — 圆形花苞具备轻飘重力、多次弹性弹跳、碰撞不穿模、最终落停在地图上永不消失且可再次弹开；
-   - `wpe::tests::full_world_interaction_state_round_trips_to_disk` — 全地图交互内容（含花苞最终落点、石灯、滚石、机关、手持物等）完整序列化落盘并无损还原。
+   - `wpe::tests::full_world_interaction_state_round_trips_to_disk` — 全地图交互内容（含花苞最终落点、石灯、滚石、机关、手持物等）完整序列化落盘并无损还原；
+   - `vfx::tests::vfx_emits_bounded_finite_particles_and_ribbons_for_lanterns_pebbles_wayfinding_and_mushrooms` — 验证石灯、卵石收集物、引路风息与蘑菇弹射均输出柔边粒子与卷曲烟带且受顶点数上限保护。

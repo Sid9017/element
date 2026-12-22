@@ -225,17 +225,22 @@ void main() {
     float shadow = sampleShadow(N, L);
     float ndl = dot(N, L);
 
-    // Warm local hearth bounce glow from the 2 closest ignited Stone Lanterns
+    // Scheme D: Warm local hearth bounce glow + inner firebox radiance on the 2 closest ignited Stone Lanterns
     vec3 lanternGlow = vec3(0.0);
+    float lFlicker = 0.93 + 0.07 * sin(uCamPos.w * 5.2 + vWorldPos.x * 1.1);
     if (uLantern0.w > 0.01) {
         float d0 = length(vWorldPos - uLantern0.xyz);
-        float g0 = exp(-d0 * 0.95) * smoothstep(3.8, 0.1, d0) * uLantern0.w;
-        lanternGlow += vec3(1.00, 0.60, 0.18) * (g0 * 0.46);
+        float g0 = exp(-d0 * 0.90) * smoothstep(4.2, 0.1, d0) * uLantern0.w;
+        float firebox0 = exp(-d0 * 5.8) * smoothstep(0.46, 0.06, d0) * uLantern0.w;
+        lanternGlow += vec3(1.00, 0.62, 0.18) * (g0 * 0.56 * lFlicker)
+                     + vec3(1.55, 0.84, 0.20) * (firebox0 * lFlicker);
     }
     if (uLantern1.w > 0.01) {
         float d1 = length(vWorldPos - uLantern1.xyz);
-        float g1 = exp(-d1 * 0.95) * smoothstep(3.8, 0.1, d1) * uLantern1.w;
-        lanternGlow += vec3(1.00, 0.60, 0.18) * (g1 * 0.42);
+        float g1 = exp(-d1 * 0.90) * smoothstep(4.2, 0.1, d1) * uLantern1.w;
+        float firebox1 = exp(-d1 * 5.8) * smoothstep(0.46, 0.06, d1) * uLantern1.w;
+        lanternGlow += vec3(1.00, 0.62, 0.18) * (g1 * 0.50 * lFlicker)
+                     + vec3(1.55, 0.84, 0.20) * (firebox1 * lFlicker);
     }
 
     // Style 01: Target Gouache Storybook (ZERO specular reflection on solid environment!)
