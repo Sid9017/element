@@ -1,19 +1,21 @@
+// Matte Gouache Storybook World Vertex Shader:
 // xy of the upper field are the two bend angles. The lower layer
 // carries water displacement in metres, moisture and compression.
 // vertexTexCoord.y (`stream`) encodes surface class:
-//   >  0.0  : 3-layer stylized water surface (depth = stream - 1.0)
-//   == -0.01: meadow & cliff terrain
-//   -0.15..-0.45: BotW sculpted props (vertexNormal = true 3D shading normal, uv.x = base AO / crown weight)
-//      -0.20 = weathered chiseled stone & moss
+//   >  0.0  : Stylized translucent water surface (depth = stream - 1.0)
+//   == -0.01: Meadow & cliff terrain (vertexNormal = true terrain normal!)
+//   -0.15..-0.45: Sculpted props (vertexNormal = true 3D shading normal, uv.x = base AO / crown weight)
+//      -0.20 = matte weathered stone & moss
 //      -0.25 = warm living firefly lantern core (emissive)
-//      -0.30 = fibrous gnarled tree bark & mossy roots/logs
-//      -0.40 = BotW layered painterly leaf-cluster canopy (with gentle wind sway!)
-//   < -0.50 : grass & wildflower stems (vertexNormal = stalk root)
+//      -0.30 = matte gnarled tree bark & mossy roots/logs
+//      -0.40 = layered painterly leaf-cluster canopy (with gentle wind sway!)
+//   < -0.50 : Velvet grass & wildflower stems (vertexNormal = stalk root)
 in vec3 vertexPosition;
 in vec4 vertexColor;
 in vec2 vertexTexCoord;
 in vec3 vertexNormal;
 uniform mat4 mvp;
+uniform mat4 lightVP;
 uniform sampler2D texture0;
 uniform vec4 grid;      // size, spacing, contact radius, surface elevation
 uniform vec4 player;    // hero.x, hero.z, hero.height, hero.time
@@ -25,6 +27,7 @@ out vec3 wave;
 out vec3 growth;
 out vec3 surfNormal;
 out float propAux;
+out vec4 vLightSpace;
 
 void main() {
     vec3 p = vertexPosition;
@@ -32,6 +35,7 @@ void main() {
     stream = vertexTexCoord.y;
     bool blade = stream < -.5;
     bool isProp = stream < -.12 && stream > -.48;
+    bool isTerrain = stream < 0.0 && !isProp && !blade;
     vec2 at = blade ? vertexNormal.xz : p.xz;
     vec2 cell = clamp(at/grid.y+.5*grid.x+.5,vec2(1.5),vec2(grid.x-1.5));
     vec2 uv = cell/vec2(grid.x,2.*grid.x);
@@ -39,7 +43,11 @@ void main() {
     pigment = vertexColor.rgb;
     wave = vec3(0.);
     growth = vec3(0.);
-    surfNormal = isProp ? normalize(vertexNormal + vec3(0., 0.0001, 0.)) : vec3(0., 1., 0.);
+    if (isProp || isTerrain) {
+        surfNormal = normalize(vertexNormal + vec3(0., 0.0001, 0.));
+    } else {
+        surfNormal = vec3(0., 1., 0.);
+    }
     propAux = flex;
 
     if (stream > 0.) {
@@ -60,7 +68,6 @@ void main() {
         p.y += h;
         wave = vec3(grad, h);
     } else if (isProp) {
-        // Gentle wind rustle on BotW tree leaf-card clusters driven directly by the live physics wind field!
         if (stream < -0.36 && stream > -0.44) {
             vec4 state = texture(texture0, uv);
             float t = player.w;
@@ -90,9 +97,10 @@ void main() {
             p.xz += direction * reach * sin(angle);
             p.y = vertexNormal.y + reach * cos(angle) * (1. - .83 * surface.z);
             float glint = sin(angle) * (.49 - .42 * direction.x);
-            pigment *= .91 + .32 * glint * flex + .06 * flex;
+            pigment *= .94 + .22 * glint * flex + .04 * flex;
         }
     }
     world = p;
+    vLightSpace = lightVP * vec4(p, 1.0);
     gl_Position = mvp * vec4(p, 1.);
 }

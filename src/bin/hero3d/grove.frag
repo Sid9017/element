@@ -1,7 +1,8 @@
-// Breath-of-the-Wild / Ghibli Painterly World Shader:
-// 1. 3-Layer Hybrid Stylized Water (flowmap advection + anti-aliased sun glints + Voronoi caustics)
-// 2. BotW Procedural Natural Materials with 2-band soft cel-shading, warm/cool ambient bounce,
-//    sky rim-light, triplanar stone grain & moss, fibrous tree bark, and backlit leaf canopies!
+// Studio Matte Gouache Storybook World Shader (Style 01):
+// 1. ZERO specular reflection on all solid environment surfaces (terrain, grass, stone, bark, moss)
+// 2. Real 2048x2048 directional PCF soft shadows (`uShadow`) + warm sunlit planes + cool cerulean shadows
+// 3. Silky anime curved light-pool water (ZERO Voronoi crack webs, crisp hand-drawn white shoreline foam)
+// 4. Warm local hearth bounce light from the 2 closest ignited Stone Lanterns (`uLantern0`, `uLantern1`)
 in vec3 world;
 in vec3 pigment;
 in float stream;
@@ -9,25 +10,26 @@ in vec3 wave;
 in vec3 growth;
 in vec3 surfNormal;
 in float propAux;
+in vec4 vLightSpace;
+
+uniform sampler2D uShadow;   // slot 1: 2048x2048 directional shadow map
 uniform vec4 player;
 uniform vec4 forms;
 uniform vec4 grid;
 uniform vec4 view;
-uniform vec4 mergeInfo; // water_merge, vx, vz, radius
+uniform vec4 mergeInfo;      // water_merge, vx, vz, radius
 uniform vec4 camPos;
-uniform vec4 waterFlow; // x: river flow (0.06 stagnant Ch.1 -> 1.0 full flow), y: breeze
+uniform vec4 waterFlow;      // x: river flow (0.06 stagnant Ch.1 -> 1.0 full flow), y: breeze
+uniform vec4 uLantern0;      // xyz = nearest lit lantern hearth pos, w = glow
+uniform vec4 uLantern1;      // xyz = 2nd nearest lit lantern hearth pos, w = glow
 out vec4 finalColor;
+
+const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
 
 float hash(vec2 p) {
     vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
-}
-
-vec2 hash2(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.xx + p3.yz) * p3.zy);
 }
 
 float noise(vec2 p) {
@@ -41,152 +43,106 @@ float fbm(vec2 p) {
     return noise(p) * 0.62 + noise(p * 2.13 + vec2(3.1, 1.7)) * 0.28 + noise(p * 4.27 - vec2(1.4, 2.9)) * 0.10;
 }
 
-vec2 noiseGrad(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3. - 2. * f);
-    vec2 du = 6. * f * (1. - f);
-    float a = hash(i);
-    float b = hash(i + vec2(1., 0.));
-    float c = hash(i + vec2(0., 1.));
-    float d = hash(i + vec2(1., 1.));
-    float dx = du.x * (b - a + (a - b - c + d) * u.y);
-    float dy = du.y * (c - a + (a - b - c + d) * u.x);
-    return vec2(dx, dy);
+float unpackDepth(vec4 c) {
+    return dot(c.rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
 }
 
-float voronoiEdge(vec2 p) {
-    vec2 n = floor(p);
-    vec2 f = fract(p);
-    float d1 = 8.0, d2 = 8.0;
-    for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-            vec2 g = vec2(float(i), float(j));
-            vec2 o = hash2(n + g);
-            vec2 r = g + o - f;
-            float d = dot(r, r);
-            if (d < d1) {
-                d2 = d1;
-                d1 = d;
-            } else if (d < d2) {
-                d2 = d;
-            }
-        }
+float sampleShadow(vec3 N, vec3 L) {
+    vec3 proj = vLightSpace.xyz / vLightSpace.w;
+    proj = proj * 0.5 + 0.5;
+    if (proj.x < 0.004 || proj.x > 0.996 || proj.y < 0.004 || proj.y > 0.996 || proj.z > 0.999) {
+        return 1.0;
     }
-    return sqrt(d2) - sqrt(d1);
+    float ndl = max(dot(N, L), 0.0);
+    float bias = max(0.0026 * (1.0 - ndl), 0.00095);
+    vec2 texel = vec2(1.55 / 2048.0);
+    const vec2 offs[9] = vec2[9](
+        vec2( 0.00,  0.00),
+        vec2(-0.85, -0.45), vec2( 0.85, -0.45),
+        vec2(-0.45,  0.85), vec2( 0.45,  0.85),
+        vec2(-1.45,  0.25), vec2( 1.45, -0.25),
+        vec2( 0.25, -1.45), vec2(-0.25,  1.45)
+    );
+    float lit = 0.0;
+    for (int i = 0; i < 9; i++) {
+        float d = unpackDepth(texture(uShadow, proj.xy + offs[i] * texel));
+        lit += (proj.z - bias <= d) ? 1.0 : 0.0;
+    }
+    return lit / 9.0;
 }
 
-// Local 2D creek velocity field: pure world-space analytical flow (ZERO screen-space UV swimming).
-vec2 creekFlow(vec2 p) {
-    vec2 v = vec2(-0.14 + 0.10 * sin(p.y * 0.7), 0.72);
-    vec2 dc = p - vec2(-11.6, -10.2);
-    float lc = length(dc);
-    v += (dc / max(0.16, lc)) * (1.55 * exp(-lc * lc * 0.35));
-    vec2 dw = p - vec2(-9.8, -7.2);
-    float lw = length(dw);
-    v += (dw / max(0.16, lw)) * (1.25 * exp(-lw * lw * 0.55));
-    return v;
+float sampleShadowWater() {
+    vec3 proj = vLightSpace.xyz / vLightSpace.w;
+    proj = proj * 0.5 + 0.5;
+    if (proj.x < 0.004 || proj.x > 0.996 || proj.y < 0.004 || proj.y > 0.996 || proj.z > 0.999) {
+        return 1.0;
+    }
+    return (proj.z - 0.0022 <= unpackDepth(texture(uShadow, proj.xy))) ? 1.0 : 0.0;
 }
 
-vec2 advectedMicroSlope(vec2 p, vec2 flow, float t, float detailAtten) {
-    float speed = 0.36;
-    float pA = fract(t * speed);
-    float pB = fract(t * speed + 0.5);
-    float wA = 1.0 - abs(1.0 - 2.0 * pA);
-    float wB = 1.0 - abs(1.0 - 2.0 * pB);
-
-    vec2 uvA = p - flow * pA * 0.95;
-    vec2 uvB = p - flow * pB * 0.95 + vec2(3.7, 5.1);
-
-    vec2 gA = noiseGrad(uvA * 2.6) * 0.72 + noiseGrad(uvA * 5.2 + vec2(1.4, -2.1)) * (0.28 * detailAtten);
-    vec2 gB = noiseGrad(uvB * 2.6) * 0.72 + noiseGrad(uvB * 5.2 + vec2(-1.7, 2.3)) * (0.28 * detailAtten);
-    vec2 breeze = noiseGrad(p * 3.8 + vec2(t * 0.45, -t * 0.32)) * (0.18 * detailAtten);
-    return gA * wA + gB * wB + breeze;
+vec3 computeLanternGlow(vec3 pos) {
+    vec3 glow = vec3(0.0);
+    if (uLantern0.w > 0.01) {
+        float d0 = length(pos - uLantern0.xyz);
+        float g0 = exp(-d0 * 0.95) * smoothstep(3.8, 0.1, d0) * uLantern0.w;
+        glow += vec3(1.00, 0.60, 0.18) * (g0 * 0.44);
+    }
+    if (uLantern1.w > 0.01) {
+        float d1 = length(pos - uLantern1.xyz);
+        float g1 = exp(-d1 * 0.95) * smoothstep(3.8, 0.1, d1) * uLantern1.w;
+        glow += vec3(1.00, 0.60, 0.18) * (g1 * 0.38);
+    }
+    return glow;
 }
 
+// Painterly Anime / Matte Gouache Water: silky curved light-pools, razor-smooth white shoreline meniscus, ZERO Voronoi webs!
 vec3 creek(vec2 p, float t, float depth) {
     float isUpper = step(1.1, world.y);
-    float isDewBasin = step(0.18, world.y) * (1.0 - isUpper);
+    float isDewBasin = step(0.18, world.y) * (1.0 - isUpper) * (1.0 - step(0.85, world.y));
     float riverFlow = mix(clamp(waterFlow.x, 0.05, 1.0), 0.65, isUpper);
     riverFlow = mix(riverFlow, 0.28, isDewBasin);
-    float liveCascade = (1.0 - isUpper) * (1.0 - isDewBasin) * smoothstep(0.18, 0.85, waterFlow.x);
+    float sunVis = sampleShadowWater();
 
-    float camDist = length(camPos.xyz - world);
-    float detailAtten = 1.0 - smoothstep(14.0, 34.0, camDist);
+    float n1 = noise(p * 1.85 + vec2(t * 0.22, -t * 0.16));
+    float n2 = noise(p * 3.45 - vec2(t * 0.25, t * 0.20));
+    vec2 refractP = p + vec2(n1 - 0.5, n2 - 0.5) * 0.14;
 
-    vec2 flow = creekFlow(p) * mix(0.08, 1.0, riverFlow) * (1.0 - 0.85 * isDewBasin);
+    // Bright turquoise gouache water palette matching `tools/scene/preview` Style 01
+    vec3 shallowCol = vec3(0.32, 0.85, 0.88);
+    vec3 deepCol    = vec3(0.08, 0.52, 0.74);
+    vec3 foamCol    = vec3(0.96, 0.99, 1.00);
 
-    vec2 micro = advectedMicroSlope(p, flow, t * mix(0.22, 1.0, riverFlow), detailAtten);
-    vec2 dc = p - vec2(-11.6, -10.2);
-    float lc = length(dc);
-    float cEnv = exp(-lc * 0.72) * smoothstep(0.12, 0.42, lc) * liveCascade;
-    vec2 cRip = (dc / max(0.08, lc)) * cos(lc * 18.0 - t * 10.5) * cEnv * 0.24 * detailAtten;
+    float depthFac = 1.0 - exp(-depth * 0.95);
+    vec3 waterBody = mix(shallowCol, deepCol, smoothstep(0.04, 0.86, depthFac));
 
-    vec2 dw = p - vec2(-9.8, -7.2);
-    float lw = length(dw);
-    float wEnv = exp(-lw * 0.88) * smoothstep(0.10, 0.34, lw) * liveCascade;
-    vec2 wRip = (dw / max(0.08, lw)) * cos(lw * 21.0 - t * 11.5) * wEnv * 0.20 * detailAtten;
+    // Soft underwater pebble bed peeking through shallow turquoise water
+    float bedN = noise(refractP * 2.2) * 0.65 + noise(refractP * 4.8) * 0.35;
+    vec3 bedCol = mix(vec3(0.26, 0.68, 0.74), vec3(0.48, 0.84, 0.80), bedN);
+    float bedVis = exp(-depth * 1.10);
+    vec3 col = mix(waterBody, mix(bedCol, waterBody, 0.44), clamp(bedVis, 0.20, 0.82));
 
-    float microGain = mix(0.055, 0.145, riverFlow) + waterFlow.y * 0.035;
-    vec2 totalSlope = micro * microGain + cRip * 0.80 + wRip * 0.80 + clamp(wave.xy * 0.55, vec2(-0.38), vec2(0.38));
-    vec3 N = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
+    // Luminous morning-dew clarity inside the Stone Still Ring central basin
+    col = mix(col, mix(vec3(0.38, 0.88, 0.92), vec3(0.62, 0.95, 0.96), 1.0 - smoothstep(0.0, 0.45, depth)), isDewBasin * 0.55);
 
-    vec3 V = normalize(camPos.xyz - world);
-    vec3 L = normalize(vec3(-0.76, 0.53, -0.37));
-    vec3 H = normalize(L + V);
+    // Silky curved anime water light-pools (ZERO Voronoi cracks, ZERO harsh pixel glitter!)
+    float poolA = noise(vec2(p.x * 1.15 + n1 * 0.55, p.y * 2.35 - t * 0.12 * (0.4 + riverFlow)));
+    float poolB = noise(vec2(p.x * 2.05 - n2 * 0.40, p.y * 3.85 + t * 0.08 * (0.4 + riverFlow)));
+    float causticBand = smoothstep(0.56, 0.82, poolA * 0.62 + poolB * 0.38);
+    float brightGlint = smoothstep(0.72, 0.90, poolA * 0.55 + poolB * 0.45);
+    col += vec3(0.20, 0.40, 0.42) * causticBand * mix(0.32, 0.95, sunVis) * 0.50;
+    col += vec3(0.45, 0.62, 0.62) * brightGlint * mix(0.18, 0.88, sunVis) * 0.24;
+    col *= mix(0.76, 1.0, sunVis);
 
-    vec2 refracted = p + N.xz * 0.15;
-    float shallowSpan = mix(2.55, 1.55, riverFlow);
-    float shallow = 1.0 - smoothstep(0.05, shallowSpan, depth);
-    float midDeep = smoothstep(0.06, mix(3.45, 2.35, riverFlow), depth + 0.08 * noise(refracted * 1.4 - flow * t * 0.2));
+    // Clean hand-drawn thin white shoreline meniscus + inner gentle ripple
+    float wob = (n1 - 0.5) * 0.055 + wave.z * 0.28;
+    float edgeD = depth + wob;
+    float edgeFw = clamp(fwidth(edgeD) * 1.3, 0.010, 0.036);
+    float shoreRibbon = 1.0 - smoothstep(0.014, 0.052 + edgeFw, abs(edgeD - 0.065));
+    float brokenWave = smoothstep(0.38, 0.68, n2);
+    float innerRipple = (1.0 - smoothstep(0.012, 0.045, abs(edgeD - 0.22))) * 0.42 * brokenWave;
+    float foam = clamp(shoreRibbon * 0.92 + innerRipple, 0.0, 1.0);
 
-    float bedTex = noise(refracted * 3.4) * 0.68 + noise(refracted * 7.2) * (0.32 * detailAtten);
-    vec3 bedColor = mix(vec3(0.32, 0.64, 0.55), vec3(0.56, 0.75, 0.61), bedTex);
-    vec3 waterShallow = mix(vec3(0.28, 0.72, 0.68), vec3(0.22, 0.75, 0.73), riverFlow);
-    vec3 waterDeep = mix(vec3(0.11, 0.48, 0.57), vec3(0.045, 0.42, 0.59), riverFlow);
-    vec3 col = mix(waterShallow, waterDeep, midDeep);
-    col = mix(col, mix(col, bedColor, mix(0.54, 0.36, riverFlow)), shallow * mix(0.84, 0.72, riverFlow));
-    // Luminous morning-dew turquoise tint inside the Stone Still Ring central basin!
-    col = mix(col, mix(vec3(0.32, 0.80, 0.83), vec3(0.58, 0.91, 0.92), 1.0 - smoothstep(0.0, 0.45, depth)), isDewBasin * 0.65);
-
-    float cTime = t * mix(0.16, 1.0, riverFlow);
-    vec2 cUv1 = refracted * (1.85 + 1.15 * isDewBasin) - flow * cTime * 0.22;
-    vec2 cUv2 = refracted * (2.20 + 1.25 * isDewBasin) * mat2(0.88, -0.47, 0.47, 0.88) - flow * cTime * 0.16 + vec2(1.9, -2.3);
-    float cSoft = mix(0.155, 0.115, detailAtten);
-    float v1 = 1.0 - smoothstep(0.015, cSoft, voronoiEdge(cUv1));
-    float v2 = 1.0 - smoothstep(0.015, cSoft + 0.01, voronoiEdge(cUv2));
-    float caustic = clamp((v1 + v2) * 0.46 + v1 * v2 * 0.65, 0.0, 1.0);
-    float causticMask = mix(0.07, mix(0.32, 0.48, riverFlow), shallow) * (0.55 + 0.45 * detailAtten);
-    col += vec3(0.24, 0.44, 0.40) * caustic * causticMask;
-
-    float ndh = max(0.0, dot(N, H));
-    float ndv = max(0.0, dot(N, V));
-    float fresnel = pow(1.0 - ndv, 3.2);
-    col = mix(col, vec3(0.46, 0.80, 0.88), fresnel * 0.28);
-    float slopeShade = clamp(dot(N, L) - 0.53, -0.14, 0.14);
-    col += slopeShade * vec3(0.42, 0.54, 0.52);
-
-    float specFw = clamp(fwidth(ndh) * 1.8, 0.006, 0.028);
-    float specBand = smoothstep(0.968 - specFw, 0.990 + specFw, ndh);
-    vec2 sparkN = noiseGrad(p * 5.2 - flow * t * 0.65);
-    vec3 Nspark = normalize(vec3(-(totalSlope.x + sparkN.x * 0.16 * detailAtten), 1.0, -(totalSlope.y + sparkN.y * 0.16 * detailAtten)));
-    float ndhSpark = max(0.0, dot(Nspark, H));
-    float sparkFw = clamp(fwidth(ndhSpark) * 2.2, 0.008, 0.036);
-    float glitter = smoothstep(0.984 - sparkFw, 0.996 + sparkFw, ndhSpark) * detailAtten;
-    vec3 sunGlint = vec3(1.0, 0.97, 0.86) * (glitter * 0.62 + specBand * 0.34);
-    col += sunGlint;
-
-    float foamNoise = noise(p * 5.2 - flow * t * 0.40) * 0.72 + noise(p * 10.0 + vec2(t * 0.25, -t * 0.32)) * (0.28 * detailAtten);
-    float edgeWobble = depth + (foamNoise - 0.5) * 0.072 + wave.z * 0.32;
-    float edgeFw = clamp(fwidth(edgeWobble) * 1.4, 0.012, 0.045);
-    float shoreRibbon = 1.0 - smoothstep(0.012, 0.036 + edgeFw, abs(edgeWobble - 0.055));
-    float shoreLace = (1.0 - smoothstep(0.02, 0.16, edgeWobble)) * smoothstep(0.46, 0.74, foamNoise) * 0.72;
-    float crest = wave.z + dot(totalSlope, vec2(-0.5, 0.7)) * 0.020;
-    float crestFoam = smoothstep(0.024, 0.055, crest) * 0.58;
-    float plungeMist = (cEnv * smoothstep(0.42, 0.78, foamNoise + cos(lc * 18.0 - t * 10.5) * 0.22)
-                      + wEnv * smoothstep(0.45, 0.80, foamNoise + cos(lw * 21.0 - t * 11.5) * 0.22)) * 0.52;
-    float foamScale = mix(0.24, 1.0, riverFlow);
-    float foam = clamp((shoreRibbon * 0.90 + shoreLace) * foamScale + crestFoam + plungeMist, 0.0, 1.0);
-
+    // Concentric ripples around hero in water + swimming V-wake
     float m = mergeInfo.x;
     if (m > 0.001) {
         vec2 delta = p - player.xy;
@@ -195,103 +151,78 @@ vec3 creek(vec2 p, float t, float depth) {
         float spd = length(mergeInfo.yz);
         float underSkirt = 1.0 - smoothstep(0.40 * r, 1.12 * r, dist);
         foam *= mix(1.0, 0.15, underSkirt * m);
+        float heroWave = sin(dist * 12.2 - t * 2.8) * exp(-dist * 1.05) * smoothstep(0.24, 0.40, dist);
+        foam += smoothstep(0.38, 0.78, heroWave) * 0.56 * smoothstep(1.45, 0.30, dist) * m;
         if (spd > 0.25) {
             vec2 fwd = mergeInfo.yz / spd;
             float along = dot(delta, fwd);
             float across = abs(dot(delta, vec2(-fwd.y, fwd.x)));
             float arm = abs(across - (-along * 0.44 + r * 0.56));
             float vWake = smoothstep(-0.04, -0.18, along) * smoothstep(-2.1 * r, -0.22 * r, along)
-                        * (1.0 - smoothstep(0.015, 0.095, arm)) * smoothstep(0.35, 0.75, foamNoise + 0.2);
+                        * (1.0 - smoothstep(0.015, 0.095, arm)) * smoothstep(0.35, 0.75, n2 + 0.2);
             foam += vWake * m * clamp((spd - 0.22) * 0.26, 0.0, 0.58);
         }
     }
 
-    return mix(col, vec3(0.95, 1.0, 0.98), clamp(foam, 0.0, 1.0));
+    return mix(col, foamCol, clamp(foam, 0.0, 1.0));
 }
 
-// Breath-of-the-Wild style painterly natural material shader (stone, gnarled bark, sunlit leaf canopies, firefly glow).
-vec3 shadeBotWProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, float t) {
-    vec3 L = normalize(vec3(-0.56, 0.78, -0.28));
+// Style 01 Matte Gouache Shader for procedural props (flagstones, standing monoliths, ferns, foliage canopies)
+vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, float t, float shadow, vec3 lanternGlow) {
+    vec3 L = SUN_DIR;
     vec3 V = normalize(camPos.xyz - pos);
     float ndl = dot(N, L);
     float ndv = clamp(dot(N, V), 0.0, 1.0);
-    float rim = pow(1.0 - ndv, 2.8) * smoothstep(-0.2, 0.65, ndl + 0.35);
-    float camDist = length(camPos.xyz - pos);
-    float det = 1.0 - smoothstep(14.0, 34.0, camDist);
 
-    // 1. Warm living firefly lantern hearth (emissive natural golden glow guiding the player!)
+    // 1. Emissive lantern firebox core (warm glowing amber hearth)
     if (matId < -0.225 && matId > -0.275) {
-        float pulse = 0.88 + 0.12 * sin(t * 2.8 + pos.x * 1.3 + pos.z * 0.9);
-        vec3 core = mix(vec3(1.0, 0.76, 0.34), vec3(1.0, 0.95, 0.74), 0.55 + 0.45 * ndv);
-        return core * (1.12 * pulse);
+        float pulse = 0.90 + 0.10 * sin(t * 2.8 + pos.x * 1.3 + pos.z * 0.9);
+        vec3 core = mix(vec3(1.00, 0.52, 0.10), vec3(1.00, 0.94, 0.64), smoothstep(0.15, 0.85, ndv));
+        return core * (1.14 * pulse);
     }
 
-    // Soft BotW 2-band cel shading with warm sunlit highlight & cool cerulean-teal sky bounce in shadows!
-    float celMain = smoothstep(-0.12, 0.26, ndl);
-    float celHi = smoothstep(0.48, 0.76, ndl);
-    vec3 shadowTint = vec3(0.56, 0.66, 0.77);
-    vec3 midLight = vec3(0.97, 0.98, 0.93);
-    vec3 sunHi = vec3(1.12, 1.09, 0.96);
-    vec3 lightCol = mix(shadowTint, midLight, celMain);
-    lightCol = mix(lightCol, sunHi, celHi * 0.55);
+    // Style 01 Matte Gouache light ramp (EXACT match with Tripo PROP_FS!)
+    float lit = smoothstep(-0.14, 0.30, ndl) * shadow;
+    float topSun = smoothstep(0.48, 0.84, ndl) * shadow;
+    vec3 lightCol = mix(vec3(0.42, 0.58, 0.72), vec3(1.02, 0.99, 0.91), lit);
+    lightCol = mix(lightCol, vec3(1.12, 1.08, 0.95), topSun * 0.28);
 
-    // 2. Weathered Chiseled Natural Stone & Moss (-0.20)
+    // 2. Matte Gouache Sculpted Stone & Velvet Moss (-0.20) — ZERO specular rim!
     if (matId > -0.225) {
-        // Triplanar stone grain + gentle horizontal sedimentary bands + velvety moss on upward faces!
-        float grain = fbm(pos.xz * 2.6 + vec2(pos.y * 1.4, -pos.y * 1.1));
-        float fine = noise(vec2(pos.x * 5.8 + pos.z * 4.9, pos.y * 6.4)) * det;
-        float strata = noise(vec2(pos.x * 1.1 + pos.z * 1.1, pos.y * 4.2));
-        float crevice = smoothstep(0.24, 0.46, abs(strata - 0.5) * 2.0);
-        vec3 stone = baseCol * mix(0.84, 1.12, grain) * (0.93 + 0.10 * fine);
-        stone *= mix(0.86, 1.0, crevice);
-        // Subtle natural moss creeping onto upward-facing rock crowns & damp crevices.
+        float grain = fbm(pos.xz * 1.8 + vec2(pos.y * 1.1, -pos.y * 0.9));
+        vec3 stone = baseCol * mix(0.90, 1.09, grain);
         float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
-        float mossMask = smoothstep(0.46, 0.86, N.y + (mossNoise - 0.48) * 0.55) * smoothstep(0.25, 0.78, mossNoise);
-        vec3 mossCol = mix(vec3(0.32, 0.52, 0.28), vec3(0.54, 0.72, 0.34), smoothstep(0.3, 0.8, mossNoise));
-        stone = mix(stone, mossCol, mossMask * 0.72);
-        // Ground-contact AO passed in propAux (0.45 at base -> 1.0 higher up).
-        float ao = mix(0.72, 1.0, clamp(aux, 0.0, 1.0));
-        vec3 res = stone * lightCol * ao;
-        res += vec3(0.22, 0.27, 0.25) * rim * 0.34;
-        return res;
+        float mossMask = smoothstep(0.56, 0.88, N.y + (mossNoise - 0.50) * 0.48) * smoothstep(0.32, 0.78, mossNoise);
+        vec3 mossCol = mix(vec3(0.36, 0.60, 0.22), vec3(0.54, 0.76, 0.28), grain);
+        stone = mix(stone, mossCol, mossMask * 0.78);
+        float ao = mix(0.68, 1.0, clamp(aux, 0.0, 1.0));
+        return stone * lightCol * ao + stone * lanternGlow;
     }
 
-    // 3. Fibrous Gnarled Tree Bark & Mossy Roots / Logs (-0.30)
+    // 3. Matte Gouache Gnarled Bark & Mossy Roots (-0.30) — ZERO specular rim!
     if (matId > -0.35) {
-        // Vertically stretched fibrous bark furrows wrapped cleanly in world space!
-        float angleCoord = (pos.x * 2.3 + pos.z * 2.1);
-        float furrow = fbm(vec2(angleCoord * 2.8, pos.y * 1.35 + (pos.x - pos.z) * 0.55));
-        float ridge = smoothstep(0.28, 0.74, furrow);
-        float detailBark = noise(vec2(angleCoord * 6.2, pos.y * 2.4)) * det;
-        vec3 barkDark = baseCol * vec3(0.62, 0.56, 0.54);
-        vec3 barkLight = baseCol * vec3(1.18, 1.10, 0.96);
-        vec3 bark = mix(barkDark, barkLight, ridge * 0.78 + detailBark * 0.22);
-        // Soft forest moss along upper horizontal roots & damp trunk bases.
+        float angleCoord = pos.x * 2.1 + pos.z * 1.9;
+        float furrow = fbm(vec2(angleCoord * 2.4, pos.y * 1.25));
+        vec3 bark = mix(baseCol * vec3(0.70, 0.64, 0.60), baseCol * vec3(1.14, 1.08, 0.96), smoothstep(0.28, 0.74, furrow));
         float mossPatch = fbm(pos.xz * 1.85 + pos.y * 0.7);
-        float mossMask = smoothstep(0.36, 0.82, N.y + (mossPatch - 0.46) * 0.45) * smoothstep(0.30, 0.72, mossPatch);
-        vec3 mossCol = mix(vec3(0.28, 0.50, 0.24), vec3(0.55, 0.74, 0.32), celMain);
-        bark = mix(bark, mossCol, mossMask * 0.78);
-        float ao = mix(0.66, 1.0, clamp(aux, 0.0, 1.0));
-        vec3 res = bark * lightCol * ao;
-        res += vec3(0.26, 0.24, 0.18) * rim * 0.28;
-        return res;
+        float mossMask = smoothstep(0.42, 0.84, N.y + (mossPatch - 0.48) * 0.42) * smoothstep(0.34, 0.74, mossPatch);
+        vec3 mossCol = mix(vec3(0.34, 0.58, 0.22), vec3(0.52, 0.74, 0.28), lit);
+        bark = mix(bark, mossCol, mossMask * 0.76);
+        float ao = mix(0.60, 1.0, clamp(aux, 0.0, 1.0));
+        return bark * lightCol * ao + bark * lanternGlow;
     }
 
-    // 4. BotW Layered Painterly Leaf-Card Canopy (-0.40)
-    // Uses smooth spherical crown normals + hand-painted leaf-dapple + sunlit lime-gold subsurface rim!
-    float leafDapple = fbm(pos.xz * 2.1 + vec2(pos.y * 1.8, -pos.y * 1.4));
-    float leafFine = noise(pos.xz * 5.2 + pos.y * 4.5) * det;
-    vec3 deepCanopy = baseCol * vec3(0.48, 0.68, 0.66); // cool BotW teal-emerald interior shadow
-    vec3 midCanopy = baseCol * mix(vec3(0.90, 0.96, 0.84), vec3(1.06, 1.08, 0.86), leafDapple);
-    vec3 sunLeaf = mix(baseCol * vec3(1.22, 1.24, 0.80), vec3(0.82, 0.92, 0.44), 0.38);
-    float lit = smoothstep(-0.22, 0.34, ndl + (leafDapple - 0.5) * 0.22);
-    float topSun = smoothstep(0.32, 0.78, ndl + N.y * 0.25 + (leafFine - 0.4) * 0.16);
-    vec3 col = mix(deepCanopy, midCanopy, lit);
-    col = mix(col, sunLeaf, topSun * 0.62);
-    // Warm translucent sunlight filtering through outer leaf edges (iconic BotW rim glow!).
-    col += vec3(0.36, 0.44, 0.16) * rim * 0.58;
-    float crownAO = mix(0.76, 1.04, clamp(aux, 0.0, 1.0));
-    return col * crownAO;
+    // 4. Matte Velvet Leaf-Cluster Canopy & Understory Ferns (-0.40)
+    float leafDapple = fbm(pos.xz * 2.1 + vec2(pos.y * 1.6, -pos.y * 1.3));
+    vec3 deepCanopy = baseCol * vec3(0.46, 0.66, 0.64);
+    vec3 midCanopy = baseCol * mix(vec3(0.92, 0.98, 0.82), vec3(1.08, 1.10, 0.84), leafDapple);
+    vec3 sunLeaf = mix(baseCol * vec3(1.16, 1.20, 0.78), vec3(0.76, 0.90, 0.36), 0.35);
+    float cLit = smoothstep(-0.20, 0.34, ndl + (leafDapple - 0.5) * 0.20) * mix(0.45, 1.0, shadow);
+    float cTop = smoothstep(0.36, 0.80, ndl + N.y * 0.22) * shadow;
+    vec3 col = mix(deepCanopy, midCanopy, cLit);
+    col = mix(col, sunLeaf, cTop * 0.52);
+    float crownAO = mix(0.74, 1.02, clamp(aux, 0.0, 1.0));
+    return col * crownAO + col * lanternGlow;
 }
 
 void main() {
@@ -299,23 +230,36 @@ void main() {
     float t = player.w;
     vec3 color = pigment;
     bool isProp = stream < -0.12 && stream > -0.48;
+    bool isBlade = stream < -0.5;
+    vec3 N = isBlade ? vec3(0.0, 1.0, 0.0) : normalize(surfNormal);
+    vec3 lanternGlow = computeLanternGlow(world);
+
     if (stream > 0.) {
         color = creek(p, t, stream - 1.);
     } else if (isProp) {
-        color = shadeBotWProp(pigment, stream, propAux, normalize(surfNormal), world, t);
+        float shadow = sampleShadow(N, SUN_DIR);
+        color = shadeGouacheProp(pigment, stream, propAux, N, world, t, shadow, lanternGlow);
+    } else {
+        // Terrain meadow, cliffs & velvet grass blades -> unified Style 01 Matte Gouache lighting + 2048 PCF shadows!
+        float shadow = sampleShadow(N, SUN_DIR);
+        // Gentle drifting storybook tree-canopy dappled shade across the meadow
+        vec2 q = p + vec2(.08 * sin(t * .28 + p.y * 0.42), .05 * cos(t * .36 + p.x * 0.42));
+        float canopy = noise(q * .30) + .22 * noise(q * 1.02);
+        float dapple = smoothstep(.72, 1.02, canopy) * .42;
+        float sunVis = shadow * (1.0 - dapple * 0.56);
+
+        float ndl = dot(N, SUN_DIR);
+        float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
+        float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
+        vec3 gLight = mix(vec3(0.44, 0.60, 0.74), vec3(1.03, 1.00, 0.91), lit);
+        gLight = mix(gLight, vec3(1.12, 1.08, 0.95), topSun * 0.26);
+        color = pigment * gLight + pigment * lanternGlow;
     }
 
-    // Smooth, softly-filtered dappled canopy shade (skip on emissive lantern cores!).
-    if (!(stream < -0.225 && stream > -0.275)) {
-        vec2 q = p + vec2(.10 * sin(t * .32 + p.y * 0.45), .06 * cos(t * .42 + p.x * 0.45));
-        float canopy = noise(q * .32) + .22 * noise(q * 1.10);
-        float shade = smoothstep(.70, .98, canopy) * .48;
-        color = mix(color, color * vec3(.58, .76, .88) + vec3(.016, .036, .060), shade);
-    }
-
+    // Interactive elemental moisture, char & embers on meadow/grass
     if (stream < 0. && !isProp) {
         float ash = noise(p * 3.8) * .75 + noise(p * 8.5) * .25;
-        float fibre = stream < -.5 ? .50 + .6 * pigment.g : 1.0;
+        float fibre = isBlade ? .50 + .6 * pigment.g : 1.0;
         color = mix(color, color * vec3(.57, .83, .96), growth.z * .66);
         color = mix(color, (vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash) * fibre, smoothstep(.0, .91, growth.x));
         float ember = smoothstep(.40, .98, growth.y) * (.22 + .78 * ash);
@@ -323,27 +267,26 @@ void main() {
         color += vec3(1., .20, .025) * ember;
     }
 
-    // Hero contact shadow (skip on emissive lantern cores & tall foliage canopies above hero).
+    // Soft Hero contact & directional ground shadow
     vec2 delta = p - player.xy;
     float h = player.z;
     float r = grid.z;
     float contact = (1. - smoothstep(.19, 1.13, length(delta) / r)) * (1. - smoothstep(.0, .53, h));
     vec2 offset = delta - vec2(.41, .24) * (r + h);
-    float shadow = 1. - smoothstep(.57, 1.18 + h * .3, length(offset * vec2(.88, 1.)) / r);
-    float occlude = max(contact * .88, shadow * .65 / (1. + .65 * h)) * (1. - smoothstep(.35, .7, world.y - grid.w - h));
+    float hShadow = 1. - smoothstep(.57, 1.18 + h * .3, length(offset * vec2(.88, 1.)) / r);
+    float occlude = max(contact * .82, hShadow * .58 / (1. + .65 * h)) * (1. - smoothstep(.35, .7, world.y - grid.w - h));
     if (stream > 0.) {
         occlude *= (1.0 - mergeInfo.x * 0.97);
     }
     if (stream < -0.225 && stream > -0.275) {
         occlude = 0.0;
     }
-    color = mix(color, color * vec3(.22, .35, .53) + vec3(.025, .029, .071), occlude);
+    color = mix(color, color * vec3(.34, .48, .64), occlude);
     color += vec3(.38, .11, .025) * forms.z * (1. - smoothstep(.0, 2.23 * r, length(delta))) / (1. + h);
 
-    vec2 uv = (p - view.xy) * vec2(1., .75) / view.zw;
-    color *= 1. - .09 * smoothstep(.88, 1.75, length(uv));
+    // Gentle distant spring mist far from camera focus (keeps foreground vibrant & crisp!)
     float distFromTarget = length(world.xz - view.xy);
-    float haze = smoothstep(14.0, 32.0, distFromTarget) * 0.42;
-    color = mix(color, vec3(0.64, 0.85, 0.82), haze);
+    float haze = smoothstep(22.0, 44.0, distFromTarget) * 0.26;
+    color = mix(color, vec3(0.68, 0.86, 0.84), haze);
     finalColor = vec4(color, 1.);
 }

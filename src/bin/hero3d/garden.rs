@@ -63,33 +63,14 @@ fn lawn(x: f32, z: f32) -> (Color, Color, f32) {
     let patch = noise(x * 0.24 + 27., z * 0.28 + 5.) * 0.6 + noise(x * 0.75, z * 0.85) * 0.4;
     let tuft = noise(x * 2.1, z * 2.4);
     let dry = (patch + tuft * 0.18 - 0.09).clamp(0., 1.);
-    let mut root = rgb(0x176954).lerp(rgb(0x8db94d), dry);
-    let tip = rgb(0x62bc80).lerp(rgb(0xd9e56c), smooth(0.2, 0.94, dry));
+    // Warm spring matte gouache meadow palette matching `tools/scene/preview` Style 01!
+    let mut root = rgb(0x2d7e34).lerp(rgb(0x78b638), dry);
+    let tip = rgb(0x68bc40).lerp(rgb(0xcbe050), smooth(0.18, 0.94, dry));
     let dirt = path(x, z);
-    root = root.lerp(rgb(0xd8c188), dirt);
-    let mut shadow: f32 = 0.;
-    for lamp in scene().lamps {
-        let (a, b) = (lamp.x, lamp.z);
-        let contact = (x - a).hypot(z - b);
-        if contact < 1.5 {
-            shadow = shadow.max(0.74 * (1. - smooth(0.3, 0.82, contact)));
-            let cast = ((x - a - 0.55) * 0.67).hypot(z - b - 0.24);
-            shadow = shadow.max(0.56 * (1. - smooth(0.38, 0.58, cast)));
-        }
-    }
-    let gate = scene().gate;
-    if (x - gate.x).abs() < 4.5 && (z - gate.z).abs() < 4.5 {
-        for side in [-POST, POST] {
-            let (px, pz) = gate.world(side, 0.);
-            let v = (x - px).clamp(0., 1.44);
-            let d = (x - px - v).hypot(z - pz - 0.41 * v);
-            shadow = shadow.max(0.61 * (1. - smooth(0.15, 0.27, d)));
-        }
-    }
-    let dark = |c: Color| c.lerp(rgb(0x143c49), shadow);
+    root = root.lerp(rgb(0xc89d56), dirt);
     (
-        dark(root),
-        dark(tip),
+        root,
+        tip,
         (1. - 0.85 * dirt) * (0.63 + 0.57 * tuft + 0.21 * patch),
     )
 }
@@ -122,7 +103,7 @@ fn emit_water_patch(
             let c = water(x, z + step);
             let d = water(x + step, z + step);
             for (p, uv) in [a, b, c, b, c, d] {
-                mesh.vertex(p, Color::WHITE, uv);
+                mesh.lit(p, V::new(0., 1., 0.), Color::WHITE, uv);
             }
         }
     }
@@ -164,7 +145,7 @@ fn ground(mesh: &mut Triangles) {
             let a = pt(r0, s);
             let b = pt(r0, (s + 1) % SEGS);
             for (p, uv) in [center, a, b] {
-                mesh.vertex(p, Color::WHITE, uv);
+                mesh.lit(p, V::new(0., 1., 0.), Color::WHITE, uv);
             }
         }
         for ring in 1..RINGS {
@@ -177,30 +158,29 @@ fn ground(mesh: &mut Triangles) {
                 let c = pt(ro, s);
                 let d = pt(ro, s1);
                 for (p, uv) in [a, b, c, b, c, d] {
-                    mesh.vertex(p, Color::WHITE, uv);
+                    mesh.lit(p, V::new(0., 1., 0.), Color::WHITE, uv);
                 }
             }
         }
     }
 
-    // 3. Smooth painterly rocky canyon & meadow terrain mesh across the 168m × 124m heightfield.
+    // 3. Smooth painterly rocky canyon & meadow terrain mesh with true surface normals!
     let sample = |i: i32, j: i32| {
         let (x, z) = (i as f32 * GRID, j as f32 * GRID);
         let h = map.vertex(i, j);
         let mut color = lawn(x, z).0;
         let gx = (terrain(x + 0.35, z) - terrain(x - 0.35, z)) / 0.70;
         let gz = (terrain(x, z + 0.35) - terrain(x, z - 0.35)) / 0.70;
+        let len = (gx * gx + 1.0 + gz * gz).sqrt();
+        let normal = V::new(-gx / len, 1.0 / len, -gz / len);
         let steep = gx.hypot(gz);
-        if steep > 0.50 {
-            let len = (gx * gx + 1.0 + gz * gz).sqrt();
-            let (nx, ny, nz) = (-gx / len, 1.0 / len, -gz / len);
-            let sun = (nx * -0.55 + ny * 0.80 + nz * -0.24).clamp(-0.3, 1.0);
+        if steep > 0.48 {
             let strata = noise(x * 0.95 + z * 0.75, h * 2.1);
-            let rock = rgb(0x5a6b67).lerp(rgb(0x9e9b85), strata);
-            let light = 0.84 + 0.28 * sun.max(-0.22) + 0.03 * h.min(10.0);
-            color = color.lerp(tint(rock, light), smooth(0.50, 1.35, steep));
+            // Warm striated earth & mossy stone canyon cliff (matches gouache concept renders)
+            let earth_rock = rgb(0x6d5642).lerp(rgb(0x9a8468), strata);
+            color = color.lerp(earth_rock, smooth(0.48, 1.32, steep));
         }
-        (V::new(x, h, z), color)
+        (V::new(x, h, z), normal, color)
     };
     let row = |j| (GRID_X.start..=GRID_X.end).map(|i| sample(i, j)).collect::<Vec<_>>();
     let mut previous = row(GRID_Z.start);
@@ -208,8 +188,8 @@ fn ground(mesh: &mut Triangles) {
         let next = row(j + 1);
         for i in 0..GRID_X.len() {
             let (a, b, c, d) = (previous[i], previous[i + 1], next[i], next[i + 1]);
-            for (p, c) in [a, b, c, b, c, d] {
-                mesh.vertex(p, c, [0., -0.01]);
+            for (p, n, c) in [a, b, c, b, c, d] {
+                mesh.lit(p, n, c, [0., -0.01]);
             }
         }
         previous = next;
@@ -273,13 +253,13 @@ fn flower(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, petal: Color) {
 
 const TILE: f32 = 6.0;
 impl Garden {
-    pub fn new() -> Self {
+    pub fn new(use_tripo_props: bool) -> Self {
         let mut rng = Rng(178920);
         let mut scenery = Triangles::default();
         ground(&mut scenery);
         shrine::build_lily_pads(&mut scenery, &mut Rng(175));
         let mut props_tri = Triangles::default();
-        shrine::build_props(&mut props_tri, &mut Rng(83417));
+        shrine::build_props(&mut props_tri, &mut Rng(83417), use_tripo_props);
         let mut meadow = Vec::new();
 
         // Populate grass & wildflowers strictly on walkable winding corridor & branch tiles (fast startup + 60 FPS!).
@@ -348,8 +328,29 @@ impl Garden {
         }
     }
 
-    pub fn draw(&self, hero: &Hero, env: &Environment, width: f32, height: f32, cam_pos: V, cam_target: V) {
+    pub fn ground_mesh(&self) -> raylib_sys::Mesh {
+        self.ground.raw()
+    }
+
+    pub fn props_mesh(&self) -> raylib_sys::Mesh {
+        self.props.raw()
+    }
+
+    pub fn draw(
+        &self,
+        hero: &Hero,
+        env: &Environment,
+        width: f32,
+        height: f32,
+        cam_pos: V,
+        cam_target: V,
+        gouache: &super::gouache::GouachePipeline,
+    ) {
         let (x, z) = (cam_target.x, cam_target.z);
+        self.light.set_mat(c"lightVP", gouache.light_vp);
+        self.light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
+        self.light.set(c"uLantern0", gouache.lantern0);
+        self.light.set(c"uLantern1", gouache.lantern1);
         self.light.set(c"player", [hero.x, hero.z, hero.height, hero.time]);
         self.light.set(c"forms", hero.weights);
         self.light.set(c"mergeInfo", [hero.water_merge, hero.vx, hero.vz, hero.radius()]);
