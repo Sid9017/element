@@ -43,14 +43,41 @@ fn camera(target_arr: [f32; 3], zoom: f32, aspect: f32) -> (Camera3D, f32) {
     let target = V::new(x, y, z);
     let view_h = (7.9 - zoom * 4.4) * (1.15 / aspect).clamp(1., 2.);
     let fovy_deg: f32 = 22.0;
-    let dist = (view_h * 0.5) / (fovy_deg.to_radians() * 0.5).tan();
+    let base_dist = (view_h * 0.5) / (fovy_deg.to_radians() * 0.5).tan();
     let dir = V::new(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
+
+    // Keep exact fixed viewing direction `dir` (zero angle drift!), while ensuring the camera lens
+    // and its 1.0m near-clip frustum NEVER clip underground into steep mountain ridges behind Hero!
+    let clearance_at = |d: f32| -> f32 {
+        let p = target + dir * d;
+        let mut max_g = scene::terrain(p.x, p.z);
+        for &(ox, oz) in &[(-1.6_f32, 0.0_f32), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
+            max_g = max_g.max(scene::terrain(p.x + ox, p.z + oz));
+        }
+        p.y - max_g
+    };
+
+    let mut dist = base_dist;
+    const MIN_CAM_CLEARANCE: f32 = 3.2;
+    if clearance_at(dist) < MIN_CAM_CLEARANCE {
+        // March further back along the EXACT SAME fixed viewing ray `dir` until the camera lens
+        // clears all mountain ridges cleanly, adjusting `fovy` optically to keep exact screen framing (`view_h`)!
+        for step in 1..=140 {
+            let cand = base_dist + step as f32 * 1.4;
+            if clearance_at(cand) >= MIN_CAM_CLEARANCE {
+                dist = cand;
+                break;
+            }
+        }
+    }
+    let eff_fovy = (2.0 * ((view_h * 0.5) / dist).atan()).to_degrees().clamp(5.0, fovy_deg);
+
     (
         Camera3D {
             position: target + dir * dist,
             target,
             up: V::new(0., 1., 0.),
-            fovy: fovy_deg,
+            fovy: eff_fovy,
             projection: CameraProjection::CAMERA_PERSPECTIVE as i32,
         },
         view_h,
@@ -71,6 +98,7 @@ fn draw(
     hero: &Hero,
     env: &Environment,
     story: &Story,
+    hud_assets: &hud::HudAssets,
     garden: &mut garden::Garden,
     gouache: &mut gouache::GouachePipeline,
     water_fx: &water_fx::WaterFx,
@@ -129,11 +157,11 @@ fn draw(
         rl::ClearBackground(rl::Color::BLACK);
         gouache.present_post_pass(dpi_scale);
         if cfg!(target_os = "macos") {
-            hud::draw(hero, story, cam, rw, rh, dpi_scale);
-            hud::draw_fast_travel(story, rw, rh);
+            hud::draw(hero, story, hud_assets, cam, rw, rh, dpi_scale);
+            hud::draw_fast_travel(story, hud_assets, hero.time, rw, rh);
         } else {
-            hud::draw(hero, story, cam, w, h, 1.0);
-            hud::draw_fast_travel(story, w, h);
+            hud::draw(hero, story, hud_assets, cam, w, h, 1.0);
+            hud::draw_fast_travel(story, hud_assets, hero.time, w, h);
         }
         if let Some(path) = capture {
             let file = CString::new(path).unwrap();
@@ -264,6 +292,7 @@ fn main() {
         let mut sounds = audio.then(|| sound::Sounds::with_ambience_and_bgm(false, bgm_path.as_deref()));
         let mut controls = Controls::new();
         let mut gouache = gouache::GouachePipeline::new();
+        let hud_assets = hud::HudAssets::load();
         let mut garden = garden::Garden::new(gouache.has_tripo_props());
         let water_fx = water_fx::WaterFx::new();
         let mut vfx_fx = vfx::VfxRenderer::new();
@@ -337,6 +366,31 @@ fn main() {
                         story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                         story.skip_opening(&hero);
                     }
+                    "fast_travel" => {
+                        hero.teleport_to(0.0, 2.8);
+                        story.lanterns_lit[0] = true;
+                        story.lanterns_lit[1] = true;
+                        story.lanterns_lit[2] = true;
+                        story.lantern_glow[0] = 1.0;
+                        story.near_lit_lantern = Some(0);
+                        story.fast_travel_open = true;
+                        story.fast_travel_cursor = 2;
+                        for i in [0, 1, 2, 4, 5, 11] {
+                            story.encounters.sprites[i].rescued = true;
+                            story.encounters.sprites[i].delivered = true;
+                        }
+                        story.encounters.sprites[3].rescued = true;
+                        story.hud_droplet.sync_count(7);
+                        story.skip_opening(&hero);
+                    }
+                    "east_alpine" => {
+                        // East Band 3 Alpine Gold Ridge (~66m altitude) slope & dense golden grass audit!
+                        let cp = ws.mountain_layers[20];
+                        hero.teleport_to_xyz(cp.end[0], cp.end[1] + 0.4, cp.end[2]);
+                        story.encounters.sprites[0].rescued = true;
+                        story.hud_droplet.sync_count(1);
+                        story.skip_opening(&hero);
+                    }
                     "east_foot" => {
                         let m0 = ws.mushrooms[1];
                         hero.teleport_to_xyz(m0.x - 1.5, m0.y + 0.5, m0.z + 1.5);
@@ -391,11 +445,11 @@ fn main() {
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&filename));
+                    draw(&hero, &env, &story, &hud_assets, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&filename));
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&path));
+                draw(&hero, &env, &story, &hud_assets, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&path));
             }
         } else {
             #[cfg(target_os = "emscripten")]
@@ -486,7 +540,7 @@ fn main() {
                         sound.play_breeze(0.86);
                     }
                 }
-                draw(&hero, &env, &story, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, dt, None);
+                draw(&hero, &env, &story, &hud_assets, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, dt, None);
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
@@ -499,5 +553,42 @@ fn main() {
             rl::CloseAudioDevice();
         }
         rl::CloseWindow();
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_camera_never_clips_underground_on_any_ch1_route_or_mountain_layer() {
+        let ws = world_spec::world_spec();
+        let mut samples: Vec<([f32; 3], String)> = vec![
+            ([0.0, scene::terrain(0.0, 0.0) + 0.5, 0.0], "Hub".into()),
+            ([-72.0, scene::terrain(-72.0, 45.0) + 0.5, 45.0], "West Reed Island".into()),
+            ([-134.0, 11.2, -16.0], "West Root Bridge".into()),
+            ([-124.0, scene::terrain(-124.0, -140.0) + 0.5, -140.0], "NW Sunken Bowl".into()),
+            ([-98.0, scene::terrain(-98.0, -208.0) + 0.5, -208.0], "NW Music Hilltop".into()),
+            ([0.0, 15.5, -56.0], "North Upper Spring".into()),
+        ];
+        for cp in &ws.mountain_layers {
+            samples.push(([cp.end[0], cp.end[1] + 0.5, cp.end[2]], format!("East L{:02}", cp.layer)));
+        }
+        let expected_dir = V::new(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
+        for (target, label) in samples {
+            let (cam, _) = camera(target, 0.12, 16.0 / 10.0);
+            let actual_dir = (cam.position - cam.target).normalize();
+            assert!(
+                (actual_dir - expected_dir).length() < 0.001,
+                "{label}: camera viewing angle drifted!"
+            );
+            let ground_at_cam = scene::terrain(cam.position.x, cam.position.z);
+            assert!(
+                cam.position.y >= ground_at_cam + 2.0,
+                "{label}: camera clipped near terrain (cam_y={:.2}, ground_y={:.2})",
+                cam.position.y,
+                ground_at_cam
+            );
+        }
     }
 }

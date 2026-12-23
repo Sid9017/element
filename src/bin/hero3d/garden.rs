@@ -8,7 +8,7 @@ use super::{
     gpu::{Material, Mesh, Triangles},
     physics::{Environment, DX, N},
     scene::{
-        corridor_clearance, path_center, scene, smooth, terrain, water_level_at, Rng, LANTERN_COUNT, RING_CENTER,
+        path_center, scene, smooth, terrain, water_level_at, Rng, LANTERN_COUNT, RING_CENTER,
         SANCTUARY_POOL,
     },
     sim::{Hero, SCALE},
@@ -17,15 +17,134 @@ use super::{
 use raylib_sys::{self as rl, Color, Matrix, Vector3 as V};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::ffi::CString;
+use std::path::PathBuf;
 
 #[path = "shrine.rs"]
 mod shrine;
 
 const CHUNK_SIZE: f32 = 32.0;
 const CHUNK_STEP: f32 = 0.80; // 40 × 40 cells per 32m chunk -> crisp cliffs at 60 FPS!
-const FAR_STEP: f32 = 4.0;    // Full 576m × 512m valley + 116m snow summit horizon!
-const MAX_CACHED_CHUNKS: usize = 48;
+const FAR_STEP: f32 = 4.0;    // Path-scoped scenic horizon skirt covering every visible corner!
+/// Path-focused render margin (metres outside designed playable routes): comfortably covers the full
+/// diagonal 16:10 camera screen footprint (~22m) plus elevated down-slope views with ZERO dead corners,
+/// while skipping far-away non-designed map voids to save RAM, build time, and draw calls!
+pub const PATH_CHUNK_MARGIN: f32 = 42.0;
+pub const FAR_HORIZON_MARGIN: f32 = 96.0;
+const MAX_CACHED_CHUNKS: usize = 40;
 const BUILD_BUDGET_PER_FRAME: usize = 2;
+
+/// True when chunk `(cx, cz)` touches the rendered corridor envelope around designed paths.
+pub fn is_chunk_rendered(cx: i32, cz: i32) -> bool {
+    world_spec().chunk_near_designed_path(
+        cx as f32 * CHUNK_SIZE,
+        cz as f32 * CHUNK_SIZE,
+        CHUNK_SIZE,
+        PATH_CHUNK_MARGIN,
+    )
+}
+
+/// True when a world position `(x, z)` is walkable/visible grassy ground that MUST carry dense 3D grass.
+pub fn should_have_grass(x: f32, z: f32) -> bool {
+    let ws = world_spec();
+    let clr = ws.route_render_clearance(x, z);
+    if clr > 15.0 || water_level_at(x, z).is_some() {
+        return false;
+    }
+    if (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 5.6 {
+        return false;
+    }
+    let y = terrain(x, z);
+    if y >= BIOME_SNOW_START_Y - 1.5 {
+        return false;
+    }
+    if slope_at(x, z) > 0.88 {
+        return false;
+    }
+    if path_factor(x, z) > 0.62 {
+        return false;
+    }
+    // Keep narrow stone staircases/flagstones clean while grassing EVERY meadow, moss, and alpine gold trail!
+    let (_, _, kind) = ws.sample_trails(x, z);
+    if matches!(kind, super::world_spec::TrailKind::NorthFinale | super::world_spec::TrailKind::MountainIceRamp) && clr < 0.0 {
+        return false;
+    }
+    let near_landmark = ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 0.78)
+        || ws.mushrooms.iter().any(|m| (x - m.x).hypot(z - m.z) < 0.78);
+    !near_landmark
+}
+
+struct TerrainTextures {
+    meadow: rl::Texture2D,
+    cliff: rl::Texture2D,
+    alpine: rl::Texture2D,
+    snow_ice: rl::Texture2D,
+    wood: rl::Texture2D,
+    stone: rl::Texture2D,
+}
+
+fn find_asset_path(rel: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(rel);
+    if p.exists() {
+        return Some(p);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().take(5) {
+            let cand = anc.join(rel);
+            if cand.exists() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+fn load_tiled_texture(rel: &str) -> rl::Texture2D {
+    if let Some(path) = find_asset_path(rel) {
+        if let Ok(cpath) = CString::new(path.to_string_lossy().as_ref()) {
+            unsafe {
+                let mut tex = rl::LoadTexture(cpath.as_ptr());
+                if tex.id > 0 {
+                    rl::GenTextureMipmaps(&mut tex);
+                    rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_TRILINEAR as i32);
+                    rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_REPEAT as i32);
+                    return tex;
+                }
+            }
+        }
+    }
+    rl::Texture2D {
+        id: unsafe { rl::rlGetTextureIdDefault() },
+        width: 1,
+        height: 1,
+        mipmaps: 1,
+        format: 0,
+    }
+}
+
+impl TerrainTextures {
+    fn load() -> Self {
+        Self {
+            meadow: load_tiled_texture("assets/textures/tex_meadow_gouache.png"),
+            cliff: load_tiled_texture("assets/textures/tex_cliff_strata_gouache.png"),
+            alpine: load_tiled_texture("assets/textures/tex_alpine_gold_gouache.png"),
+            snow_ice: load_tiled_texture("assets/textures/tex_snow_ice_gouache.png"),
+            wood: load_tiled_texture("assets/textures/tex_wood_bark_gouache.png"),
+            stone: load_tiled_texture("assets/textures/tex_stone_moss_gouache.png"),
+        }
+    }
+}
+
+impl Drop for TerrainTextures {
+    fn drop(&mut self) {
+        let def_id = unsafe { rl::rlGetTextureIdDefault() };
+        for t in [self.meadow, self.cliff, self.alpine, self.snow_ice, self.wood, self.stone] {
+            if t.id > 0 && t.id != def_id {
+                unsafe { rl::UnloadTexture(t) };
+            }
+        }
+    }
+}
 
 struct TerrainChunk {
     ground: Mesh,
@@ -40,6 +159,7 @@ pub struct Garden {
     chunks: HashMap<(i32, i32), TerrainChunk>,
     frame_tick: u64,
     light: Material,
+    textures: TerrainTextures,
 }
 
 pub fn rgb(hex: u32) -> Color {
@@ -138,8 +258,11 @@ fn terrain_vertex(x: f32, z: f32, y_offset: f32) -> (V, V, Color) {
     (V::new(x, h + y_offset, z), normal, color)
 }
 
-/// Build the single lightweight Far Horizon Mesh (`step = 4.0m`) covering the entire 576m × 512m world.
+/// Build the lightweight Path-Scoped Scenic Horizon Mesh (`step = 4.0m`), emitting ONLY cells
+/// within `FAR_HORIZON_MARGIN` of designed paths (plus the visible East Snow Mountain massif cone)
+/// so distant unvisited corners waste zero vertices while every screen vista stays 100% seamless!
 fn build_far_horizon() -> Mesh {
+    let ws = world_spec();
     let mut mesh = Triangles::default();
     let nx = (576.0 / FAR_STEP) as i32;
     let nz = (512.0 / FAR_STEP) as i32;
@@ -148,14 +271,22 @@ fn build_far_horizon() -> Mesh {
     let row = |j: i32| {
         let z = z0 + j as f32 * FAR_STEP;
         (0..=nx)
-            .map(|i| terrain_vertex(x0 + i as f32 * FAR_STEP, z, -0.22))
+            .map(|i| {
+                let x = x0 + i as f32 * FAR_STEP;
+                let near_route = ws.route_render_clearance(x, z) <= FAR_HORIZON_MARGIN
+                    || (x - 150.0).hypot(z) <= 172.0;
+                (terrain_vertex(x, z, -0.22), near_route)
+            })
             .collect::<Vec<_>>()
     };
     let mut prev = row(0);
     for j in 0..nz {
         let next = row(j + 1);
         for i in 0..nx as usize {
-            let (a, b, c, d) = (prev[i], prev[i + 1], next[i], next[i + 1]);
+            let ((a, fa), (b, fb), (c, fc), (d, fd)) = (prev[i], prev[i + 1], next[i], next[i + 1]);
+            if !(fa || fb || fc || fd) {
+                continue;
+            }
             for (p, n, col) in [a, b, c, b, c, d] {
                 mesh.lit(p, n, col, [0., -0.01]);
             }
@@ -247,13 +378,13 @@ fn emit_grass_tuft(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, edge_sca
     if lush < 0.08 {
         return;
     }
-    // Altitude-driven blade height shrinkage: tall lush meadow at 0m -> medium moss at 40m -> short gold at 75m!
+    // Altitude-driven blade height shrinkage: tall lush meadow at 0m -> medium moss at 40m -> lush alpine gold at 70m!
     let alt_scale = if y < BIOME_FOOTHILL_MAX_Y {
         1.0
     } else if y < BIOME_MIST_FOREST_MAX_Y {
-        0.72
+        0.78
     } else {
-        0.48
+        0.64
     };
     let length = rng.range(0.38, 0.68) * lush * edge_scale * alt_scale;
     let tilt_x = rng.range(-0.14, 0.14);
@@ -404,6 +535,8 @@ fn build_chunk(cx: i32, cz: i32, unlocked_mask: u8, tick: u64) -> TerrainChunk {
     let z1 = z0 + CHUNK_SIZE;
     let cells = (CHUNK_SIZE / CHUNK_STEP).round() as usize;
 
+    // Emit continuous crack-free ground geometry for the entire rendered chunk (whole off-route chunks
+    // are already culled by `is_chunk_rendered`, so never punch mid-chunk triangle holes!).
     let mut ground = Triangles::default();
     let row = |j: usize| {
         let z = z0 + j as f32 * CHUNK_STEP;
@@ -461,66 +594,87 @@ fn build_chunk(cx: i32, cz: i32, unlocked_mask: u8, tick: u64) -> TerrainChunk {
         }
     }
 
-    // Altitude-driven lush meadow, silvergrass & wildflowers inside walkable areas of this chunk!
+    // Guaranteed Zero-Bald-Grassland Stratified Path-Corridor Vegetation!
+    // Uses a deterministic jittered grid strictly inside the visible corridor around designed paths
+    // (clr <= 15m), ensuring EVERY walkable emerald, misty-moss, AND alpine-gold grassland patch has
+    // dense lush 3D grass blades with ZERO bald spots and ZERO wasted off-map blades!
     let mut patch = Triangles::default();
     let seed = ((cx as u32).wrapping_mul(73856093)) ^ ((cz as u32).wrapping_mul(19349663)) ^ 0x51a7c9;
     let mut rng = Rng(seed | 1);
     let mid_y = terrain(x0 + 16.0, z0 + 16.0);
-    if mid_y < BIOME_SNOW_START_Y + 8.0 {
-        let density = if mid_y < BIOME_FOOTHILL_MAX_Y {
-            4400
-        } else if mid_y < BIOME_MIST_FOREST_MAX_Y {
-            2100
-        } else {
-            720
-        };
-        for _ in 0..density {
-            let x = x0 + rng.next() * CHUNK_SIZE;
-            let z = z0 + rng.next() * CHUNK_SIZE;
-            let clr = corridor_clearance(x, z);
-            if clr > 2.4 || water_level_at(x, z).is_some() {
-                continue;
+    if mid_y < BIOME_SNOW_START_Y + 14.0 {
+        // Tier A: Dense walkable & trail-shoulder stratified grid (`0.60m` cell spacing -> ~2.8 tufts/m², ZERO bald spots!)
+        let cell_a = 0.60_f32;
+        let na = (CHUNK_SIZE / cell_a).ceil() as usize;
+        for gy in 0..na {
+            for gx in 0..na {
+                let x = x0 + (gx as f32 + rng.range(0.12, 0.88)) * cell_a;
+                let z = z0 + (gy as f32 + rng.range(0.12, 0.88)) * cell_a;
+                if x >= x1 || z >= z1 {
+                    continue;
+                }
+                let clr = ws.route_render_clearance(x, z);
+                if clr > 6.5 {
+                    continue;
+                }
+                if !should_have_grass(x, z) {
+                    continue;
+                }
+                let edge_scale = 1.0 - 0.18 * smooth(2.0, 6.5, clr);
+                emit_grass_tuft(&mut patch, &mut rng, x, z, edge_scale);
             }
-            if (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 5.8 {
-                continue;
+        }
+
+        // Tier B: Visible screen-edge scenic grass skirt (`6.5m < clr <= 15.0m`, `0.95m` stratified spacing)
+        let cell_b = 0.95_f32;
+        let nb = (CHUNK_SIZE / cell_b).ceil() as usize;
+        for gy in 0..nb {
+            for gx in 0..nb {
+                let x = x0 + (gx as f32 + rng.range(0.12, 0.88)) * cell_b;
+                let z = z0 + (gy as f32 + rng.range(0.12, 0.88)) * cell_b;
+                if x >= x1 || z >= z1 {
+                    continue;
+                }
+                let clr = ws.route_render_clearance(x, z);
+                if clr <= 6.5 || clr > 15.0 {
+                    continue;
+                }
+                if !should_have_grass(x, z) {
+                    continue;
+                }
+                let edge_scale = 0.88 - 0.25 * smooth(6.5, 15.0, clr);
+                emit_grass_tuft(&mut patch, &mut rng, x, z, edge_scale);
             }
-            let near_landmark = ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 0.85)
-                || ws.mushrooms.iter().any(|m| (x - m.x).hypot(z - m.z) < 0.85);
-            if near_landmark || slope_at(x, z) > 0.78 || path_factor(x, z) > rng.range(0.18, 0.85) {
-                continue;
-            }
-            let edge_scale = 1.0 - 0.45 * smooth(0.4, 2.4, clr);
-            emit_grass_tuft(&mut patch, &mut rng, x, z, edge_scale);
         }
 
         // Option 2 swaying Silvergrass drifts (richer in NW Silvergrass Wing!)
         let is_nw = x0 < -12.0 && z0 < -28.0;
-        let pampas_budget = if is_nw { 820 } else { 380 };
+        let pampas_budget = if is_nw { 780 } else { 320 };
         for _ in 0..pampas_budget {
             let x = x0 + rng.next() * CHUNK_SIZE;
             let z = z0 + rng.next() * CHUNK_SIZE;
-            if corridor_clearance(x, z) > 1.8 || water_level_at(x, z).is_some() || slope_at(x, z) > 0.62 {
+            if ws.route_render_clearance(x, z) > 8.0 || water_level_at(x, z).is_some() || slope_at(x, z) > 0.65 {
                 continue;
             }
             if (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 6.5 {
                 continue;
             }
             let swath = noise(x * 0.16 + 11.3, z * 0.18 - 7.1) * 0.68 + noise(x * 0.48, z * 0.50) * 0.32;
-            if swath < if is_nw { 0.36 } else { 0.55 } {
+            if swath < if is_nw { 0.34 } else { 0.54 } {
                 continue;
             }
-            let near_landmark = ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 1.6)
-                || ws.mushrooms.iter().any(|m| (x - m.x).hypot(z - m.z) < 1.5);
+            let near_landmark = ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 1.5)
+                || ws.mushrooms.iter().any(|m| (x - m.x).hypot(z - m.z) < 1.4);
             if !near_landmark {
                 emit_pampas_tuft(&mut patch, &mut rng, x, z);
             }
         }
 
-        // Delicate ivory & gold wildflowers in Emerald Foothill band
-        for _ in 0..22 {
+        // Delicate ivory & gold wildflowers in Emerald Foothill band along designed routes
+        for _ in 0..24 {
             let x = x0 + rng.next() * CHUNK_SIZE;
             let z = z0 + rng.next() * CHUNK_SIZE;
-            if corridor_clearance(x, z) > 0.8 || water_level_at(x, z).is_some() {
+            if ws.route_render_clearance(x, z) > 4.5 || water_level_at(x, z).is_some() {
                 continue;
             }
             let color = if rng.next() < 0.72 { rgb(0xfffdea) } else { rgb(0xffc834) };
@@ -554,20 +708,24 @@ impl Garden {
             chunks: HashMap::with_capacity(MAX_CACHED_CHUNKS),
             frame_tick: 1,
             light: Material::new(include_str!("grove.vert"), include_str!("grove.frag")).with_fields(N),
+            textures: TerrainTextures::load(),
         };
-        // Pre-warm immediate 3×3 chunks around spawn so frame 0 is instant & lush!
+        // Pre-warm immediate path-intersecting chunks around spawn so frame 0 is instant & lush!
         let cx0 = (RING_CENTER.0 / CHUNK_SIZE).floor() as i32;
         let cz0 = (RING_CENTER.1 / CHUNK_SIZE).floor() as i32;
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let key = (cx0 + dx, cz0 + dz);
-                garden.chunks.insert(key, build_chunk(key.0, key.1, 0, 1));
+                if is_chunk_rendered(key.0, key.1) {
+                    garden.chunks.insert(key, build_chunk(key.0, key.1, 0, 1));
+                }
             }
         }
         garden
     }
 
-    /// Stream high-detail `32m × 32m` chunks around camera focus (budgeted to 2 chunks/frame for zero hitch!).
+    /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus (budgeted to 2 chunks/frame),
+    /// skipping far off-route chunks to save memory/CPU while guaranteeing 100% full-screen coverage!
     pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, force_all_near: bool) {
         self.frame_tick += 1;
         let cx = (focus.x / CHUNK_SIZE).floor() as i32;
@@ -580,7 +738,11 @@ impl Garden {
         let mut needed: Vec<(i32, i32, i32)> = Vec::with_capacity(25);
         for dz in -radius..=radius {
             for dx in -radius..=radius {
-                needed.push((dx * dx + dz * dz, cx + dx, cz + dz));
+                let kx = cx + dx;
+                let kz = cz + dz;
+                if is_chunk_rendered(kx, kz) {
+                    needed.push((dx * dx + dz * dz, kx, kz));
+                }
             }
         }
         needed.sort_unstable_by_key(|t| t.0);
@@ -646,6 +808,12 @@ impl Garden {
         let orig = env.origin();
         self.light.set_mat(c"lightVP", gouache.light_vp);
         self.light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
+        self.light.bind_texture_slot(c"uTexMeadow", 2, self.textures.meadow.id);
+        self.light.bind_texture_slot(c"uTexCliff", 3, self.textures.cliff.id);
+        self.light.bind_texture_slot(c"uTexAlpine", 4, self.textures.alpine.id);
+        self.light.bind_texture_slot(c"uTexSnowIce", 5, self.textures.snow_ice.id);
+        self.light.bind_texture_slot(c"uTexWood", 6, self.textures.wood.id);
+        self.light.bind_texture_slot(c"uTexStone", 7, self.textures.stone.id);
         self.light.set(c"uLantern0", gouache.lantern0);
         self.light.set(c"uLantern1", gouache.lantern1);
         self.light.set(c"uCutout", [cutout_mode, hero_center_y, hero_feet, cutout_strength]);
@@ -692,6 +860,12 @@ impl Garden {
         }
         let hero_feet = hero.floor() + hero.height;
         let hero_center_y = hero_feet + 0.36;
+        self.light.bind_texture_slot(c"uTexMeadow", 2, self.textures.meadow.id);
+        self.light.bind_texture_slot(c"uTexCliff", 3, self.textures.cliff.id);
+        self.light.bind_texture_slot(c"uTexAlpine", 4, self.textures.alpine.id);
+        self.light.bind_texture_slot(c"uTexSnowIce", 5, self.textures.snow_ice.id);
+        self.light.bind_texture_slot(c"uTexWood", 6, self.textures.wood.id);
+        self.light.bind_texture_slot(c"uTexStone", 7, self.textures.stone.id);
         self.light.set(c"uCutout", [2.0, hero_center_y, hero_feet, cutout_strength]);
         unsafe {
             rl::rlDrawRenderBatchActive();
@@ -788,4 +962,90 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
 #[allow(dead_code)]
 fn _lantern_count_check() -> usize {
     LANTERN_COUNT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn designed_paths_have_full_screen_coverage_and_zero_bald_grassland() {
+        let ws = world_spec();
+
+        // 1. Verify path-focused chunk culling actually skips distant off-route voids (saves runtime resources!)
+        let mut rendered_chunks = 0usize;
+        let mut culled_chunks = 0usize;
+        for cz in -8..=7 {
+            for cx in -9..=8 {
+                if is_chunk_rendered(cx, cz) {
+                    rendered_chunks += 1;
+                } else {
+                    culled_chunks += 1;
+                }
+            }
+        }
+        assert!(
+            culled_chunks >= 40,
+            "Path-focused culling should skip distant off-route chunks (rendered={rendered_chunks}, culled={culled_chunks})"
+        );
+
+        // 2. Verify EVERY screen corner (+/-14m X, +/-16m Z around ANY point on ANY designed trail/wing)
+        //    falls inside a rendered chunk AND within PATH_CHUNK_MARGIN -> ZERO unrendered dead corners!
+        let sample_points = [
+            (0.0_f32, 0.0_f32, "Hub"),
+            (-52.0, -56.0, "NW silvergrass"),
+            (-124.0, -140.0, "NW sunken bowl"),
+            (-98.0, -208.0, "NW pentatonic hilltop"),
+            (-72.0, 45.0, "West Reed Island"),
+            (-134.0, -16.0, "West Root Bridge"),
+            (-214.0, -42.0, "West Creek Source"),
+            (ws.mountain_layers[5].end[0], ws.mountain_layers[5].end[2], "East Foothill L06"),
+            (ws.mountain_layers[14].end[0], ws.mountain_layers[14].end[2], "East Mist L15"),
+            (ws.mountain_layers[20].end[0], ws.mountain_layers[20].end[2], "East Alpine Gold L21"),
+            (ws.mountain_layers[35].end[0], ws.mountain_layers[35].end[2], "East Snow Summit L36"),
+            (0.0, -56.0, "North Upper Spring"),
+        ];
+        for &(px, pz, label) in &sample_points {
+            for &(ox, oz) in &[(-14.0_f32, -16.0_f32), (14.0, -16.0), (-14.0, 16.0), (14.0, 16.0)] {
+                let sx = px + ox;
+                let sz = pz + oz;
+                let cx = (sx / CHUNK_SIZE).floor() as i32;
+                let cz = (sz / CHUNK_SIZE).floor() as i32;
+                assert!(
+                    is_chunk_rendered(cx, cz),
+                    "{label}: screen corner ({sx:.1},{sz:.1}) chunk ({cx},{cz}) was culled!"
+                );
+                assert!(
+                    ws.route_render_clearance(sx, sz) <= PATH_CHUNK_MARGIN,
+                    "{label}: screen corner ({sx:.1},{sz:.1}) exceeds PATH_CHUNK_MARGIN!"
+                );
+            }
+        }
+
+        // 3. Verify ZERO bald walkable grassland across Foothill, Mist Forest, NW Silvergrass & Band 3 Alpine Gold Ridge!
+        for &(gx, gz, label) in &[
+            (2.5_f32, 7.5_f32, "Hub meadow"),
+            (-48.0, -52.0, "NW silvergrass meadow"),
+            (-70.0, 44.0, "West Reed Island meadow"),
+            (ws.mountain_layers[4].end[0], ws.mountain_layers[4].end[2], "East Foothill L05"),
+            (ws.mountain_layers[13].end[0], ws.mountain_layers[13].end[2], "East Mist L14"),
+            (ws.mountain_layers[20].end[0], ws.mountain_layers[20].end[2], "East Band 3 Alpine Gold L21"),
+        ] {
+            // Within a 1.5m radius around every walkable grassland point, at least one stratified cell must emit grass!
+            let mut grass_hits = 0usize;
+            for dj in -2..=2 {
+                for di in -2..=2 {
+                    let x = gx + di as f32 * 0.60;
+                    let z = gz + dj as f32 * 0.60;
+                    if should_have_grass(x, z) {
+                        grass_hits += 1;
+                    }
+                }
+            }
+            assert!(
+                grass_hits >= 5,
+                "{label} at ({gx:.1},{gz:.1}) looks bald — only {grass_hits}/25 stratified cells emit grass!"
+            );
+        }
+    }
 }

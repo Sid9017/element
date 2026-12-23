@@ -13,6 +13,12 @@ in float propAux;
 in vec4 vLightSpace;
 
 uniform sampler2D uShadow;
+uniform sampler2D uTexMeadow;
+uniform sampler2D uTexCliff;
+uniform sampler2D uTexAlpine;
+uniform sampler2D uTexSnowIce;
+uniform sampler2D uTexWood;
+uniform sampler2D uTexStone;
 uniform vec4 player;
 uniform vec4 forms;
 uniform vec4 grid;
@@ -26,6 +32,24 @@ uniform vec4 uCutout;
 out vec4 finalColor;
 
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
+
+// Dual-scale anti-tiling planar sampler so hand-painted gouache brushstrokes never repeat visibly!
+vec3 sampleDualPlanar(sampler2D tex, vec2 uv) {
+    vec3 a = texture(tex, uv).rgb;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    vec3 b = texture(tex, rot * uv * 0.47 + vec2(0.37, 0.71)).rgb;
+    return mix(a, b, 0.34);
+}
+
+// Crisp triplanar hand-painted matte-gouache sampler (zero UV stretching on steep slopes & cliff walls!)
+vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 N, float scale) {
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 0.0001);
+    vec3 tx = texture(tex, pos.zy * scale).rgb;
+    vec3 ty = sampleDualPlanar(tex, pos.xz * scale);
+    vec3 tz = texture(tex, pos.xy * scale).rgb;
+    return tx * w.x + ty * w.y + tz * w.z;
+}
 
 float hash(vec2 p) {
     vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
@@ -190,38 +214,42 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
     float snowCap = smoothstep(80.0, 92.0, pos.y) * smoothstep(0.45, 0.82, N.y);
 
     if (matId > -0.225) {
-        float grain = fbm(pos.xz * 1.8 + vec2(pos.y * 1.1, -pos.y * 0.9));
-        vec3 stone = baseCol * mix(0.90, 1.09, grain);
+        vec3 stoneTex = sampleTriplanar(uTexStone, pos, N, 0.24);
+        vec3 snowTex = sampleTriplanar(uTexSnowIce, pos, N, 0.18);
+        vec3 stone = mix(stoneTex, stoneTex * baseCol * 1.42, 0.38);
         float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
-        float mossMask = smoothstep(0.56, 0.88, N.y + (mossNoise - 0.50) * 0.48)
-                       * smoothstep(0.32, 0.78, mossNoise)
+        float mossMask = smoothstep(0.62, 0.90, N.y + (mossNoise - 0.50) * 0.42)
+                       * smoothstep(0.36, 0.78, mossNoise)
                        * (1.0 - smoothstep(65.0, 84.0, pos.y));
-        vec3 mossCol = mix(vec3(0.36, 0.60, 0.22), vec3(0.54, 0.76, 0.28), grain);
-        stone = mix(stone, mossCol, mossMask * 0.78);
-        stone = mix(stone, vec3(0.95, 0.97, 0.99), snowCap * 0.92);
+        vec3 meadowTex = sampleDualPlanar(uTexMeadow, pos.xz * 0.22);
+        stone = mix(stone, meadowTex * vec3(0.95, 1.04, 0.85), mossMask * 0.62);
+        stone = mix(stone, snowTex, snowCap * 0.94);
         float ao = mix(0.68, 1.0, clamp(aux, 0.0, 1.0));
         return stone * lightCol * ao + stone * lanternGlow;
     }
 
     if (matId > -0.35) {
-        float angleCoord = pos.x * 2.1 + pos.z * 1.9;
-        float furrow = fbm(vec2(angleCoord * 2.4, pos.y * 1.25));
-        vec3 bark = mix(baseCol * vec3(0.70, 0.64, 0.60), baseCol * vec3(1.14, 1.08, 0.96), smoothstep(0.28, 0.74, furrow));
-        bark = mix(bark, vec3(0.95, 0.97, 0.99), snowCap * 0.85);
-        float ao = mix(0.60, 1.0, clamp(aux, 0.0, 1.0));
+        vec3 woodTex = sampleTriplanar(uTexWood, pos, N, 0.22);
+        vec3 snowTex = sampleTriplanar(uTexSnowIce, pos, N, 0.18);
+        vec3 bark = mix(woodTex, woodTex * baseCol * 1.55, 0.34);
+        bark = mix(bark, snowTex, snowCap * 0.88);
+        float ao = mix(0.62, 1.0, clamp(aux, 0.0, 1.0));
         return bark * lightCol * ao + bark * lanternGlow;
     }
 
+    vec3 brushTex = sampleTriplanar(uTexMeadow, pos, N, 0.36);
+    vec3 snowBrush = sampleTriplanar(uTexSnowIce, pos, N, 0.24);
     float leafDapple = fbm(pos.xz * 2.1 + vec2(pos.y * 1.6, -pos.y * 1.3));
-    vec3 deepCanopy = baseCol * vec3(0.46, 0.66, 0.64);
-    vec3 midCanopy = baseCol * mix(vec3(0.92, 0.98, 0.82), vec3(1.08, 1.10, 0.84), leafDapple);
-    vec3 sunLeaf = mix(baseCol * vec3(1.16, 1.20, 0.78), vec3(0.76, 0.90, 0.36), 0.35);
+    vec3 paintedBase = mix(baseCol, brushTex * (baseCol * 1.65 + vec3(0.14)), 0.56);
+    vec3 deepCanopy = paintedBase * vec3(0.46, 0.66, 0.68);
+    vec3 midCanopy = paintedBase * mix(vec3(0.92, 0.98, 0.84), vec3(1.10, 1.12, 0.88), leafDapple);
+    vec3 sunLeaf = mix(paintedBase * vec3(1.16, 1.20, 0.82), vec3(0.76, 0.90, 0.38), 0.30);
     float cLit = smoothstep(-0.20, 0.34, ndl + (leafDapple - 0.5) * 0.20) * mix(0.45, 1.0, shadow);
     float cTop = smoothstep(0.36, 0.80, ndl + N.y * 0.22) * shadow;
     vec3 col = mix(deepCanopy, midCanopy, cLit);
-    col = mix(col, sunLeaf, cTop * 0.52);
-    float leafSnow = smoothstep(82.0, 96.0, pos.y) * smoothstep(0.58, 0.90, N.y);
-    col = mix(col, vec3(0.95, 0.98, 1.00), leafSnow * 0.48);
+    col = mix(col, sunLeaf, cTop * 0.44);
+    float leafSnow = smoothstep(82.0, 96.0, pos.y) * smoothstep(0.56, 0.88, N.y);
+    col = mix(col, snowBrush, leafSnow * 0.72);
     float crownAO = mix(0.74, 1.02, clamp(aux, 0.0, 1.0));
     return col * crownAO + col * lanternGlow;
 }
@@ -316,26 +344,48 @@ void main() {
             windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.20);
             color = windLit + pigment * lanternGlow;
         } else if (isIce) {
-            // WPE GlazeIce: crisp translucent pale-cyan alpine ice sheen!
+            // WPE GlazeIce: hand-painted matte-gouache glacial ice strokes + crisp translucent rim!
             vec3 V = normalize(camPos.xyz - world);
             float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
-            float streak = noise(p * 2.6 + vec2(world.y * 0.8, 0.0));
-            vec3 iceCol = mix(vec3(0.72, 0.91, 0.98), vec3(0.92, 0.98, 1.00), smoothstep(0.35, 0.78, streak));
+            vec3 iceTex = sampleTriplanar(uTexSnowIce, world, N, 0.16);
+            vec3 iceCol = mix(iceTex * vec3(0.84, 0.98, 1.04), vec3(0.72, 0.92, 0.99), 0.26);
             color = iceCol * gLight + vec3(0.24, 0.36, 0.42) * fresnel * sunVis + iceCol * lanternGlow;
         } else {
-            // Terrain with automatic altitude snow blanket & wind-scoured alpine rock!
-            vec3 groundPig = pigment;
+            // Full Hand-Painted Matte-Gouache Triplanar Terrain:
+            //   - Flat valley/forest -> hand-painted meadow turf (`uTexMeadow`)
+            //   - Alpine Gold Ridge (56..86m) & NW Silvergrass -> hand-painted golden highland turf (`uTexAlpine`)
+            //   - EVERY sloped hillside & cliff bank (N.y < 0.90) -> full triplanar layered mossy cliff strata (`uTexCliff`)!
+            //   - High-altitude snow/ice (>= 80m) -> hand-painted snowdrifts & glacial ice (`uTexSnowIce`)!
+            vec3 meadowTex = sampleDualPlanar(uTexMeadow, p * 0.13);
+            vec3 alpineTex = sampleDualPlanar(uTexAlpine, p * 0.13);
+            vec3 cliffTex  = sampleTriplanar(uTexCliff, world, N, 0.14);
+            vec3 snowTex   = sampleTriplanar(uTexSnowIce, world, N, 0.11);
+
+            float nwGold = smoothstep(-18.0, -48.0, world.x) * smoothstep(-36.0, -68.0, world.z) * (1.0 - smoothstep(26.0, 38.0, world.y));
+            float alpineBand = max(smoothstep(48.0, 62.0, world.y), nwGold * 0.62);
+            float mistCool = smoothstep(22.0, 34.0, world.y) * (1.0 - smoothstep(50.0, 62.0, world.y));
+            vec3 flatTex = mix(meadowTex, alpineTex, alpineBand);
+            flatTex = mix(flatTex, flatTex * vec3(0.78, 0.92, 0.88), mistCool * 0.45);
+            // Gently harmonize painted texture with biome & dirt-path vertex color while preserving full brushstroke detail!
+            vec3 groundPig = mix(flatTex, flatTex * (pigment * 1.48 + vec3(0.18)), 0.36);
+
+            // Triplanar hand-painted mossy cliff strata on EVERY slope & cliff wall (eliminates flat bare slopes!)
+            float strataNoise = noise(p * 0.35 + vec2(world.y * 0.25, -world.y * 0.18));
+            float cliffMask = smoothstep(0.92, 0.68, N.y + (strataNoise - 0.5) * 0.08);
+            vec3 rockTinted = mix(cliffTex, cliffTex * vec3(0.82, 0.89, 0.98), smoothstep(56.0, 88.0, world.y) * 0.52);
+            groundPig = mix(groundPig, rockTinted, cliffMask);
+
+            // High-altitude hand-painted snow blanket & pale-cyan glacial ice veins
             float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
             float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
                            * smoothstep(0.42, 0.78, N.y + (snowNoise - 0.45) * 0.25);
-            // Subtle pale-cyan wind-glaze ice veins above +94m
             float iceVein = smoothstep(93.0, 102.0, world.y) * smoothstep(0.62, 0.86, sin(p.x * 0.22 + p.y * 0.19) * 0.5 + 0.5);
-            groundPig = mix(groundPig, vec3(0.95, 0.97, 0.99), snowMask);
-            groundPig = mix(groundPig, vec3(0.76, 0.92, 0.98), iceVein * 0.55);
+            groundPig = mix(groundPig, snowTex, snowMask);
+            groundPig = mix(groundPig, mix(snowTex, vec3(0.74, 0.92, 0.99), 0.38), iceVein * 0.55);
 
             vec3 baseGround = groundPig * gLight;
             float flatGrass = smoothstep(0.84, 0.96, N.y) * (1.0 - snowMask) * (1.0 - smoothstep(50.0, 68.0, world.y));
-            vec3 subtleWave = mix(baseGround, vec3(0.46, 0.78, 0.32), bandMid * flatGrass * sunVis * 0.05);
+            vec3 subtleWave = mix(baseGround, baseGround * vec3(1.06, 1.12, 0.96), bandMid * flatGrass * sunVis * 0.22);
             color = subtleWave + groundPig * lanternGlow;
         }
     }

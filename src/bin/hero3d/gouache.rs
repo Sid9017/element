@@ -551,6 +551,8 @@ fn build_ch1_instances() -> Vec<PropInstance> {
     ch1_layout()
         .placements
         .iter()
+        // Waterwheel is rendered dynamically in `populate_dynamic_instances` so it rotates smoothly when activated!
+        .filter(|p| p.kind != PropKind::Waterwheel)
         .map(|p| {
             let pos = V::new(p.x, p.y, p.z);
             let rot = V::new(p.rot[0], p.rot[1], p.rot[2]);
@@ -580,16 +582,20 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         });
     };
 
-    // Dynamic Bounce-Cap Mushrooms (red foothill/mid-mountain & ice-tinted alpine Frost Mushrooms use Tripo GLB #20 until Tripo #34!)
+    // Dynamic Bounce-Cap Mushrooms (golden-angle diverse yaw + subtle organic tilt & scale!)
     for (i, sh) in enc.shrooms.iter().enumerate() {
         let (sxz_m, sy_m) = sh.pad.scale_factors();
-        let sy = MUSHROOM_BASE_SCALE_Y * sy_m;
-        let sxz = MUSHROOM_BASE_SCALE_XZ * sxz_m;
+        let var = 0.93 + (((i as f32 * 1.73).sin() * 0.5 + 0.5) * 0.14);
+        let sy = MUSHROOM_BASE_SCALE_Y * sy_m * var;
+        let sxz = MUSHROOM_BASE_SCALE_XZ * sxz_m * var;
+        let yaw = (i as f32 * 2.3999632 + 0.45).rem_euclid(std::f32::consts::TAU);
+        let pitch = (i as f32 * 2.1).sin() * 0.045;
+        let roll = (i as f32 * 1.7).cos() * 0.045;
         let tint_col = if sh.frost { [0.52, 0.96, 1.38] } else { [1.0, 1.0, 1.0] };
         push(
             PropKind::Mushroom,
             V::new(sh.x, sh.base_y - MUSHROOM_EMBED_M, sh.z),
-            V::new(0.0, i as f32 * 1.45 + 0.3, 0.0),
+            V::new(pitch, yaw, roll),
             V::new(sxz, sy, sxz),
             tint_col,
             2.4,
@@ -598,17 +604,18 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
 
     // West Creek Ridable Vine Wooden Rafts (`05_vine_wooden_raft.glb`)
     for (i, raft) in enc.rafts.iter().enumerate() {
+        let yaw = if i == 0 { 0.12 } else { std::f32::consts::PI - 0.16 };
         push(
             PropKind::VineRaft,
             V::new(raft.x, crate::scene::CREEK_WATER_LEVEL - 0.14, raft.z),
-            V::new(0.0, if i == 0 { 0.08 } else { -0.10 }, 0.0),
+            V::new(0.0, yaw, 0.0),
             V::new(1.12, 1.05, 1.12),
             [1.0, 1.0, 1.0],
             3.2,
         );
     }
 
-    // West Gorge Seesaw Wedge (`26_seesaw_log_wedge.glb`) & Waterwheel Mill (`27_wooden_waterwheel_mill.glb`)
+    // West Gorge Seesaw Wedge (`26_seesaw_log_wedge.glb`) & Live Spinning Waterwheel Mill (`27_wooden_waterwheel_mill.glb`)
     let ws = world_spec();
     let (wx, wz) = ws.west_wedge_pos;
     let tilt = if enc.west_wedge_flipped { 0.24 } else { -0.24 };
@@ -624,10 +631,10 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
     push(
         PropKind::Waterwheel,
         V::new(mx, terrain(mx, mz) - 0.12, mz),
-        V::new(0.0, 0.42, 0.0),
-        V::new(1.25, 1.25, 1.25),
+        V::new(enc.west_waterwheel_spin, 0.42, 0.0),
+        V::new(1.38, 1.38, 1.38),
         [1.0, 1.0, 1.0],
-        4.2,
+        4.5,
     );
 
     // West Gorge Rolling Counterweight Boulder (`12_rolling_counterweight_stone`)

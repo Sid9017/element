@@ -1018,9 +1018,9 @@ impl WorldSpec {
             LanternSpec { id: 4, x: nw_lantern_pos.0, y: nw_lantern_pos.1, z: nw_lantern_pos.2, is_hub_anchor: false },
         ];
 
-        // Build 32m spatial acceleration buckets for trails (with 20m margin so blending is seamless)
+        // Build 32m spatial acceleration buckets for trails (48m margin covers full screen PATH_CHUNK_MARGIN cleanly!)
         let mut trail_buckets = vec![Vec::new(); BUCKET_W * BUCKET_H];
-        let margin = 20.0_f32;
+        let margin = 48.0_f32;
         for (idx, seg) in trails.iter().enumerate() {
             let min_x = seg.ax.min(seg.bx) - seg.hw - margin;
             let max_x = seg.ax.max(seg.bx) + seg.hw + margin;
@@ -1092,10 +1092,10 @@ impl WorldSpec {
         let bz = (z / BUCKET_SIZE).floor() as i32;
         let bucket = &self.trail_buckets[bucket_idx(bx, bz)];
         if bucket.is_empty() {
-            // Smooth alpine outer backdrop hill rising outside playable paths
+            // Smooth alpine outer backdrop hill rising outside playable paths (far distance > 40m for path culling!)
             let radial = (x * 0.0042).hypot(z * 0.0045);
             let east_massif = smooth(18.0, 240.0, x) * (1.0 - smooth(70.0, 150.0, z.abs())) * 108.0;
-            return (18.0, (2.5 + east_massif + radial * 18.0).min(120.0), TrailKind::MainPath);
+            return (999.0, (2.5 + east_massif + radial * 18.0).min(120.0), TrailKind::MainPath);
         }
         let mut min_d = f32::INFINITY;
         let mut best_kind = TrailKind::MainPath;
@@ -1223,6 +1223,92 @@ impl WorldSpec {
             _ if y >= BIOME_MIST_FOREST_MAX_Y => SurfaceKind::Stone,
             _ => SurfaceKind::MeadowSoil,
         }
+    }
+
+    /// Signed distance outside the union of ALL designed playable paths, active 3D platforms,
+    /// water bodies, and interactive puzzle pockets (`<= 0.0` strictly inside playable envelope).
+    /// Used by Hero's corridor air-wall containment so players can NEVER wander off-route!
+    pub fn playable_corridor_clearance(&self, x: f32, z: f32, unlocked_mask: u8) -> f32 {
+        let (mut min_d, _, _) = self.sample_trails(x, z);
+
+        for wb in &self.water_bodies {
+            min_d = min_d.min(wb.sdf(x, z) - 0.85);
+        }
+        for p in &self.platforms {
+            if p.unlock_id != 0 && (unlocked_mask & (1 << p.unlock_id)) == 0 {
+                continue;
+            }
+            let dx = x - p.x;
+            let dz = z - p.z;
+            let (sy, cy) = (-p.yaw).sin_cos();
+            let lx = dx * cy - dz * sy;
+            let lz = dx * sy + dz * cy;
+            let qx = lx.abs() - p.rx;
+            let qz = lz.abs() - p.rz;
+            let pd = qx.max(0.0).hypot(qz.max(0.0)) + qx.max(qz).min(0.0);
+            min_d = min_d.min(pd - 0.85);
+        }
+
+        // Key designed puzzle pockets & interactive nodes so every puzzle stays comfortably reachable!
+        let mut pocket = |px: f32, pz: f32, r: f32| {
+            let d = (x - px).hypot(z - pz) - r;
+            if d < min_d {
+                min_d = d;
+            }
+        };
+        pocket(self.north_waterfall_cleft.0, self.north_waterfall_cleft.2, 5.5);
+        pocket(self.west_root_hollow.0, self.west_root_hollow.1, 4.5);
+        pocket(self.west_boulder_start.0, self.west_boulder_start.1, 4.5);
+        pocket(self.west_wedge_pos.0, self.west_wedge_pos.1, 4.5);
+        pocket(self.west_wheel_debris_pos.0, self.west_wheel_debris_pos.1, 4.5);
+        pocket(self.west_sluice_pos.0, self.west_sluice_pos.1, 4.5);
+        pocket(self.west_ring_start.0, self.west_ring_start.2, 4.2);
+        for &(rx, _, rz) in &self.west_rings {
+            pocket(rx, rz, 4.2);
+        }
+        pocket(self.nw_sluice_pos.0, self.nw_sluice_pos.1, 4.8);
+        pocket(self.nw_dry_basin_pos.0, self.nw_dry_basin_pos.1, 4.8);
+        pocket(self.nw_cage_pos.0, self.nw_cage_pos.1, 4.5);
+        pocket(self.nw_music_center.0, self.nw_music_center.1, 7.6);
+        for &(fx, _, fz) in &self.east_fragile_pillars {
+            pocket(fx, fz, 3.8);
+        }
+        pocket(self.east_slalom_start.0, self.east_slalom_start.2, 4.5);
+        for &(gx, _, gz, _) in &self.east_slalom_gates {
+            pocket(gx, gz, 4.5);
+        }
+        for sp in &self.sprites {
+            pocket(sp.x, sp.z, 4.0);
+        }
+        for l in &self.lanterns {
+            pocket(l.x, l.z, 3.8);
+        }
+        for m in &self.mushrooms {
+            pocket(m.x, m.z, 3.6);
+        }
+        min_d
+    }
+
+    /// Distance to any designed playable route (including unlockable shortcuts/docks),
+    /// used by path-focused terrain culling so ONLY path-visible areas + full screen margins are rendered!
+    pub fn route_render_clearance(&self, x: f32, z: f32) -> f32 {
+        self.playable_corridor_clearance(x, z, 0xFF)
+    }
+
+    /// True if any part of the `chunk_size × chunk_size` chunk starting at `(x0, z0)` lies within
+    /// `margin` metres of a designed playable path (guarantees zero unrendered dead corners in any screen
+    /// while skipping far-off non-designed map regions to save runtime memory and draw calls!).
+    pub fn chunk_near_designed_path(&self, x0: f32, z0: f32, chunk_size: f32, margin: f32) -> bool {
+        for j in 0..=4 {
+            let z = z0 + (j as f32 / 4.0) * chunk_size;
+            for i in 0..=4 {
+                let x = x0 + (i as f32 / 4.0) * chunk_size;
+                if self.route_render_clearance(x, z) <= margin {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Distance to nearest water surface rim if inside any water body.

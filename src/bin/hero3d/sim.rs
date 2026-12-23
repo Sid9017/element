@@ -317,6 +317,34 @@ impl Hero {
             0.0,
             false,
         );
+        // Strict Designed-Path Corridor Air-Wall: prevents Hero from leaving designed trails onto
+        // off-route un-grassed slopes while sliding smoothly along natural trail boundaries!
+        {
+            const CORRIDOR_AIRWALL_MARGIN: f32 = 0.28;
+            let ws = crate::world_spec::world_spec();
+            let clr = ws.playable_corridor_clearance(self.x, self.z, self.unlocked_platforms);
+            if clr > CORRIDOR_AIRWALL_MARGIN {
+                let old_clr = ws.playable_corridor_clearance(old_x, old_z, self.unlocked_platforms);
+                let eps = 0.45_f32;
+                let gx = ws.playable_corridor_clearance(self.x + eps, self.z, self.unlocked_platforms)
+                    - ws.playable_corridor_clearance(self.x - eps, self.z, self.unlocked_platforms);
+                let gz = ws.playable_corridor_clearance(self.x, self.z + eps, self.unlocked_platforms)
+                    - ws.playable_corridor_clearance(self.x, self.z - eps, self.unlocked_platforms);
+                let glen = gx.hypot(gz);
+                if glen > 0.001 {
+                    let (nx, nz) = (-gx / glen, -gz / glen); // inward unit normal pointing back onto path
+                    let push = (clr - CORRIDOR_AIRWALL_MARGIN + 0.01).min(1.8);
+                    self.x += nx * push;
+                    self.z += nz * push;
+                    self.stop_into(nx, nz);
+                } else if old_clr < clr {
+                    self.x = old_x;
+                    self.z = old_z;
+                    self.vx = 0.0;
+                    self.vz = 0.0;
+                }
+            }
+        }
         let (u, v) = map.gate.local(self.x, self.z);
         let span = 1.52 + radius;
         let depth = 0.105 + radius;
@@ -982,6 +1010,38 @@ mod tests {
         hero.teleport_to(crate::scene::UPPER_POOL_X, crate::scene::UPPER_POOL_Z + 1.0);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         assert!(story.chapter_cleared);
+    }
+
+    #[test]
+    fn hero_is_strictly_contained_within_designed_corridors_by_airwalls() {
+        let ws = crate::world_spec::world_spec();
+        // Test pushing aggressively straight off-route from Hub, NW Silvergrass trail, West bank, and East Alpine Ridge!
+        for &(sx, sz, dir_x, dir_z, label) in &[
+            (0.0_f32, 6.0_f32, 0.0_f32, 1.0_f32, "Hub south edge"),
+            (-52.0, -56.0, 0.72, -0.69, "NW silvergrass trail shoulder"),
+            (-64.0, 44.0, 0.0, 1.0, "West South Reed Island rim"),
+            (ws.mountain_layers[20].end[0], ws.mountain_layers[20].end[2], 1.0, 0.0, "East Band 3 Alpine ridge"),
+        ] {
+            let mut h = Hero::new();
+            h.teleport_to(sx, sz);
+            for _ in 0..240 {
+                h.step(
+                    1. / 60.,
+                    ActionInput {
+                        move_x: dir_x,
+                        move_y: dir_z,
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
+            }
+            let clr = ws.playable_corridor_clearance(h.x, h.z, h.unlocked_platforms);
+            assert!(
+                clr <= 0.45,
+                "{label}: Hero escaped designed corridor (clearance={clr:.2}m at ({:.1},{:.1}))",
+                h.x, h.z
+            );
+        }
     }
 }
 

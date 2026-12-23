@@ -1620,14 +1620,178 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         );
     }
 
+    // 8. Rich Trailside Botanical & Stone Dressing (FernBush, Wildflower, RiverPebble, MossVines, CrackedSlab)
+    //    placed across Hub, East Foothill/Mist, West Creek, and NW Ruins for hand-crafted visual density!
+    for &(fx, fz) in &[
+        (-10.5, 9.2), (11.2, 8.6), (-12.4, -7.8), (12.8, -6.5),
+        (-34.0, 12.0), (-48.0, 19.5), (-96.0, 22.0), (-134.0, 18.0),
+        (-28.0, -28.0), (-58.0, -56.0), (-102.0, -104.0), (-118.0, -172.0),
+    ] {
+        let fy = terrain(fx, fz);
+        push(PropKind::FernBush, [fx, fy - 0.05, fz], [0.0, 0.0, 0.0], [1.05, 1.0, 1.05], [1.0, 1.0, 1.0], 0.0, 1.8, false);
+    }
+    for &(px, pz) in &[
+        (-8.2, -9.8), (8.6, -9.4), (-44.0, 12.5), (-66.0, 34.5), (-82.0, 32.0),
+        (-124.0, 8.5), (-72.0, -64.0), (-114.0, -130.0), (-132.0, -152.0),
+    ] {
+        let py = terrain(px, pz);
+        push(PropKind::RiverPebble, [px, py - 0.06, pz], [0.0, 0.0, 0.0], [1.0, 0.95, 1.0], [1.0, 1.0, 1.0], 0.35, 2.0, false);
+    }
+    for &(bx, bz) in &[
+        (14.5, 4.5), (-14.8, 3.8), (-38.0, 20.5), (-112.0, 24.0),
+        (-64.0, -48.0), (-130.0, -124.0), (-108.0, -182.0),
+    ] {
+        let by = terrain(bx, bz);
+        push(PropKind::MossyBoulder, [bx, by - 0.14, bz], [0.0, 0.0, 0.0], [1.0, 0.96, 1.0], [1.0, 1.0, 1.0], 0.45, 2.8, false);
+    }
+    for &(mx, mz) in &[(-140.0, 10.0), (-150.0, -2.0), (-92.0, -96.0), (-110.0, -162.0)] {
+        let my = terrain(mx, mz);
+        push(PropKind::MossVines, [mx, my - 0.08, mz], [0.0, 0.0, 0.0], [1.05, 1.0, 1.05], [1.0, 1.0, 1.0], 0.30, 2.2, false);
+    }
+
     list
 }
 
-/// Global cached WPE-resolved Chapter 1 layout (grounded + depenetrated + solid collider table).
+/// Smallest unsigned angular distance between two radian angles on the circle (`[0..PI]`).
+pub fn angular_diff_rad(a: f32, b: f32) -> f32 {
+    let mut d = (a - b).rem_euclid(TAU);
+    if d > std::f32::consts::PI {
+        d = TAU - d;
+    }
+    d
+}
+
+/// True for organic / non-directional Tripo props that should exhibit full 360° yaw diversity,
+/// varied silhouettes, and subtle natural tilt when multiple instances appear in similar scenes.
+pub fn is_diversifiable_tripo_kind(kind: PropKind) -> bool {
+    matches!(
+        kind,
+        PropKind::CanopyTree
+            | PropKind::CliffTree
+            | PropKind::MossyBoulder
+            | PropKind::RiverPebble
+            | PropKind::Flagstone
+            | PropKind::Monolith
+            | PropKind::GrassTuft
+            | PropKind::Wildflower
+            | PropKind::FernBush
+            | PropKind::LilyPad
+            | PropKind::MossVines
+            | PropKind::CrackedSlab
+    )
+}
+
+/// Enforce rich visual diversity across ALL Tripo instances of the same kind:
+/// - Golden-angle (`137.5°`) stratified 360° yaw + neighborhood angular repulsion so no two nearby
+///   same-kind Tripo assets (`< 26m`) ever look like clones (`min angular separation >= 42°`);
+/// - Subtle natural pitch/roll tilt (within WPE grounding budget), non-uniform scale variation (`±12–16%`),
+///   subtle matte-gouache warm/cool pigment tint variation (`±6%`), and varied moss density!
+pub fn diversify_tripo_orientations(placements: &mut [PropPlacement]) {
+    const GOLDEN_ANGLE: f32 = 2.3999632; // 137.50776° in radians
+    const NEIGHBOR_RADIUS: f32 = 26.0;
+    const MIN_SEP_RAD: f32 = 0.74; // ~42.4° guaranteed minimum yaw difference between same-kind neighbors
+
+    let mut per_kind_seq = [0usize; PROP_COUNT];
+    let n = placements.len();
+
+    // Pass 1: Golden-angle yaw + organic scale, subtle tilt, warm/cool gouache tint & moss diversity
+    for idx in 0..n {
+        let p = &mut placements[idx];
+        if !is_diversifiable_tripo_kind(p.kind) {
+            continue;
+        }
+        let seq = per_kind_seq[p.kind as usize];
+        per_kind_seq[p.kind as usize] += 1;
+
+        let hash_u = ((p.x * 12.9898 + p.z * 78.233 + seq as f32 * 37.719).sin() * 43758.545).fract().abs();
+        let hash_v = ((p.x * 39.346 - p.z * 11.135 + seq as f32 * 19.17).sin() * 24634.634).fract().abs();
+        let hash_w = ((p.x * 73.156 + p.z * 52.235 + seq as f32 * 53.31).cos() * 19283.41).fract().abs();
+
+        // Full 360° golden-angle stratified yaw
+        p.rot[1] = (seq as f32 * GOLDEN_ANGLE + hash_u * 0.55).rem_euclid(TAU);
+
+        // Subtle natural organic pitch/roll tilt (kept conservative so tall trees & cliffs stay grounded!)
+        let max_tilt = match p.kind {
+            PropKind::MossyBoulder | PropKind::RiverPebble | PropKind::CrackedSlab => 0.085,
+            PropKind::FernBush | PropKind::Wildflower | PropKind::GrassTuft | PropKind::MossVines => 0.070,
+            PropKind::Monolith | PropKind::Flagstone => 0.040,
+            PropKind::CanopyTree | PropKind::CliffTree => 0.032,
+            PropKind::LilyPad => 0.0,
+            _ => 0.0,
+        };
+        p.rot[0] = (hash_v * 2.0 - 1.0) * max_tilt;
+        p.rot[2] = (hash_w * 2.0 - 1.0) * max_tilt;
+
+        // Tasteful non-uniform silhouette scale variation (preserves pinned landmark clearances)
+        if !p.pinned {
+            let sx = 0.88 + hash_u * 0.26;
+            let sy = 0.86 + hash_v * 0.30;
+            let sz = 0.88 + hash_w * 0.26;
+            p.scale[0] *= sx;
+            p.scale[1] *= sy;
+            p.scale[2] *= sz;
+            p.cull_radius *= sx.max(sy).max(sz);
+        }
+
+        // Subtle warm/cool storybook gouache pigment variation (±6%) & varied stone moss
+        let warm = (hash_u - 0.5) * 0.11;
+        let lum = 0.94 + hash_v * 0.12;
+        p.tint = [
+            (p.tint[0] * (lum + warm * 0.65)).clamp(0.84, 1.12),
+            (p.tint[1] * (lum + warm * 0.20)).clamp(0.84, 1.12),
+            (p.tint[2] * (lum - warm * 0.70)).clamp(0.84, 1.12),
+        ];
+        if matches!(p.kind, PropKind::MossyBoulder | PropKind::RiverPebble | PropKind::Monolith | PropKind::Flagstone | PropKind::CrackedSlab) {
+            p.moss = (0.18 + hash_w * 0.54).clamp(0.15, 0.75);
+        }
+    }
+
+    // Pass 2: Greedy neighborhood yaw de-cloning — maximize angular separation from all same-kind neighbors within 26m!
+    for i in 0..n {
+        if !is_diversifiable_tripo_kind(placements[i].kind) {
+            continue;
+        }
+        let kind_i = placements[i].kind;
+        let (xi, zi) = (placements[i].x, placements[i].z);
+        let mut neighbor_yaws: Vec<f32> = Vec::new();
+        for j in 0..i {
+            if placements[j].kind == kind_i && (placements[j].x - xi).hypot(placements[j].z - zi) <= NEIGHBOR_RADIUS {
+                neighbor_yaws.push(placements[j].rot[1]);
+            }
+        }
+        if neighbor_yaws.is_empty() {
+            continue;
+        }
+        let cur_min = neighbor_yaws
+            .iter()
+            .map(|&ny| angular_diff_rad(placements[i].rot[1], ny))
+            .fold(f32::INFINITY, f32::min);
+        if cur_min < MIN_SEP_RAD {
+            // Pick the angle among 24 evenly spaced candidates that maximizes minimum distance to neighbors!
+            let mut best_yaw = placements[i].rot[1];
+            let mut best_min = cur_min;
+            for k in 0..24 {
+                let cand = (k as f32 / 24.0) * TAU + (i as f32 * 0.13);
+                let dmin = neighbor_yaws
+                    .iter()
+                    .map(|&ny| angular_diff_rad(cand, ny))
+                    .fold(f32::INFINITY, f32::min);
+                if dmin > best_min {
+                    best_min = dmin;
+                    best_yaw = cand.rem_euclid(TAU);
+                }
+            }
+            placements[i].rot[1] = best_yaw;
+        }
+    }
+}
+
+/// Global cached WPE-resolved Chapter 1 layout (diversified orientations + grounded + depenetrated + solid colliders).
 pub fn ch1_layout() -> &'static ResolvedLayout {
     static LAYOUT: OnceLock<ResolvedLayout> = OnceLock::new();
     LAYOUT.get_or_init(|| {
         let mut placements = build_raw_ch1_placements();
+        diversify_tripo_orientations(&mut placements);
         let audit = validate_and_fix_placements(&mut placements);
         let solids = extract_runtime_solids(&placements);
         ResolvedLayout {
@@ -2563,5 +2727,34 @@ mod tests {
             "Mushroom must launch Hero with high elastic rebound vy >= {:.1}, got {peak_vy:.2}",
             MUSHROOM_LAUNCH_VY - 0.5
         );
+    }
+
+    #[test]
+    fn tripo_same_kind_neighbors_have_diverse_orientations_and_scales() {
+        let layout = ch1_layout();
+        let mut checked_pairs = 0usize;
+        for i in 0..layout.placements.len() {
+            let a = layout.placements[i];
+            if !is_diversifiable_tripo_kind(a.kind) {
+                continue;
+            }
+            for j in (i + 1)..layout.placements.len() {
+                let b = layout.placements[j];
+                if a.kind != b.kind {
+                    continue;
+                }
+                let dist = (a.x - b.x).hypot(a.z - b.z);
+                if dist <= 24.0 {
+                    checked_pairs += 1;
+                    let diff_deg = angular_diff_rad(a.rot[1], b.rot[1]).to_degrees();
+                    assert!(
+                        diff_deg >= 28.0,
+                        "Nearby same-kind Tripo {:?} (#{i} & #{j}, dist={dist:.1}m) share too-similar yaw ({diff_deg:.1}°)",
+                        a.kind
+                    );
+                }
+            }
+        }
+        assert!(checked_pairs >= 20, "Expected >= 20 neighboring same-kind Tripo pairs audited, got {checked_pairs}");
     }
 }

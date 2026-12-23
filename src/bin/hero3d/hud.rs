@@ -1,14 +1,162 @@
-//! Dynamic dry-brush ink HUD: starts short with only Origin Black, smoothly extends
-//! its brush stroke and blooms each newly unlocked element icon (no red tassel, zero text).
+//! Hand-Painted Matte-Gouache Storybook HUD & Illustrated Fast-Travel Valley Map:
+//! - Dynamic dry-brush ink element bar + hand-painted golden jump beads
+//! - Frameless screen top-right hand-painted watercolor water-droplet counter (`x/15`, hidden at 0,
+//!   zero background box, zero `DrawText`, hand-brushed calligraphy digits & glowing watercolor orbs)
+//! - Hand-painted organic storybook cloud speech bubbles (`💧`) above nearby unbloomed Burr-Buds
+//! - Hand-painted sumi-ink stone seals for `A`/`B` interactive prompts and Pause overlay
+//! - Hand-painted deckled parchment botanical valley map for Stone Lantern fast travel
 use super::{
     garden::rgb,
-    scene::{lantern_positions, LANTERN_COUNT},
+    scene::LANTERN_COUNT,
     sim::{Form, Hero, FORMS, SCALE},
     story::{InteractivePrompt, PromptKey, Story},
     world_spec::{SPRITE_GOAL, SPRITE_TOTAL},
 };
-use raylib_sys::{self as rl, Camera3D, Color, Vector2 as P, Vector3 as V};
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use raylib_sys::{self as rl, Camera3D, Color, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
+use std::f32::consts::{PI, TAU};
+use std::ffi::CString;
+use std::path::PathBuf;
+
+/// Exact normalized `(u, v)` landmark anchors on `assets/ui/ch1_fast_travel_map.png` for all 5 Stone Lanterns:
+///   0 = Hub Sanctuary Pool, 1 = East Mid-Mountain Camp, 2 = East Snow Summit,
+///   3 = West Root Citadel / Creek Source, 4 = NW Silvergrass High Ruins
+const MAP_LANTERN_UV: [(f32, f32); LANTERN_COUNT] = [
+    (0.435, 0.695),
+    (0.742, 0.448),
+    (0.806, 0.215),
+    (0.175, 0.562),
+    (0.172, 0.268),
+];
+
+fn find_ui_asset(rel: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(rel);
+    if p.exists() {
+        return Some(p);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().take(5) {
+            let cand = anc.join(rel);
+            if cand.exists() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+fn load_ui_tex(rel: &str) -> Texture2D {
+    if let Some(path) = find_ui_asset(rel) {
+        if let Ok(cpath) = CString::new(path.to_string_lossy().as_ref()) {
+            unsafe {
+                let tex = rl::LoadTexture(cpath.as_ptr());
+                if tex.id > 0 {
+                    rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+                    rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+                    return tex;
+                }
+            }
+        }
+    }
+    Texture2D {
+        id: 0,
+        width: 0,
+        height: 0,
+        mipmaps: 0,
+        format: 0,
+    }
+}
+
+pub struct HudAssets {
+    pub map_scroll: Texture2D,
+    pub droplet: Texture2D,
+    pub droplet_gold: Texture2D,
+    pub droplet_empty: Texture2D,
+    pub bud_bubble: Texture2D,
+    pub lantern_lit: Texture2D,
+    pub lantern_unlit: Texture2D,
+    pub lantern_hub: Texture2D,
+    pub cursor_ring: Texture2D,
+    pub prompt_a: Texture2D,
+    pub prompt_b: Texture2D,
+    pub pause_seal: Texture2D,
+    pub jump_bead: Texture2D,
+    pub digits: [Texture2D; 10],
+    pub digit_slash: Texture2D,
+    pub flying_orb: Texture2D,
+}
+
+impl HudAssets {
+    pub fn load() -> Self {
+        let digits = std::array::from_fn(|d| load_ui_tex(&format!("assets/ui/digit_{d}.png")));
+        Self {
+            map_scroll: load_ui_tex("assets/ui/ch1_fast_travel_map.png"),
+            droplet: load_ui_tex("assets/ui/hud_droplet.png"),
+            droplet_gold: load_ui_tex("assets/ui/hud_droplet_gold.png"),
+            droplet_empty: load_ui_tex("assets/ui/hud_droplet_empty.png"),
+            bud_bubble: load_ui_tex("assets/ui/bud_speech_bubble.png"),
+            lantern_lit: load_ui_tex("assets/ui/map_lantern_lit.png"),
+            lantern_unlit: load_ui_tex("assets/ui/map_lantern_unlit.png"),
+            lantern_hub: load_ui_tex("assets/ui/map_lantern_hub.png"),
+            cursor_ring: load_ui_tex("assets/ui/map_cursor_ring.png"),
+            prompt_a: load_ui_tex("assets/ui/hud_prompt_a.png"),
+            prompt_b: load_ui_tex("assets/ui/hud_prompt_b.png"),
+            pause_seal: load_ui_tex("assets/ui/hud_pause_seal.png"),
+            jump_bead: load_ui_tex("assets/ui/hud_jump_bead.png"),
+            digits,
+            digit_slash: load_ui_tex("assets/ui/digit_slash.png"),
+            flying_orb: load_ui_tex("assets/ui/hud_flying_orb.png"),
+        }
+    }
+}
+
+impl Drop for HudAssets {
+    fn drop(&mut self) {
+        let unload = |t: Texture2D| {
+            if t.id > 0 {
+                unsafe { rl::UnloadTexture(t) };
+            }
+        };
+        unload(self.map_scroll);
+        unload(self.droplet);
+        unload(self.droplet_gold);
+        unload(self.droplet_empty);
+        unload(self.bud_bubble);
+        unload(self.lantern_lit);
+        unload(self.lantern_unlit);
+        unload(self.lantern_hub);
+        unload(self.cursor_ring);
+        unload(self.prompt_a);
+        unload(self.prompt_b);
+        unload(self.pause_seal);
+        unload(self.jump_bead);
+        for d in self.digits {
+            unload(d);
+        }
+        unload(self.digit_slash);
+        unload(self.flying_orb);
+    }
+}
+
+fn draw_tex_centered(tex: Texture2D, center: P, w: f32, h: f32, rot_deg: f32, tint: Color) {
+    if tex.id == 0 || w <= 0.2 || h <= 0.2 || tint.a == 0 {
+        return;
+    }
+    let src = Rectangle {
+        x: 0.0,
+        y: 0.0,
+        width: tex.width as f32,
+        height: tex.height as f32,
+    };
+    let dst = Rectangle {
+        x: center.x,
+        y: center.y,
+        width: w,
+        height: h,
+    };
+    unsafe {
+        rl::DrawTexturePro(tex, src, dst, P::new(w * 0.5, h * 0.5), rot_deg, tint);
+    }
+}
 
 fn circle(center: P, radius: f32, c: Color) {
     unsafe {
@@ -32,6 +180,7 @@ fn diamond(p: P, r: f32, c: Color) {
     tri(p - x, p - y, p + x, c);
     tri(p - x, p + y, p + x, c);
 }
+
 fn glyph(p: P, size: f32, form: Form, c: Color) {
     if size < 0.5 {
         return;
@@ -100,7 +249,6 @@ fn brush(span: f32) {
         let alpha = if y.abs() < 22. { 0.91 } else { 0.4 + jitter * 0.18 };
         line(a, b, 1.45, ink.alpha(alpha));
     }
-    // Crisp feathered dry-brush bristle tips on the extending right edge!
     for i in 0..13 {
         let t = i as f32;
         let y = 34. + t * 3.31;
@@ -125,7 +273,11 @@ fn unlock_pop(u: f32) -> f32 {
     }
 }
 
-pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+    // Let the illustrated botanical parchment map own the full viewport cleanly while open!
+    if story.fast_travel_open {
+        return;
+    }
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
@@ -139,20 +291,25 @@ pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale
     let span = hero.hud_brush_span.clamp(1.0, 5.0);
     brush(span);
 
-    // Two jump charges on a fine gold cord below the dry-brush ink stroke (zero red tassel).
+    // Two hand-painted golden diamond jump beads strung on a fine dry-brush cord below the ink stroke.
     let cord_end = (104. + (span - 1.0) * 14.).min(138.);
     line(P::new(34., 96.), P::new(cord_end, 96.), 2., ink);
     line(P::new(34., 96.), P::new(cord_end, 96.), 1., gold);
     for i in 0..2 {
-        let p = P::new(56. + i as f32 * 20., 96.);
-        diamond(p, 9., ink);
-        diamond(p, 6.2, gold);
-        diamond(p, 4.5, if hero.jumps > i { ivory } else { ink });
+        let p = P::new(56. + i as f32 * 22., 96.);
+        let charged = hero.jumps > i;
+        let tint = if charged {
+            Color::WHITE
+        } else {
+            Color::new(52, 66, 80, 185)
+        };
+        draw_tex_centered(assets.jump_bead, p + P::new(1.0, 1.5), 18.0, 22.0, 0.0, Color::new(10, 18, 28, 95));
+        draw_tex_centered(assets.jump_bead, p, 18.0, 22.0, 0.0, tint);
     }
-    diamond(P::new(cord_end + 1., 96.), 2.5, gold);
+    diamond(P::new(cord_end + 1., 96.), 2.2, gold);
 
     let unlocked = hero.unlocked_forms.clamp(1, 5);
-    let unlock_t = hero.hud_unlock_timer; // 0 = idle, 0.001..0.75 = active reveal animation
+    let unlock_t = hero.hud_unlock_timer;
     let colors = [ivory, rgb(0x79deff), rgb(0x98ebc7), rgb(0xff7756), rgb(0xf4bc6d)];
 
     for (i, form) in FORMS.into_iter().enumerate().take(unlocked) {
@@ -164,7 +321,6 @@ pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale
         };
         let p = P::new(54. + i as f32 * 49., 55.);
 
-        // Separator gold diamond fades in smoothly as the brush extends past it.
         if i > 0 {
             let sep_a = if is_newest {
                 ((unlock_t - 0.10) / 0.22).clamp(0., 1.)
@@ -176,217 +332,88 @@ pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale
             }
         }
 
-        // Golden unlock bloom ripple & soft ivory flash on the newly revealed skill!
         if is_newest && reveal_u > 0. && reveal_u < 1. {
-            let rip_r = 10. + reveal_u * 29.;
-            let rip_a = (1. - reveal_u) * 0.85;
-            unsafe {
-                rl::DrawRing(p, rip_r - 2.4, rip_r, 0., 360., 48, gold.alpha(rip_a));
-            }
-            if reveal_u < 0.45 {
-                let flash_a = (1. - reveal_u / 0.45) * 0.55;
-                circle(p, 18. * (0.6 + reveal_u), ivory.alpha(flash_a));
-            }
+            let rip_s = 32. + reveal_u * 48.;
+            let rip_a = ((1. - reveal_u) * 215.0) as u8;
+            draw_tex_centered(assets.cursor_ring, p, rip_s, rip_s, reveal_u * 45.0, Color::new(255, 226, 156, rip_a));
         }
 
         let active = hero.form == form;
         if active {
             let radius = 28.5 + hero.turn * 4.;
             circle(p, radius + 2., ink);
-            let edge = |t: f32| {
-                let (s, c) = (TAU * t - 0.85).sin_cos();
-                p + P::new(c, s) * (radius + 0.52 * (TAU * t * 5.).sin())
-            };
-            for j in 0..97 {
-                let t = j as f32 / 100.;
-                line(edge(t), edge(t + 0.01), 0.76 + 3.6 * (1. - t), gold);
-            }
-            unsafe {
-                rl::DrawRing(p, 22.2, 23., 0., 360., 64, ivory.alpha(0.6));
-            }
-            diamond(p - P::new(0., radius), 3.5, ivory);
+            draw_tex_centered(assets.cursor_ring, p, radius * 2.18, radius * 2.18, hero.time * 8.0, Color::WHITE);
+            diamond(p - P::new(0., radius), 3.2, ivory);
         }
 
         let pop = if is_newest { unlock_pop(reveal_u) } else { 1.0 };
         let base_sz = if active { 16.5 } else { 12.8 };
-        glyph(p, base_sz * pop, form, colors[i].alpha(reveal_u.min(1.)));
+        if form == Form::Water && assets.droplet.id > 0 {
+            let ds = base_sz * 2.25 * pop;
+            draw_tex_centered(assets.droplet, p, ds, ds, 0.0, Color::new(255, 255, 255, (reveal_u.min(1.) * 255.0) as u8));
+        } else {
+            glyph(p, base_sz * pop, form, colors[i].alpha(reveal_u.min(1.)));
+        }
     }
 
     if hero.paused {
         let center = P::new(w / (2. * scale), h / (2. * scale));
-        circle(center, 43., ink.alpha(0.88));
-        unsafe {
-            rl::DrawRing(center, 39., 41., 0., 360., 72, gold);
-        }
-        for x in [-8., 8.] {
-            line(center + P::new(x, -14.), center + P::new(x, 14.), 7., ivory);
-        }
+        draw_tex_centered(assets.pause_seal, center + P::new(2.0, 4.0), 96.0, 96.0, 0.0, Color::new(10, 16, 24, 95));
+        draw_tex_centered(assets.pause_seal, center, 96.0, 96.0, 0.0, Color::WHITE);
     }
-    // BotW-inspired flat frameless circular Wind stamina countdown ring floating beside the 3D hero!
+
     if hero.wind_ring_alpha > 0.01 {
         draw_wind_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
     }
-    // Pure-graphic zero-text water-droplet speech bubbles above nearby unbloomed Burr-Buds!
-    draw_bud_droplet_bubbles(hero, story, cam, w / scale, h / scale, dpi_scale / scale);
-    // Ultra-clean flat graphic black-circle white-letter key prompt smoothly fading above interactive objects!
+    draw_bud_droplet_bubbles(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
     if story.prompt.alpha > 0.01 {
-        draw_interact_prompt(story.prompt, cam, w / scale, h / scale, dpi_scale / scale);
+        draw_interact_prompt(story.prompt, assets, cam, w / scale, h / scale, dpi_scale / scale);
     }
-    // Frameless screen top-right water-droplet counter (`💧 x/15`, hidden at 0, zero background box) + flying orbs!
-    draw_top_right_droplet_hud(hero, story, cam, w / scale, h / scale, dpi_scale / scale);
+    draw_top_right_droplet_hud(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
     unsafe {
         rl::EndMode2D();
     }
 }
 
-/// Crisp vector water-droplet silhouette with soft shadow & glossy specular highlight (zero `DrawText`).
-fn draw_water_droplet_icon(center: P, sx: f32, sy: f32, size: f32, fill: Color, alpha: f32) {
-    if alpha <= 0.005 || size <= 0.5 {
-        return;
-    }
-    let pt = |x: f32, y: f32| center + P::new(x * size * sx, y * size * sy);
-    let shadow = Color::new(10, 18, 28, (alpha * 125.0) as u8);
-    let sh_off = P::new(1.3, 2.0);
-
-    // Smooth 24-point teardrop polygon: crisp top apex (y = -1.08) + plump circular bottom belly (y = +0.92).
-    // Strictly clamp sin >= 0.0 so f32 sin(PI) ≈ -8.7e-8 never produces NaN!
-    const N: usize = 24;
-    let mut ring = [P::new(0.0, 0.0); N];
-    for (i, slot) in ring.iter_mut().enumerate() {
-        let th = (i as f32 / N as f32) * TAU;
-        let (rx, ry) = if th <= PI {
-            let u = (th / PI).clamp(0.0, 1.0);
-            let s = (u * PI).sin().max(0.0);
-            let bulge = s.powf(0.68) * (0.28 + 0.66 * u.powf(0.75));
-            let y = -1.08 + 2.00 * (0.5 - 0.5 * (u * PI).cos());
-            (bulge, y)
-        } else {
-            let u = ((TAU - th) / PI).clamp(0.0, 1.0);
-            let s = (u * PI).sin().max(0.0);
-            let bulge = s.powf(0.68) * (0.28 + 0.66 * u.powf(0.75));
-            let y = -1.08 + 2.00 * (0.5 - 0.5 * (u * PI).cos());
-            (-bulge, y)
-        };
-        *slot = pt(rx, ry);
-    }
-    let mid = pt(0.0, 0.24);
-    for i in 0..N {
-        let a = ring[i];
-        let b = ring[(i + 1) % N];
-        tri(mid + sh_off, a + sh_off, b + sh_off, shadow);
-    }
-    let main_col = Color::new(fill.r, fill.g, fill.b, (alpha * 255.0) as u8);
-    for i in 0..N {
-        let a = ring[i];
-        let b = ring[(i + 1) % N];
-        tri(mid, a, b, main_col);
-    }
-    // Delicate translucent specular glint along upper-left curve
-    let spec = Color::new(255, 255, 255, (alpha * 220.0) as u8);
-    line(pt(-0.34, 0.20), pt(-0.20, -0.24), (size * 0.16).max(1.2), spec);
-    circle(pt(-0.34, 0.20), (size * 0.085).max(0.8), spec);
-    circle(pt(-0.20, -0.24), (size * 0.08).max(0.7), spec);
-    circle(pt(-0.28, 0.48), (size * 0.085).max(0.8), Color::new(255, 255, 255, (alpha * 145.0) as u8));
-}
-
-/// Pure geometric rounded sans-serif vector glyphs for `'0'..'9'` and `'/'` (ZERO `DrawText`!).
-fn draw_vector_glyph(origin: P, ch: char, h: f32, sw: f32, col: Color) {
-    let w = h * 0.56;
-    let p = |u: f32, v: f32| origin + P::new(u * w, v * h);
-    let cap = sw * 0.48;
-    let seg = |a: P, b: P| {
-        line(a, b, sw, col);
-        circle(a, cap, col);
-        circle(b, cap, col);
-    };
-    let arc = |cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, n: usize| {
-        for i in 0..n {
-            let t0 = a0 + (a1 - a0) * (i as f32 / n as f32);
-            let t1 = a0 + (a1 - a0) * ((i + 1) as f32 / n as f32);
-            let p0 = p(cx + t0.cos() * rx, cy + t0.sin() * ry);
-            let p1 = p(cx + t1.cos() * rx, cy + t1.sin() * ry);
-            line(p0, p1, sw, col);
-        }
-        circle(p(cx + a0.cos() * rx, cy + a0.sin() * ry), cap, col);
-        circle(p(cx + a1.cos() * rx, cy + a1.sin() * ry), cap, col);
-    };
-
-    match ch {
-        '0' => arc(0.50, 0.50, 0.40, 0.44, 0.0, TAU, 16),
-        '1' => {
-            seg(p(0.24, 0.22), p(0.54, 0.07));
-            seg(p(0.54, 0.07), p(0.54, 0.93));
-            seg(p(0.26, 0.93), p(0.82, 0.93));
-        }
-        '2' => {
-            arc(0.50, 0.29, 0.37, 0.23, PI * 1.06, PI * 2.18, 10);
-            seg(p(0.82, 0.41), p(0.14, 0.93));
-            seg(p(0.14, 0.93), p(0.88, 0.93));
-        }
-        '3' => {
-            arc(0.47, 0.28, 0.36, 0.22, -PI * 0.88, FRAC_PI_2, 10);
-            arc(0.49, 0.72, 0.38, 0.23, -FRAC_PI_2, PI * 0.92, 10);
-        }
-        '4' => {
-            seg(p(0.72, 0.93), p(0.72, 0.07));
-            seg(p(0.72, 0.07), p(0.11, 0.65));
-            seg(p(0.11, 0.65), p(0.91, 0.65));
-        }
-        '5' => {
-            seg(p(0.82, 0.08), p(0.22, 0.08));
-            seg(p(0.22, 0.08), p(0.18, 0.44));
-            arc(0.48, 0.67, 0.39, 0.26, -PI * 0.72, PI * 0.88, 12);
-        }
-        '6' => {
-            arc(0.54, 0.34, 0.38, 0.28, -PI * 0.24, -PI * 1.02, 8);
-            seg(p(0.15, 0.36), p(0.15, 0.69));
-            arc(0.50, 0.69, 0.36, 0.25, 0.0, TAU, 14);
-        }
-        '7' => {
-            seg(p(0.14, 0.08), p(0.88, 0.08));
-            seg(p(0.88, 0.08), p(0.36, 0.93));
-        }
-        '8' => {
-            arc(0.50, 0.28, 0.33, 0.21, 0.0, TAU, 12);
-            arc(0.50, 0.71, 0.38, 0.23, 0.0, TAU, 14);
-        }
-        '9' => {
-            arc(0.50, 0.31, 0.36, 0.24, 0.0, TAU, 14);
-            seg(p(0.86, 0.32), p(0.84, 0.66));
-            arc(0.47, 0.67, 0.38, 0.26, 0.0, PI * 0.84, 8);
-        }
-        '/' => {
-            seg(p(0.76, 0.08), p(0.24, 0.93));
-        }
-        _ => {}
-    }
-}
-
-fn draw_vector_str_shadowed(
-    mut pos: P,
+/// Draw hand-brushed storybook calligraphy numeral string (`"0".."15"`, `"/15"`) with soft ink drop-shadow.
+fn draw_brush_digits(
+    assets: &HudAssets,
+    mut pos_x: f32,
+    center_y: f32,
     text: &str,
-    h: f32,
-    sw: f32,
-    col: Color,
+    height: f32,
+    tint: Color,
     shadow_alpha: f32,
 ) -> f32 {
-    let sh = Color::new(10, 18, 28, (shadow_alpha * 165.0) as u8);
-    let sh_off = P::new(1.5, 1.9);
-    let start_x = pos.x;
+    let start_x = pos_x;
+    let sh_col = Color::new(10, 18, 28, (shadow_alpha * 150.0) as u8);
+    let sh_off = P::new(1.8, 2.2);
     for ch in text.chars() {
-        let adv = if ch == '/' { h * 0.44 } else { h * 0.65 };
-        draw_vector_glyph(pos + sh_off, ch, h, sw + 0.85, sh);
-        draw_vector_glyph(pos, ch, h, sw, col);
-        pos.x += adv;
+        let (tex, w_ratio, adv_ratio) = match ch {
+            '0'..='9' => {
+                let d = (ch as u8 - b'0') as usize;
+                let (wr, ar) = if d == 1 { (0.60, 0.50) } else { (0.76, 0.64) };
+                (assets.digits[d], wr, ar)
+            }
+            '/' => (assets.digit_slash, 0.56, 0.44),
+            _ => continue,
+        };
+        let gw = height * w_ratio;
+        let adv = height * adv_ratio;
+        let c = P::new(pos_x + adv * 0.5, center_y);
+        draw_tex_centered(tex, c + sh_off, gw, height, 0.0, sh_col);
+        draw_tex_centered(tex, c, gw, height, 0.0, tint);
+        pos_x += adv;
     }
-    pos.x - start_x
+    pos_x - start_x
 }
 
-/// Screen top-right frameless `💧 x/15` water-sprite counter (NO background box / NO border, hidden at 0)
-/// + in-flight glowing water-droplet light orbs arcing from rescued sprites into the top-right droplet!
+/// Screen top-right frameless hand-painted matte-gouache water-droplet counter (`💧 x/15`, hidden at 0,
+/// zero background box, zero geometric piecing) + hand-painted flying watercolor spirit light orbs!
 fn draw_top_right_droplet_hud(
     hero: &Hero,
     story: &Story,
+    assets: &HudAssets,
     cam: Camera3D,
     vw: f32,
     vh: f32,
@@ -397,15 +424,14 @@ fn draw_top_right_droplet_hud(
         return;
     }
 
-    // Stable top-right anchor (symmetric with top-left dry-brush band, completely frameless!)
-    let icon_pos = P::new(vw - 122.0, 48.0);
+    let icon_pos = P::new(vw - 128.0, 50.0);
     let a = hd.visible_alpha.clamp(0.0, 1.0);
     let smooth_a = a * a * (3.0 - 2.0 * a);
     let count = hd.displayed_count.min(SPRITE_TOTAL);
     let goal_met = count >= SPRITE_GOAL;
     let all_found = count >= SPRITE_TOTAL;
 
-    // 1. Draw in-flight glowing water-droplet light orbs arcing along quadratic Bézier curves to `icon_pos`
+    // 1. Hand-painted glowing watercolor water-spirit orbs arcing along quadratic Bézier curves to `icon_pos`
     for orb in &hd.flying {
         let start_s = unsafe {
             rl::GetWorldToScreen(
@@ -421,7 +447,7 @@ fn draw_top_right_droplet_hud(
         let mid = (p0 + p2) * 0.5;
         let p1 = P::new(
             (mid.x - 54.0).clamp(32.0, vw - 32.0),
-            (mid.y - 105.0).clamp(18.0, vh - 32.0),
+            (mid.y - 108.0).clamp(18.0, vh - 32.0),
         );
         let bez = |t: f32| -> P {
             let u = t.clamp(0.0, 1.0);
@@ -433,84 +459,104 @@ fn draw_top_right_droplet_hud(
             let inv = 1.0 - e;
             p0 * (inv * inv) + p1 * (2.0 * inv * e) + p2 * (e * e)
         };
-        let orb_col = if orb.gold_crown { rgb(0xffe184) } else { rgb(0x52ebff) };
-        // 4 trailing micro sparkles
+        let tint_base = if orb.gold_crown { rgb(0xffe89a) } else { Color::WHITE };
         for k in (1..=4).rev() {
-            let kt = orb.t - k as f32 * 0.048;
+            let kt = orb.t - k as f32 * 0.045;
             if kt > 0.0 && kt < 1.0 {
                 let kp = bez(kt);
-                let ka = (1.0 - k as f32 * 0.20).max(0.15) * (1.0 - (orb.t - 0.85).max(0.0) * 4.0).clamp(0.0, 1.0);
-                circle(kp, 6.2 - k as f32 * 0.9, orb_col.alpha(ka * 0.42));
-                circle(kp, 3.2 - k as f32 * 0.45, rgb(0xffffff).alpha(ka * 0.88));
+                let ka = (1.0 - k as f32 * 0.21).max(0.14)
+                    * (1.0 - (orb.t - 0.86).max(0.0) * 4.5).clamp(0.0, 1.0);
+                let sz = 28.0 - k as f32 * 4.2;
+                draw_tex_centered(
+                    assets.flying_orb,
+                    kp,
+                    sz,
+                    sz,
+                    (hero.time * 120.0 + k as f32 * 28.0) % 360.0,
+                    Color::new(tint_base.r, tint_base.g, tint_base.b, (ka * 215.0) as u8),
+                );
             }
         }
-        // Primary glowing water-droplet light orb
         let cur = bez(orb.t);
-        circle(cur, 15.0, orb_col.alpha(0.24));
-        circle(cur, 9.2, orb_col.alpha(0.62));
-        circle(cur, 5.2, rgb(0xe8ffff).alpha(0.95));
-        circle(cur, 2.8, rgb(0xffffff));
+        let next = bez((orb.t + 0.02).min(1.0));
+        let rot = (next.y - cur.y).atan2(next.x - cur.x).to_degrees() + 90.0;
+        draw_tex_centered(assets.flying_orb, cur, 44.0, 44.0, rot, tint_base);
     }
 
     if smooth_a <= 0.005 {
         return;
     }
 
-    // 2. Frameless milestone accent (zero backing circle or box — only tiny floating sparkle crown at 15/15!)
-    if all_found {
-        let pulse = 0.78 + 0.22 * (hero.time * 3.4).sin();
-        diamond(icon_pos + P::new(0.0, -18.0), 3.4, rgb(0xffe799).alpha(smooth_a * pulse));
-    }
-
-    // 3. Expanding water-ripple ring on every droplet impact
+    // 2. Hand-painted brush water-ripple ring expanding cleanly on every droplet impact
     if hd.ripple_age < 0.99 {
-        let r = 11.0 + hd.ripple_age * 24.0;
-        let ra = (1.0 - hd.ripple_age).powi(2) * smooth_a * 0.85;
-        let rip_col = if all_found { rgb(0xffe184) } else { rgb(0x6af0ff) };
-        unsafe {
-            rl::DrawRing(icon_pos, (r - 2.3).max(0.5), r, 0.0, 360.0, 40, rip_col.alpha(ra));
-        }
+        let sz = 36.0 + hd.ripple_age * 54.0;
+        let ra = ((1.0 - hd.ripple_age).powi(2) * smooth_a * 220.0) as u8;
+        let rc = if all_found {
+            Color::new(255, 224, 130, ra)
+        } else {
+            Color::new(118, 240, 255, ra)
+        };
+        draw_tex_centered(assets.cursor_ring, icon_pos, sz, sz, hd.ripple_age * 55.0, rc);
     }
 
-    // 4. Droplet icon with elastic squash-and-stretch bounce
+    // 3. Hand-painted matte-gouache water-droplet sprite with organic squash-and-stretch bounce
     let b = hd.icon_bounce;
     let osc = (b * PI * 2.2).sin() * b;
-    let sx = 1.0 + 0.26 * osc;
-    let sy = 1.0 - 0.18 * osc + 0.14 * b;
-    let drop_fill = if all_found {
-        rgb(0x7af4ff)
-    } else if goal_met {
-        rgb(0x52ecff)
-    } else {
-        rgb(0x3fd8f8)
-    };
-    draw_water_droplet_icon(icon_pos, sx, sy, 12.2, drop_fill, smooth_a);
+    let sx = 1.0 + 0.24 * osc;
+    let sy = 1.0 - 0.16 * osc + 0.14 * b;
+    let drop_tex = if all_found { assets.droplet_gold } else { assets.droplet };
+    let base_w = if all_found { 44.0 } else { 40.0 };
+    let base_h = if all_found { 44.0 } else { 40.0 };
+    let sh_a = (smooth_a * 110.0) as u8;
+    draw_tex_centered(
+        drop_tex,
+        icon_pos + P::new(1.8, 2.6),
+        base_w * sx,
+        base_h * sy,
+        0.0,
+        Color::new(10, 20, 30, sh_a),
+    );
+    draw_tex_centered(
+        drop_tex,
+        icon_pos,
+        base_w * sx,
+        base_h * sy,
+        0.0,
+        Color::new(255, 255, 255, (smooth_a * 255.0) as u8),
+    );
 
-    // 5. Crisp frameless vector digits `x/15` with drop shadow (ZERO background box, ZERO `DrawText`)
+    // 4. Hand-brushed storybook calligraphy digits `x/15` (completely frameless, zero background box!)
     let num_bump = hd.num_bump;
-    let num_h = 22.0 * (1.0 + num_bump * 0.20);
-    let num_y = icon_pos.y - num_h * 0.50 - num_bump * 4.2;
+    let num_h = 30.0 * (1.0 + num_bump * 0.20);
+    let num_cy = icon_pos.y + 1.0 - num_bump * 4.5;
     let num_str = count.to_string();
     let num_col = if all_found {
-        rgb(0xffe8a3).alpha(smooth_a)
+        rgb(0xffe79c).alpha(smooth_a)
     } else if goal_met || num_bump > 0.15 {
-        rgb(0x98f6ff).alpha(smooth_a)
+        rgb(0x9cf5ff).alpha(smooth_a)
     } else {
-        rgb(0xfffae8).alpha(smooth_a)
+        Color::new(255, 251, 238, (smooth_a * 255.0) as u8)
     };
-    let mut cur_x = icon_pos.x + 19.0;
-    let adv_num = draw_vector_str_shadowed(P::new(cur_x, num_y), &num_str, num_h, 2.75, num_col, smooth_a);
-    cur_x += adv_num + 1.5;
+    let mut cur_x = icon_pos.x + 21.0;
+    let adv_num = draw_brush_digits(assets, cur_x, num_cy, &num_str, num_h, num_col, smooth_a);
+    cur_x += adv_num + 1.0;
 
-    let denom_h = 18.0;
-    let denom_y = icon_pos.y - denom_h * 0.44;
-    let denom_col = rgb(0xeaf6ff).alpha(smooth_a * 0.84);
     let denom_str = format!("/{}", SPRITE_TOTAL);
-    draw_vector_str_shadowed(P::new(cur_x, denom_y), &denom_str, denom_h, 2.2, denom_col, smooth_a * 0.85);
+    let denom_col = Color::new(236, 246, 252, (smooth_a * 220.0) as u8);
+    draw_brush_digits(assets, cur_x, icon_pos.y + 2.5, &denom_str, 24.0, denom_col, smooth_a * 0.88);
 }
 
-/// Pure-graphic zero-text speech bubble with a water droplet (`💧`) hovering above nearby unbloomed Burr-Buds.
-fn draw_bud_droplet_bubbles(hero: &Hero, story: &Story, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
+/// Hand-painted organic storybook cloud speech bubble with watercolor water droplet (`💧`)
+/// hovering smoothly above nearby unbloomed Burr-Buds!
+fn draw_bud_droplet_bubbles(
+    hero: &Hero,
+    story: &Story,
+    assets: &HudAssets,
+    cam: Camera3D,
+    vw: f32,
+    vh: f32,
+    to_hud: f32,
+) {
     for (i, bud) in story.encounters.burr_buds.iter().enumerate().take(2) {
         if story.encounters.bud_bloomed[i] {
             continue;
@@ -520,60 +566,45 @@ fn draw_bud_droplet_bubbles(hero: &Hero, story: &Story, cam: Camera3D, vw: f32, 
             continue;
         }
         let a = raw * raw * (3.0 - 2.0 * raw);
-        let anchor = V::new(bud.x, bud.y + 1.05, bud.z);
+        let anchor = V::new(bud.x, bud.y + 1.08, bud.z);
         let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
-        let bob = (hero.time * 3.8 + i as f32 * 1.4).sin() * 2.6;
-        let s = 0.86 + 0.14 * a;
-        let bw = 38.0 * s;
-        let bh = 32.0 * s;
-        let cx = (screen.x * to_hud).clamp(bw * 0.6 + 12.0, vw - bw * 0.6 - 12.0);
-        let cy = (screen.y * to_hud - 22.0 * s + bob + (1.0 - a) * 8.0)
-            .clamp(bh * 0.6 + 12.0, vh - bh - 18.0);
-        let rect = rl::Rectangle {
-            x: cx - bw * 0.5,
-            y: cy - bh * 0.5,
-            width: bw,
-            height: bh,
-        };
-        let sh_rect = rl::Rectangle {
-            x: rect.x + 1.4,
-            y: rect.y + 2.2,
-            width: bw,
-            height: bh,
-        };
-        let shadow = Color::new(10, 18, 28, (a * 72.0) as u8);
-        let white = Color::new(255, 253, 245, (a * 246.0) as u8);
-        let border = Color::new(24, 42, 56, (a * 195.0) as u8);
-        unsafe {
-            rl::DrawRectangleRounded(sh_rect, 0.42, 10, shadow);
-        }
-        // Downward pointer triangle toward the Burr-Bud
-        tri(
-            P::new(cx - 5.5 * s, cy + bh * 0.46),
-            P::new(cx + 5.5 * s, cy + bh * 0.46),
-            P::new(cx, cy + bh * 0.46 + 7.5 * s),
-            white,
+        let bob = (hero.time * 3.6 + i as f32 * 1.4).sin() * 2.8;
+        let pulse = 1.0 + 0.03 * (hero.time * 4.5 + i as f32).sin();
+        let s = (0.84 + 0.16 * a) * pulse;
+        let bw = 64.0 * s;
+        let bh = 55.0 * s;
+        let cx = (screen.x * to_hud).clamp(bw * 0.55 + 10.0, vw - bw * 0.55 - 10.0);
+        let cy = (screen.y * to_hud - 28.0 * s + bob + (1.0 - a) * 8.0)
+            .clamp(bh * 0.55 + 10.0, vh - bh - 14.0);
+        let c = P::new(cx, cy);
+        draw_tex_centered(
+            assets.bud_bubble,
+            c + P::new(1.5, 2.6),
+            bw,
+            bh,
+            0.0,
+            Color::new(12, 22, 30, (a * 82.0) as u8),
         );
-        unsafe {
-            rl::DrawRectangleRounded(rect, 0.42, 10, white);
-            rl::DrawRectangleRoundedLinesEx(rect, 0.42, 10, 1.8 * s, border);
-        }
-        // Pure-graphic turquoise water droplet inside the speech bubble (ZERO text!)
-        let pulse = 1.0 + 0.08 * (hero.time * 5.0 + i as f32).sin();
-        draw_water_droplet_icon(
-            P::new(cx, cy + 0.6 * s),
-            pulse,
-            pulse,
-            8.4 * s,
-            rgb(0x28ccf5),
-            a,
+        draw_tex_centered(
+            assets.bud_bubble,
+            c,
+            bw,
+            bh,
+            0.0,
+            Color::new(255, 255, 255, (a * 255.0) as u8),
         );
     }
 }
 
-/// Pure flat graphic-design black circular button with crisp white vector letter (`A`/`B`),
-/// smoothly fading in/out above the active interactive object (ZERO dry-brush, ZERO `DrawText`).
-fn draw_interact_prompt(prompt: InteractivePrompt, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
+/// Hand-painted sumi-ink stone seal (`A` / `B`) smoothly fading above interactive objects.
+fn draw_interact_prompt(
+    prompt: InteractivePrompt,
+    assets: &HudAssets,
+    cam: Camera3D,
+    vw: f32,
+    vh: f32,
+    to_hud: f32,
+) {
     let raw = prompt.alpha.clamp(0.0, 1.0);
     let a = raw * raw * (3.0 - 2.0 * raw);
     if a < 0.005 {
@@ -581,68 +612,17 @@ fn draw_interact_prompt(prompt: InteractivePrompt, cam: Camera3D, vw: f32, vh: f
     }
     let anchor = V::new(prompt.world_pos[0], prompt.world_pos[1], prompt.world_pos[2]);
     let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
-    let s = 0.90 + 0.10 * a;
-    let r = 17.5 * s;
-    let cx = (screen.x * to_hud).clamp(r + 16.0, vw - r - 16.0);
-    let cy = (screen.y * to_hud + (1.0 - a) * 6.0).clamp(r + 16.0, vh - r - 16.0);
+    let s = 0.88 + 0.12 * a;
+    let sz = 44.0 * s;
+    let cx = (screen.x * to_hud).clamp(sz * 0.6 + 12.0, vw - sz * 0.6 - 12.0);
+    let cy = (screen.y * to_hud + (1.0 - a) * 6.0).clamp(sz * 0.6 + 12.0, vh - sz * 0.6 - 12.0);
     let c = P::new(cx, cy);
-
-    // 1. Subtle flat ground-separation shadow + solid matte black circular disc
-    circle(c + P::new(0.0, 1.8 * s), r + 0.8 * s, Color::new(0, 0, 0, (a * 52.0) as u8));
-    circle(c, r, Color::new(15, 18, 24, (a * 242.0) as u8));
-
-    // 2. Crisp pure-white geometric sans-serif vector glyph
-    let white = Color::new(255, 255, 255, (a * 255.0) as u8);
-    match prompt.key {
-        PromptKey::A => {
-            let sw = 2.45 * s;
-            let cap = sw * 0.48;
-            let apex = c + P::new(0.0, -7.1 * s);
-            let bl = c + P::new(-5.7 * s, 6.7 * s);
-            let br = c + P::new(5.7 * s, 6.7 * s);
-            let bar_l = c + P::new(-3.6 * s, 2.3 * s);
-            let bar_r = c + P::new(3.6 * s, 2.3 * s);
-            line(bl, apex, sw, white);
-            line(br, apex, sw, white);
-            line(bar_l, bar_r, sw * 0.88, white);
-            circle(apex, cap, white);
-            circle(bl, cap, white);
-            circle(br, cap, white);
-        }
-        PromptKey::B => {
-            let sw = 2.35 * s;
-            let cap = sw * 0.48;
-            let x_stem = -4.3 * s;
-            let y_top = -6.5 * s;
-            let y_mid = -0.35 * s;
-            let y_bot = 6.5 * s;
-            let top = c + P::new(x_stem, y_top);
-            let mid = c + P::new(x_stem, y_mid);
-            let bot = c + P::new(x_stem, y_bot);
-            let u_cx = 0.7 * s;
-            let l_cx = 1.1 * s;
-            line(top, bot, sw, white);
-            line(top, c + P::new(u_cx, y_top), sw, white);
-            line(mid, c + P::new(l_cx, y_mid), sw, white);
-            line(bot, c + P::new(l_cx, y_bot), sw, white);
-            circle(top, cap, white);
-            circle(bot, cap, white);
-
-            // Upper & lower right semicircular bowls via smooth explicit vector segments
-            let draw_bowl = |cx_off: f32, cy_off: f32, rad: f32| {
-                let segs = 14usize;
-                for i in 0..segs {
-                    let a0 = -FRAC_PI_2 + (i as f32 / segs as f32) * std::f32::consts::PI;
-                    let a1 = -FRAC_PI_2 + ((i + 1) as f32 / segs as f32) * std::f32::consts::PI;
-                    let p0 = c + P::new(cx_off + a0.cos() * rad, cy_off + a0.sin() * rad);
-                    let p1 = c + P::new(cx_off + a1.cos() * rad, cy_off + a1.sin() * rad);
-                    line(p0, p1, sw, white);
-                }
-            };
-            draw_bowl(u_cx, (y_top + y_mid) * 0.5, (y_mid - y_top) * 0.5);
-            draw_bowl(l_cx, (y_mid + y_bot) * 0.5, (y_bot - y_mid) * 0.5);
-        }
-    }
+    let tex = match prompt.key {
+        PromptKey::A => assets.prompt_a,
+        PromptKey::B => assets.prompt_b,
+    };
+    draw_tex_centered(tex, c + P::new(1.5, 2.2), sz, sz, 0.0, Color::new(8, 12, 18, (a * 88.0) as u8));
+    draw_tex_centered(tex, c, sz, sz, 0.0, Color::new(255, 255, 255, (a * 255.0) as u8));
 }
 
 fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
@@ -667,7 +647,6 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
     let low = frac < 0.28;
 
     unsafe {
-        // 1. Pure flat translucent backing track (zero borders, zero bevels)
         rl::DrawRing(
             center,
             r_inner,
@@ -677,7 +656,6 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
             48,
             Color::new(14, 20, 28, (alpha * 78.) as u8),
         );
-        // 2. Lagging drain slice showing active countdown decay
         if tail > frac + 0.004 && frac > 0.005 {
             let a0 = -90. + frac * 360.;
             let a1 = -90. + tail * 360.;
@@ -688,7 +666,6 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
             };
             rl::DrawRing(center, r_inner, r_outer, a0, a1, 32, drain_col);
         }
-        // 3. Solid flat active arc: matte charcoal-black -> pulsing vivid red below 28%
         if frac > 0.004 {
             let active_col = if low {
                 let pulse = 0.5 + 0.5 * (hero.time * 11.).sin();
@@ -706,110 +683,121 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
     }
 }
 
-/// Zero-text ink-vein Stone Lantern Fast-Travel Map overlay (drawn only while player interacts with a lit lantern).
-pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
+/// Hand-painted illustrated matte-gouache parchment map for Stone Lantern fast travel!
+/// Zero geometric boxes/lines/dots: real botanical scroll illustration + hand-painted lantern badges,
+/// rotating gold calligraphy selection halo, and 15 miniature hand-painted water droplets along the bottom!
+pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h: f32) {
     if !story.fast_travel_open {
         return;
     }
     let scale = (h / 720.).min(w / 765.).max(0.46);
-    let ink = rgb(0x14202c);
-    let gold = rgb(0xffdc93);
-    let amber = rgb(0xf5b942);
-    let ivory = rgb(0xfffae4);
-    let dim = rgb(0x55646c);
     let sw = w / scale;
     let sh = h / scale;
     let cx = sw * 0.5;
     let cy = sh * 0.5;
-    let map_w = 520.0_f32;
-    let map_h = 340.0_f32;
+
+    // Fit 16:9 deckled parchment scroll generously inside viewport with breathing room
+    let max_w = sw * 0.88;
+    let max_h = sh * 0.84;
+    let aspect = 16.0 / 9.0;
+    let (map_w, map_h) = if max_w / max_h > aspect {
+        (max_h * aspect, max_h)
+    } else {
+        (max_w, max_w / aspect)
+    };
+    let map_left = cx - map_w * 0.5;
+    let map_top = cy - map_h * 0.5 - 8.0;
 
     unsafe {
         rl::BeginMode2D(rl::Camera2D {
             zoom: scale,
             ..Default::default()
         });
-        rl::DrawRectangle(0, 0, sw as i32 + 2, sh as i32 + 2, ink.alpha(0.68));
-        rl::DrawRectangleRounded(
-            rl::Rectangle {
-                x: cx - map_w * 0.5 - 26.,
-                y: cy - map_h * 0.5 - 26.,
-                width: map_w + 52.,
-                height: map_h + 52.,
-            },
-            0.08,
-            12,
-            ink.alpha(0.92),
-        );
+        rl::DrawRectangle(0, 0, sw as i32 + 2, sh as i32 + 2, Color::new(14, 24, 34, 152));
     }
 
-    // Project 5 Strategic Stone Lanterns (Hub Foot Anchor + 3 Wing Summits + Mid-Camp) onto zero-text ink map!
-    let lpos = lantern_positions();
-    let to_pt = |(lx, lz): (f32, f32)| -> P {
-        let u = (lx + 240.0) / 480.0;
-        let v = (lz + 230.0) / 340.0;
-        P::new(
-            cx - map_w * 0.44 + u.clamp(0.0, 1.0) * map_w * 0.88,
-            cy - map_h * 0.42 + v.clamp(0.0, 1.0) * map_h * 0.84,
-        )
-    };
+    // 1. Hand-painted botanical parchment scroll map (deckled handmade edges + warm drop shadow)
+    let map_center = P::new(cx, map_top + map_h * 0.5);
+    draw_tex_centered(
+        assets.map_scroll,
+        map_center + P::new(4.0, 8.0),
+        map_w,
+        map_h,
+        0.0,
+        Color::new(12, 18, 26, 115),
+    );
+    draw_tex_centered(assets.map_scroll, map_center, map_w, map_h, 0.0, Color::WHITE);
 
-    // Draw hub-and-spoke golden teleport lines linking Hub Anchor #0 to every wing lantern!
-    let hub_pt = to_pt(lpos[0]);
-    for i in 1..LANTERN_COUNT {
-        let b = to_pt(lpos[i]);
-        let col = if story.lanterns_lit[0] && story.lanterns_lit[i] {
-            gold.alpha(0.80)
-        } else {
-            dim.alpha(0.45)
-        };
-        line(hub_pt, b, 3.2, col);
-    }
-
+    // 2. All 5 Stone Lantern waypoints positioned right on their illustrated landmarks on the parchment!
     for i in 0..LANTERN_COUNT {
-        let p = to_pt(lpos[i]);
+        let (u, v) = MAP_LANTERN_UV[i];
+        let p = P::new(map_left + u * map_w, map_top + v * map_h);
         let lit = story.lanterns_lit[i];
         let selected = story.fast_travel_cursor == i;
         let current = story.near_lit_lantern == Some(i);
+
+        // Rotating hand-painted brush-gold calligraphy ring around selected teleport destination
         if selected {
-            unsafe {
-                rl::DrawRing(p, 17.5, 20.5, 0., 360., 36, ivory);
-                rl::DrawRing(p, 22.0, 24.0, 0., 360., 36, gold.alpha(0.75));
-            }
+            let pulse = 1.0 + 0.05 * (time * 3.8).sin();
+            draw_tex_centered(
+                assets.cursor_ring,
+                p,
+                74.0 * pulse,
+                74.0 * pulse,
+                (time * 24.0) % 360.0,
+                Color::WHITE,
+            );
         }
-        if lit {
-            circle(p, 13.5, amber.alpha(0.32));
-            circle(p, 9.5, if i == 0 { rgb(0x63e8ff) } else { gold });
-            if current {
-                diamond(p, 4.5, ink);
-            }
+        // Subtle aqua brush halo marking player's current Stone Lantern
+        if current && !selected {
+            draw_tex_centered(
+                assets.cursor_ring,
+                p,
+                56.0,
+                56.0,
+                (-time * 14.0) % 360.0,
+                Color::new(112, 232, 250, 210),
+            );
+        }
+
+        let lantern_tex = if !lit {
+            assets.lantern_unlit
+        } else if i == 0 {
+            assets.lantern_hub
         } else {
-            circle(p, 7.5, ink);
-            unsafe {
-                rl::DrawRing(p, 6.0, 8.2, 0., 360., 24, dim);
-            }
-        }
+            assets.lantern_lit
+        };
+        let sz = if selected { 54.0 } else if lit { 46.0 } else { 38.0 };
+        let tint = if lit {
+            Color::WHITE
+        } else {
+            Color::new(230, 232, 236, 210)
+        };
+        draw_tex_centered(lantern_tex, p + P::new(1.5, 3.0), sz, sz, 0.0, Color::new(18, 22, 26, 95));
+        draw_tex_centered(lantern_tex, p, sz, sz, 0.0, tint);
     }
 
-    // 15 tiny turquoise droplets at bottom-center showing rescued/delivered Water Sprites (gold ring = hidden bonus!)
+    // 3. 15 Hand-painted miniature water droplets along the bottom parchment margin (ZERO raw dots!)
+    let ribbon_y = map_top + map_h - 26.0;
+    let step_x = (map_w * 0.56) / (SPRITE_TOTAL as f32);
+    let start_x = cx - ((SPRITE_TOTAL as f32 - 1.0) * 0.5) * step_x;
     for (i, sp) in story.encounters.sprites.iter().enumerate() {
-        let p = P::new(
-            cx + (i as f32 - (SPRITE_TOTAL as f32 - 1.0) * 0.5) * 16.5,
-            cy + map_h * 0.5 + 4.0,
-        );
-        let col = if sp.delivered {
-            rgb(0x52e8ff)
-        } else if sp.rescued {
-            rgb(0xfff1a8)
-        } else {
-            dim.alpha(0.45)
-        };
-        if sp.bonus_crown {
-            unsafe {
-                rl::DrawRing(p, 6.0, 7.6, 0.0, 360.0, 20, gold.alpha(0.75));
+        let p = P::new(start_x + i as f32 * step_x, ribbon_y);
+        let (tex, tint, sz) = if sp.delivered {
+            if sp.bonus_crown {
+                (assets.droplet_gold, Color::WHITE, 26.0)
+            } else {
+                (assets.droplet, Color::WHITE, 23.0)
             }
-        }
-        circle(p, 4.8, col);
+        } else if sp.rescued {
+            (assets.droplet, rgb(0xfff1a8), 23.0)
+        } else if sp.bonus_crown {
+            (assets.droplet_empty, rgb(0xffe09c).alpha(0.88), 22.0)
+        } else {
+            (assets.droplet_empty, Color::new(255, 255, 255, 195), 21.0)
+        };
+        draw_tex_centered(tex, p + P::new(1.0, 1.5), sz, sz, 0.0, Color::new(24, 28, 32, 65));
+        draw_tex_centered(tex, p, sz, sz, 0.0, tint);
     }
 
     unsafe {
