@@ -2,10 +2,13 @@
 //! - Central Sanctuary Pool flagstones & standing rim monoliths;
 //! - North Water-Curtain Archway framing the Chapter 2 exit;
 //! - West Creek stepping stones, Ancient Root Citadel arches;
-//! - Stylized Alpine Snow Pines along the 36-layer East Mountain (+26m -> +116m, placeholder until Tripo #35);
+//! - Stylized Alpine Snow Pines along the 36-layer East Mountain (+26m -> +116m):
+//!   - Bare evergreen pines (+20m -> +74m)
+//!   - Snow-dusted Alpine Snow Pines (+74m -> +94m, placeholder until Tripo #35)
+//!   - Fully snow-blanketed Summit Pines (+94m -> +116m, placeholder until Tripo #38)
 //! - NW Silvergrass Ruin Arch & chime monoliths.
 use super::*;
-use crate::world_spec::{world_spec, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y};
+use crate::world_spec::{world_spec, BIOME_FOOTHILL_MAX_Y, BIOME_ICE_START_Y, BIOME_SNOW_START_Y};
 
 const MAT_STONE: f32 = -0.20;
 const MAT_BARK: f32 = -0.30;
@@ -45,8 +48,34 @@ fn emit_flagstone(m: &mut Triangles, stone: &crate::scene::Stone) {
     }
 }
 
-/// Sculpted stylized Alpine Snow Pine placeholder (will be replaced by Tripo #35 `35_alpine_snow_pine.glb`).
-fn emit_alpine_pine(m: &mut Triangles, x: f32, y: f32, z: f32, scale: f32, snowy: bool) {
+/// Altitude-driven snow coverage tier for East Mountain alpine pines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PineSnowCover {
+    /// Lower mist forest & alpine ridge (< +74m): deep evergreen boughs.
+    Bare,
+    /// Snowline transition (+74m .. +94m): snow-dusted pine (placeholder for Tripo #35 `35_alpine_snow_pine.glb`).
+    Dusted,
+    /// High-altitude ice/summit band (>= +94m): completely snow-blanketed pine (placeholder for Tripo #38 `38_full_snow_summit_pine.glb`).
+    FullBlanket,
+}
+
+/// Choose pine snow coverage band by ground altitude (`y` in metres).
+#[inline]
+pub fn pine_snow_cover_for_altitude(y: f32) -> PineSnowCover {
+    if y >= BIOME_ICE_START_Y {
+        PineSnowCover::FullBlanket
+    } else if y >= BIOME_SNOW_START_Y - 8.0 {
+        PineSnowCover::Dusted
+    } else {
+        PineSnowCover::Bare
+    }
+}
+
+/// Sculpted stylized Alpine Pine placeholder:
+/// - `Bare`: evergreen conifer
+/// - `Dusted`: Tripo #35 (`35_alpine_snow_pine.glb`)
+/// - `FullBlanket`: Tripo #38 (`38_full_snow_summit_pine.glb`) — completely snow-enveloped high-altitude summit pine
+fn emit_alpine_pine(m: &mut Triangles, x: f32, y: f32, z: f32, scale: f32, cover: PineSnowCover) {
     let trunk_r = 0.23 * scale;
     let trunk_h = 1.65 * scale;
     let segs = 8usize;
@@ -63,8 +92,29 @@ fn emit_alpine_pine(m: &mut Triangles, x: f32, y: f32, z: f32, scale: f32, snowy
         lit_quad(m, [t0, t1, p1, p0], [n0, n1, n1, n0], bark, [0.9, 0.9, 0.4, 0.4], MAT_BARK);
     }
 
-    let deep_pine = if snowy { rgb(0x1f5946) } else { rgb(0x28693b) };
-    let snow_cap = rgb(0xf0f6fa);
+    let deep_pine = match cover {
+        PineSnowCover::Bare => rgb(0x28693b),
+        PineSnowCover::Dusted => rgb(0x1f5946),
+        PineSnowCover::FullBlanket => rgb(0xcbddea), // cool ice-blue shaded snow underside
+    };
+    let snow_cap = rgb(0xf2f7fb);
+    let snow_mound = rgb(0xe4eff7);
+
+    // Subtle snow drift collar around trunk base for completely snow-covered summit pines
+    if cover == PineSnowCover::FullBlanket {
+        let collar_r = 0.72 * scale;
+        let collar_apex = V::new(x, y + 0.34 * scale, z);
+        for s in 0..segs {
+            let a0 = s as f32 * TAU / segs as f32;
+            let a1 = (s + 1) as f32 * TAU / segs as f32;
+            let b0 = V::new(x + a0.cos() * collar_r, y - 0.10, z + a0.sin() * collar_r);
+            let b1 = V::new(x + a1.cos() * collar_r, y - 0.10, z + a1.sin() * collar_r);
+            let n0 = V::new(a0.cos() * 0.55, 0.84, a0.sin() * 0.55).normalize();
+            let n1 = V::new(a1.cos() * 0.55, 0.84, a1.sin() * 0.55).normalize();
+            lit_tri(m, [collar_apex, b0, b1], [V::new(0., 1., 0.), n0, n1], snow_mound, [1.0, 0.88, 0.88], MAT_STONE);
+        }
+    }
+
     let tiers = [
         (1.10, 1.62, 1.38),
         (2.05, 1.32, 1.30),
@@ -72,30 +122,45 @@ fn emit_alpine_pine(m: &mut Triangles, x: f32, y: f32, z: f32, scale: f32, snowy
         (3.68, 0.60, 0.98),
     ];
     for (by, rad, h) in tiers {
+        let puff = if cover == PineSnowCover::FullBlanket { 1.07 } else { 1.0 };
         let base_y = y + by * scale;
-        let apex = V::new(x, base_y + h * scale, z);
+        let apex = V::new(x, base_y + h * puff * scale, z);
         for s in 0..segs {
             let a0 = s as f32 * TAU / segs as f32;
             let a1 = (s + 1) as f32 * TAU / segs as f32;
-            let p0 = V::new(x + a0.cos() * rad * scale, base_y, z + a0.sin() * rad * scale);
-            let p1 = V::new(x + a1.cos() * rad * scale, base_y, z + a1.sin() * rad * scale);
-            // Rich deep evergreen cone lower boughs
+            let p0 = V::new(x + a0.cos() * rad * puff * scale, base_y, z + a0.sin() * rad * puff * scale);
+            let p1 = V::new(x + a1.cos() * rad * puff * scale, base_y, z + a1.sin() * rad * puff * scale);
             let n0 = V::new(a0.cos() * 0.80, 0.60, a0.sin() * 0.80).normalize();
             let n1 = V::new(a1.cos() * 0.80, 0.60, a1.sin() * 0.80).normalize();
-            lit_tri(m, [apex, p0, p1], [V::new(0., 0.85, 0.), n0, n1], deep_pine, [0.98, 0.68, 0.68], MAT_LEAF);
-            // Crisp snow pillow resting only on the upper mantle of each bough when above snowline!
-            if snowy {
-                let s0 = apex.lerp(p0, 0.48) + V::new(0., 0.04 * scale, 0.);
-                let s1 = apex.lerp(p1, 0.48) + V::new(0., 0.04 * scale, 0.);
-                let s_apex = apex + V::new(0., 0.06 * scale, 0.);
-                lit_tri(
-                    m,
-                    [s_apex, s0, s1],
-                    [V::new(0., 1., 0.), V::new(a0.cos() * 0.3, 0.95, a0.sin() * 0.3).normalize(), V::new(a1.cos() * 0.3, 0.95, a1.sin() * 0.3).normalize()],
-                    snow_cap,
-                    [1.0, 0.94, 0.94],
-                    MAT_STONE,
-                );
+            match cover {
+                PineSnowCover::Bare => {
+                    lit_tri(m, [apex, p0, p1], [V::new(0., 0.85, 0.), n0, n1], deep_pine, [0.98, 0.68, 0.68], MAT_LEAF);
+                }
+                PineSnowCover::Dusted => {
+                    lit_tri(m, [apex, p0, p1], [V::new(0., 0.85, 0.), n0, n1], deep_pine, [0.98, 0.68, 0.68], MAT_LEAF);
+                    // Crisp snow pillow resting on the upper mantle of each bough
+                    let s0 = apex.lerp(p0, 0.48) + V::new(0., 0.04 * scale, 0.);
+                    let s1 = apex.lerp(p1, 0.48) + V::new(0., 0.04 * scale, 0.);
+                    let s_apex = apex + V::new(0., 0.06 * scale, 0.);
+                    lit_tri(
+                        m,
+                        [s_apex, s0, s1],
+                        [V::new(0., 1., 0.), V::new(a0.cos() * 0.3, 0.95, a0.sin() * 0.3).normalize(), V::new(a1.cos() * 0.3, 0.95, a1.sin() * 0.3).normalize()],
+                        snow_cap,
+                        [1.0, 0.94, 0.94],
+                        MAT_STONE,
+                    );
+                }
+                PineSnowCover::FullBlanket => {
+                    // Entire canopy enveloped in heavy sculpted matte snow with cool ice-blue shaded lower skirt
+                    let mid0 = apex.lerp(p0, 0.74) + V::new(0., 0.05 * scale, 0.);
+                    let mid1 = apex.lerp(p1, 0.74) + V::new(0., 0.05 * scale, 0.);
+                    let top_apex = apex + V::new(0., 0.07 * scale, 0.);
+                    let nm0 = V::new(a0.cos() * 0.45, 0.89, a0.sin() * 0.45).normalize();
+                    let nm1 = V::new(a1.cos() * 0.45, 0.89, a1.sin() * 0.45).normalize();
+                    lit_tri(m, [top_apex, mid0, mid1], [V::new(0., 1., 0.), nm0, nm1], snow_cap, [1.0, 0.96, 0.96], MAT_STONE);
+                    lit_quad(m, [mid0, mid1, p1, p0], [nm0, nm1, n1, n0], deep_pine, [0.95, 0.95, 0.78, 0.78], MAT_STONE);
+                }
             }
         }
     }
@@ -178,10 +243,25 @@ pub fn build_props(m: &mut Triangles, rng: &mut Rng, _use_tripo_props: bool) {
         }
         let ty = terrain(tx, tz);
         let sc = rng.range(0.95, 1.45);
-        emit_alpine_pine(m, tx, ty, tz, sc, ty >= BIOME_SNOW_START_Y - 4.0);
+        emit_alpine_pine(m, tx, ty, tz, sc, pine_snow_cover_for_altitude(ty));
     }
-    // Iconic Snow Pines framing the BACK-LEFT & BACK-RIGHT (North side) of the +116m Snow Summit!
+    // Iconic Full-Snow Summit Pines (#38) framing the BACK-LEFT & BACK-RIGHT (North side) of the +116m Snow Summit!
     for &(sx, sz, sc) in &[(150.0 - 4.6, -5.2, 1.45_f32), (150.0 + 4.4, -4.6, 1.20_f32)] {
-        emit_alpine_pine(m, sx, terrain(sx, sz), sz, sc, true);
+        emit_alpine_pine(m, sx, terrain(sx, sz), sz, sc, PineSnowCover::FullBlanket);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpine_pines_transition_to_full_snow_blanket_at_high_altitude() {
+        assert_eq!(pine_snow_cover_for_altitude(40.0), PineSnowCover::Bare);
+        assert_eq!(pine_snow_cover_for_altitude(73.9), PineSnowCover::Bare);
+        assert_eq!(pine_snow_cover_for_altitude(74.0), PineSnowCover::Dusted);
+        assert_eq!(pine_snow_cover_for_altitude(88.0), PineSnowCover::Dusted);
+        assert_eq!(pine_snow_cover_for_altitude(BIOME_ICE_START_Y), PineSnowCover::FullBlanket);
+        assert_eq!(pine_snow_cover_for_altitude(116.0), PineSnowCover::FullBlanket);
     }
 }
