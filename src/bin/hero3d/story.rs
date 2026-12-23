@@ -18,8 +18,94 @@ use raylib_sys::Vector3 as V;
 pub enum CutsceneKind {
     Wake,
     IgniteLantern(usize),
+    PuzzleFocus(u8),
     WaterMotherAwakens,
     FinaleCleared,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FlyingDroplet {
+    pub start_world: [f32; 3],
+    pub t: f32,
+    pub duration: f32,
+    pub gold_crown: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HudDropletState {
+    pub displayed_count: usize,
+    pub visible_alpha: f32,
+    pub icon_bounce: f32,
+    pub ripple_age: f32,
+    pub num_bump: f32,
+    pub flying: Vec<FlyingDroplet>,
+}
+
+impl HudDropletState {
+    pub fn new() -> Self {
+        Self {
+            displayed_count: 0,
+            visible_alpha: 0.0,
+            icon_bounce: 0.0,
+            ripple_age: 1.0,
+            num_bump: 0.0,
+            flying: Vec::new(),
+        }
+    }
+
+    pub fn launch(&mut self, start_world: [f32; 3], gold_crown: bool) {
+        self.flying.push(FlyingDroplet {
+            start_world,
+            t: 0.0,
+            duration: 0.72,
+            gold_crown,
+        });
+    }
+
+    pub fn sync_count(&mut self, count: usize) {
+        self.displayed_count = count;
+        self.visible_alpha = if count > 0 { 1.0 } else { 0.0 };
+        self.icon_bounce = 0.0;
+        self.ripple_age = 1.0;
+        self.num_bump = 0.0;
+        self.flying.clear();
+    }
+
+    pub fn step(&mut self, dt: f32, actual_rescued: usize, play: &mut impl FnMut(Sfx)) {
+        let mut arrived = 0usize;
+        self.flying.retain_mut(|orb| {
+            orb.t += dt / orb.duration.max(0.05);
+            if orb.t >= 1.0 {
+                arrived += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if arrived > 0 {
+            self.displayed_count = (self.displayed_count + arrived).min(actual_rescued);
+            self.visible_alpha = 1.0;
+            self.icon_bounce = 1.0;
+            self.ripple_age = 0.0;
+            self.num_bump = 1.0;
+            play(Sfx::WaterDrop);
+        }
+        // Keep count monotonic if sprites were rescued silently without flying orbs (e.g. direct state set)
+        if self.flying.is_empty() && self.displayed_count < actual_rescued {
+            self.displayed_count = actual_rescued;
+        }
+        let should_show = self.displayed_count > 0 || self.flying.iter().any(|f| f.t >= 0.25);
+        let target_a = if should_show { 1.0 } else { 0.0 };
+        self.visible_alpha += (target_a - self.visible_alpha) * (1.0 - (-7.0 * dt).exp());
+        if self.visible_alpha < 0.002 && target_a == 0.0 {
+            self.visible_alpha = 0.0;
+        }
+        self.icon_bounce = (self.icon_bounce - dt * 2.8).max(0.0);
+        self.num_bump = (self.num_bump - dt * 3.1).max(0.0);
+        if self.ripple_age < 1.0 {
+            self.ripple_age = (self.ripple_age + dt * 1.85).min(1.0);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +200,7 @@ pub struct Story {
     pub ambient_level: f32,
     pub prompt: InteractivePrompt,
     pub vfx_fades: VfxFades,
+    pub hud_droplet: HudDropletState,
     save_cd: f32,
 }
 
@@ -151,6 +238,7 @@ impl Story {
                 alpha: 0.0,
             },
             vfx_fades: VfxFades::default(),
+            hud_droplet: HudDropletState::new(),
             save_cd: 1.5,
         };
         // Short 3.2s opening framing the sleeping Water Spirit Mother in the Sanctuary Pool!
@@ -212,6 +300,7 @@ impl Story {
 
     pub fn restore_from_save(&mut self, save: &Save, hero: Option<&mut Hero>) {
         self.encounters.restore_from_save(save);
+        self.hud_droplet.sync_count(self.encounters.rescued_count());
         let mask = save.ch1_lantern_mask;
         for i in 0..LANTERN_COUNT {
             if (mask & (1 << i)) != 0 {
@@ -391,10 +480,18 @@ impl Story {
             }
         }
 
-        // Step world encounters (sprites, 3 wings, critters, mushrooms, rafts, boulder, water mother!)
+        // Step world encounters (15 distinct sprites, 3 wings + hub + north waterfall, critters, mushrooms, rafts, boulder, water mother!)
         let wind = env.wind(hero.x, hero.z);
         let ev = self.encounters.step(dt, hero, wind, play);
 
+        // Launch screen top-right flying water-droplet light orb whenever a sprite is rescued!
+        if let Some((idx, world_pos)) = ev.sprite_rescued {
+            let gold = self.encounters.sprites[idx].bonus_crown;
+            self.hud_droplet.launch(world_pos, gold);
+        }
+        self.hud_droplet.step(dt, self.encounters.rescued_count(), play);
+
+        let ws = world_spec();
         if ev.water_mother_just_awakened {
             self.pending_lantern_save = true;
             env.water_flow = 0.85;
@@ -407,8 +504,88 @@ impl Story {
                 golden_shift: [0.0, 0.0],
                 chime_played: false,
             });
+        } else if self.cutscene.is_none() {
+            // 1.5s gentle causal focus cutscenes (exact fixed gameplay pitch, mild zoom only!)
+            if let Some((_, pos)) = ev.bud_just_bloomed {
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(1),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [pos[0], pos[1] + 0.75, pos[2]],
+                    zoom: 0.28,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.west_bramble_just_smashed {
+                let (bx, bz) = ws.west_bramble_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(2),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [bx, terrain(bx, bz) + 1.0, bz],
+                    zoom: 0.22,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.west_waterwheel_just_activated {
+                let (wx, wz) = ws.west_waterwheel_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(3),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [wx, terrain(wx, wz) + 1.4, wz],
+                    zoom: 0.22,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.nw_cage_just_smashed {
+                let (cx, cz) = ws.nw_cage_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(4),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [cx, terrain(cx, cz) + 1.0, cz],
+                    zoom: 0.24,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.nw_music_just_solved {
+                let (mx, mz) = ws.nw_music_center;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(5),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [mx, terrain(mx, mz) + 1.2, mz],
+                    zoom: 0.22,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.nw_basin_just_filled {
+                let (bx, bz) = ws.nw_dry_basin_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(6),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [bx, terrain(bx, bz) + 0.9, bz],
+                    zoom: 0.24,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            }
         }
-        if ev.sprite_rescued.is_some() || ev.sprite_delivered_batch > 0 || ev.west_bramble_just_smashed || ev.nw_cage_just_smashed || ev.nw_basin_just_filled || ev.shortcut_unlocked {
+        if ev.sprite_rescued.is_some()
+            || ev.sprite_delivered_batch > 0
+            || ev.bud_just_bloomed.is_some()
+            || ev.west_bramble_just_smashed
+            || ev.west_waterwheel_just_activated
+            || ev.west_rings_just_completed
+            || ev.nw_wall_just_smashed
+            || ev.nw_cage_just_smashed
+            || ev.nw_basin_just_filled
+            || ev.nw_music_just_solved
+            || ev.east_slalom_just_completed
+            || ev.shortcut_unlocked
+        {
             self.pending_lantern_save = true;
         }
 
@@ -432,7 +609,6 @@ impl Story {
         }
 
         // Update 5 Stone Lantern proximity & smooth hearth glow
-        let ws = world_spec();
         let sole = hero.floor() + hero.height;
         self.near_lit_lantern = None;
         self.near_unlit_lantern = None;
@@ -495,6 +671,15 @@ impl Story {
             } else if self.encounters.near_west_wedge {
                 let (wx, wz) = ws.west_wedge_pos;
                 target_pos = Some([wx, terrain(wx, wz) + 1.5, wz]);
+            } else if self.encounters.near_west_debris {
+                let (dx, dz) = ws.west_wheel_debris_pos;
+                target_pos = Some([dx, terrain(dx, dz) + 1.35, dz]);
+            } else if self.encounters.near_west_sluice {
+                let (sx, sz) = ws.west_sluice_pos;
+                target_pos = Some([sx, terrain(sx, sz) + 1.45, sz]);
+            } else if self.encounters.near_nw_sluice {
+                let (sx, sz) = ws.nw_sluice_pos;
+                target_pos = Some([sx, terrain(sx, sz) + 1.45, sz]);
             }
         }
 

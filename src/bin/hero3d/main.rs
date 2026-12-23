@@ -292,6 +292,49 @@ fn main() {
                         story.encounters.sprites[0].rescued = true;
                         story.encounters.sprites[0].delivered = false;
                         story.encounters.warp_following_sprites_to(hero.x, hero.floor(), hero.z);
+                        story.hud_droplet.sync_count(story.encounters.rescued_count());
+                        story.skip_opening(&hero);
+                    }
+                    "hub_bud" => {
+                        let b0 = ws.burr_buds[0];
+                        hero.teleport_to(b0.x + 1.65, b0.z + 1.15);
+                        story.skip_opening(&hero);
+                    }
+                    "hub_flying" => {
+                        hero.teleport_to(0.0, 2.6);
+                        for i in 0..4 {
+                            story.encounters.sprites[i].rescued = true;
+                            story.encounters.sprites[i].delivered = true;
+                        }
+                        story.hud_droplet.sync_count(4);
+                        story.encounters.sprites[4].rescued = true;
+                        story.hud_droplet.launch([hero.x + 1.2, hero.floor() + 0.8, hero.z - 0.6], false);
+                        story.skip_opening(&hero);
+                    }
+                    "west_rings" => {
+                        let (rx, ry, rz) = ws.west_ring_start;
+                        hero.teleport_to_xyz(rx - 1.2, ry + 0.4, rz - 1.0);
+                        story.encounters.west_rings_active = true;
+                        story.encounters.west_rings_timer = 22.0;
+                        story.encounters.water_mother_awakened = true;
+                        for i in 0..world_spec::SPRITE_TOTAL {
+                            story.encounters.sprites[i].rescued = true;
+                            story.encounters.sprites[i].delivered = true;
+                        }
+                        story.hud_droplet.sync_count(world_spec::SPRITE_TOTAL);
+                        story.skip_opening(&hero);
+                    }
+                    "nw_music" => {
+                        let (mx, mz) = ws.nw_music_center;
+                        hero.teleport_to(mx, mz + 2.6);
+                        story.encounters.nw_music_pad_glow[0] = 0.95;
+                        story.encounters.nw_music_pad_glow[2] = 0.72;
+                        story.encounters.water_mother_awakened = true;
+                        for i in 0..world_spec::SPRITE_GOAL {
+                            story.encounters.sprites[i].rescued = true;
+                            story.encounters.sprites[i].delivered = true;
+                        }
+                        story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                         story.skip_opening(&hero);
                     }
                     "east_foot" => {

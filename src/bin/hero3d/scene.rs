@@ -51,6 +51,19 @@ pub fn standing_stone_pos(idx: usize) -> (f32, f32) {
     (SANCTUARY_POOL.0 + a.cos() * RING_RADIUS, SANCTUARY_POOL.1 + a.sin() * RING_RADIUS)
 }
 
+/// 12 inner ring Sanctuary Pool teardrop lotus sockets (matching #39 curb segments).
+pub fn sanctuary_socket_pos(idx: usize) -> (f32, f32) {
+    let a = idx as f32 * (TAU / 12.0);
+    (SANCTUARY_POOL.0 + a.cos() * 5.05, SANCTUARY_POOL.1 + a.sin() * 5.05)
+}
+
+/// 3 outer golden crown pedestals behind Sanctuary Pool for the 3 hidden gold-crown sprites (#5★, #12★, #15★).
+pub fn sanctuary_crown_pillar_pos(idx: usize) -> (f32, f32) {
+    let angles = [-2.20_f32, -1.57, -0.94];
+    let a = angles[idx.min(2)];
+    (SANCTUARY_POOL.0 + a.cos() * 7.15, SANCTUARY_POOL.1 + a.sin() * 7.15)
+}
+
 pub fn corridor_clearance(x: f32, z: f32) -> f32 {
     world_spec().sample_trails(x, z).0
 }

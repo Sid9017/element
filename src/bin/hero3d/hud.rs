@@ -5,10 +5,10 @@ use super::{
     scene::{lantern_positions, LANTERN_COUNT},
     sim::{Form, Hero, FORMS, SCALE},
     story::{InteractivePrompt, PromptKey, Story},
-    world_spec::SPRITE_GOAL,
+    world_spec::{SPRITE_GOAL, SPRITE_TOTAL},
 };
 use raylib_sys::{self as rl, Camera3D, Color, Vector2 as P, Vector3 as V};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 fn circle(center: P, radius: f32, c: Color) {
     unsafe {
@@ -151,25 +151,6 @@ pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale
     }
     diamond(P::new(cord_end + 1., 96.), 2.5, gold);
 
-    // Zero-text Water Sprite Rescue Counter right beside jump cord: 8 turquoise droplets (goal = 8!)
-    {
-        let delivered = story.encounters.delivered_count();
-        let following = story.encounters.rescued_count().saturating_sub(delivered);
-        let base_x = cord_end + 18.0;
-        for i in 0..SPRITE_GOAL {
-            let dp = P::new(base_x + i as f32 * 13.5, 96.0);
-            let col = if i < delivered {
-                rgb(0x4be6ff)
-            } else if i < delivered + following {
-                rgb(0xfff1a8)
-            } else {
-                ink.alpha(0.55)
-            };
-            circle(dp, 5.2, ink.alpha(0.9));
-            circle(dp, 3.8, col);
-        }
-    }
-
     let unlocked = hero.unlocked_forms.clamp(1, 5);
     let unlock_t = hero.hud_unlock_timer; // 0 = idle, 0.001..0.75 = active reveal animation
     let colors = [ivory, rgb(0x79deff), rgb(0x98ebc7), rgb(0xff7756), rgb(0xf4bc6d)];
@@ -245,12 +226,348 @@ pub fn draw(hero: &Hero, story: &Story, cam: Camera3D, w: f32, h: f32, dpi_scale
     if hero.wind_ring_alpha > 0.01 {
         draw_wind_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
     }
+    // Pure-graphic zero-text water-droplet speech bubbles above nearby unbloomed Burr-Buds!
+    draw_bud_droplet_bubbles(hero, story, cam, w / scale, h / scale, dpi_scale / scale);
     // Ultra-clean flat graphic black-circle white-letter key prompt smoothly fading above interactive objects!
     if story.prompt.alpha > 0.01 {
         draw_interact_prompt(story.prompt, cam, w / scale, h / scale, dpi_scale / scale);
     }
+    // Frameless screen top-right water-droplet counter (`💧 x/15`, hidden at 0, zero background box) + flying orbs!
+    draw_top_right_droplet_hud(hero, story, cam, w / scale, h / scale, dpi_scale / scale);
     unsafe {
         rl::EndMode2D();
+    }
+}
+
+/// Crisp vector water-droplet silhouette with soft shadow & glossy specular highlight (zero `DrawText`).
+fn draw_water_droplet_icon(center: P, sx: f32, sy: f32, size: f32, fill: Color, alpha: f32) {
+    if alpha <= 0.005 || size <= 0.5 {
+        return;
+    }
+    let pt = |x: f32, y: f32| center + P::new(x * size * sx, y * size * sy);
+    let shadow = Color::new(10, 18, 28, (alpha * 125.0) as u8);
+    let sh_off = P::new(1.3, 2.0);
+
+    // Smooth 24-point teardrop polygon: crisp top apex (y = -1.08) + plump circular bottom belly (y = +0.92).
+    // Strictly clamp sin >= 0.0 so f32 sin(PI) ≈ -8.7e-8 never produces NaN!
+    const N: usize = 24;
+    let mut ring = [P::new(0.0, 0.0); N];
+    for (i, slot) in ring.iter_mut().enumerate() {
+        let th = (i as f32 / N as f32) * TAU;
+        let (rx, ry) = if th <= PI {
+            let u = (th / PI).clamp(0.0, 1.0);
+            let s = (u * PI).sin().max(0.0);
+            let bulge = s.powf(0.68) * (0.28 + 0.66 * u.powf(0.75));
+            let y = -1.08 + 2.00 * (0.5 - 0.5 * (u * PI).cos());
+            (bulge, y)
+        } else {
+            let u = ((TAU - th) / PI).clamp(0.0, 1.0);
+            let s = (u * PI).sin().max(0.0);
+            let bulge = s.powf(0.68) * (0.28 + 0.66 * u.powf(0.75));
+            let y = -1.08 + 2.00 * (0.5 - 0.5 * (u * PI).cos());
+            (-bulge, y)
+        };
+        *slot = pt(rx, ry);
+    }
+    let mid = pt(0.0, 0.24);
+    for i in 0..N {
+        let a = ring[i];
+        let b = ring[(i + 1) % N];
+        tri(mid + sh_off, a + sh_off, b + sh_off, shadow);
+    }
+    let main_col = Color::new(fill.r, fill.g, fill.b, (alpha * 255.0) as u8);
+    for i in 0..N {
+        let a = ring[i];
+        let b = ring[(i + 1) % N];
+        tri(mid, a, b, main_col);
+    }
+    // Delicate translucent specular glint along upper-left curve
+    let spec = Color::new(255, 255, 255, (alpha * 220.0) as u8);
+    line(pt(-0.34, 0.20), pt(-0.20, -0.24), (size * 0.16).max(1.2), spec);
+    circle(pt(-0.34, 0.20), (size * 0.085).max(0.8), spec);
+    circle(pt(-0.20, -0.24), (size * 0.08).max(0.7), spec);
+    circle(pt(-0.28, 0.48), (size * 0.085).max(0.8), Color::new(255, 255, 255, (alpha * 145.0) as u8));
+}
+
+/// Pure geometric rounded sans-serif vector glyphs for `'0'..'9'` and `'/'` (ZERO `DrawText`!).
+fn draw_vector_glyph(origin: P, ch: char, h: f32, sw: f32, col: Color) {
+    let w = h * 0.56;
+    let p = |u: f32, v: f32| origin + P::new(u * w, v * h);
+    let cap = sw * 0.48;
+    let seg = |a: P, b: P| {
+        line(a, b, sw, col);
+        circle(a, cap, col);
+        circle(b, cap, col);
+    };
+    let arc = |cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, n: usize| {
+        for i in 0..n {
+            let t0 = a0 + (a1 - a0) * (i as f32 / n as f32);
+            let t1 = a0 + (a1 - a0) * ((i + 1) as f32 / n as f32);
+            let p0 = p(cx + t0.cos() * rx, cy + t0.sin() * ry);
+            let p1 = p(cx + t1.cos() * rx, cy + t1.sin() * ry);
+            line(p0, p1, sw, col);
+        }
+        circle(p(cx + a0.cos() * rx, cy + a0.sin() * ry), cap, col);
+        circle(p(cx + a1.cos() * rx, cy + a1.sin() * ry), cap, col);
+    };
+
+    match ch {
+        '0' => arc(0.50, 0.50, 0.40, 0.44, 0.0, TAU, 16),
+        '1' => {
+            seg(p(0.24, 0.22), p(0.54, 0.07));
+            seg(p(0.54, 0.07), p(0.54, 0.93));
+            seg(p(0.26, 0.93), p(0.82, 0.93));
+        }
+        '2' => {
+            arc(0.50, 0.29, 0.37, 0.23, PI * 1.06, PI * 2.18, 10);
+            seg(p(0.82, 0.41), p(0.14, 0.93));
+            seg(p(0.14, 0.93), p(0.88, 0.93));
+        }
+        '3' => {
+            arc(0.47, 0.28, 0.36, 0.22, -PI * 0.88, FRAC_PI_2, 10);
+            arc(0.49, 0.72, 0.38, 0.23, -FRAC_PI_2, PI * 0.92, 10);
+        }
+        '4' => {
+            seg(p(0.72, 0.93), p(0.72, 0.07));
+            seg(p(0.72, 0.07), p(0.11, 0.65));
+            seg(p(0.11, 0.65), p(0.91, 0.65));
+        }
+        '5' => {
+            seg(p(0.82, 0.08), p(0.22, 0.08));
+            seg(p(0.22, 0.08), p(0.18, 0.44));
+            arc(0.48, 0.67, 0.39, 0.26, -PI * 0.72, PI * 0.88, 12);
+        }
+        '6' => {
+            arc(0.54, 0.34, 0.38, 0.28, -PI * 0.24, -PI * 1.02, 8);
+            seg(p(0.15, 0.36), p(0.15, 0.69));
+            arc(0.50, 0.69, 0.36, 0.25, 0.0, TAU, 14);
+        }
+        '7' => {
+            seg(p(0.14, 0.08), p(0.88, 0.08));
+            seg(p(0.88, 0.08), p(0.36, 0.93));
+        }
+        '8' => {
+            arc(0.50, 0.28, 0.33, 0.21, 0.0, TAU, 12);
+            arc(0.50, 0.71, 0.38, 0.23, 0.0, TAU, 14);
+        }
+        '9' => {
+            arc(0.50, 0.31, 0.36, 0.24, 0.0, TAU, 14);
+            seg(p(0.86, 0.32), p(0.84, 0.66));
+            arc(0.47, 0.67, 0.38, 0.26, 0.0, PI * 0.84, 8);
+        }
+        '/' => {
+            seg(p(0.76, 0.08), p(0.24, 0.93));
+        }
+        _ => {}
+    }
+}
+
+fn draw_vector_str_shadowed(
+    mut pos: P,
+    text: &str,
+    h: f32,
+    sw: f32,
+    col: Color,
+    shadow_alpha: f32,
+) -> f32 {
+    let sh = Color::new(10, 18, 28, (shadow_alpha * 165.0) as u8);
+    let sh_off = P::new(1.5, 1.9);
+    let start_x = pos.x;
+    for ch in text.chars() {
+        let adv = if ch == '/' { h * 0.44 } else { h * 0.65 };
+        draw_vector_glyph(pos + sh_off, ch, h, sw + 0.85, sh);
+        draw_vector_glyph(pos, ch, h, sw, col);
+        pos.x += adv;
+    }
+    pos.x - start_x
+}
+
+/// Screen top-right frameless `💧 x/15` water-sprite counter (NO background box / NO border, hidden at 0)
+/// + in-flight glowing water-droplet light orbs arcing from rescued sprites into the top-right droplet!
+fn draw_top_right_droplet_hud(
+    hero: &Hero,
+    story: &Story,
+    cam: Camera3D,
+    vw: f32,
+    vh: f32,
+    to_hud: f32,
+) {
+    let hd = &story.hud_droplet;
+    if hd.visible_alpha <= 0.004 && hd.flying.is_empty() {
+        return;
+    }
+
+    // Stable top-right anchor (symmetric with top-left dry-brush band, completely frameless!)
+    let icon_pos = P::new(vw - 122.0, 48.0);
+    let a = hd.visible_alpha.clamp(0.0, 1.0);
+    let smooth_a = a * a * (3.0 - 2.0 * a);
+    let count = hd.displayed_count.min(SPRITE_TOTAL);
+    let goal_met = count >= SPRITE_GOAL;
+    let all_found = count >= SPRITE_TOTAL;
+
+    // 1. Draw in-flight glowing water-droplet light orbs arcing along quadratic Bézier curves to `icon_pos`
+    for orb in &hd.flying {
+        let start_s = unsafe {
+            rl::GetWorldToScreen(
+                V::new(orb.start_world[0], orb.start_world[1] + 0.55, orb.start_world[2]),
+                cam,
+            )
+        };
+        let p0 = P::new(
+            (start_s.x * to_hud).clamp(24.0, vw - 24.0),
+            (start_s.y * to_hud).clamp(24.0, vh - 24.0),
+        );
+        let p2 = icon_pos;
+        let mid = (p0 + p2) * 0.5;
+        let p1 = P::new(
+            (mid.x - 54.0).clamp(32.0, vw - 32.0),
+            (mid.y - 105.0).clamp(18.0, vh - 32.0),
+        );
+        let bez = |t: f32| -> P {
+            let u = t.clamp(0.0, 1.0);
+            let e = if u < 0.5 {
+                2.0 * u * u
+            } else {
+                1.0 - (-2.0 * u + 2.0).powi(2) * 0.5
+            };
+            let inv = 1.0 - e;
+            p0 * (inv * inv) + p1 * (2.0 * inv * e) + p2 * (e * e)
+        };
+        let orb_col = if orb.gold_crown { rgb(0xffe184) } else { rgb(0x52ebff) };
+        // 4 trailing micro sparkles
+        for k in (1..=4).rev() {
+            let kt = orb.t - k as f32 * 0.048;
+            if kt > 0.0 && kt < 1.0 {
+                let kp = bez(kt);
+                let ka = (1.0 - k as f32 * 0.20).max(0.15) * (1.0 - (orb.t - 0.85).max(0.0) * 4.0).clamp(0.0, 1.0);
+                circle(kp, 6.2 - k as f32 * 0.9, orb_col.alpha(ka * 0.42));
+                circle(kp, 3.2 - k as f32 * 0.45, rgb(0xffffff).alpha(ka * 0.88));
+            }
+        }
+        // Primary glowing water-droplet light orb
+        let cur = bez(orb.t);
+        circle(cur, 15.0, orb_col.alpha(0.24));
+        circle(cur, 9.2, orb_col.alpha(0.62));
+        circle(cur, 5.2, rgb(0xe8ffff).alpha(0.95));
+        circle(cur, 2.8, rgb(0xffffff));
+    }
+
+    if smooth_a <= 0.005 {
+        return;
+    }
+
+    // 2. Frameless milestone accent (zero backing circle or box — only tiny floating sparkle crown at 15/15!)
+    if all_found {
+        let pulse = 0.78 + 0.22 * (hero.time * 3.4).sin();
+        diamond(icon_pos + P::new(0.0, -18.0), 3.4, rgb(0xffe799).alpha(smooth_a * pulse));
+    }
+
+    // 3. Expanding water-ripple ring on every droplet impact
+    if hd.ripple_age < 0.99 {
+        let r = 11.0 + hd.ripple_age * 24.0;
+        let ra = (1.0 - hd.ripple_age).powi(2) * smooth_a * 0.85;
+        let rip_col = if all_found { rgb(0xffe184) } else { rgb(0x6af0ff) };
+        unsafe {
+            rl::DrawRing(icon_pos, (r - 2.3).max(0.5), r, 0.0, 360.0, 40, rip_col.alpha(ra));
+        }
+    }
+
+    // 4. Droplet icon with elastic squash-and-stretch bounce
+    let b = hd.icon_bounce;
+    let osc = (b * PI * 2.2).sin() * b;
+    let sx = 1.0 + 0.26 * osc;
+    let sy = 1.0 - 0.18 * osc + 0.14 * b;
+    let drop_fill = if all_found {
+        rgb(0x7af4ff)
+    } else if goal_met {
+        rgb(0x52ecff)
+    } else {
+        rgb(0x3fd8f8)
+    };
+    draw_water_droplet_icon(icon_pos, sx, sy, 12.2, drop_fill, smooth_a);
+
+    // 5. Crisp frameless vector digits `x/15` with drop shadow (ZERO background box, ZERO `DrawText`)
+    let num_bump = hd.num_bump;
+    let num_h = 22.0 * (1.0 + num_bump * 0.20);
+    let num_y = icon_pos.y - num_h * 0.50 - num_bump * 4.2;
+    let num_str = count.to_string();
+    let num_col = if all_found {
+        rgb(0xffe8a3).alpha(smooth_a)
+    } else if goal_met || num_bump > 0.15 {
+        rgb(0x98f6ff).alpha(smooth_a)
+    } else {
+        rgb(0xfffae8).alpha(smooth_a)
+    };
+    let mut cur_x = icon_pos.x + 19.0;
+    let adv_num = draw_vector_str_shadowed(P::new(cur_x, num_y), &num_str, num_h, 2.75, num_col, smooth_a);
+    cur_x += adv_num + 1.5;
+
+    let denom_h = 18.0;
+    let denom_y = icon_pos.y - denom_h * 0.44;
+    let denom_col = rgb(0xeaf6ff).alpha(smooth_a * 0.84);
+    let denom_str = format!("/{}", SPRITE_TOTAL);
+    draw_vector_str_shadowed(P::new(cur_x, denom_y), &denom_str, denom_h, 2.2, denom_col, smooth_a * 0.85);
+}
+
+/// Pure-graphic zero-text speech bubble with a water droplet (`💧`) hovering above nearby unbloomed Burr-Buds.
+fn draw_bud_droplet_bubbles(hero: &Hero, story: &Story, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
+    for (i, bud) in story.encounters.burr_buds.iter().enumerate().take(2) {
+        if story.encounters.bud_bloomed[i] {
+            continue;
+        }
+        let raw = story.encounters.bud_near_hero[i].clamp(0.0, 1.0);
+        if raw <= 0.01 {
+            continue;
+        }
+        let a = raw * raw * (3.0 - 2.0 * raw);
+        let anchor = V::new(bud.x, bud.y + 1.05, bud.z);
+        let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
+        let bob = (hero.time * 3.8 + i as f32 * 1.4).sin() * 2.6;
+        let s = 0.86 + 0.14 * a;
+        let bw = 38.0 * s;
+        let bh = 32.0 * s;
+        let cx = (screen.x * to_hud).clamp(bw * 0.6 + 12.0, vw - bw * 0.6 - 12.0);
+        let cy = (screen.y * to_hud - 22.0 * s + bob + (1.0 - a) * 8.0)
+            .clamp(bh * 0.6 + 12.0, vh - bh - 18.0);
+        let rect = rl::Rectangle {
+            x: cx - bw * 0.5,
+            y: cy - bh * 0.5,
+            width: bw,
+            height: bh,
+        };
+        let sh_rect = rl::Rectangle {
+            x: rect.x + 1.4,
+            y: rect.y + 2.2,
+            width: bw,
+            height: bh,
+        };
+        let shadow = Color::new(10, 18, 28, (a * 72.0) as u8);
+        let white = Color::new(255, 253, 245, (a * 246.0) as u8);
+        let border = Color::new(24, 42, 56, (a * 195.0) as u8);
+        unsafe {
+            rl::DrawRectangleRounded(sh_rect, 0.42, 10, shadow);
+        }
+        // Downward pointer triangle toward the Burr-Bud
+        tri(
+            P::new(cx - 5.5 * s, cy + bh * 0.46),
+            P::new(cx + 5.5 * s, cy + bh * 0.46),
+            P::new(cx, cy + bh * 0.46 + 7.5 * s),
+            white,
+        );
+        unsafe {
+            rl::DrawRectangleRounded(rect, 0.42, 10, white);
+            rl::DrawRectangleRoundedLinesEx(rect, 0.42, 10, 1.8 * s, border);
+        }
+        // Pure-graphic turquoise water droplet inside the speech bubble (ZERO text!)
+        let pulse = 1.0 + 0.08 * (hero.time * 5.0 + i as f32).sin();
+        draw_water_droplet_icon(
+            P::new(cx, cy + 0.6 * s),
+            pulse,
+            pulse,
+            8.4 * s,
+            rgb(0x28ccf5),
+            a,
+        );
     }
 }
 
@@ -474,11 +791,25 @@ pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
         }
     }
 
-    // 8 tiny turquoise droplets at bottom-center showing rescued/delivered Water Sprites (zero text!)
-    let delivered = story.encounters.delivered_count();
-    for i in 0..SPRITE_GOAL {
-        let p = P::new(cx + (i as f32 - 3.5) * 20.0, cy + map_h * 0.5 + 4.0);
-        circle(p, 5.5, if i < delivered { rgb(0x52e8ff) } else { dim.alpha(0.45) });
+    // 15 tiny turquoise droplets at bottom-center showing rescued/delivered Water Sprites (gold ring = hidden bonus!)
+    for (i, sp) in story.encounters.sprites.iter().enumerate() {
+        let p = P::new(
+            cx + (i as f32 - (SPRITE_TOTAL as f32 - 1.0) * 0.5) * 16.5,
+            cy + map_h * 0.5 + 4.0,
+        );
+        let col = if sp.delivered {
+            rgb(0x52e8ff)
+        } else if sp.rescued {
+            rgb(0xfff1a8)
+        } else {
+            dim.alpha(0.45)
+        };
+        if sp.bonus_crown {
+            unsafe {
+                rl::DrawRing(p, 6.0, 7.6, 0.0, 360.0, 20, gold.alpha(0.75));
+            }
+        }
+        circle(p, 4.8, col);
     }
 
     unsafe {

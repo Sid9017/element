@@ -1,22 +1,43 @@
-//! Chapter 1 ("水灵之谷") Interactive World Simulation:
-//! - Central Water Spirit Mother & 12 LocoRoco-style Following Water Elemental Sprites (goal >= 8 -> Water Morph!)
-//! - East 36-Layer Snow Mountain: Bounce & Frost Mushrooms, Airy Spore-Bouncer mid-air chains, 2 Log Shortcuts
-//! - West Creek & Root Citadel: 2 Ridable Vine Rafts, Seesaw Wedge, 60m Rolling Boulder -> Bramble Barrier -> Waterwheel
-//! - NW Silvergrass Ruins: Mario-style Mossy Shell-Beetles (billiard ricochet -> Chimes / Wall / Cage) & Floaty Burr-Buds -> Dry Basin
+//! Chapter 1 ("水灵之谷") Interactive World Simulation (LDD Vertical Slice Greybox):
+//! - Central Water Spirit Mother & 15 Water Elemental Sprites (12 mainline + 3 gold-crown hidden;
+//!   awaken threshold: >= 12 delivered AND >= 3 from each of East, West, and NW wings -> Form::Water!)
+//! - 15 Completely Distinct Pure-Nature Gameplay Archetypes (zero wasted props, zero killable monsters):
+//!   #1 Hub Shore Burr-Bud (shake + water-droplet bubble -> push into Sanctuary Pool -> bloom!)
+//!   #2 West Dual Alternating Vine-Raft Relay -> South Reed Island
+//!   #3 West Seesaw Wedge + 60m Rolling Boulder -> Bramble Barrier (#36)
+//!   #4 West Dual-Gate Waterwheel (clear axle debris + open sluice) -> Raises Floating Moss Dock (#49)
+//!   #5★ West 24s Timed Dash through 8 Floating Dewdrop Rings (#52)
+//!   #6 NW Sunken Bowl Billiard Shell (#31) -> Double Echo Chimes -> Shatters Cracked Stone Cage (#37)
+//!   #7 NW Winding Silvergrass Trail Hide-and-Seek Chase (3 tags)
+//!   #8 NW North Aqueduct Sluice Plug (#51) -> Fills Dry Dew Basin + Red Mushroom lobs Burr-Bud (#33)
+//!   #9 NW Hilltop 5-Tone Pentatonic Mossy Chime Pads (#56) Memory Sequence
+//!   #10 East Pure Platforming Obstacle Course (Red Mushrooms + Fragile Mossy Cliff Pillars #45)
+//!   #11 East Triple Airy Spore-Bouncer (#32) Mid-Air Chasm Relay
+//!   #12★ East Under-Bridge Hidden Alcove beneath Layer 12 Saddle Timber Bridge (#44)
+//!   #13 East Glaze-Ice Downhill Slalom through 6 Pine-Branch Icicle Gates (#47) + Frost Mushroom (#34)
+//!   #14 East High-Altitude Periodic Snow-Gust (5s calm / 3s gust) Shelter Sprint behind #38 Pines & #46 Walls
+//!   #15★ North Side Waterfall Upstream Counter-Current Dive (requires Form::Water!)
 //! - Full WPE persistence (`write_to_save` / `restore_from_save`).
 use super::{
     garden::{rgb, tint},
     save::Save,
-    scene::{scene, terrain, CREEK_WATER_LEVEL, SANCTUARY_POOL},
+    scene::{
+        sanctuary_crown_pillar_pos, sanctuary_socket_pos, scene, terrain, CREEK_WATER_LEVEL, SANCTUARY_POOL,
+    },
     sim::{Form, Hero, SCALE},
     sound::Sfx,
-    world_spec::{world_spec, SpriteCondition, SPRITE_GOAL, SPRITE_TOTAL},
+    world_spec::{
+        world_spec, SpriteCondition, SpriteWing, EAST_WIND_START_Y, SPRITE_GOAL, SPRITE_TOTAL, WING_MIN_GOAL,
+    },
     wpe::{
         ElasticPadState, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, MUSHROOM_LOCAL_CAP_Y,
     },
 };
 use raylib_sys::{self as rl, Color, Vector3 as V};
 use std::f32::consts::{PI, TAU};
+
+const NW_MUSIC_ROUND0: [u8; 3] = [0, 2, 4];
+const NW_MUSIC_ROUND1: [u8; 4] = [1, 3, 2, 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -37,6 +58,7 @@ pub struct WaterSpriteState {
     pub delivered: bool,
     pub bonus_crown: bool,
     pub condition: SpriteCondition,
+    pub wing: SpriteWing,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +98,22 @@ impl SporeState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FragilePhase {
+    Solid,
+    Trembling,
+    Dropped,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FragilePillarState {
+    pub x: f32,
+    pub top_y: f32,
+    pub z: f32,
+    pub phase: FragilePhase,
+    pub timer: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BeetleMode {
     Patrol,
     ShellIdle,
@@ -103,21 +141,30 @@ pub struct BeetleState {
 pub struct RaftState {
     pub x: f32,
     pub z: f32,
+    pub home_x: f32,
+    pub home_z: f32,
     pub min_x: f32,
     pub max_x: f32,
     pub min_z: f32,
     pub max_z: f32,
+    pub drift_phase: f32,
 }
 
 #[derive(Default)]
 pub struct EncounterEvents {
-    pub sprite_rescued: Option<usize>,
+    pub sprite_rescued: Option<(usize, [f32; 3])>,
     pub sprite_delivered_batch: usize,
     pub water_mother_just_awakened: bool,
     pub water_gate_blocked: bool,
+    pub bud_just_bloomed: Option<(usize, [f32; 3])>,
     pub west_bramble_just_smashed: bool,
+    pub west_waterwheel_just_activated: bool,
+    pub west_rings_just_completed: bool,
+    pub nw_wall_just_smashed: bool,
     pub nw_cage_just_smashed: bool,
     pub nw_basin_just_filled: bool,
+    pub nw_music_just_solved: bool,
+    pub east_slalom_just_completed: bool,
     pub shortcut_unlocked: bool,
 }
 
@@ -131,21 +178,47 @@ pub struct Encounters {
     pub spores: Vec<SporeState>,
     pub beetles: Vec<BeetleState>,
     pub burr_buds: Vec<WpeBody>,
+    pub bud_bloomed: [bool; 2],
+    pub bud_near_hero: [f32; 2],
     pub rafts: [RaftState; 2],
 
-    // West Wing progression
+    // East Wing new mechanics (#10 fragile pillars, #13 ice slalom, #14 periodic snow gusts)
+    pub fragile_pillars: [FragilePillarState; 3],
+    pub east_slalom_active: bool,
+    pub east_slalom_gates_passed: u8,
+    pub east_slalom_timer: f32,
+    pub east_slalom_completed: bool,
+    pub east_wind_cycle_t: f32,
+
+    // West Wing progression (#3 boulder/bramble, #4 dual-gate waterwheel, #5★ timed 8 dewdrop rings)
     pub west_wedge_flipped: bool,
     pub west_boulder: WpeBody,
     pub west_boulder_pushed: bool,
     pub west_bramble_broken: bool,
+    pub west_wheel_debris_cleared: bool,
+    pub west_sluice_opened: bool,
     pub west_waterwheel_active: bool,
     pub west_waterwheel_spin: f32,
+    pub west_rings_active: bool,
+    pub west_rings_timer: f32,
+    pub west_rings_passed: u8,
+    pub west_rings_completed: bool,
 
-    // NW Wing progression
+    // NW Wing progression (#6 bowl chimes/cage, #7 hide-and-seek chase, #8 sluice + bud basin, #9 pentatonic pads)
     pub nw_wall_broken: bool,
     pub nw_chimes_rung: [bool; 2],
+    pub nw_chime_window: f32,
     pub nw_cage_broken: bool,
+    pub nw_chase_stage: u8,
+    pub nw_chase_cooldown: f32,
+    pub nw_sluice_opened: bool,
     pub nw_basin_filled: bool,
+    pub nw_music_round: u8,
+    pub nw_music_step: u8,
+    pub nw_music_demo_timer: f32,
+    pub nw_music_completed: bool,
+    pub nw_music_pad_glow: [f32; 5],
+    nw_music_last_pad: Option<usize>,
 
     // Unlock mask for 3D SolidPlatforms (bit 1 = East Log 1, bit 2 = East Log 2, bit 3 = West Rising Dock)
     pub unlocked_platforms: u8,
@@ -154,6 +227,9 @@ pub struct Encounters {
     pub timer: f32,
     pub near_kick_log: Option<usize>,
     pub near_west_wedge: bool,
+    pub near_west_debris: bool,
+    pub near_west_sluice: bool,
+    pub near_nw_sluice: bool,
 }
 
 impl Encounters {
@@ -173,6 +249,7 @@ impl Encounters {
                 delivered: false,
                 bonus_crown: sp.bonus_crown,
                 condition: sp.condition,
+                wing: sp.wing,
             }
         });
 
@@ -204,6 +281,18 @@ impl Encounters {
             })
             .collect();
 
+        let fragile_pillars = std::array::from_fn(|i| {
+            let (px, py, pz) = ws.east_fragile_pillars[i];
+            let top_y = py.max(terrain(px, pz) + 0.65);
+            FragilePillarState {
+                x: px,
+                top_y,
+                z: pz,
+                phase: FragilePhase::Solid,
+                timer: 0.0,
+            }
+        });
+
         let beetles = ws
             .beetles
             .iter()
@@ -232,8 +321,28 @@ impl Encounters {
             .collect();
 
         let rafts = [
-            RaftState { x: ws.west_raft_starts[0].0, z: ws.west_raft_starts[0].1, min_x: -66.0, max_x: -44.0, min_z: 14.0, max_z: 36.0 },
-            RaftState { x: ws.west_raft_starts[1].0, z: ws.west_raft_starts[1].1, min_x: -92.0, max_x: -64.0, min_z: 18.0, max_z: 36.0 },
+            RaftState {
+                x: ws.west_raft_starts[0].0,
+                z: ws.west_raft_starts[0].1,
+                home_x: ws.west_raft_starts[0].0,
+                home_z: ws.west_raft_starts[0].1,
+                min_x: -66.0,
+                max_x: -44.0,
+                min_z: 14.0,
+                max_z: 36.0,
+                drift_phase: 0.0,
+            },
+            RaftState {
+                x: ws.west_raft_starts[1].0,
+                z: ws.west_raft_starts[1].1,
+                home_x: ws.west_raft_starts[1].0,
+                home_z: ws.west_raft_starts[1].1,
+                min_x: -92.0,
+                max_x: -64.0,
+                min_z: 18.0,
+                max_z: 36.0,
+                drift_phase: PI,
+            },
         ];
 
         let (bx, bz) = ws.west_boulder_start;
@@ -248,22 +357,49 @@ impl Encounters {
             spores,
             beetles,
             burr_buds,
+            bud_bloomed: [false; 2],
+            bud_near_hero: [0.0; 2],
             rafts,
+            fragile_pillars,
+            east_slalom_active: false,
+            east_slalom_gates_passed: 0,
+            east_slalom_timer: 0.0,
+            east_slalom_completed: false,
+            east_wind_cycle_t: 0.0,
             west_wedge_flipped: false,
             west_boulder,
             west_boulder_pushed: false,
             west_bramble_broken: false,
+            west_wheel_debris_cleared: false,
+            west_sluice_opened: false,
             west_waterwheel_active: false,
             west_waterwheel_spin: 0.0,
+            west_rings_active: false,
+            west_rings_timer: 0.0,
+            west_rings_passed: 0,
+            west_rings_completed: false,
             nw_wall_broken: false,
             nw_chimes_rung: [false; 2],
+            nw_chime_window: 0.0,
             nw_cage_broken: false,
+            nw_chase_stage: 0,
+            nw_chase_cooldown: 0.0,
+            nw_sluice_opened: false,
             nw_basin_filled: false,
+            nw_music_round: 0,
+            nw_music_step: 0,
+            nw_music_demo_timer: 0.0,
+            nw_music_completed: false,
+            nw_music_pad_glow: [0.0; 5],
+            nw_music_last_pad: None,
             unlocked_platforms: 0,
             east_log_kicked: [false; 2],
             timer: 0.0,
             near_kick_log: None,
             near_west_wedge: false,
+            near_west_debris: false,
+            near_west_sluice: false,
+            near_nw_sluice: false,
         }
     }
 
@@ -275,6 +411,69 @@ impl Encounters {
         self.sprites.iter().filter(|s| s.delivered).count()
     }
 
+    /// Returns `(east_delivered, west_delivered, nw_delivered)`.
+    pub fn wing_delivered_counts(&self) -> (usize, usize, usize) {
+        let east = self.sprites.iter().filter(|s| s.delivered && s.wing == SpriteWing::East).count();
+        let west = self.sprites.iter().filter(|s| s.delivered && s.wing == SpriteWing::West).count();
+        let nw = self.sprites.iter().filter(|s| s.delivered && s.wing == SpriteWing::Nw).count();
+        (east, west, nw)
+    }
+
+    /// Awakening threshold: >= 12 delivered total AND >= 3 from each of East, West, and NW wings!
+    pub fn can_awaken_mother(&self) -> bool {
+        let (east, west, nw) = self.wing_delivered_counts();
+        self.delivered_count() >= SPRITE_GOAL
+            && east >= WING_MIN_GOAL
+            && west >= WING_MIN_GOAL
+            && nw >= WING_MIN_GOAL
+    }
+
+    /// Current East Summit periodic snow-gust intensity (`0.0` during 5s calm window, smooth `0..1` during 3s gust).
+    pub fn east_wind_gust_strength(&self) -> f32 {
+        let cyc = self.east_wind_cycle_t.rem_euclid(8.0);
+        if cyc < 5.0 {
+            0.0
+        } else {
+            let u = (cyc - 5.0) / 3.0;
+            (u * PI).sin().clamp(0.0, 1.0)
+        }
+    }
+
+    /// Returns `true` when `(x, y, z)` is tucked behind an East Summit `#38` full-snow pine or `#46` snow stone wall.
+    pub fn is_sheltered_from_east_wind(&self, x: f32, y: f32, z: f32) -> bool {
+        let ws = world_spec();
+        ws.east_wind_shelters
+            .iter()
+            .any(|&(sx, sy, sz)| (x - sx).hypot(z - sz) < 2.8 && (y - sy).abs() < 3.2)
+    }
+
+    /// Exact live world position for West Timed Dewdrop Ring `idx` (always hovering +1.15m above playable floor/bridge!).
+    pub fn west_ring_world_pos(&self, idx: usize) -> (f32, f32, f32) {
+        let (rx, ry, rz) = world_spec().west_rings[idx];
+        let floor_y = scene().floor_below(rx, rz, ry + 2.5, self.unlocked_platforms).0;
+        (rx, floor_y + 1.15, rz)
+    }
+
+    pub fn is_sprite_unlocked(&self, cond: SpriteCondition) -> bool {
+        match cond {
+            SpriteCondition::InsideHubBud => self.bud_bloomed[0],
+            SpriteCondition::WestRaftIsland => true,
+            SpriteCondition::BehindWestBramble => self.west_bramble_broken,
+            SpriteCondition::WestWaterwheelLift => self.west_waterwheel_active,
+            SpriteCondition::WestTimedRings => self.west_rings_completed,
+            SpriteCondition::InsideNwCage => self.nw_cage_broken,
+            SpriteCondition::NwChaseSpirit => self.nw_chase_stage >= 3,
+            SpriteCondition::InsideNwBudBasin => self.bud_bloomed[1] && self.nw_basin_filled,
+            SpriteCondition::NwMusicalPads => self.nw_music_completed,
+            SpriteCondition::EastPlatformCourse => true,
+            SpriteCondition::EastSporeChain => true,
+            SpriteCondition::EastUnderBridgeCave => true,
+            SpriteCondition::EastIceSlalom => self.east_slalom_completed,
+            SpriteCondition::EastWindSummit => true,
+            SpriteCondition::NorthWaterfallDive => true,
+        }
+    }
+
     pub fn dynamic_floor(&self, x: f32, z: f32, sole: f32) -> Option<f32> {
         let mut best: Option<f32> = None;
         for sh in &self.shrooms {
@@ -282,6 +481,13 @@ impl Encounters {
                 let top = sh.cap_top_y();
                 if sole >= sh.base_y - 0.5 && top <= sole + 0.95 {
                     best = Some(best.map_or(top, |cur| cur.max(top)));
+                }
+            }
+        }
+        for fp in &self.fragile_pillars {
+            if fp.phase != FragilePhase::Dropped && (x - fp.x).hypot(z - fp.z) < 1.35 {
+                if sole >= fp.top_y - 1.2 && fp.top_y <= sole + 0.72 {
+                    best = Some(best.map_or(fp.top_y, |cur| cur.max(fp.top_y)));
                 }
             }
         }
@@ -308,7 +514,7 @@ impl Encounters {
         }
     }
 
-    /// Handle A-button presses on non-lantern interactables (kickable mountain log shortcuts & West seesaw wedge).
+    /// Handle A-button presses on non-lantern interactables (shortcut logs, seesaw wedge, waterwheel debris, sluice gates).
     pub fn try_interact_a(&mut self, play: &mut impl FnMut(Sfx)) -> bool {
         if let Some(li) = self.near_kick_log {
             if !self.east_log_kicked[li] {
@@ -323,6 +529,21 @@ impl Encounters {
             play(Sfx::LogSeesaw);
             return true;
         }
+        if self.near_west_debris && !self.west_wheel_debris_cleared {
+            self.west_wheel_debris_cleared = true;
+            play(Sfx::EarthThud);
+            return true;
+        }
+        if self.near_west_sluice && !self.west_sluice_opened {
+            self.west_sluice_opened = true;
+            play(Sfx::WaterDrop);
+            return true;
+        }
+        if self.near_nw_sluice && !self.nw_sluice_opened {
+            self.nw_sluice_opened = true;
+            play(Sfx::WaterDrop);
+            return true;
+        }
         false
     }
 
@@ -334,12 +555,43 @@ impl Encounters {
         play: &mut impl FnMut(Sfx),
     ) -> EncounterEvents {
         self.timer += dt;
+        self.east_wind_cycle_t += dt;
+        self.nw_chase_cooldown = (self.nw_chase_cooldown - dt).max(0.0);
+        if self.nw_chime_window > 0.0 {
+            self.nw_chime_window = (self.nw_chime_window - dt).max(0.0);
+            if self.nw_chime_window == 0.0 && !self.nw_cage_broken {
+                self.nw_chimes_rung = [false; 2];
+            }
+        }
+        for g in &mut self.nw_music_pad_glow {
+            *g = (*g - dt * 1.4).max(0.0);
+        }
+
         let mut ev = EncounterEvents::default();
         let ws = world_spec();
         hero.unlocked_platforms = self.unlocked_platforms;
         let sole = hero.floor() + hero.height;
 
-        // 1. East Snow Mountain Bounce & Frost Mushrooms (two-phase elastic WPE pad!)
+        // 0. Pang-Town Flat Meadow Boundary Hedges (#55): softly constrain Hero to the winding path while keeping wide visual meadow!
+        for &(hx, hz, hr) in &ws.meadow_border_hedges {
+            let dx = hero.x - hx;
+            let dz = hero.z - hz;
+            let dist = dx.hypot(dz);
+            let min_d = hr + 0.38;
+            if dist < min_d && dist > 0.0001 {
+                let nx = dx / dist;
+                let nz = dz / dist;
+                hero.x = hx + nx * min_d;
+                hero.z = hz + nz * min_d;
+                let vn = hero.vx * nx + hero.vz * nz;
+                if vn < 0.0 {
+                    hero.vx -= vn * nx;
+                    hero.vz -= vn * nz;
+                }
+            }
+        }
+
+        // 1. Bounce & Frost Mushrooms (two-phase elastic WPE pad — launches Hero AND bounces NW Burr-Bud!)
         for sh in &mut self.shrooms {
             sh.ring_age = (sh.ring_age + dt).min(3.0);
             let dist = (hero.x - sh.x).hypot(hero.z - sh.z);
@@ -355,13 +607,44 @@ impl Encounters {
             let triggered = sh.pad.step(dt, early_release);
             if triggered && dist < 1.15 {
                 hero.bump_rebound(sh.launch_vy);
-                hero.jumps = 2; // Fresh air jumps after big mushroom spring launch!
+                hero.jumps = 2;
                 sh.ring_age = 0.0;
                 play(Sfx::SquishBoing);
             }
         }
 
-        // 2. East Mountain Airy Spore-Bouncers (Mario mid-air stomp chain -> high boost + full jump refresh!)
+        // 2. East Pure Platforming Fragile Mossy Cliff Pillars (#10: Solid -> 1.2s Trembling -> 3.0s Dropped -> Solid!)
+        for fp in &mut self.fragile_pillars {
+            match fp.phase {
+                FragilePhase::Solid => {
+                    let on_top = (hero.x - fp.x).hypot(hero.z - fp.z) < 1.32
+                        && (sole - fp.top_y).abs() < 0.42
+                        && hero.vy <= 0.6;
+                    if on_top {
+                        fp.phase = FragilePhase::Trembling;
+                        fp.timer = 1.2;
+                        play(Sfx::Land);
+                    }
+                }
+                FragilePhase::Trembling => {
+                    fp.timer -= dt;
+                    if fp.timer <= 0.0 {
+                        fp.phase = FragilePhase::Dropped;
+                        fp.timer = 3.0;
+                        play(Sfx::EarthThud);
+                    }
+                }
+                FragilePhase::Dropped => {
+                    fp.timer -= dt;
+                    if fp.timer <= 0.0 {
+                        fp.phase = FragilePhase::Solid;
+                        fp.timer = 0.0;
+                    }
+                }
+            }
+        }
+
+        // 3. East Mountain Airy Spore-Bouncers (#11: friendly non-hostile mid-air spring pad + jump refresh!)
         for sp in &mut self.spores {
             sp.squish = (sp.squish - dt * 4.5).max(0.0);
             sp.cooldown = (sp.cooldown - dt).max(0.0);
@@ -376,7 +659,49 @@ impl Encounters {
             }
         }
 
-        // 3. Kickable East Mountain Log Shortcuts + West Seesaw Wedge proximity
+        // 4. East Glaze-Ice Downhill Slalom 6 Pine Gates (#13)
+        if !self.east_slalom_completed {
+            let (sx, sy, sz) = ws.east_slalom_start;
+            if !self.east_slalom_active && (hero.x - sx).hypot(hero.z - sz) < 2.8 && (sole - sy).abs() < 2.6 {
+                self.east_slalom_active = true;
+                self.east_slalom_gates_passed = 0;
+                self.east_slalom_timer = 26.0;
+                play(Sfx::StandingStone);
+            }
+            if self.east_slalom_active {
+                self.east_slalom_timer -= dt;
+                let gidx = self.east_slalom_gates_passed as usize;
+                if gidx < ws.east_slalom_gates.len() {
+                    let (gx, gy, gz, _) = ws.east_slalom_gates[gidx];
+                    if (hero.x - gx).hypot(hero.z - gz) < 2.8 && (sole - gy).abs() < 3.0 {
+                        self.east_slalom_gates_passed += 1;
+                        self.east_slalom_timer = (self.east_slalom_timer + 2.0).min(26.0);
+                        play(Sfx::StandingStone);
+                        if self.east_slalom_gates_passed as usize >= ws.east_slalom_gates.len() {
+                            self.east_slalom_completed = true;
+                            self.east_slalom_active = false;
+                            ev.east_slalom_just_completed = true;
+                            play(Sfx::NpcCheer);
+                        }
+                    }
+                }
+                if self.east_slalom_timer <= 0.0 && !self.east_slalom_completed {
+                    self.east_slalom_active = false;
+                    self.east_slalom_gates_passed = 0;
+                }
+            }
+        }
+
+        // 5. East High-Altitude Periodic Snow-Gust (#14: >= +105m, 5s calm / 3s gust; #38 pines & #46 walls shelter!)
+        if sole >= EAST_WIND_START_Y {
+            let gust = self.east_wind_gust_strength();
+            if gust > 0.05 && !self.is_sheltered_from_east_wind(hero.x, sole, hero.z) {
+                hero.vx += gust * 5.2 * dt;
+                hero.vz -= gust * 2.1 * dt;
+            }
+        }
+
+        // 6. Proximity prompts for press-A natural mechanisms
         self.near_kick_log = None;
         for (i, &(lx, ly, lz)) in ws.east_shortcut_logs.iter().enumerate() {
             if !self.east_log_kicked[i] && (hero.x - lx).hypot(hero.z - lz) < 2.4 && (sole - ly).abs() < 2.0 {
@@ -385,22 +710,37 @@ impl Encounters {
         }
         self.near_west_wedge = !self.west_wedge_flipped
             && (hero.x - ws.west_wedge_pos.0).hypot(hero.z - ws.west_wedge_pos.1) < 2.6;
+        self.near_west_debris = !self.west_wheel_debris_cleared
+            && (hero.x - ws.west_wheel_debris_pos.0).hypot(hero.z - ws.west_wheel_debris_pos.1) < 2.4;
+        self.near_west_sluice = !self.west_sluice_opened
+            && (hero.x - ws.west_sluice_pos.0).hypot(hero.z - ws.west_sluice_pos.1) < 2.4;
+        self.near_nw_sluice = !self.nw_sluice_opened
+            && (hero.x - ws.nw_sluice_pos.0).hypot(hero.z - ws.nw_sluice_pos.1) < 2.6;
 
-        // 4. West Creek Ridable Vine Rafts
+        // 7. West Creek Dual Alternating Vine Rafts (#2)
         for raft in &mut self.rafts {
-            if (hero.x - raft.x).abs() < 1.85 && (hero.z - raft.z).abs() < 1.35 && hero.height < 0.15 {
-                let dx = hero.vx * 0.42 * dt;
-                let dz = hero.vz * 0.42 * dt;
+            raft.drift_phase += dt * 0.75;
+            let hero_riding = (hero.x - raft.x).abs() < 1.85 && (hero.z - raft.z).abs() < 1.35 && hero.height < 0.15;
+            if hero_riding {
+                let dx = hero.vx * 0.45 * dt;
+                let dz = hero.vz * 0.45 * dt;
                 let nx = (raft.x + dx).clamp(raft.min_x, raft.max_x);
                 let nz = (raft.z + dz).clamp(raft.min_z, raft.max_z);
                 hero.x += nx - raft.x;
                 hero.z += nz - raft.z;
                 raft.x = nx;
                 raft.z = nz;
+            } else {
+                // Gentle creek current alternating drift so the 2 rafts naturally phase-shift!
+                let target_x = (raft.home_x + (raft.drift_phase * 0.65).cos() * 0.42).clamp(raft.min_x, raft.max_x);
+                let target_z = (raft.home_z + raft.drift_phase.sin() * 4.2).clamp(raft.min_z, raft.max_z);
+                let k = 1.0 - (-1.4 * dt).exp();
+                raft.x += (target_x - raft.x) * k;
+                raft.z += (target_z - raft.z) * k;
             }
         }
 
-        // 5. West 60m Rolling Counterweight Boulder -> Bramble Barrier -> Dual Waterwheel
+        // 8. West 60m Rolling Boulder -> Bramble (#3) & Dual-Gate Waterwheel (#4)
         if !self.west_boulder_pushed {
             let d = (hero.x - self.west_boulder.x).hypot(hero.z - self.west_boulder.z);
             if d < 1.85 && (hero.is_jump_bumping() || hero.vx.hypot(hero.vz) > 1.8) {
@@ -415,7 +755,6 @@ impl Encounters {
                 play(Sfx::Land);
             }
         } else {
-            // Guide gravity downhill along the 60m canyon chute until it smashes brambles & splashes waterwheel!
             if !self.west_boulder.settled {
                 let tx = ws.west_boulder_target.0 - self.west_boulder.x;
                 let tz = ws.west_boulder_target.1 - self.west_boulder.z;
@@ -433,20 +772,54 @@ impl Encounters {
                 ev.west_bramble_just_smashed = true;
                 play(Sfx::EarthThud);
             }
-            if !self.west_waterwheel_active
-                && (self.west_boulder.x - ws.west_waterwheel_pos.0).hypot(self.west_boulder.z - ws.west_waterwheel_pos.1) < 9.5
-            {
-                self.west_waterwheel_active = true;
-                self.unlocked_platforms |= 1 << 3; // Raise Floating Moss Dock!
-                ev.shortcut_unlocked = true;
-                play(Sfx::WaterDrop);
-            }
+        }
+        // Dual-gate waterwheel activation (#4): debris cleared + sluice opened!
+        if !self.west_waterwheel_active && self.west_wheel_debris_cleared && self.west_sluice_opened {
+            self.west_waterwheel_active = true;
+            self.unlocked_platforms |= 1 << 3;
+            ev.west_waterwheel_just_activated = true;
+            ev.shortcut_unlocked = true;
+            play(Sfx::WaterDrop);
         }
         if self.west_waterwheel_active {
             self.west_waterwheel_spin += dt * 2.4;
         }
 
-        // 6. NW Silvergrass & West Mossy Shell-Beetles (Mario Koopa-Shell Stomp + 3D Billiard Ricochet!)
+        // 9. West 24s Timed 8-Ring Dewdrop Dash (#5★)
+        if !self.west_rings_completed {
+            let (rx, ry, rz) = ws.west_ring_start;
+            if !self.west_rings_active && (hero.x - rx).hypot(hero.z - rz) < 2.2 && (sole - ry).abs() < 2.2 {
+                self.west_rings_active = true;
+                self.west_rings_timer = 24.0;
+                self.west_rings_passed = 0;
+                play(Sfx::StandingStone);
+            }
+            if self.west_rings_active {
+                self.west_rings_timer -= dt;
+                let ridx = self.west_rings_passed as usize;
+                if ridx < ws.west_rings.len() {
+                    let (gx, gy, gz) = self.west_ring_world_pos(ridx);
+                    let d3 = ((hero.x - gx).powi(2) + (sole + 0.4 - gy).powi(2) + (hero.z - gz).powi(2)).sqrt();
+                    if d3 < 2.45 {
+                        self.west_rings_passed += 1;
+                        self.west_rings_timer = (self.west_rings_timer + 1.5).min(24.0);
+                        play(Sfx::WaterDrop);
+                        if self.west_rings_passed as usize >= ws.west_rings.len() {
+                            self.west_rings_completed = true;
+                            self.west_rings_active = false;
+                            ev.west_rings_just_completed = true;
+                            play(Sfx::NpcCheer);
+                        }
+                    }
+                }
+                if self.west_rings_timer <= 0.0 && !self.west_rings_completed {
+                    self.west_rings_active = false;
+                    self.west_rings_passed = 0;
+                }
+            }
+        }
+
+        // 10. NW Mossy Shell-Beetles (#6: non-damaging billiard shell -> double chime resonance -> shatter cage!)
         for idx in 0..self.beetles.len() {
             let mut b = self.beetles[idx];
             b.cooldown = (b.cooldown - dt).max(0.0);
@@ -463,7 +836,6 @@ impl Encounters {
                     b.z = tz;
                     if b.cooldown <= 0.0 && dist < 1.12 {
                         if sole > by + 0.16 && hero.vy <= 1.6 {
-                            // Stomped from above -> tucks into smooth glossy Koopa shell!
                             b.mode = BeetleMode::ShellIdle;
                             b.vx = 0.0;
                             b.vz = 0.0;
@@ -471,7 +843,6 @@ impl Encounters {
                             hero.bump_rebound(6.4);
                             play(Sfx::SquishBoing);
                         } else {
-                            // Cozy non-damaging LocoRoco side bump apart!
                             let nx = (hero.x - b.x) / dist.max(0.01);
                             let nz = (hero.z - b.z) / dist.max(0.01);
                             hero.vx = nx * 4.5;
@@ -483,7 +854,6 @@ impl Encounters {
                 }
                 BeetleMode::ShellIdle => {
                     if b.cooldown <= 0.0 && dist < 1.15 {
-                        // Kick tucked shell forward at high billiard speed!
                         let dx = b.x - hero.x;
                         let dz = b.z - hero.z;
                         let len = dx.hypot(dz).max(0.01);
@@ -499,7 +869,6 @@ impl Encounters {
                     b.z += b.vz * dt;
                     b.vx *= (-0.42 * dt).exp();
                     b.vz *= (-0.42 * dt).exp();
-                    // Elastic bowl-arena rim ricochet in NW Stage 2 Arena (-124, -140, radius 15.5m)!
                     if b.arena_id == 1 {
                         let rx = b.x + 124.0;
                         let rz = b.z + 140.0;
@@ -517,22 +886,27 @@ impl Encounters {
                             }
                         }
                     }
-                    // Smash NW Cracked Stone Wall!
                     if !self.nw_wall_broken
                         && (b.x - ws.nw_cracked_wall_pos.0).hypot(b.z - ws.nw_cracked_wall_pos.1) < 3.4
                     {
                         self.nw_wall_broken = true;
+                        ev.nw_wall_just_smashed = true;
                         play(Sfx::EarthThud);
                     }
-                    // Ring NW Echo Stone Chimes!
                     for ci in 0..2 {
                         let (cx, cz) = ws.nw_chime_pos[ci];
-                        if !self.nw_chimes_rung[ci] && (b.x - cx).hypot(b.z - cz) < 2.6 {
+                        if !self.nw_chimes_rung[ci] && (b.x - cx).hypot(b.z - cz) < 2.8 {
                             self.nw_chimes_rung[ci] = true;
+                            self.nw_chime_window = 4.0;
                             play(Sfx::StandingStone);
+                            // Resonant double-chime shockwave shatters Cracked Stone Cage (#37)!
+                            if self.nw_chimes_rung[0] && self.nw_chimes_rung[1] && !self.nw_cage_broken {
+                                self.nw_cage_broken = true;
+                                ev.nw_cage_just_smashed = true;
+                                play(Sfx::EarthThud);
+                            }
                         }
                     }
-                    // Smash NW Cracked Stone Cage holding Water Sprite #9!
                     if !self.nw_cage_broken && (b.x - ws.nw_cage_pos.0).hypot(b.z - ws.nw_cage_pos.1) < 3.0 {
                         self.nw_cage_broken = true;
                         ev.nw_cage_just_smashed = true;
@@ -548,35 +922,168 @@ impl Encounters {
             self.beetles[idx] = b;
         }
 
-        // 7. Floaty Burr-Buds (LocoRoco low-gravity bouncy WpeBody + NW Dry Basin Golf!)
-        for (bi, bud) in self.burr_buds.iter_mut().enumerate() {
-            let d = (hero.x - bud.x).hypot(hero.z - bud.z);
-            if d < 1.05 && (sole - bud.y).abs() < 1.1 && (!bud.in_flight || bud.vy < 0.5) {
+        // 11. NW Winding Silvergrass Hide-and-Seek Chase (#7: tag playful water-wisp 3 times!)
+        if self.nw_chase_stage < 3 {
+            let (wx, wz) = ws.nw_chase_waypoints[self.nw_chase_stage as usize];
+            if self.nw_chase_cooldown <= 0.0 && (hero.x - wx).hypot(hero.z - wz) < 2.2 {
+                self.nw_chase_stage += 1;
+                self.nw_chase_cooldown = 0.45;
+                play(Sfx::NpcCheer);
+                // Move sprite #7 to the current waypoint so player catches it seamlessly at stage 3!
+                let (nx, nz) = ws.nw_chase_waypoints[self.nw_chase_stage.min(3) as usize];
+                self.sprites[6].x = nx;
+                self.sprites[6].z = nz;
+            }
+        }
+
+        // 12. NW Hilltop 5-Tone Pentatonic Chime Pads (#9)
+        if !self.nw_music_completed {
+            let (mcx, mcz) = ws.nw_music_center;
+            if (hero.x - mcx).hypot(hero.z - mcz) < 1.8 && self.nw_music_demo_timer <= 0.0 {
+                self.nw_music_demo_timer = 2.4;
+                play(Sfx::StandingStone);
+            }
+            if self.nw_music_demo_timer > 0.0 {
+                let seq: &[u8] = if self.nw_music_round == 0 { &NW_MUSIC_ROUND0 } else { &NW_MUSIC_ROUND1 };
+                let elapsed = 2.4 - self.nw_music_demo_timer;
+                let note_i = (elapsed / 0.55) as usize;
+                if note_i < seq.len() {
+                    self.nw_music_pad_glow[seq[note_i] as usize] = 0.95;
+                }
+                self.nw_music_demo_timer = (self.nw_music_demo_timer - dt).max(0.0);
+            }
+            let mut stepped_pad: Option<usize> = None;
+            for (pi, &(px, pz)) in ws.nw_music_pads.iter().enumerate() {
+                if (hero.x - px).hypot(hero.z - pz) < 1.35 && hero.height < 0.25 {
+                    stepped_pad = Some(pi);
+                    break;
+                }
+            }
+            if let Some(pi) = stepped_pad {
+                if self.nw_music_last_pad != Some(pi) {
+                    self.nw_music_pad_glow[pi] = 1.0;
+                    play(Sfx::StandingStone);
+                    let seq: &[u8] = if self.nw_music_round == 0 { &NW_MUSIC_ROUND0 } else { &NW_MUSIC_ROUND1 };
+                    let expected = seq[self.nw_music_step as usize] as usize;
+                    if pi == expected {
+                        self.nw_music_step += 1;
+                        if self.nw_music_step as usize >= seq.len() {
+                            self.nw_music_step = 0;
+                            if self.nw_music_round == 0 {
+                                self.nw_music_round = 1;
+                                self.nw_music_demo_timer = 2.4;
+                                play(Sfx::NpcCheer);
+                            } else {
+                                self.nw_music_completed = true;
+                                ev.nw_music_just_solved = true;
+                                play(Sfx::LearnChord);
+                            }
+                        }
+                    } else {
+                        self.nw_music_step = 0;
+                        play(Sfx::Land);
+                    }
+                }
+            }
+            self.nw_music_last_pad = stepped_pad;
+        }
+
+        // 12b. Opening NW Aqueduct Stone Sluice (#51) visibly fills the Dry Dew Basin FIRST!
+        if self.nw_sluice_opened && !self.nw_basin_filled {
+            self.nw_basin_filled = true;
+            ev.nw_basin_just_filled = true;
+            play(Sfx::WaterDrop);
+        }
+
+        // 13. Strictly 2 Purposeful Floaty Burr-Buds (#1 Hub Teaching + #8 NW Sluice+Mushroom Lob)
+        //     ZERO wasted props! When Hero < 3.0m -> tremble + pure-graphic water-droplet speech bubble!
+        for bi in 0..self.burr_buds.len().min(2) {
+            let bloomed = self.bud_bloomed[bi];
+            let bud = &mut self.burr_buds[bi];
+            let d_hero = (hero.x - bud.x).hypot(hero.z - bud.z);
+            let want_bubble = !bloomed && d_hero < 3.2 && (sole - bud.y).abs() < 2.2;
+            let k = 1.0 - (-8.0 * dt).exp();
+            self.bud_near_hero[bi] += ((if want_bubble { 1.0 } else { 0.0 }) - self.bud_near_hero[bi]) * k;
+
+            if d_hero < 1.05 && (sole - bud.y).abs() < 1.1 && (!bud.in_flight || bud.vy < 0.5) {
                 let dx = bud.x - hero.x;
                 let dz = bud.z - hero.z;
                 let len = dx.hypot(dz).max(0.01);
                 let boost = if hero.is_jump_bumping() { 1.25 } else { 0.85 };
                 bud.launch(
                     (bud.x, bud.y + 0.12, bud.z),
-                    ((dx / len) * 6.2 * boost + hero.vx * 0.45, 5.4 * boost, (dz / len) * 6.2 * boost + hero.vz * 0.45),
+                    (
+                        (dx / len) * 6.2 * boost + hero.vx * 0.45,
+                        5.4 * boost,
+                        (dz / len) * 6.2 * boost + hero.vz * 0.45,
+                    ),
                 );
                 if hero.is_jump_bumping() {
                     hero.bump_rebound(4.8);
                 }
                 play(Sfx::SquishBoing);
             }
+            // Allow NW Burr-Bud #1 to bounce off any red bounce mushroom across the gully toward the basin!
+            if !bloomed && ws.burr_buds[bi].is_nw_puzzle {
+                for sh in &self.shrooms {
+                    if !sh.frost && (bud.x - sh.x).hypot(bud.z - sh.z) < 1.15 && (bud.y - sh.cap_top_y()).abs() < 0.75 {
+                        let tx = ws.nw_dry_basin_pos.0 - bud.x;
+                        let tz = ws.nw_dry_basin_pos.1 - bud.z;
+                        let tlen = tx.hypot(tz).max(0.01);
+                        bud.launch((bud.x, bud.y + 0.25, bud.z), (tx / tlen * 7.8, 7.6, tz / tlen * 7.8));
+                        play(Sfx::SquishBoing);
+                        break;
+                    }
+                }
+            }
             bud.step(dt, wind_at_hero);
-            // Check if NW Burr-Bud landed inside Dry Dew Stone Basin -> fills basin & revives Sprite #10!
-            if ws.burr_buds[bi].is_nw_puzzle && !self.nw_basin_filled {
-                if (bud.x - ws.nw_dry_basin_pos.0).hypot(bud.z - ws.nw_dry_basin_pos.1) < 2.8 {
-                    self.nw_basin_filled = true;
-                    ev.nw_basin_just_filled = true;
-                    play(Sfx::WaterDrop);
+
+            // Water bloom triggers!
+            if !bloomed {
+                if !ws.burr_buds[bi].is_nw_puzzle {
+                    // Bud #0 (Hub shore) enters Sanctuary Pool -> blooms open & frees Sprite #1!
+                    if (bud.x - SANCTUARY_POOL.0).hypot(bud.z - SANCTUARY_POOL.1) < 5.3 {
+                        self.bud_bloomed[0] = true;
+                        let bx = bud.x;
+                        let by = bud.y.max(0.18);
+                        let bz = bud.z;
+                        self.sprites[0].x = bx;
+                        self.sprites[0].y = by + 0.35;
+                        self.sprites[0].z = bz;
+                        ev.bud_just_bloomed = Some((0, [bx, by + 0.4, bz]));
+                        play(Sfx::WaterDrop);
+                    }
+                } else if self.nw_basin_filled {
+                    // Bud #1 (NW upper terrace) enters water-filled Dry Dew Basin -> blooms open & frees Sprite #8!
+                    if (bud.x - ws.nw_dry_basin_pos.0).hypot(bud.z - ws.nw_dry_basin_pos.1) < 2.8 {
+                        self.bud_bloomed[1] = true;
+                        let bx = ws.nw_dry_basin_pos.0;
+                        let by = terrain(bx, ws.nw_dry_basin_pos.1) + 0.45;
+                        let bz = ws.nw_dry_basin_pos.1;
+                        self.sprites[7].x = bx;
+                        self.sprites[7].y = by + 0.35;
+                        self.sprites[7].z = bz;
+                        ev.bud_just_bloomed = Some((1, [bx, by + 0.4, bz]));
+                        play(Sfx::WaterDrop);
+                    }
                 }
             }
         }
 
-        // 8. Water Elemental Sprites: Rescue -> LocoRoco Follow Parade -> Deliver to Sanctuary Pool!
+        // 14. North Side Waterfall Upstream Counter-Current (#15★: blocks Origin Ink, Form::Water glides upstream!)
+        let (nwx, nwy, nwz) = ws.north_waterfall_cleft;
+        let d_cleft = (hero.x - nwx).hypot(hero.z - nwz);
+        if d_cleft < 4.2 && (sole - nwy).abs() < 3.0 && hero.form != Form::Water {
+            let nx = (hero.x - nwx) / d_cleft.max(0.01);
+            let nz = (hero.z - nwz) / d_cleft.max(0.01);
+            hero.x = nwx + nx * 4.25;
+            hero.z = nwz + nz * 4.25;
+            hero.vx = nx * 3.2;
+            hero.vz = nz * 3.2;
+            play(Sfx::WaterDrop);
+        }
+
+        // 15. All 15 Water Elemental Sprites: Rescue -> LocoRoco Follow Parade -> Deliver to Sanctuary Pool!
         let mut leader = (hero.x, sole, hero.z);
         let mut delivered_now = 0usize;
         let near_sanctuary = (hero.x - SANCTUARY_POOL.0).hypot(hero.z - SANCTUARY_POOL.1) < 7.8 && sole < 2.8;
@@ -584,22 +1091,21 @@ impl Encounters {
         for idx in 0..SPRITE_TOTAL {
             let mut s = self.sprites[idx];
             s.hop_phase += dt * 7.2;
-            let unlocked = match s.condition {
-                SpriteCondition::FreeToTouch => true,
-                SpriteCondition::BehindWestBramble => self.west_bramble_broken,
-                SpriteCondition::InsideNwWall => self.nw_wall_broken,
-                SpriteCondition::InsideNwCage => self.nw_cage_broken,
-                SpriteCondition::InsideNwDryBasin => self.nw_basin_filled,
-            };
+            let unlocked = self.is_sprite_unlocked(s.condition);
 
             if !s.rescued {
                 let ground_y = terrain(s.x, s.z).max(ws.sprites[idx].y_hint);
-                let bob = if unlocked { (s.hop_phase * 0.7).sin().abs() * 0.20 } else { 0.04 * (s.hop_phase * 0.5).sin().abs() };
+                let bob = if unlocked {
+                    (s.hop_phase * 0.7).sin().abs() * 0.20
+                } else {
+                    0.04 * (s.hop_phase * 0.5).sin().abs()
+                };
                 s.y = ground_y + bob;
                 s.yaw = (hero.z - s.z).atan2(hero.x - s.x);
-                if unlocked && (hero.x - s.x).hypot(hero.z - s.z) < 1.55 && (sole - ground_y).abs() < 1.6 {
+                let can_touch = unlocked && (s.condition != SpriteCondition::NorthWaterfallDive || hero.form == Form::Water);
+                if can_touch && (hero.x - s.x).hypot(hero.z - s.z) < 1.65 && (sole - ground_y).abs() < 1.8 {
                     s.rescued = true;
-                    ev.sprite_rescued = Some(idx);
+                    ev.sprite_rescued = Some((idx, [s.x, s.y + 0.45, s.z]));
                     play(Sfx::NpcCheer);
                 }
             } else if !s.delivered {
@@ -608,13 +1114,11 @@ impl Encounters {
                     delivered_now += 1;
                     play(Sfx::WaterDrop);
                 } else {
-                    // LocoRoco joyful hopping chain right behind Hero!
                     let dx = leader.0 - s.x;
                     let dz = leader.2 - s.z;
                     let dist = dx.hypot(dz);
                     let target_gap = 0.85;
                     if dist > 16.0 {
-                        // Catch up smoothly if Hero dropped off a huge cliff
                         s.x = leader.0 - dx / dist * 2.2;
                         s.z = leader.2 - dz / dist * 2.2;
                         s.y = leader.1 + 0.2;
@@ -630,7 +1134,6 @@ impl Encounters {
                     leader = (s.x, s.y, s.z);
                 }
             } else {
-                // Orbit joyfully in the Central Sanctuary Pool around the Water Spirit Mother!
                 let ang = self.timer * 0.85 + idx as f32 * (TAU / SPRITE_TOTAL as f32);
                 let orbit_r = 2.65 + 0.35 * (self.timer * 1.4 + idx as f32).sin();
                 s.x = SANCTUARY_POOL.0 + ang.cos() * orbit_r;
@@ -642,11 +1145,11 @@ impl Encounters {
         }
         ev.sprite_delivered_batch = delivered_now;
 
-        // 9. Water Spirit Mother Awakening (delivered >= SPRITE_GOAL -> teaches Hero Form::Water!)
+        // 16. Water Spirit Mother Awakening (delivered >= 12 AND East/West/NW each >= 3 -> teaches Form::Water!)
         let delivered = self.delivered_count();
         let target_glow = 0.22 + 0.78 * (delivered as f32 / SPRITE_GOAL as f32).clamp(0.0, 1.0);
         self.water_mother_glow += (target_glow - self.water_mother_glow) * (1.0 - (-3.5 * dt).exp());
-        if !self.water_mother_awakened && delivered >= SPRITE_GOAL {
+        if !self.water_mother_awakened && self.can_awaken_mother() {
             self.water_mother_awakened = true;
             ev.water_mother_just_awakened = true;
             if hero.unlocked_forms < 2 {
@@ -656,7 +1159,7 @@ impl Encounters {
             play(Sfx::LearnChord);
         }
 
-        // 10. North Water-Curtain Gate (`GATE_POS`): Origin Ink bounces softly back; Water Form glides right through!
+        // 17. North Water-Curtain Gate (`GATE_POS`): Origin Ink bounces softly back; Water Form glides right through!
         let (gx, gz) = ws.north_gate;
         if (hero.x - gx).abs() < 3.4 && hero.z < gz + 0.85 && hero.z > gz - 1.8 && hero.form != Form::Water {
             hero.z = gz + 1.05;
@@ -683,22 +1186,43 @@ impl Encounters {
         save.set_world("v2_sprites_delivered", del_mask.to_string());
         save.set_world("v2_mother_awake", if self.water_mother_awakened { "1" } else { "0" });
         save.set_world("v2_unlocked_plat", self.unlocked_platforms.to_string());
-        save.set_world("v2_west_flags", format!(
-            "{},{},{},{}",
-            self.west_wedge_flipped as u8,
-            self.west_boulder_pushed as u8,
-            self.west_bramble_broken as u8,
-            self.west_waterwheel_active as u8
-        ));
+        save.set_world(
+            "v2_west_flags",
+            format!(
+                "{},{},{},{},{},{},{}",
+                self.west_wedge_flipped as u8,
+                self.west_boulder_pushed as u8,
+                self.west_bramble_broken as u8,
+                self.west_waterwheel_active as u8,
+                self.west_wheel_debris_cleared as u8,
+                self.west_sluice_opened as u8,
+                self.west_rings_completed as u8,
+            ),
+        );
         save.set_world("v2_west_boulder", self.west_boulder.encode());
-        save.set_world("v2_nw_flags", format!(
-            "{},{},{},{},{}",
-            self.nw_wall_broken as u8,
-            self.nw_chimes_rung[0] as u8,
-            self.nw_chimes_rung[1] as u8,
-            self.nw_cage_broken as u8,
-            self.nw_basin_filled as u8
-        ));
+        save.set_world(
+            "v2_nw_flags",
+            format!(
+                "{},{},{},{},{},{},{},{}",
+                self.nw_wall_broken as u8,
+                self.nw_chimes_rung[0] as u8,
+                self.nw_chimes_rung[1] as u8,
+                self.nw_cage_broken as u8,
+                self.nw_basin_filled as u8,
+                self.nw_chase_stage,
+                self.nw_sluice_opened as u8,
+                self.nw_music_completed as u8,
+            ),
+        );
+        save.set_world(
+            "v2_extra_flags",
+            format!(
+                "{},{},{}",
+                self.bud_bloomed[0] as u8,
+                self.bud_bloomed[1] as u8,
+                self.east_slalom_completed as u8,
+            ),
+        );
         for (i, bud) in self.burr_buds.iter().enumerate() {
             save.set_world(format!("v2_bud_{i}"), bud.encode());
         }
@@ -726,11 +1250,16 @@ impl Encounters {
         }
         if let Some(raw) = save.get_world("v2_west_flags") {
             let p: Vec<&str> = raw.split(',').collect();
-            if p.len() == 4 {
+            if p.len() >= 4 {
                 self.west_wedge_flipped = p[0] == "1";
                 self.west_boulder_pushed = p[1] == "1";
                 self.west_bramble_broken = p[2] == "1";
                 self.west_waterwheel_active = p[3] == "1";
+            }
+            if p.len() >= 7 {
+                self.west_wheel_debris_cleared = p[4] == "1";
+                self.west_sluice_opened = p[5] == "1";
+                self.west_rings_completed = p[6] == "1";
             }
         }
         if let Some(enc) = save.get_world("v2_west_boulder") {
@@ -738,12 +1267,30 @@ impl Encounters {
         }
         if let Some(raw) = save.get_world("v2_nw_flags") {
             let p: Vec<&str> = raw.split(',').collect();
-            if p.len() == 5 {
+            if p.len() >= 5 {
                 self.nw_wall_broken = p[0] == "1";
                 self.nw_chimes_rung[0] = p[1] == "1";
                 self.nw_chimes_rung[1] = p[2] == "1";
                 self.nw_cage_broken = p[3] == "1";
                 self.nw_basin_filled = p[4] == "1";
+            }
+            if p.len() >= 8 {
+                self.nw_chase_stage = p[5].parse::<u8>().unwrap_or(0).min(3);
+                self.nw_sluice_opened = p[6] == "1";
+                self.nw_music_completed = p[7] == "1";
+            }
+        }
+        if !self.sprites[6].rescued {
+            let (wx, wz) = world_spec().nw_chase_waypoints[self.nw_chase_stage.min(3) as usize];
+            self.sprites[6].x = wx;
+            self.sprites[6].z = wz;
+        }
+        if let Some(raw) = save.get_world("v2_extra_flags") {
+            let p: Vec<&str> = raw.split(',').collect();
+            if p.len() >= 3 {
+                self.bud_bloomed[0] = p[0] == "1";
+                self.bud_bloomed[1] = p[1] == "1";
+                self.east_slalom_completed = p[2] == "1";
             }
         }
         for (i, bud) in self.burr_buds.iter_mut().enumerate() {
@@ -753,36 +1300,54 @@ impl Encounters {
         }
     }
 
-    /// Render all dynamic Chapter 1 creatures, spirits, mushrooms, and puzzle props
-    /// (clean stylized placeholders for Tripo #29..#37, ZERO white-box cubes/cylinders!).
+    /// Render all dynamic Chapter 1 creatures, spirits, mushrooms, and Greybox placeholders for #29..#56.
     pub fn draw(&self, t: f32, focus: V, use_tripo_props: bool) {
         let ws = world_spec();
         let vis = |x: f32, z: f32, r: f32| (x - focus.x).hypot(z - focus.z) <= r;
 
-        // 1. Water Spirit Mother (Central Sanctuary Pool — placeholder for Tripo #29)
+        // 1. Water Spirit Mother (#29) + 12 inner curb sockets (#39) + 3 outer golden crown pedestals!
         if vis(SANCTUARY_POOL.0, SANCTUARY_POOL.1, 45.0) {
-            draw_water_spirit_mother(SANCTUARY_POOL.0, 0.08, SANCTUARY_POOL.1, self.water_mother_glow, self.water_mother_awakened, t);
-            // 7 carved water-drop rim progress sockets!
+            draw_water_spirit_mother(
+                SANCTUARY_POOL.0,
+                0.08,
+                SANCTUARY_POOL.1,
+                self.water_mother_glow,
+                self.water_mother_awakened,
+                t,
+            );
             let delivered = self.delivered_count();
-            for i in 0..7 {
-                let (sx, sz) = super::scene::standing_stone_pos(i);
+            for i in 0..SPRITE_GOAL {
+                let (sx, sz) = sanctuary_socket_pos(i);
                 let sy = terrain(sx, sz) + 0.14;
                 let lit = i < delivered;
                 let col = if lit { rgb(0x52e8ff) } else { rgb(0x6d7d82) };
                 unsafe {
-                    rl::DrawSphereEx(V::new(sx, sy + if lit { 0.12 } else { 0.03 }, sz), if lit { 0.24 } else { 0.18 }, 10, 10, col);
+                    rl::DrawSphereEx(V::new(sx, sy + if lit { 0.10 } else { 0.03 }, sz), if lit { 0.22 } else { 0.17 }, 10, 10, col);
+                }
+            }
+            let crown_delivered = self.sprites.iter().filter(|s| s.bonus_crown && s.delivered).count();
+            for i in 0..3 {
+                let (px, pz) = sanctuary_crown_pillar_pos(i);
+                let py = terrain(px, pz);
+                let lit = i < crown_delivered;
+                unsafe {
+                    rl::DrawCylinderEx(V::new(px, py - 0.1, pz), V::new(px, py + 1.15, pz), 0.34, 0.28, 8, rgb(0x888f86));
+                    rl::DrawSphereEx(V::new(px, py + 1.32, pz), 0.20, 10, 10, if lit { rgb(0xffd94a) } else { rgb(0x677270) });
                 }
             }
         }
 
-        // 2. All 12 Water Elemental Sprites (placeholder for Tripo #30)
-        for s in &self.sprites {
-            if vis(s.x, s.z, 42.0) {
+        // 2. All 15 Water Elemental Sprites (#30) — hide trapped bud sprites until bud blooms!
+        for (i, s) in self.sprites.iter().enumerate() {
+            if !s.rescued && ((i == 0 && !self.bud_bloomed[0]) || (i == 7 && !self.bud_bloomed[1])) {
+                continue;
+            }
+            if vis(s.x, s.z, 44.0) {
                 draw_water_sprite(s, t);
             }
         }
 
-        // 3. Bounce-Cap Mushrooms & Alpine Frost Mushrooms (rendered via Tripo GLB #20 when loaded; fallback otherwise!)
+        // 3. Bounce & Frost Mushrooms (#20 / #34)
         if !use_tripo_props {
             for sh in &self.shrooms {
                 if vis(sh.x, sh.z, 46.0) {
@@ -792,7 +1357,19 @@ impl Encounters {
             }
         }
 
-        // 4. Airy Spore-Bouncers (placeholder for Tripo #32)
+        // 4. East Fragile Mossy Cliff Pillars (#45 — trembles visibly before dropping!)
+        for fp in &self.fragile_pillars {
+            if fp.phase != FragilePhase::Dropped && vis(fp.x, fp.z, 46.0) {
+                let jitter = if fp.phase == FragilePhase::Trembling {
+                    (t * 48.0).sin() * 0.08
+                } else {
+                    0.0
+                };
+                draw_fragile_pillar(fp.x + jitter, fp.top_y, fp.z, fp.phase == FragilePhase::Trembling);
+            }
+        }
+
+        // 5. Airy Spore-Bouncers (#32)
         for sp in &self.spores {
             let (sx, sy, sz) = sp.pos(t);
             if vis(sx, sz, 46.0) {
@@ -800,21 +1377,40 @@ impl Encounters {
             }
         }
 
-        // 5. Mossy Shell-Beetles (placeholder for Tripo #31)
+        // 6. East Glaze-Ice Slalom Pine Gates (#47)
+        if !self.east_slalom_completed {
+            let (sx, sy, sz) = ws.east_slalom_start;
+            if vis(sx, sz, 48.0) {
+                unsafe {
+                    rl::DrawSphereEx(V::new(sx, sy + 0.35, sz), 0.38, 10, 10, if self.east_slalom_active { rgb(0x74f2ff) } else { rgb(0x47b5dc) });
+                }
+            }
+            for (gi, &(gx, gy, gz, gyaw)) in ws.east_slalom_gates.iter().enumerate() {
+                if vis(gx, gz, 50.0) {
+                    let passed = (gi as u8) < self.east_slalom_gates_passed;
+                    let next = self.east_slalom_active && (gi as u8) == self.east_slalom_gates_passed;
+                    draw_slalom_pine_gate(gx, gy, gz, gyaw, passed, next);
+                }
+            }
+        }
+
+        // 7. Mossy Shell-Beetles (#31)
         for b in &self.beetles {
             if vis(b.x, b.z, 46.0) {
                 draw_mossy_beetle(b, t);
             }
         }
 
-        // 6. Floaty Burr-Buds (placeholder for Tripo #33)
-        for bud in &self.burr_buds {
+        // 8. Purposeful Floaty Burr-Buds (#33 — trembles when Hero approaches, blooms flat when opened in water!)
+        for (bi, bud) in self.burr_buds.iter().enumerate() {
             if vis(bud.x, bud.z, 46.0) {
-                draw_burr_bud(bud.x, bud.y, bud.z, bud.radius, t);
+                let shake = self.bud_near_hero[bi.min(1)];
+                let bloomed = self.bud_bloomed[bi.min(1)];
+                draw_burr_bud(bud.x, bud.y, bud.z, bud.radius, t, shake, bloomed);
             }
         }
 
-        // 7. West Creek Vine Rafts, Rolling Boulder, Bramble Vine Barrier (Tripo #36), Seesaw Wedge
+        // 9. West Creek Vine Rafts, Rolling Boulder, Bramble (#36), Dual-Gate Sluice (#51) & 8 Dewdrop Rings (#52)
         if !use_tripo_props {
             for raft in &self.rafts {
                 if vis(raft.x, raft.z, 46.0) {
@@ -850,19 +1446,63 @@ impl Encounters {
         if !self.west_bramble_broken && vis(ws.west_bramble_pos.0, ws.west_bramble_pos.1, 48.0) {
             draw_bramble_barrier(ws.west_bramble_pos.0, terrain(ws.west_bramble_pos.0, ws.west_bramble_pos.1), ws.west_bramble_pos.1);
         }
+        if !self.west_wheel_debris_cleared && vis(ws.west_wheel_debris_pos.0, ws.west_wheel_debris_pos.1, 44.0) {
+            let (dx, dz) = ws.west_wheel_debris_pos;
+            unsafe {
+                rl::DrawSphereEx(V::new(dx, terrain(dx, dz) + 0.52, dz), 0.65, 10, 10, rgb(0x6d5841));
+            }
+        }
+        if vis(ws.west_sluice_pos.0, ws.west_sluice_pos.1, 44.0) {
+            draw_stone_sluice(ws.west_sluice_pos.0, terrain(ws.west_sluice_pos.0, ws.west_sluice_pos.1), ws.west_sluice_pos.1, self.west_sluice_opened);
+        }
+        // West 8 Floating Dewdrop Rings (#52)
+        if !self.west_rings_completed {
+            let (sx, sy, sz) = ws.west_ring_start;
+            if vis(sx, sz, 48.0) {
+                draw_dewdrop_ring(sx, sy, sz, true, t);
+            }
+            if self.west_rings_active {
+                for ri in 0..ws.west_rings.len() {
+                    let (rx, ry, rz) = self.west_ring_world_pos(ri);
+                    if (ri as u8) >= self.west_rings_passed && vis(rx, rz, 56.0) {
+                        draw_dewdrop_ring(rx, ry, rz, (ri as u8) == self.west_rings_passed, t + ri as f32 * 0.5);
+                    }
+                }
+            }
+        }
 
-        // 8. NW Cracked Stone Wall, Cracked Stone Cage (Tripo #37), & Filled Dry Dew Basin
+        // 10. NW Cracked Wall, Stone Cage (#37), Aqueduct Sluice (#51), Filled Basin, 5 Pentatonic Chime Pads (#56) & Boundary Hedges (#55)
         if !self.nw_wall_broken && vis(ws.nw_cracked_wall_pos.0, ws.nw_cracked_wall_pos.1, 48.0) {
             draw_cracked_wall(ws.nw_cracked_wall_pos.0, terrain(ws.nw_cracked_wall_pos.0, ws.nw_cracked_wall_pos.1), ws.nw_cracked_wall_pos.1);
         }
         if !self.nw_cage_broken && vis(ws.nw_cage_pos.0, ws.nw_cage_pos.1, 48.0) {
             draw_cracked_stone_cage(ws.nw_cage_pos.0, terrain(ws.nw_cage_pos.0, ws.nw_cage_pos.1), ws.nw_cage_pos.1);
         }
-        if self.nw_basin_filled && vis(ws.nw_dry_basin_pos.0, ws.nw_dry_basin_pos.1, 48.0) {
+        if vis(ws.nw_sluice_pos.0, ws.nw_sluice_pos.1, 46.0) {
+            draw_stone_sluice(ws.nw_sluice_pos.0, terrain(ws.nw_sluice_pos.0, ws.nw_sluice_pos.1), ws.nw_sluice_pos.1, self.nw_sluice_opened);
+        }
+        if (self.nw_sluice_opened || self.nw_basin_filled) && vis(ws.nw_dry_basin_pos.0, ws.nw_dry_basin_pos.1, 48.0) {
             let (bx, bz) = ws.nw_dry_basin_pos;
             let by = terrain(bx, bz) + 0.42;
             unsafe {
                 rl::DrawCylinder(V::new(bx, by, bz), 1.55, 1.55, 0.08, 20, rgb(0x5ae6f2));
+            }
+        }
+        if vis(ws.nw_music_center.0, ws.nw_music_center.1, 48.0) {
+            let (mcx, mcz) = ws.nw_music_center;
+            let mcy = terrain(mcx, mcz);
+            unsafe {
+                rl::DrawCylinder(V::new(mcx, mcy + 0.08, mcz), 0.95, 1.05, 0.16, 16, rgb(0x889488));
+            }
+            for (pi, &(px, pz)) in ws.nw_music_pads.iter().enumerate() {
+                draw_pentatonic_pad(px, terrain(px, pz), pz, self.nw_music_pad_glow[pi], self.nw_music_completed);
+            }
+        }
+        // Pang-Town Flat Meadow Dense Boundary Shrubs (#55)
+        for &(hx, hz, hr) in &ws.meadow_border_hedges {
+            if vis(hx, hz, 46.0) {
+                let hy = terrain(hx, hz);
+                draw_boundary_shrub(hx, hy, hz, hr);
             }
         }
     }
@@ -870,7 +1510,7 @@ impl Encounters {
 
 /// Protagonist-style minimalist vertical-oval eye (solid matte single-tone oval; no pupils, specular dots, mouth, or blush).
 unsafe fn draw_hero_oval_eye(center: V, radius: f32, col: Color) {
-    let half_h = radius * 0.85; // width:height ≈ 1 : 1.85, matching hero actor.frag
+    let half_h = radius * 0.85;
     rl::DrawCapsule(
         center - V::new(0., half_h, 0.),
         center + V::new(0., half_h, 0.),
@@ -891,26 +1531,22 @@ fn draw_water_spirit_mother(x: f32, y: f32, z: f32, glow: f32, awake: bool, t: f
     let crest = rgb(0xc8fbff);
     let pearl = rgb(0xe8fdff);
     unsafe {
-        // Sculpted lotus-wave water skirt resting on the sanctuary pool
         for i in 0..8 {
             let a = i as f32 * TAU / 8.0 + t * 0.25;
             let px = x + a.cos() * 1.35;
             let pz = z + a.sin() * 1.35;
             rl::DrawSphereEx(V::new(px, base_y + 0.14 + 0.04 * (t * 2.0 + i as f32).sin(), pz), 0.56, 10, 8, deep);
         }
-        // Teardrop spirit body: plump lower belly -> graceful neck -> lotus crown tip
         rl::DrawSphereEx(c, 1.32 + breathe * 0.35, 20, 16, body);
         rl::DrawSphereEx(c + V::new(0., 0.95, 0.), 0.86, 16, 14, body);
         rl::DrawSphereEx(c + V::new(0., 1.62, 0.), 0.46, 14, 12, crest);
         rl::DrawSphereEx(c + V::new(0., 2.04 + breathe * 0.6, 0.), 0.22, 10, 10, pearl);
-        // Floating pearlescent dewdrop halo orbiting her crown!
         for i in 0..6 {
             let a = i as f32 * TAU / 6.0 - t * 0.65;
             let r = 1.08 + 0.08 * (t * 2.4 + i as f32).sin();
             let hy = c.y + 1.32 + 0.12 * (t * 2.0 + i as f32 * 1.1).sin();
             rl::DrawSphereEx(V::new(x + a.cos() * r, hy, z + a.sin() * r), 0.12, 8, 8, pearl);
         }
-        // Protagonist-style minimalist vertical-oval eyes only facing South toward Hero at Spawn
         let eye_col = rgb(0x0b263d);
         for sx in [-0.36_f32, 0.36] {
             let e = c + V::new(sx, 0.22, 1.22);
@@ -971,6 +1607,15 @@ fn draw_bounce_mushroom(x: f32, base_y: f32, z: f32, sxz: f32, sy: f32, frost: b
     }
 }
 
+fn draw_fragile_pillar(x: f32, top_y: f32, z: f32, trembling: bool) {
+    let rock = if trembling { rgb(0x9a8f7c) } else { rgb(0x838a84) };
+    let moss = rgb(0x6da64a);
+    unsafe {
+        rl::DrawCylinderEx(V::new(x, top_y - 3.6, z), V::new(x, top_y - 0.12, z), 0.92, 1.15, 8, rock);
+        rl::DrawCylinderEx(V::new(x, top_y - 0.16, z), V::new(x, top_y, z), 1.22, 1.18, 10, moss);
+    }
+}
+
 fn draw_spore_bouncer(x: f32, y: f32, z: f32, squish: f32, t: f32) {
     let sx = 1.0 + squish * 0.28;
     let sy = 1.0 - squish * 0.25;
@@ -986,6 +1631,24 @@ fn draw_spore_bouncer(x: f32, y: f32, z: f32, squish: f32, t: f32) {
         for side in [-0.16_f32, 0.16] {
             draw_hero_oval_eye(c + V::new(side, 0.05, 0.48 * sx), 0.058, rgb(0x1b1a22));
         }
+    }
+}
+
+fn draw_slalom_pine_gate(x: f32, y: f32, z: f32, yaw: f32, passed: bool, next: bool) {
+    let (sy, cy) = yaw.sin_cos();
+    let right = V::new(-sy, 0., cy);
+    let bark = rgb(0x5f4228);
+    let pine = if passed { rgb(0x88c99a) } else { rgb(0x3a6d4b) };
+    let ice = if next { rgb(0x80f4ff) } else { rgb(0xb8e6fa) };
+    let left_base = V::new(x, y - 0.1, z) - right * 1.6;
+    let right_base = V::new(x, y - 0.1, z) + right * 1.6;
+    let crest = V::new(x, y + 2.8, z);
+    unsafe {
+        rl::DrawCylinderEx(left_base, crest, 0.18, 0.12, 7, bark);
+        rl::DrawCylinderEx(right_base, crest, 0.18, 0.12, 7, bark);
+        rl::DrawSphereEx(left_base + V::new(0., 1.1, 0.) + right * 0.4, 0.45, 8, 8, pine);
+        rl::DrawSphereEx(right_base + V::new(0., 1.1, 0.) - right * 0.4, 0.45, 8, 8, pine);
+        rl::DrawSphereEx(crest - V::new(0., 0.35, 0.), 0.22, 8, 8, ice);
     }
 }
 
@@ -1014,15 +1677,71 @@ fn draw_mossy_beetle(b: &BeetleState, t: f32) {
     }
 }
 
-fn draw_burr_bud(x: f32, y: f32, z: f32, r: f32, t: f32) {
+fn draw_burr_bud(x: f32, y: f32, z: f32, r: f32, t: f32, shake: f32, bloomed: bool) {
+    let tremble = if !bloomed && shake > 0.05 { (t * 26.0).sin() * 0.05 * shake } else { 0.0 };
     let wob = (t * 3.2 + x).sin() * 0.03;
-    let c = V::new(x, y + wob, z);
+    let c = V::new(x + tremble, y + wob, z);
     unsafe {
-        rl::DrawSphereEx(c, r, 12, 12, rgb(0xe87434));
-        rl::DrawSphereEx(c + V::new(0., r * 0.72, 0.), r * 0.46, 10, 10, rgb(0xf5e8c4));
-        for side in [-0.10_f32, 0.10] {
-            draw_hero_oval_eye(c + V::new(side, 0.02, r * 0.90), 0.034, rgb(0x211410));
+        if bloomed {
+            // Opened petals floating cleanly on water!
+            for i in 0..5 {
+                let a = i as f32 * TAU / 5.0 + t * 0.35;
+                rl::DrawSphereEx(c + V::new(a.cos() * r * 0.9, -0.08, a.sin() * r * 0.9), r * 0.45, 8, 8, rgb(0xe88a4a));
+            }
+        } else {
+            rl::DrawSphereEx(c, r, 12, 12, rgb(0xe87434));
+            rl::DrawSphereEx(c + V::new(0., r * 0.72, 0.), r * 0.46, 10, 10, rgb(0xf5e8c4));
+            for side in [-0.10_f32, 0.10] {
+                draw_hero_oval_eye(c + V::new(side, 0.02, r * 0.90), 0.034, rgb(0x211410));
+            }
         }
+    }
+}
+
+fn draw_stone_sluice(x: f32, y: f32, z: f32, opened: bool) {
+    let stone = rgb(0x848b84);
+    let plug = rgb(0x6d7d69);
+    let offset = if opened { 1.35 } else { 0.0 };
+    unsafe {
+        rl::DrawCylinderEx(V::new(x - 1.1, y - 0.1, z), V::new(x - 1.1, y + 1.2, z), 0.42, 0.38, 6, stone);
+        rl::DrawCylinderEx(V::new(x + 1.1, y - 0.1, z), V::new(x + 1.1, y + 1.2, z), 0.42, 0.38, 6, stone);
+        rl::DrawSphereEx(V::new(x + offset, y + 0.55, z), 0.62, 10, 10, plug);
+    }
+}
+
+fn draw_dewdrop_ring(x: f32, y: f32, z: f32, active_next: bool, t: f32) {
+    let bob = (t * 3.0).sin() * 0.12;
+    let vine = rgb(0x6e9e5c);
+    let drop = if active_next { rgb(0x7ef4ff) } else { rgb(0x3ec5e8) };
+    let r = 1.08;
+    unsafe {
+        for i in 0..12 {
+            let a = i as f32 * TAU / 12.0;
+            let p = V::new(x + a.cos() * r, y + bob + a.sin() * r, z);
+            rl::DrawSphereEx(p, if i % 2 == 0 { 0.14 } else { 0.09 }, 8, 8, if i % 2 == 0 { drop } else { vine });
+        }
+    }
+}
+
+fn draw_pentatonic_pad(x: f32, y: f32, z: f32, glow: f32, solved: bool) {
+    let base = rgb(0x848d83);
+    let ring = if solved || glow > 0.05 {
+        rgb(0x46c8eb).lerp(rgb(0xa8f8ff), glow.max(if solved { 0.6 } else { 0.0 }))
+    } else {
+        rgb(0x61736b)
+    };
+    unsafe {
+        rl::DrawCylinder(V::new(x, y + 0.02, z), 1.05, 1.12, 0.20, 16, base);
+        rl::DrawCylinder(V::new(x, y + 0.225, z), 0.70, 0.70, 0.045, 16, ring);
+    }
+}
+
+fn draw_boundary_shrub(x: f32, y: f32, z: f32, r: f32) {
+    let dark = rgb(0x356440);
+    let mid = rgb(0x4d844c);
+    unsafe {
+        rl::DrawSphereEx(V::new(x, y + r * 0.45, z), r * 0.88, 10, 8, dark);
+        rl::DrawSphereEx(V::new(x + r * 0.35, y + r * 0.62, z - r * 0.25), r * 0.62, 8, 8, mid);
     }
 }
 
@@ -1071,10 +1790,8 @@ fn draw_cracked_stone_cage(x: f32, y: f32, z: f32) {
     let moss = rgb(0x638f48);
     let cap = rgb(0x7e8274);
     unsafe {
-        // Warm mossy weathered altar base ring
         rl::DrawCylinderEx(V::new(x, y - 0.14, z), V::new(x, y + 0.24, z), 1.48, 1.36, 8, cap);
         rl::DrawCylinderEx(V::new(x, y + 0.22, z), V::new(x, y + 0.30, z), 1.32, 1.26, 8, moss);
-        // 6 sculpted inward-arching carved stone ribs converging to a weathered keystone dome!
         for i in 0..6 {
             let a = i as f32 * TAU / 6.0;
             let base = V::new(x + a.cos() * 1.22, y + 0.18, z + a.sin() * 1.22);
@@ -1083,7 +1800,6 @@ fn draw_cracked_stone_cage(x: f32, y: f32, z: f32) {
             rl::DrawCylinderEx(base, mid, 0.18, 0.15, 7, stone);
             rl::DrawCylinderEx(mid, top, 0.15, 0.12, 7, cap);
         }
-        // Moss-capped carved keystone crown
         rl::DrawSphereEx(V::new(x, y + 2.18, z), 0.52, 10, 8, cap);
         rl::DrawSphereEx(V::new(x, y + 2.38, z), 0.32, 8, 8, moss);
     }
@@ -1092,4 +1808,342 @@ fn draw_cracked_stone_cage(x: f32, y: f32, z: f32) {
 #[allow(dead_code)]
 fn _scale_ref() -> f32 {
     SCALE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::Environment;
+    use crate::story::{CutsceneKind, Story};
+
+    #[test]
+    fn awakening_requires_12_total_and_3_per_wing() {
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+
+        // Deliver 12 sprites total, but only 2 from East (Hub=1, West=4, NW=4, East=2, North=1 -> 12 total)
+        for idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14] {
+            enc.sprites[idx].rescued = true;
+            enc.sprites[idx].delivered = true;
+        }
+        assert_eq!(enc.delivered_count(), 12);
+        assert_eq!(enc.wing_delivered_counts(), (2, 4, 4));
+        assert!(!enc.can_awaken_mother(), "Must NOT awaken Mother with only 2 East sprites");
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(!enc.water_mother_awakened);
+        assert_eq!(hero.unlocked_forms, 1);
+
+        // Deliver 3rd East sprite -> now East=3, West=4, NW=4, total=13 >= 12 -> awakens!
+        enc.sprites[11].rescued = true;
+        enc.sprites[11].delivered = true;
+        assert!(enc.can_awaken_mother());
+        let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(ev.water_mother_just_awakened);
+        assert!(enc.water_mother_awakened);
+        assert_eq!(hero.unlocked_forms, 2);
+        assert_eq!(hero.form, Form::Water);
+    }
+
+    #[test]
+    fn purposeful_two_burr_buds_show_droplet_bubble_and_bloom_in_water() {
+        let ws = world_spec();
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+        assert_eq!(enc.burr_buds.len(), 2, "Strictly 2 purposeful Burr-Buds (zero idle props)");
+
+        // 1. Approach Hub Burr-Bud #0 -> water-droplet speech bubble proximity fades in
+        let b0 = enc.burr_buds[0];
+        hero.teleport_to(b0.x + 1.8, b0.z + 1.2);
+        for _ in 0..30 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        }
+        assert!(enc.bud_near_hero[0] > 0.75, "Proximity must raise bud_near_hero[0] for droplet bubble");
+        assert!(!enc.is_sprite_unlocked(SpriteCondition::InsideHubBud));
+
+        // 2. Push Hub Burr-Bud #0 into Sanctuary Pool -> blooms & unlocks Sprite #1
+        enc.burr_buds[0].x = SANCTUARY_POOL.0 + 1.2;
+        enc.burr_buds[0].z = SANCTUARY_POOL.1 + 1.0;
+        let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.bud_bloomed[0]);
+        assert!(matches!(ev.bud_just_bloomed, Some((0, _))));
+        assert!(enc.is_sprite_unlocked(SpriteCondition::InsideHubBud));
+
+        // 3. NW Burr-Bud #1 in Dry Dew Basin BEFORE opening sluice -> must NOT bloom!
+        let (bx, bz) = ws.nw_dry_basin_pos;
+        enc.burr_buds[1].x = bx;
+        enc.burr_buds[1].z = bz;
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(!enc.bud_bloomed[1]);
+        assert!(!enc.nw_basin_filled);
+
+        // 4. Open NW sluice via A-key -> basin fills first, then Burr-Bud #1 blooms & frees Sprite #8!
+        let (sx, sz) = ws.nw_sluice_pos;
+        hero.teleport_to(sx + 0.8, sz + 0.8);
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.near_nw_sluice);
+        assert!(enc.try_interact_a(&mut |_| {}));
+        let ev_nw = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.nw_basin_filled);
+        assert!(ev_nw.nw_basin_just_filled);
+        assert!(enc.bud_bloomed[1]);
+        assert!(matches!(ev_nw.bud_just_bloomed, Some((1, _))));
+        assert!(enc.is_sprite_unlocked(SpriteCondition::InsideNwBudBasin));
+    }
+
+    #[test]
+    fn west_dual_gate_waterwheel_and_24s_timed_8_rings_work() {
+        let ws = world_spec();
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+
+        // 1. Dual-gate waterwheel (#4): debris alone is insufficient
+        let (dx, dz) = ws.west_wheel_debris_pos;
+        hero.teleport_to(dx + 0.5, dz + 0.5);
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.near_west_debris);
+        assert!(enc.try_interact_a(&mut |_| {}));
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(!enc.west_waterwheel_active, "Waterwheel needs BOTH debris cleared AND sluice opened");
+
+        // Open West stone sluice -> activates waterwheel & raises dock (unlock_id = 3)
+        let (sx, sz) = ws.west_sluice_pos;
+        hero.teleport_to(sx + 0.5, sz + 0.5);
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.near_west_sluice);
+        assert!(enc.try_interact_a(&mut |_| {}));
+        let ev_w = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.west_waterwheel_active);
+        assert!(ev_w.west_waterwheel_just_activated);
+        assert_ne!(enc.unlocked_platforms & (1 << 3), 0);
+        assert!(enc.is_sprite_unlocked(SpriteCondition::WestWaterwheelLift));
+
+        // 2. 24s Timed 8-Ring Dewdrop Dash (#5★)
+        let (rx, ry, rz) = ws.west_ring_start;
+        hero.teleport_to_xyz(rx, ry, rz);
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.west_rings_active);
+        assert!(enc.west_rings_timer > 23.0);
+        let mut completed_ev = false;
+        for ri in 0..ws.west_rings.len() {
+            let (gx, gy, gz) = enc.west_ring_world_pos(ri);
+            hero.teleport_to_xyz(gx, gy + 0.5, gz);
+            let ev_r = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            if ev_r.west_rings_just_completed {
+                completed_ev = true;
+            }
+        }
+        assert!(completed_ev && enc.west_rings_completed);
+        assert!(enc.is_sprite_unlocked(SpriteCondition::WestTimedRings));
+    }
+
+    #[test]
+    fn nw_hide_and_seek_chase_and_5_tone_pentatonic_pads_work() {
+        let ws = world_spec();
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+
+        // 1. Hide-and-seek 3 tags (#7)
+        assert!(!enc.is_sprite_unlocked(SpriteCondition::NwChaseSpirit));
+        for stage in 0..3usize {
+            let (wx, wz) = ws.nw_chase_waypoints[stage];
+            hero.teleport_to(wx, wz);
+            enc.nw_chase_cooldown = 0.0;
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            assert_eq!(enc.nw_chase_stage, (stage + 1) as u8);
+        }
+        assert!(enc.is_sprite_unlocked(SpriteCondition::NwChaseSpirit));
+        let final_wp = ws.nw_chase_waypoints[3];
+        assert!((enc.sprites[6].x - final_wp.0).abs() < 0.01 && (enc.sprites[6].z - final_wp.1).abs() < 0.01);
+
+        // 2. 5-tone pentatonic chime pads (#9)
+        let step_pad = |enc: &mut Encounters, hero: &mut Hero, pad: usize| -> EncounterEvents {
+            let (px, pz) = ws.nw_music_pads[pad];
+            hero.teleport_to(px, pz);
+            let ev = enc.step(1. / 60., hero, [0.0, 0.0], &mut |_| {});
+            // Step off pad cleanly before next note
+            hero.teleport_to(ws.nw_music_center.0, ws.nw_music_center.1);
+            enc.step(1. / 60., hero, [0.0, 0.0], &mut |_| {});
+            ev
+        };
+        // Round 0: [0, 2, 4]
+        for &p in &NW_MUSIC_ROUND0 {
+            step_pad(&mut enc, &mut hero, p as usize);
+        }
+        assert_eq!(enc.nw_music_round, 1);
+        // Wrong note resets step cleanly
+        step_pad(&mut enc, &mut hero, 0);
+        assert_eq!(enc.nw_music_step, 0);
+        // Round 1: [1, 3, 2, 4]
+        let mut solved = false;
+        for &p in &NW_MUSIC_ROUND1 {
+            if step_pad(&mut enc, &mut hero, p as usize).nw_music_just_solved {
+                solved = true;
+            }
+        }
+        assert!(solved && enc.nw_music_completed);
+        assert!(enc.is_sprite_unlocked(SpriteCondition::NwMusicalPads));
+    }
+
+    #[test]
+    fn east_fragile_pillars_ice_slalom_and_periodic_snow_gust_shelter_work() {
+        let ws = world_spec();
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+
+        // 1. Fragile Mossy Cliff Pillar (#10): Solid -> Trembling (1.2s) -> Dropped (3.0s) -> Solid
+        let fp0 = enc.fragile_pillars[0];
+        hero.teleport_to_xyz(fp0.x, fp0.top_y, fp0.z);
+        hero.extra_floor = enc.dynamic_floor(fp0.x, fp0.z, fp0.top_y);
+        assert!(hero.extra_floor.is_some());
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Trembling);
+        for _ in 0..80 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        }
+        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Dropped);
+        assert!(enc.dynamic_floor(fp0.x, fp0.z, fp0.top_y).is_none());
+        // Step Hero off the dropped gap so the pillar respawns undisturbed back to Solid
+        hero.extra_floor = None;
+        hero.teleport_to(0.0, 0.0);
+        for _ in 0..200 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        }
+        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Solid);
+
+        // 2. East 6-Gate Glaze-Ice Downhill Slalom (#13)
+        let (sx, sy, sz) = ws.east_slalom_start;
+        hero.teleport_to_xyz(sx, sy, sz);
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.east_slalom_active);
+        let mut slalom_done = false;
+        for &(gx, gy, gz, _) in &ws.east_slalom_gates {
+            hero.teleport_to_xyz(gx, gy, gz);
+            if enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {}).east_slalom_just_completed {
+                slalom_done = true;
+            }
+        }
+        assert!(slalom_done && enc.east_slalom_completed);
+        assert!(enc.is_sprite_unlocked(SpriteCondition::EastIceSlalom));
+
+        // 3. East High-Altitude Periodic Snow-Gust (#14): unsheltered pushed vs sheltered protected
+        enc.east_wind_cycle_t = 6.5; // Peak of 3s gust window (5s..8s)
+        assert!(enc.east_wind_gust_strength() > 0.9);
+        let shelter = ws.east_wind_shelters[0];
+        // Unsheltered 8m away at +108m
+        hero.teleport_to_xyz(shelter.0 + 8.0, EAST_WIND_START_Y + 3.0, shelter.2);
+        hero.vx = 0.0;
+        enc.step(0.25, &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(hero.vx > 0.5, "Unsheltered Hero at >= +105m must be pushed by periodic snow gust");
+
+        // Sheltered behind #38 full-snow pine / #46 stone wall
+        hero.teleport_to_xyz(shelter.0 + 0.8, shelter.1.max(EAST_WIND_START_Y + 1.0), shelter.2 + 0.8);
+        hero.vx = 0.0;
+        enc.east_wind_cycle_t = 6.5;
+        assert!(enc.is_sheltered_from_east_wind(hero.x, hero.floor() + hero.height, hero.z));
+        enc.step(0.25, &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(hero.vx.abs() < 0.01, "Sheltered Hero must stay protected from snow gust");
+    }
+
+    #[test]
+    fn north_waterfall_cleft_blocks_ink_and_admits_water_form() {
+        let ws = world_spec();
+        let (nwx, nwy, nwz) = ws.north_waterfall_cleft;
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+
+        // Origin Ink gets pushed back out of waterfall cleft and cannot rescue #15★
+        hero.form = Form::Ink;
+        hero.teleport_to_xyz(nwx + 1.0, nwy, nwz + 1.0);
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!((hero.x - nwx).hypot(hero.z - nwz) >= 4.1);
+        assert!(!enc.sprites[14].rescued);
+
+        // Form::Water glides upstream and rescues Gold Crown Sprite #15★!
+        hero.unlocked_forms = 2;
+        hero.form = Form::Water;
+        hero.teleport_to_xyz(nwx, nwy, nwz);
+        let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.sprites[14].rescued);
+        assert!(matches!(ev.sprite_rescued, Some((14, _))));
+    }
+
+    #[test]
+    fn top_right_hud_droplet_hidden_at_zero_then_flies_and_bumps_on_rescue() {
+        let ws = world_spec();
+        let mut env = Environment::new();
+        let mut hero = Hero::new();
+        let mut story = Story::new();
+        story.skip_opening(&hero);
+
+        // Hidden at 0!
+        assert_eq!(story.hud_droplet.displayed_count, 0);
+        assert_eq!(story.hud_droplet.visible_alpha, 0.0);
+        assert!(story.hud_droplet.flying.is_empty());
+
+        // Rescue West Reed Island sprite #2 via normal Story::step
+        let sp1 = ws.sprites[1];
+        hero.teleport_to_xyz(sp1.x, sp1.y_hint, sp1.z);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.encounters.sprites[1].rescued);
+        assert_eq!(story.hud_droplet.flying.len(), 1, "Rescuing a sprite must launch a flying droplet orb");
+        assert_eq!(story.hud_droplet.displayed_count, 0, "Counter waits until flying droplet lands!");
+
+        // Advance ~0.80s so the orb completes its 0.72s Bézier flight and lands on the top-right icon
+        for _ in 0..48 {
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+        }
+        assert!(story.hud_droplet.flying.is_empty());
+        assert_eq!(story.hud_droplet.displayed_count, 1);
+        assert!(story.hud_droplet.visible_alpha > 0.9);
+        assert!(story.hud_droplet.icon_bounce > 0.0 || story.hud_droplet.ripple_age < 1.0);
+
+        // Trigger a puzzle causal focus cutscene and confirm it lasts ~1.5s
+        story.encounters.bud_bloomed[0] = false;
+        story.encounters.burr_buds[0].x = SANCTUARY_POOL.0;
+        story.encounters.burr_buds[0].z = SANCTUARY_POOL.1;
+        story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+        assert!(matches!(story.cutscene.map(|c| c.kind), Some(CutsceneKind::PuzzleFocus(1))));
+    }
+
+    #[test]
+    fn all_15_sprites_and_new_puzzle_flags_persist_across_save_roundtrip() {
+        let hero = Hero::new();
+        let mut story = Story::new();
+        story.skip_opening(&hero);
+
+        story.encounters.sprites[0].rescued = true;
+        story.encounters.sprites[14].rescued = true;
+        story.encounters.sprites[14].delivered = true;
+        story.encounters.bud_bloomed = [true, true];
+        story.encounters.west_wheel_debris_cleared = true;
+        story.encounters.west_sluice_opened = true;
+        story.encounters.west_rings_completed = true;
+        story.encounters.nw_chase_stage = 2;
+        story.encounters.nw_sluice_opened = true;
+        story.encounters.nw_music_completed = true;
+        story.encounters.east_slalom_completed = true;
+
+        let mut save = Save::default();
+        story.write_to_save(&hero, &mut save);
+        let text = save.serialize_for_test();
+        let mut reloaded = Save::default();
+        reloaded.deserialize_for_test(&text);
+
+        let mut hero2 = Hero::new();
+        let mut story2 = Story::new();
+        story2.restore_from_save(&reloaded, Some(&mut hero2));
+
+        assert!(story2.encounters.sprites[0].rescued);
+        assert!(story2.encounters.sprites[14].rescued && story2.encounters.sprites[14].delivered);
+        assert_eq!(story2.encounters.bud_bloomed, [true, true]);
+        assert!(story2.encounters.west_wheel_debris_cleared && story2.encounters.west_sluice_opened);
+        assert!(story2.encounters.west_rings_completed);
+        assert_eq!(story2.encounters.nw_chase_stage, 2);
+        let wp2 = world_spec().nw_chase_waypoints[2];
+        assert!((story2.encounters.sprites[6].x - wp2.0).abs() < 0.01);
+        assert!(story2.encounters.nw_sluice_opened && story2.encounters.nw_music_completed);
+        assert!(story2.encounters.east_slalom_completed);
+        assert_eq!(story2.hud_droplet.displayed_count, 2);
+        assert_eq!(story2.hud_droplet.visible_alpha, 1.0);
+    }
 }

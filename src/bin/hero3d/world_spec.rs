@@ -26,9 +26,14 @@ pub const BUCKET_MAX_Z: i32 = 9;
 const BUCKET_W: usize = (BUCKET_MAX_X - BUCKET_MIN_X + 1) as usize;
 const BUCKET_H: usize = (BUCKET_MAX_Z - BUCKET_MIN_Z + 1) as usize;
 
-/// Hero rescue threshold to awaken the Water Spirit Mother & learn Water Morph.
-pub const SPRITE_TOTAL: usize = 12;
-pub const SPRITE_GOAL: usize = 8;
+/// Hero rescue threshold to awaken the Water Spirit Mother & learn Water Morph:
+/// 15 total sprites (12 mainline + 3 gold-crown hidden); awakening requires >= 12 delivered AND >= 3 from each of East/West/NW wings.
+pub const SPRITE_TOTAL: usize = 15;
+pub const SPRITE_GOAL: usize = 12;
+pub const WING_MIN_GOAL: usize = 3;
+
+/// Altitude threshold above which East Summit periodic snow gusts blow (5s calm / 3s strong gust).
+pub const EAST_WIND_START_Y: f32 = 105.0;
 
 /// 5 Strategic Stone Lanterns (all ignited & fast-traveled via `A`).
 pub const LANTERN_COUNT: usize = 5;
@@ -233,12 +238,46 @@ pub struct BurrBudSpec {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpriteWing {
+    Hub,
+    West,
+    Nw,
+    East,
+    North,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpriteCondition {
-    FreeToTouch,
+    /// #1 Hub shore Burr-Bud (#33) pushed into Sanctuary Pool -> blooms open!
+    InsideHubBud,
+    /// #2 West Creek dual alternating vine-raft relay to South Reed Island.
+    WestRaftIsland,
+    /// #3 West 60m rolling boulder smashes Bramble Vine Barrier (#36).
     BehindWestBramble,
-    InsideNwWall,
+    /// #4 West dual-gate waterwheel raises floating moss dock to canopy alcove.
+    WestWaterwheelLift,
+    /// #5★ West hidden gold crown: 24s timed dash through 8 floating dewdrop rings (#52).
+    WestTimedRings,
+    /// #6 NW sunken bowl billiard ricochet ringing both Echo Chimes -> shatters Stone Cage (#37).
     InsideNwCage,
-    InsideNwDryBasin,
+    /// #7 NW winding silvergrass trail hide-and-seek chase (tag 3 times).
+    NwChaseSpirit,
+    /// #8 NW north sluice fills Dry Dew Basin + red mushroom lobs Burr-Bud (#33) into basin -> blooms!
+    InsideNwBudBasin,
+    /// #9 NW hilltop 5-tone pentatonic mossy chime pads memory sequence.
+    NwMusicalPads,
+    /// #10 East L04-L08 red mushrooms + fragile mossy cliff pillars pure platforming course.
+    EastPlatformCourse,
+    /// #11 East L17-L18 triple Airy Spore-Bouncer mid-air chasm relay.
+    EastSporeChain,
+    /// #12★ East hidden gold crown tucked under Layer 12 Saddle Timber Bridge.
+    EastUnderBridgeCave,
+    /// #13 East L24-L25 GlazeIce downhill slalom through 6 pine-branch icicle gates + frost mushroom leap.
+    EastIceSlalom,
+    /// #14 East L29-L36 +105m..+120m periodic snow-gust shelter sprint to twin full-snow pine summit.
+    EastWindSummit,
+    /// #15★ North hidden gold crown behind side waterfall cleft (requires Form::Water upstream dive).
+    NorthWaterfallDive,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -250,8 +289,7 @@ pub struct WaterSpriteSpec {
     pub z: f32,
     pub bonus_crown: bool,
     pub condition: SpriteCondition,
-    /// 0 = East Snow Mountain, 1 = West Creek Gorge, 2 = NW Ruins, 3 = Hidden Bonus
-    pub region: u8,
+    pub wing: SpriteWing,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -336,11 +374,26 @@ pub struct WorldSpec {
     pub west_wedge_pos: (f32, f32),
     pub west_bramble_pos: (f32, f32),
     pub west_waterwheel_pos: (f32, f32),
+    pub west_wheel_debris_pos: (f32, f32),
+    pub west_sluice_pos: (f32, f32),
+    pub west_ring_start: (f32, f32, f32),
+    pub west_rings: [(f32, f32, f32); 8],
     pub nw_cracked_wall_pos: (f32, f32),
     pub nw_cage_pos: (f32, f32),
     pub nw_chime_pos: [(f32, f32); 2],
     pub nw_dry_basin_pos: (f32, f32),
+    pub nw_sluice_pos: (f32, f32),
+    pub nw_chase_waypoints: [(f32, f32); 4],
+    pub nw_music_center: (f32, f32),
+    pub nw_music_pads: [(f32, f32); 5],
     pub east_shortcut_logs: [(f32, f32, f32); 2],
+    pub east_fragile_pillars: [(f32, f32, f32); 3],
+    pub east_slalom_start: (f32, f32, f32),
+    pub east_slalom_gates: [(f32, f32, f32, f32); 6],
+    pub east_wind_shelters: Vec<(f32, f32, f32)>,
+    pub north_waterfall_cleft: (f32, f32, f32),
+    /// Natural dense boundary shrubs / low ruin borders enforcing Pang-Town single winding path across flat meadows.
+    pub meadow_border_hedges: Vec<(f32, f32, f32)>,
 
     // 32m spatial acceleration buckets for fast O(1) terrain queries across 560m × 520m
     trail_buckets: Vec<Vec<usize>>,
@@ -393,7 +446,7 @@ impl WorldSpec {
         // Hidden narrow side ledge behind North Waterfall for Bonus Water Sprite #11
         trails.push(TrailSeg { ax: 4.0, az: -36.0, ay: 5.20, bx: 14.0, bz: -52.0, by: 7.40, hw: 3.4, kind: TrailKind::NorthFinale, mountain_layer: 0 });
 
-        // Hub free-play sandbox: 1 playful Burr-Bud + 1 introductory Bounce Mushroom on East trailhead
+        // Hub purposeful teaching Burr-Bud #0 (carries Sprite #1 — push into Sanctuary Pool!) + East trailhead Bounce Mushroom
         burr_buds.push(BurrBudSpec { x: 8.5, z: -2.0, is_nw_puzzle: false });
         mushrooms.push(MushroomSpec { x: 16.5, y: 0.28, z: 4.5, frost: false, launch_vy: 11.2, layer: 0 });
 
@@ -427,6 +480,10 @@ impl WorldSpec {
         let mut summit_lantern_pos = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut shortcut_log1 = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut shortcut_log2 = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut east_fragile_pillars = [(0.0_f32, 0.0_f32, 0.0_f32); 3];
+        let mut east_slalom_start = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut east_slalom_gates = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); 6];
+        let mut east_wind_shelters: Vec<(f32, f32, f32)> = Vec::new();
 
         // 36 distinct alpine layers wrapping 4.5 revolutions counterclockwise (start -> South -> East -> North -> West)
         // with organic radial zigzags so every single layer feels crooked, scenic, and varied!
@@ -589,8 +646,8 @@ impl WorldSpec {
                     launch_vy: 11.6,
                     layer: layer_idx,
                 });
-                for s in 0..2 {
-                    let frac = 0.46 + s as f32 * 0.24;
+                for s in 0..3 {
+                    let frac = 0.36 + s as f32 * 0.20;
                     let sx = mid_x + (next_x - mid_x) * frac;
                     let sz = mid_z + (next_z - mid_z) * frac;
                     let sy = mid_y + (next_y - mid_y) * frac + 1.45;
@@ -603,6 +660,40 @@ impl WorldSpec {
                         layer: layer_idx,
                     });
                 }
+            }
+
+            // East L05 fragile mossy cliff pillars (#10 pure platforming obstacle course!)
+            if layer_idx == 5 {
+                for p in 0..3 {
+                    let frac = 0.24 + p as f32 * 0.26;
+                    let px = mid_x + (next_x - mid_x) * frac;
+                    let pz = mid_z + (next_z - mid_z) * frac;
+                    let py = mid_y + (next_y - mid_y) * frac + 0.65;
+                    east_fragile_pillars[p] = (px, py, pz);
+                }
+            }
+
+            // East L24 Glaze-Ice Slalom start + 6 natural pine-branch icicle gates (#13 downhill ice slalom!)
+            if layer_idx == 24 {
+                east_slalom_start = (cur_x, cur_y + 0.25, cur_z);
+                let yaw_a = (mid_z - cur_z).atan2(mid_x - cur_x);
+                let yaw_b = (next_z - mid_z).atan2(next_x - mid_x);
+                for g in 0..6 {
+                    let (gx, gy, gz, gyaw) = if g < 3 {
+                        let f = 0.22 + g as f32 * 0.28;
+                        (cur_x + (mid_x - cur_x) * f, cur_y + (mid_y - cur_y) * f + 0.1, cur_z + (mid_z - cur_z) * f, yaw_a)
+                    } else {
+                        let f = 0.22 + (g - 3) as f32 * 0.28;
+                        (mid_x + (next_x - mid_x) * f, mid_y + (next_y - mid_y) * f + 0.1, mid_z + (next_z - mid_z) * f, yaw_b)
+                    };
+                    east_slalom_gates[g] = (gx, gy, gz, gyaw);
+                }
+            }
+
+            // High-altitude lee-side shelters (#38 full-snow summit pines & #46 snow stone walls) above +105m for #14 periodic snow gust!
+            if next_y >= EAST_WIND_START_Y - 2.0 {
+                east_wind_shelters.push((mid_x, mid_y, mid_z));
+                east_wind_shelters.push((next_x, next_y, next_z));
             }
 
             if is_saddle_dip {
@@ -790,43 +881,87 @@ impl WorldSpec {
         let west_bramble_pos = (-126.0, -7.0);
         let west_boulder_target = (-118.0, 2.0);
         let west_waterwheel_pos = (-112.0, 8.0);
+        let west_wheel_debris_pos = (-115.5, 5.2);
+        let west_sluice_pos = (-122.0, 12.0);
+        // West #5★ 24s Timed 8-Ring Dewdrop Dash arcing from +10.6m Root Bridge down canyon bank to creek cave!
+        let west_ring_start = (-134.0, 11.4, -16.0);
+        let west_rings = [
+            (-125.0, 11.7, -19.5),
+            (-130.0, 6.2, -11.0),
+            (-124.0, 4.0, -5.0),
+            (-118.0, 3.6, 2.0),
+            (-116.0, 3.2, 12.0),
+            (-107.0, 2.6, 19.0),
+            (-98.0, 2.1, 24.0),
+            (-89.0, 1.8, 28.0),
+        ];
         let west_lantern_pos = (-214.0, 14.50, -42.0);
         // West ridge patrolling Mossy Shell-Beetle
         beetles.push(BeetleSpec { home_x: -140.0, home_z: -28.0, patrol_dx: 5.5, patrol_dz: 3.2, arena_id: 2 });
 
         // =====================================================================
         // 4. NORTHWEST WING: "银芒古迹群山" (X ∈ [-190..-18], Z ∈ [-235..-42], +2m -> +22m)
-        //    6 Pampas Hills + 3 Escalating Ruin Courtyards:
-        //    Stage 1: Lower Pasture -> Stomp Beetle to shatter Cracked Stone Wall (Sprite #8)
-        //    Stage 2: Mid Bowl Billiard Arena -> Ricochet Beetle into 2 Chimes + Stone Cage (Sprite #9)
-        //    Stage 3: Upper High Arch -> Lob Floaty Burr-Bud into Dry Dew Basin (Sprite #10)
+        //    Pang-Town Constrained Flat-Meadow Winding Trail + 4 Distinct NW Mechanics:
+        //    #6 Sunken Bowl Billiard Double-Chime -> Shatters Cracked Stone Cage (#37)
+        //    #7 Winding Silvergrass Trail Hide-and-Seek Chase (3 tags)
+        //    #8 North Sluice Stone Plug -> Fills Dry Dew Basin + Red Mushroom lobs Burr-Bud (#33)
+        //    #9 Hilltop 5-Tone Pentatonic Mossy Chime Pads memory sequence
         // =====================================================================
-        // Approach from Hub NW shoulder up into Silvergrass Foothills
-        trails.push(TrailSeg { ax: -14.0, az: -8.0, ay: 0.40, bx: -46.0, bz: -52.0, by: 3.20, hw: 8.0, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
-        // Stage 1: Lower Silvergrass Pasture (+3.2m -> +6.8m)
-        trails.push(TrailSeg { ax: -46.0, az: -52.0, ay: 3.20, bx: -88.0, bz: -86.0, by: 6.50, hw: 14.5, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
-        // Stage 2: Mid Bowl Ruins Billiard Arena (+6.5m -> +13.5m, centered at (-118, -138))
-        trails.push(TrailSeg { ax: -88.0, az: -86.0, ay: 6.50, bx: -118.0, bz: -138.0, by: 13.00, hw: 12.0, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
+        // Constrained single winding trail across flat open silvergrass meadow (hw tightened to 4.8..5.6m!)
+        trails.push(TrailSeg { ax: -14.0, az: -8.0, ay: 0.40, bx: -46.0, bz: -52.0, by: 3.20, hw: 5.2, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
+        trails.push(TrailSeg { ax: -46.0, az: -52.0, ay: 3.20, bx: -88.0, bz: -86.0, by: 6.50, hw: 5.4, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
+        // Stage 2: Sunken Bowl Ruins Billiard Arena (+6.5m -> +13.5m, centered at (-124, -140))
+        trails.push(TrailSeg { ax: -88.0, az: -86.0, ay: 6.50, bx: -118.0, bz: -138.0, by: 13.00, hw: 5.6, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
         trails.push(TrailSeg { ax: -118.0, az: -138.0, ay: 13.00, bx: -136.0, bz: -144.0, by: 13.20, hw: 16.5, kind: TrailKind::NwBowlArena, mountain_layer: 0 });
-        // Stage 3: Upper Arch & Dry Dew Basin (+13.2m -> +21.8m, centered at (-112, -196))
-        trails.push(TrailSeg { ax: -118.0, az: -152.0, ay: 13.20, bx: -112.0, bz: -196.0, by: 21.80, hw: 14.0, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
-        trails.push(TrailSeg { ax: -112.0, az: -196.0, ay: 21.80, bx: -90.0, bz: -194.0, by: 22.60, hw: 10.5, kind: TrailKind::NwSilvergrass, mountain_layer: 0 }); // Burr-Bud hill across ditch
+        // Stage 3: Upper High Arch, Dry Dew Basin, Aqueduct Sluice & Hilltop Pentatonic Ring (+13.2m -> +22.6m)
+        trails.push(TrailSeg { ax: -118.0, az: -152.0, ay: 13.20, bx: -112.0, bz: -196.0, by: 21.80, hw: 5.4, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
+        trails.push(TrailSeg { ax: -112.0, az: -196.0, ay: 21.80, bx: -90.0, bz: -194.0, by: 22.40, hw: 6.2, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
+        trails.push(TrailSeg { ax: -112.0, az: -196.0, ay: 21.80, bx: -98.0, bz: -208.0, by: 22.30, hw: 7.5, kind: TrailKind::NwSilvergrass, mountain_layer: 0 });
 
         let nw_cracked_wall_pos = (-86.0, -88.0);
         let nw_cage_pos = (-138.0, -142.0);
         let nw_chime_pos = [(-112.0, -126.0), (-124.0, -152.0)];
         let nw_dry_basin_pos = (-114.0, -196.0);
+        let nw_sluice_pos = (-116.0, -205.0);
+        let nw_chase_waypoints = [(-56.0, -60.0), (-72.0, -73.0), (-84.0, -84.0), (-96.0, -104.0)];
+        let nw_music_center = (-98.0, -208.0);
+        let nw_music_pads = std::array::from_fn(|i| {
+            let a = i as f32 * (TAU / 5.0) - 0.3;
+            (nw_music_center.0 + a.cos() * 4.4, nw_music_center.1 + a.sin() * 4.4)
+        });
         let nw_lantern_pos = (-112.0, 22.00, -210.0);
 
-        // NW Stage 1 & Stage 2 patrolling Mossy Shell-Beetles (Mario Koopa-shell stomp & launch!)
-        beetles.push(BeetleSpec { home_x: -74.0, home_z: -74.0, patrol_dx: 5.0, patrol_dz: -4.0, arena_id: 0 });
-        beetles.push(BeetleSpec { home_x: -66.0, home_z: -84.0, patrol_dx: -4.5, patrol_dz: 3.5, arena_id: 0 });
+        // NW Stage 1 & Stage 2 patrolling Mossy Shell-Beetles (non-damaging living billiard shells!)
+        beetles.push(BeetleSpec { home_x: -74.0, home_z: -74.0, patrol_dx: 3.8, patrol_dz: -3.2, arena_id: 0 });
         beetles.push(BeetleSpec { home_x: -116.0, home_z: -138.0, patrol_dx: 6.5, patrol_dz: 2.0, arena_id: 1 });
         beetles.push(BeetleSpec { home_x: -126.0, home_z: -134.0, patrol_dx: -4.0, patrol_dz: 5.5, arena_id: 1 });
 
-        // NW Stage 3 Floaty Burr-Buds for lob-into-basin puzzle!
+        // Strictly 1 NW Floaty Burr-Bud #1 (carries Sprite #8; zero idle props!) + 1 red bounce mushroom for gully lob!
         burr_buds.push(BurrBudSpec { x: -94.0, z: -194.0, is_nw_puzzle: true });
-        burr_buds.push(BurrBudSpec { x: -98.0, z: -186.0, is_nw_puzzle: true });
+        mushrooms.push(MushroomSpec { x: -103.5, y: 22.10, z: -195.0, frost: false, launch_vy: 10.6, layer: 0 });
+
+        // Pang-Town dense boundary shrubs (#55) & low ruin walls (#54) lining flat silvergrass meadow winding path!
+        let mut meadow_border_hedges: Vec<(f32, f32, f32)> = Vec::new();
+        for &(ax, az, bx, bz, hw) in &[
+            (-14.0_f32, -8.0_f32, -46.0_f32, -52.0_f32, 5.6_f32),
+            (-46.0, -52.0, -88.0, -86.0, 5.8),
+            (-88.0, -86.0, -118.0, -138.0, 6.0),
+        ] {
+            let dx = bx - ax;
+            let dz = bz - az;
+            let len = dx.hypot(dz).max(1.0);
+            let nx = -dz / len;
+            let nz = dx / len;
+            let steps = (len / 7.5).round().max(3.0) as usize;
+            for k in 1..steps {
+                let u = k as f32 / steps as f32;
+                let cx = ax + dx * u;
+                let cz = az + dz * u;
+                meadow_border_hedges.push((cx + nx * (hw + 1.2), cz + nz * (hw + 1.2), 1.35));
+                meadow_border_hedges.push((cx - nx * (hw + 1.2), cz - nz * (hw + 1.2), 1.35));
+            }
+        }
+        let north_waterfall_cleft = (13.5, 7.40, -51.5);
 
         // =====================================================================
         // 5. WATER BODIES (Sanctuary Pool, West Creek, North Upper Spring Pool)
@@ -839,25 +974,40 @@ impl WorldSpec {
         ];
 
         // =====================================================================
-        // 6. ALL 12 WATER ELEMENTAL SPRITES & 5 STRATEGIC STONE LANTERNS
+        // 6. ALL 15 WATER ELEMENTAL SPRITES (12 MAINLINE + 3 GOLD-CROWN HIDDEN) & 5 STONE LANTERNS
+        //    Exact 1-to-1 match with Chapter 1 LDD (§04 15 Distinct Gameplay Archetypes)!
         // =====================================================================
         let sprites = [
-            // East Snow Mountain (4)
-            WaterSpriteSpec { id: 0, x: sprite1_pos.0, y_hint: sprite1_pos.1, z: sprite1_pos.2, bonus_crown: false, condition: SpriteCondition::FreeToTouch, region: 0 },
-            WaterSpriteSpec { id: 1, x: sprite2_pos.0, y_hint: sprite2_pos.1, z: sprite2_pos.2, bonus_crown: false, condition: SpriteCondition::FreeToTouch, region: 0 },
-            WaterSpriteSpec { id: 2, x: sprite3_pos.0, y_hint: sprite3_pos.1, z: sprite3_pos.2, bonus_crown: false, condition: SpriteCondition::FreeToTouch, region: 0 },
-            WaterSpriteSpec { id: 3, x: sprite4_pos.0, y_hint: sprite4_pos.1, z: sprite4_pos.2, bonus_crown: false, condition: SpriteCondition::FreeToTouch, region: 0 },
-            // West Creek & Root Citadel (3)
-            WaterSpriteSpec { id: 4, x: -72.0, y_hint: 0.68, z: 45.0, bonus_crown: false, condition: SpriteCondition::FreeToTouch, region: 1 },
-            WaterSpriteSpec { id: 5, x: west_root_hollow.0, y_hint: 5.85, z: west_root_hollow.1, bonus_crown: false, condition: SpriteCondition::FreeToTouch, region: 1 },
-            WaterSpriteSpec { id: 6, x: -120.0, y_hint: 2.80, z: -4.5, bonus_crown: false, condition: SpriteCondition::BehindWestBramble, region: 1 },
-            // NW Silvergrass Ruins (3)
-            WaterSpriteSpec { id: 7, x: -92.0, y_hint: 6.70, z: -93.0, bonus_crown: false, condition: SpriteCondition::InsideNwWall, region: 2 },
-            WaterSpriteSpec { id: 8, x: nw_cage_pos.0, y_hint: 13.20, z: nw_cage_pos.1, bonus_crown: false, condition: SpriteCondition::InsideNwCage, region: 2 },
-            WaterSpriteSpec { id: 9, x: nw_dry_basin_pos.0, y_hint: 21.85, z: nw_dry_basin_pos.1, bonus_crown: false, condition: SpriteCondition::InsideNwDryBasin, region: 2 },
-            // 2 Golden-Crown Hidden Bonus Sprites!
-            WaterSpriteSpec { id: 10, x: 13.5, y_hint: 7.40, z: -51.5, bonus_crown: true, condition: SpriteCondition::FreeToTouch, region: 3 },
-            WaterSpriteSpec { id: 11, x: bonus12_pos.0, y_hint: bonus12_pos.1, z: bonus12_pos.2, bonus_crown: true, condition: SpriteCondition::FreeToTouch, region: 3 },
+            // #1 Hub Teaching (Burr-Bud #0 pushed into Sanctuary Pool)
+            WaterSpriteSpec { id: 0, x: 4.2, y_hint: 0.35, z: -3.2, bonus_crown: false, condition: SpriteCondition::InsideHubBud, wing: SpriteWing::Hub },
+            // #2 West 1/3 (Dual alternating vine-raft relay to South Reed Island)
+            WaterSpriteSpec { id: 1, x: -72.0, y_hint: 0.68, z: 45.0, bonus_crown: false, condition: SpriteCondition::WestRaftIsland, wing: SpriteWing::West },
+            // #3 West 2/3 (60m rolling boulder smashes Bramble Vine Barrier #36)
+            WaterSpriteSpec { id: 2, x: -120.0, y_hint: 2.80, z: -4.5, bonus_crown: false, condition: SpriteCondition::BehindWestBramble, wing: SpriteWing::West },
+            // #4 West 3/3 (Dual-gate waterwheel raises Floating Moss Dock to canopy alcove)
+            WaterSpriteSpec { id: 3, x: -116.0, y_hint: 4.35, z: 8.0, bonus_crown: false, condition: SpriteCondition::WestWaterwheelLift, wing: SpriteWing::West },
+            // #5★ West Hidden Gold Crown (24s timed dash through 8 floating dewdrop rings #52)
+            WaterSpriteSpec { id: 4, x: west_rings[7].0, y_hint: west_rings[7].1, z: west_rings[7].2, bonus_crown: true, condition: SpriteCondition::WestTimedRings, wing: SpriteWing::West },
+            // #6 NW 1/4 (Sunken Bowl billiard shell -> double chimes -> shatters Cracked Stone Cage #37)
+            WaterSpriteSpec { id: 5, x: nw_cage_pos.0, y_hint: 13.20, z: nw_cage_pos.1, bonus_crown: false, condition: SpriteCondition::InsideNwCage, wing: SpriteWing::Nw },
+            // #7 NW 2/4 (Winding silvergrass trail hide-and-seek chase, tag 3 times)
+            WaterSpriteSpec { id: 6, x: nw_chase_waypoints[0].0, y_hint: 4.50, z: nw_chase_waypoints[0].1, bonus_crown: false, condition: SpriteCondition::NwChaseSpirit, wing: SpriteWing::Nw },
+            // #8 NW 3/4 (North sluice plug fills Dry Dew Basin + red mushroom lobs Burr-Bud #1)
+            WaterSpriteSpec { id: 7, x: nw_dry_basin_pos.0, y_hint: 21.85, z: nw_dry_basin_pos.1, bonus_crown: false, condition: SpriteCondition::InsideNwBudBasin, wing: SpriteWing::Nw },
+            // #9 NW 4/4 (Hilltop 5-tone pentatonic mossy chime pads memory sequence)
+            WaterSpriteSpec { id: 8, x: nw_music_center.0, y_hint: 22.35, z: nw_music_center.1, bonus_crown: false, condition: SpriteCondition::NwMusicalPads, wing: SpriteWing::Nw },
+            // #10 East 1/4 (L04-L08 red mushrooms + fragile mossy cliff pillars pure platforming course)
+            WaterSpriteSpec { id: 9, x: sprite1_pos.0, y_hint: sprite1_pos.1, z: sprite1_pos.2, bonus_crown: false, condition: SpriteCondition::EastPlatformCourse, wing: SpriteWing::East },
+            // #11 East 2/4 (L17-L18 triple Airy Spore-Bouncer mid-air chasm relay -> Mid-Mountain Camp)
+            WaterSpriteSpec { id: 10, x: sprite2_pos.0, y_hint: sprite2_pos.1, z: sprite2_pos.2, bonus_crown: false, condition: SpriteCondition::EastSporeChain, wing: SpriteWing::East },
+            // #12★ East Hidden Gold Crown (Under Layer 12 Saddle Timber Bridge alcove)
+            WaterSpriteSpec { id: 11, x: bonus12_pos.0, y_hint: bonus12_pos.1, z: bonus12_pos.2, bonus_crown: true, condition: SpriteCondition::EastUnderBridgeCave, wing: SpriteWing::East },
+            // #13 East 3/4 (L24-L25 Glaze-Ice downhill slalom through 6 pine-branch icicle gates + frost mushroom)
+            WaterSpriteSpec { id: 12, x: sprite3_pos.0, y_hint: sprite3_pos.1, z: sprite3_pos.2, bonus_crown: false, condition: SpriteCondition::EastIceSlalom, wing: SpriteWing::East },
+            // #14 East 4/4 (L29-L36 periodic snow-gust shelter sprint to twin full-snow pine summit)
+            WaterSpriteSpec { id: 13, x: sprite4_pos.0, y_hint: sprite4_pos.1, z: sprite4_pos.2, bonus_crown: false, condition: SpriteCondition::EastWindSummit, wing: SpriteWing::East },
+            // #15★ North Hidden Gold Crown (Behind side waterfall cleft — requires Form::Water upstream dive)
+            WaterSpriteSpec { id: 14, x: north_waterfall_cleft.0, y_hint: north_waterfall_cleft.1, z: north_waterfall_cleft.2, bonus_crown: true, condition: SpriteCondition::NorthWaterfallDive, wing: SpriteWing::North },
         ];
 
         let lanterns = [
@@ -912,11 +1062,25 @@ impl WorldSpec {
             west_wedge_pos,
             west_bramble_pos,
             west_waterwheel_pos,
+            west_wheel_debris_pos,
+            west_sluice_pos,
+            west_ring_start,
+            west_rings,
             nw_cracked_wall_pos,
             nw_cage_pos,
             nw_chime_pos,
             nw_dry_basin_pos,
+            nw_sluice_pos,
+            nw_chase_waypoints,
+            nw_music_center,
+            nw_music_pads,
             east_shortcut_logs: [shortcut_log1, shortcut_log2],
+            east_fragile_pillars,
+            east_slalom_start,
+            east_slalom_gates,
+            east_wind_shelters,
+            north_waterfall_cleft,
+            meadow_border_hedges,
             trail_buckets,
         }
     }
