@@ -868,6 +868,19 @@ impl Encounters {
     }
 }
 
+/// Protagonist-style minimalist vertical-oval eye (solid matte single-tone oval; no pupils, specular dots, mouth, or blush).
+unsafe fn draw_hero_oval_eye(center: V, radius: f32, col: Color) {
+    let half_h = radius * 0.85; // width:height ≈ 1 : 1.85, matching hero actor.frag
+    rl::DrawCapsule(
+        center - V::new(0., half_h, 0.),
+        center + V::new(0., half_h, 0.),
+        radius,
+        10,
+        6,
+        col,
+    );
+}
+
 fn draw_water_spirit_mother(x: f32, y: f32, z: f32, glow: f32, awake: bool, t: f32) {
     let breathe = (t * 1.8).sin() * 0.05;
     let lift = if awake { 0.42 + (t * 2.2).sin() * 0.12 } else { 0.0 };
@@ -897,13 +910,12 @@ fn draw_water_spirit_mother(x: f32, y: f32, z: f32, glow: f32, awake: bool, t: f
             let hy = c.y + 1.32 + 0.12 * (t * 2.0 + i as f32 * 1.1).sin();
             rl::DrawSphereEx(V::new(x + a.cos() * r, hy, z + a.sin() * r), 0.12, 8, 8, pearl);
         }
-        // Gentle expressive eyes facing South toward Hero at Spawn
-        let eye_col = rgb(0x0b314c);
-        for sx in [-0.38_f32, 0.38] {
-            let e = c + V::new(sx, 0.22, 1.18);
-            let er = if awake { 0.15 } else { 0.10 };
-            rl::DrawSphereEx(e, er, 10, 10, eye_col);
-            rl::DrawSphereEx(e + V::new(0.035, 0.045, 0.085), 0.045, 8, 8, Color::WHITE);
+        // Protagonist-style minimalist vertical-oval eyes only facing South toward Hero at Spawn
+        let eye_col = rgb(0x0b263d);
+        for sx in [-0.36_f32, 0.36] {
+            let e = c + V::new(sx, 0.22, 1.22);
+            let er = if awake { 0.115 } else { 0.085 };
+            draw_hero_oval_eye(e, er, eye_col);
         }
     }
 }
@@ -919,7 +931,7 @@ fn draw_water_sprite(s: &WaterSpriteState, t: f32) {
         rl::DrawSphereEx(c, 0.28, 12, 12, body);
         rl::DrawSphereEx(c + V::new(0., 0.24, 0.), 0.14, 10, 10, rgb(0x9ff6ff));
         for side in [-0.09_f32, 0.09] {
-            rl::DrawSphereEx(c + fwd * 0.24 + right * side + V::new(0., 0.03, 0.), 0.052, 8, 8, eye);
+            draw_hero_oval_eye(c + fwd * 0.24 + right * side + V::new(0., 0.03, 0.), 0.040, eye);
         }
         if s.bonus_crown {
             let bob = (t * 4.0).sin() * 0.03;
@@ -972,7 +984,7 @@ fn draw_spore_bouncer(x: f32, y: f32, z: f32, squish: f32, t: f32) {
             rl::DrawSphereEx(tip, 0.09, 8, 8, rgb(0xfff5ad));
         }
         for side in [-0.16_f32, 0.16] {
-            rl::DrawSphereEx(c + V::new(side, 0.05, 0.47 * sx), 0.075, 8, 8, rgb(0x3a2a0a));
+            draw_hero_oval_eye(c + V::new(side, 0.05, 0.48 * sx), 0.058, rgb(0x1b1a22));
         }
     }
 }
@@ -993,9 +1005,10 @@ fn draw_mossy_beetle(b: &BeetleState, t: f32) {
             let (sy, cy) = b.yaw.sin_cos();
             let fwd = V::new(cy, 0., sy);
             let right = V::new(-sy, 0., cy);
-            for side in [-0.14_f32, 0.14] {
-                rl::DrawSphereEx(c + fwd * 0.38 + right * side - V::new(0., 0.06, 0.), 0.075, 8, 8, rgb(0xfffef2));
-                rl::DrawSphereEx(c + fwd * 0.43 + right * side - V::new(0., 0.06, 0.), 0.042, 8, 8, rgb(0x142419));
+            let head = c + fwd * 0.22 - V::new(0., 0.08, 0.);
+            rl::DrawSphereEx(head, 0.24, 10, 10, rgb(0x8bc96e));
+            for side in [-0.095_f32, 0.095] {
+                draw_hero_oval_eye(head + fwd * 0.20 + right * side + V::new(0., 0.02, 0.), 0.038, rgb(0x142419));
             }
         }
     }
@@ -1008,7 +1021,7 @@ fn draw_burr_bud(x: f32, y: f32, z: f32, r: f32, t: f32) {
         rl::DrawSphereEx(c, r, 12, 12, rgb(0xe87434));
         rl::DrawSphereEx(c + V::new(0., r * 0.72, 0.), r * 0.46, 10, 10, rgb(0xf5e8c4));
         for side in [-0.10_f32, 0.10] {
-            rl::DrawSphereEx(c + V::new(side, 0.02, r * 0.88), 0.042, 8, 8, rgb(0x3a1c08));
+            draw_hero_oval_eye(c + V::new(side, 0.02, r * 0.90), 0.034, rgb(0x211410));
         }
     }
 }
