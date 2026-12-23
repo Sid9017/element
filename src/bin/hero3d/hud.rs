@@ -9,24 +9,72 @@ use super::{
     garden::rgb,
     scene::LANTERN_COUNT,
     sim::{Form, Hero, FORMS, SCALE},
-    story::{InteractivePrompt, PromptKey, Story},
+    story::{InteractivePrompt, PromptKey, Story, MAP_FOG_H, MAP_FOG_LEN, MAP_FOG_W, MAP_LANTERN_UV},
     world_spec::{SPRITE_GOAL, SPRITE_TOTAL},
 };
-use raylib_sys::{self as rl, Camera3D, Color, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
+use raylib_sys::{self as rl, Camera3D, Color, Matrix, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
+use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::path::PathBuf;
 
-/// Exact normalized `(u, v)` landmark anchors on `assets/ui/ch1_fast_travel_map.png` for all 5 Stone Lanterns:
-///   0 = Hub Sanctuary Pool, 1 = East Mid-Mountain Camp, 2 = East Snow Summit,
-///   3 = West Root Citadel / Creek Source, 4 = NW Silvergrass High Ruins
-const MAP_LANTERN_UV: [(f32, f32); LANTERN_COUNT] = [
-    (0.435, 0.695),
-    (0.742, 0.448),
-    (0.806, 0.215),
-    (0.175, 0.562),
-    (0.172, 0.268),
-];
+const MAP_FOG_VS: &str = r#"
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+uniform vec4 uRect; // x0, y0 (left, top NDC), x1, y1 (right, bottom NDC)
+out vec2 vUv;
+void main() {
+    vUv = vertexTexCoord;
+    float nx = mix(uRect.x, uRect.z, vertexPosition.x);
+    float ny = mix(uRect.y, uRect.w, vertexPosition.y);
+    gl_Position = vec4(nx, ny, 0.0, 1.0);
+}
+"#;
+
+const MAP_FOG_FS: &str = r#"
+in vec2 vUv;
+uniform sampler2D uMapTex;    // slot 0: Illustrated deckled parchment map (RGBA)
+uniform sampler2D uFogClouds; // slot 1: Seamless hand-painted swirling parchment mist clouds (RGB)
+uniform sampler2D uFogMask;   // slot 2: Live 32x18 exploration visibility mask (R: 0=fog, 1=revealed)
+uniform vec4 uTime;           // x = elapsed seconds
+out vec4 finalColor;
+
+void main() {
+    vec4 mapCol = texture(uMapTex, vUv);
+    if (mapCol.a <= 0.01) {
+        discard;
+    }
+
+    // Two gentle parallax-drifting layers of hand-painted antique parchment mist clouds!
+    float t = uTime.x;
+    vec2 uv1 = vUv * vec2(2.45, 1.48) + vec2(t * 0.0085, -t * 0.0032);
+    vec2 uv2 = vUv * vec2(3.75, 2.30) - vec2(t * 0.0055,  t * 0.0024) + vec2(0.41, 0.63);
+    vec3 cloudA = texture(uFogClouds, uv1).rgb;
+    vec3 cloudB = texture(uFogClouds, uv2).rgb;
+    vec3 cloudCol = mix(cloudA, cloudB, 0.28);
+
+    // Organic cloud-billow edge perturbation so fog parts along curling hand-drawn cloud contours (zero geometric circles!)
+    float puff = smoothstep(0.60, 0.90, dot(cloudA, vec3(0.30, 0.50, 0.20)));
+    float puff2 = smoothstep(0.55, 0.88, dot(cloudB, vec3(0.30, 0.50, 0.20)));
+    float cloudNoise = puff * 0.68 + puff2 * 0.32;
+
+    float rawVis = texture(uFogMask, vUv).r;
+    // Keep the outer deckled parchment paper frame (~4.5% rim) naturally blended into warm aged paper
+    vec2 edgeDist = min(vUv, 1.0 - vUv);
+    float innerMap = smoothstep(0.025, 0.068, min(edgeDist.x * 1.45, edgeDist.y));
+
+    float organicVis = smoothstep(0.20, 0.82, rawVis + (cloudNoise - 0.50) * 0.34);
+    float fogAmt = (1.0 - organicVis) * innerMap;
+
+    // Soft warm sunlit clearing rim where mist parts over newly discovered lands
+    float rim = smoothstep(0.06, 0.44, fogAmt) * (1.0 - smoothstep(0.44, 0.92, fogAmt));
+    vec3 mistEdge = vec3(0.97, 0.93, 0.82) * rim * 0.18;
+    vec3 veiledCloud = cloudCol * vec3(0.95, 0.94, 0.90);
+    vec3 finalRgb = mix(mapCol.rgb, veiledCloud, fogAmt * 0.97) + mistEdge;
+
+    finalColor = vec4(finalRgb, mapCol.a);
+}
+"#;
 
 fn find_ui_asset(rel: &str) -> Option<PathBuf> {
     let p = PathBuf::from(rel);
@@ -44,14 +92,19 @@ fn find_ui_asset(rel: &str) -> Option<PathBuf> {
     None
 }
 
-fn load_ui_tex(rel: &str) -> Texture2D {
+fn load_ui_tex_wrap(rel: &str, repeat: bool) -> Texture2D {
     if let Some(path) = find_ui_asset(rel) {
         if let Ok(cpath) = CString::new(path.to_string_lossy().as_ref()) {
             unsafe {
                 let tex = rl::LoadTexture(cpath.as_ptr());
                 if tex.id > 0 {
                     rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
-                    rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+                    let wrap = if repeat {
+                        rl::TextureWrap::TEXTURE_WRAP_REPEAT
+                    } else {
+                        rl::TextureWrap::TEXTURE_WRAP_CLAMP
+                    };
+                    rl::SetTextureWrap(tex, wrap as i32);
                     return tex;
                 }
             }
@@ -66,8 +119,85 @@ fn load_ui_tex(rel: &str) -> Texture2D {
     }
 }
 
+fn load_ui_tex(rel: &str) -> Texture2D {
+    load_ui_tex_wrap(rel, false)
+}
+
+fn compile_map_fog_shader() -> rl::Shader {
+    let header = if cfg!(any(feature = "gizlet-os", target_os = "emscripten")) {
+        "#version 300 es\nprecision highp float;\n"
+    } else {
+        "#version 330\n"
+    };
+    let vs = CString::new(format!("{header}{MAP_FOG_VS}")).unwrap();
+    let fs = CString::new(format!("{header}{MAP_FOG_FS}")).unwrap();
+    unsafe { rl::LoadShaderFromMemory(vs.as_ptr(), fs.as_ptr()) }
+}
+
+fn build_unit_quad() -> rl::Mesh {
+    let mut verts: [f32; 18] = [
+        0.0, 0.0, 0.0,  1.0, 0.0, 0.0,  1.0, 1.0, 0.0,
+        0.0, 0.0, 0.0,  1.0, 1.0, 0.0,  0.0, 1.0, 0.0,
+    ];
+    let mut uvs: [f32; 12] = [
+        0.0, 0.0,  1.0, 0.0,  1.0, 1.0,
+        0.0, 0.0,  1.0, 1.0,  0.0, 1.0,
+    ];
+    let mut mesh = rl::Mesh {
+        vertexCount: 6,
+        triangleCount: 2,
+        vertices: verts.as_mut_ptr(),
+        texcoords: uvs.as_mut_ptr(),
+        ..Default::default()
+    };
+    unsafe { rl::UploadMesh(&mut mesh, false) };
+    mesh.vertices = std::ptr::null_mut();
+    mesh.texcoords = std::ptr::null_mut();
+    mesh
+}
+
+fn bind_hud_tex_slot(sh: rl::Shader, name: &CStr, slot: i32, tex_id: u32) {
+    unsafe {
+        let loc = rl::GetShaderLocation(sh, name.as_ptr());
+        if loc >= 0 {
+            rl::rlActiveTextureSlot(slot);
+            rl::rlEnableTexture(tex_id);
+            rl::SetShaderValue(
+                sh,
+                loc,
+                (&slot as *const i32).cast(),
+                rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32,
+            );
+            rl::rlActiveTextureSlot(0);
+        }
+    }
+}
+
+fn create_fog_mask_texture() -> Texture2D {
+    let mut zeros = vec![0u8; MAP_FOG_LEN * 4];
+    unsafe {
+        let tex = rl::LoadTextureFromImage(rl::Image {
+            width: MAP_FOG_W as i32,
+            height: MAP_FOG_H as i32,
+            mipmaps: 1,
+            data: zeros.as_mut_ptr().cast(),
+            format: rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32,
+        });
+        if tex.id > 0 {
+            rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+            rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+        }
+        tex
+    }
+}
+
 pub struct HudAssets {
     pub map_scroll: Texture2D,
+    pub fog_clouds: Texture2D,
+    pub fog_mask: Texture2D,
+    pub mat_map_fog: rl::Material,
+    pub map_quad: rl::Mesh,
+    uploaded_fog_version: Cell<u64>,
     pub droplet: Texture2D,
     pub droplet_gold: Texture2D,
     pub droplet_empty: Texture2D,
@@ -88,8 +218,16 @@ pub struct HudAssets {
 impl HudAssets {
     pub fn load() -> Self {
         let digits = std::array::from_fn(|d| load_ui_tex(&format!("assets/ui/digit_{d}.png")));
+        let sh_fog = compile_map_fog_shader();
+        let mut mat_map_fog = unsafe { rl::LoadMaterialDefault() };
+        mat_map_fog.shader = sh_fog;
         Self {
             map_scroll: load_ui_tex("assets/ui/ch1_fast_travel_map.png"),
+            fog_clouds: load_ui_tex_wrap("assets/ui/map_fog_clouds.png", true),
+            fog_mask: create_fog_mask_texture(),
+            mat_map_fog,
+            map_quad: build_unit_quad(),
+            uploaded_fog_version: Cell::new(0),
             droplet: load_ui_tex("assets/ui/hud_droplet.png"),
             droplet_gold: load_ui_tex("assets/ui/hud_droplet_gold.png"),
             droplet_empty: load_ui_tex("assets/ui/hud_droplet_empty.png"),
@@ -117,6 +255,13 @@ impl Drop for HudAssets {
             }
         };
         unload(self.map_scroll);
+        unload(self.fog_clouds);
+        unload(self.fog_mask);
+        unsafe {
+            (*self.mat_map_fog.maps).texture.id = rl::rlGetTextureIdDefault();
+            rl::UnloadMaterial(self.mat_map_fog);
+            rl::UnloadMesh(self.map_quad);
+        }
         unload(self.droplet);
         unload(self.droplet_gold);
         unload(self.droplet_empty);
@@ -692,13 +837,13 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h:
     }
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let sw = w / scale;
-    let sh = h / scale;
+    let sh_v = h / scale;
     let cx = sw * 0.5;
-    let cy = sh * 0.5;
+    let cy = sh_v * 0.5;
 
     // Fit 16:9 deckled parchment scroll generously inside viewport with breathing room
     let max_w = sw * 0.88;
-    let max_h = sh * 0.84;
+    let max_h = sh_v * 0.84;
     let aspect = 16.0 / 9.0;
     let (map_w, map_h) = if max_w / max_h > aspect {
         (max_h * aspect, max_h)
@@ -713,10 +858,10 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h:
             zoom: scale,
             ..Default::default()
         });
-        rl::DrawRectangle(0, 0, sw as i32 + 2, sh as i32 + 2, Color::new(14, 24, 34, 152));
+        rl::DrawRectangle(0, 0, sw as i32 + 2, sh_v as i32 + 2, Color::new(14, 24, 34, 152));
     }
 
-    // 1. Hand-painted botanical parchment scroll map (deckled handmade edges + warm drop shadow)
+    // 1. Hand-painted botanical parchment scroll map veiled with live drifting hand-painted Fog of War!
     let map_center = P::new(cx, map_top + map_h * 0.5);
     draw_tex_centered(
         assets.map_scroll,
@@ -726,13 +871,72 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h:
         0.0,
         Color::new(12, 18, 26, 115),
     );
-    draw_tex_centered(assets.map_scroll, map_center, map_w, map_h, 0.0, Color::WHITE);
+    // Sync GPU exploration fog mask (`RGBA`) only when exploration changes
+    if assets.fog_mask.id > 0 && assets.uploaded_fog_version.get() != story.map_fog_version {
+        let mut rgba = [0u8; MAP_FOG_LEN * 4];
+        for (i, &v) in story.map_fog.iter().enumerate() {
+            let k = i * 4;
+            rgba[k] = v;
+            rgba[k + 1] = v;
+            rgba[k + 2] = v;
+            rgba[k + 3] = 255;
+        }
+        unsafe {
+            rl::UpdateTexture(assets.fog_mask, rgba.as_ptr().cast());
+        }
+        assets.uploaded_fog_version.set(story.map_fog_version);
+    }
+    let sh = assets.mat_map_fog.shader;
+    let use_fog_shader = sh.id > 0
+        && assets.fog_clouds.id > 0
+        && assets.fog_mask.id > 0
+        && assets.map_scroll.id > 0
+        && sh.id != unsafe { rl::rlGetShaderIdDefault() };
+    if use_fog_shader {
+        // Compute exact NDC screen rect `[left, top, right, bottom]` matching virtual `(map_left, map_top, map_w, map_h)`!
+        let ndc_x0 = (map_left / sw) * 2.0 - 1.0;
+        let ndc_x1 = ((map_left + map_w) / sw) * 2.0 - 1.0;
+        let ndc_y0 = 1.0 - (map_top / sh_v) * 2.0;
+        let ndc_y1 = 1.0 - ((map_top + map_h) / sh_v) * 2.0;
+        let rect_v = [ndc_x0, ndc_y0, ndc_x1, ndc_y1];
+        let time_v = [time, 0.0_f32, 0.0, 0.0];
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::rlDisableDepthTest();
+            rl::rlDisableBackfaceCulling();
+            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            rl::rlEnableShader(sh.id);
+            let loc_rect = rl::GetShaderLocation(sh, c"uRect".as_ptr());
+            if loc_rect >= 0 {
+                rl::SetShaderValue(sh, loc_rect, rect_v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
+            }
+            let loc_time = rl::GetShaderLocation(sh, c"uTime".as_ptr());
+            if loc_time >= 0 {
+                rl::SetShaderValue(sh, loc_time, time_v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
+            }
+            bind_hud_tex_slot(sh, c"uMapTex", 0, assets.map_scroll.id);
+            bind_hud_tex_slot(sh, c"uFogClouds", 1, assets.fog_clouds.id);
+            bind_hud_tex_slot(sh, c"uFogMask", 2, assets.fog_mask.id);
+            (*assets.mat_map_fog.maps).texture.id = assets.map_scroll.id;
+            rl::DrawMesh(assets.map_quad, assets.mat_map_fog, Matrix::identity());
+            (*assets.mat_map_fog.maps).texture.id = rl::rlGetTextureIdDefault();
+            rl::rlDrawRenderBatchActive();
+            rl::EndBlendMode();
+        }
+    } else {
+        draw_tex_centered(assets.map_scroll, map_center, map_w, map_h, 0.0, Color::WHITE);
+    }
 
     // 2. All 5 Stone Lantern waypoints positioned right on their illustrated landmarks on the parchment!
+    //    Unlit lanterns buried in unexplored fog stay hidden under the mist until discovered!
     for i in 0..LANTERN_COUNT {
         let (u, v) = MAP_LANTERN_UV[i];
         let p = P::new(map_left + u * map_w, map_top + v * map_h);
         let lit = story.lanterns_lit[i];
+        let vis = story.map_visibility_at_uv(u, v);
+        if !lit && vis < 0.34 {
+            continue;
+        }
         let selected = story.fast_travel_cursor == i;
         let current = story.near_lit_lantern == Some(i);
 
@@ -768,12 +972,13 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h:
             assets.lantern_lit
         };
         let sz = if selected { 54.0 } else if lit { 46.0 } else { 38.0 };
+        let alpha_f = if lit { 1.0 } else { ((vis - 0.30) / 0.45).clamp(0.0, 0.85) };
         let tint = if lit {
             Color::WHITE
         } else {
-            Color::new(230, 232, 236, 210)
+            Color::new(230, 232, 236, (alpha_f * 255.0) as u8)
         };
-        draw_tex_centered(lantern_tex, p + P::new(1.5, 3.0), sz, sz, 0.0, Color::new(18, 22, 26, 95));
+        draw_tex_centered(lantern_tex, p + P::new(1.5, 3.0), sz, sz, 0.0, Color::new(18, 22, 26, (alpha_f * 95.0) as u8));
         draw_tex_centered(lantern_tex, p, sz, sz, 0.0, tint);
     }
 

@@ -375,12 +375,29 @@ fn main() {
                         story.near_lit_lantern = Some(0);
                         story.fast_travel_open = true;
                         story.fast_travel_cursor = 2;
+                        // Simulate mid-game exploration: Hub + East Foothill -> Mid-Camp -> Snow Peak cleared,
+                        // while West Creek, NW Silvergrass Ruins & North Waterfall remain shrouded in mist!
+                        story.reveal_map_uv(story::MAP_LANTERN_UV[0].0, story::MAP_LANTERN_UV[0].1, 0.19);
+                        story.reveal_map_uv(0.62, 0.68, 0.13);
+                        story.reveal_map_uv(0.70, 0.56, 0.14);
+                        story.reveal_map_uv(story::MAP_LANTERN_UV[1].0, story::MAP_LANTERN_UV[1].1, 0.19);
+                        story.reveal_map_uv(0.77, 0.34, 0.14);
+                        story.reveal_map_uv(story::MAP_LANTERN_UV[2].0, story::MAP_LANTERN_UV[2].1, 0.19);
                         for i in [0, 1, 2, 4, 5, 11] {
                             story.encounters.sprites[i].rescued = true;
                             story.encounters.sprites[i].delivered = true;
                         }
                         story.encounters.sprites[3].rescued = true;
                         story.hud_droplet.sync_count(7);
+                        story.skip_opening(&hero);
+                    }
+                    "fast_travel_start" => {
+                        hero.teleport_to(0.0, 2.8);
+                        story.lanterns_lit[0] = true;
+                        story.lantern_glow[0] = 1.0;
+                        story.near_lit_lantern = Some(0);
+                        story.fast_travel_open = true;
+                        story.fast_travel_cursor = 0;
                         story.skip_opening(&hero);
                     }
                     "east_alpine" => {

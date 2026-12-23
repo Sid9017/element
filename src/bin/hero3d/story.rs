@@ -14,6 +14,47 @@ use super::{
 };
 use raylib_sys::Vector3 as V;
 
+/// Resolution of the persistent parchment map exploration mask (`32 × 18` smooth `u8` reveal field:
+/// `0` = unexplored mist, `255` = crystal-clear explored).
+pub const MAP_FOG_W: usize = 32;
+pub const MAP_FOG_H: usize = 18;
+pub const MAP_FOG_LEN: usize = MAP_FOG_W * MAP_FOG_H;
+
+/// Exact normalized `(u, v)` landmark anchors on `assets/ui/ch1_fast_travel_map.png` for all 5 Stone Lanterns:
+///   0 = Hub Sanctuary Pool, 1 = East Mid-Mountain Camp, 2 = East Snow Summit,
+///   3 = West Root Citadel / Creek Source, 4 = NW Silvergrass High Ruins
+pub const MAP_LANTERN_UV: [(f32, f32); LANTERN_COUNT] = [
+    (0.435, 0.695),
+    (0.742, 0.448),
+    (0.806, 0.215),
+    (0.175, 0.562),
+    (0.172, 0.268),
+];
+
+/// Map any 3D world position `(x, y, z)` continuously onto the illustrated parchment valley scroll UV (`0..1`).
+pub fn world_to_map_uv(x: f32, y: f32, z: f32) -> (f32, f32) {
+    if x > 24.0 {
+        let alt = (y / 116.0).clamp(0.0, 1.0);
+        let u = (0.61 + alt * 0.19 + ((x - 150.0) / 150.0).clamp(-0.07, 0.07)).clamp(0.54, 0.90);
+        let v = (0.71 - alt * 0.50 + (z / 170.0).clamp(-0.05, 0.06)).clamp(0.16, 0.78);
+        (u, v)
+    } else if x < -16.0 && z < -32.0 {
+        let t_nw = (((-x - 16.0) / 140.0) * 0.45 + ((-z - 32.0) / 185.0) * 0.55).clamp(0.0, 1.0);
+        let u = (0.43 - t_nw * 0.26).clamp(0.12, 0.46);
+        let v = (0.56 - t_nw * 0.30).clamp(0.20, 0.60);
+        (u, v)
+    } else if x < -16.0 {
+        let t_w = ((-x - 16.0) / 195.0).clamp(0.0, 1.0);
+        let u = (0.43 - t_w * 0.26).clamp(0.12, 0.46);
+        let v = (0.68 + (z - 10.0) * 0.0022 - t_w * 0.11).clamp(0.46, 0.82);
+        (u, v)
+    } else {
+        let u = (0.48 + x * 0.0042).clamp(0.36, 0.60);
+        let v = (0.68 + z * 0.0066).clamp(0.24, 0.80);
+        (u, v)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CutsceneKind {
     Wake,
@@ -201,6 +242,9 @@ pub struct Story {
     pub prompt: InteractivePrompt,
     pub vfx_fades: VfxFades,
     pub hud_droplet: HudDropletState,
+    /// Persistent exploration reveal mask (`0` = shrouded in fog, `255` = fully revealed) for the parchment map.
+    pub map_fog: [u8; MAP_FOG_LEN],
+    pub map_fog_version: u64,
     save_cd: f32,
 }
 
@@ -239,8 +283,12 @@ impl Story {
             },
             vfx_fades: VfxFades::default(),
             hud_droplet: HudDropletState::new(),
+            map_fog: [0u8; MAP_FOG_LEN],
+            map_fog_version: 1,
             save_cd: 1.5,
         };
+        // Pre-reveal ONLY the immediate Central Sanctuary Hub clearing at start; all 3 wings & North Waterfall start veiled in mist!
+        s.reveal_map_uv(0.475, 0.675, 0.145);
         // Short 3.2s opening framing the sleeping Water Spirit Mother in the Sanctuary Pool!
         s.cutscene = Some(Cutscene {
             kind: CutsceneKind::Wake,
@@ -272,6 +320,55 @@ impl Story {
         self.lanterns_lit.iter().filter(|&&b| b).count()
     }
 
+    /// Smoothly clear map fog around normalized parchment UV `(cu, cv)` within aspect-corrected radius `rad`.
+    /// Returns `true` if any cell visibility increased (marks GPU fog mask dirty).
+    pub fn reveal_map_uv(&mut self, cu: f32, cv: f32, rad: f32) -> bool {
+        let aspect = MAP_FOG_W as f32 / MAP_FOG_H as f32; // ~1.78 (16:9 parchment)
+        let inner = rad * 0.56;
+        let outer = rad.max(0.02);
+        let mut changed = false;
+        for gy in 0..MAP_FOG_H {
+            let v = (gy as f32 + 0.5) / MAP_FOG_H as f32;
+            let dv = v - cv;
+            for gx in 0..MAP_FOG_W {
+                let u = (gx as f32 + 0.5) / MAP_FOG_W as f32;
+                let du = (u - cu) * aspect * 0.56;
+                let dist = du.hypot(dv);
+                if dist < outer {
+                    let vis = if dist <= inner {
+                        1.0
+                    } else {
+                        let t = ((dist - inner) / (outer - inner)).clamp(0.0, 1.0);
+                        1.0 - t * t * (3.0 - 2.0 * t)
+                    };
+                    let val = (vis * 255.0).round() as u8;
+                    let idx = gy * MAP_FOG_W + gx;
+                    if val > self.map_fog[idx] {
+                        self.map_fog[idx] = val;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.map_fog_version = self.map_fog_version.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Clear map fog around a 3D world position `(x, y, z)`.
+    pub fn reveal_map_world(&mut self, x: f32, y: f32, z: f32, rad: f32) -> bool {
+        let (u, v) = world_to_map_uv(x, y, z);
+        self.reveal_map_uv(u, v, rad)
+    }
+
+    /// Query smoothed exploration visibility (`0.0` = unexplored mist, `1.0` = clearly revealed) at parchment UV `(u, v)`.
+    pub fn map_visibility_at_uv(&self, u: f32, v: f32) -> f32 {
+        let gx = ((u.clamp(0.0, 0.999) * MAP_FOG_W as f32) as usize).min(MAP_FOG_W - 1);
+        let gy = ((v.clamp(0.0, 0.999) * MAP_FOG_H as f32) as usize).min(MAP_FOG_H - 1);
+        self.map_fog[gy * MAP_FOG_W + gx] as f32 / 255.0
+    }
+
     #[allow(dead_code)]
     pub fn dynamic_floor(&self, x: f32, z: f32) -> Option<f32> {
         let hint = terrain(x, z) + 2.0;
@@ -295,6 +392,13 @@ impl Story {
         save.set_world("v2_opening", if self.opening_done { "1" } else { "0" });
         save.set_world("v2_hero_pos", format!("{:.3},{:.3},{:.3}", hero.x, hero.floor() + hero.height, hero.z));
         save.set_world("v2_unlocked_forms", hero.unlocked_forms.to_string());
+        // Pack 32x18 fog exploration grid into compact 4-bit-per-cell hex string (`576` hex chars)
+        let mut fog_hex = String::with_capacity(MAP_FOG_LEN);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for &v in &self.map_fog {
+            fog_hex.push(HEX[(v >> 4) as usize] as char);
+        }
+        save.set_world("v2_map_fog", fog_hex);
         self.encounters.write_to_save(save);
     }
 
@@ -306,6 +410,23 @@ impl Story {
             if (mask & (1 << i)) != 0 {
                 self.lanterns_lit[i] = true;
                 self.lantern_glow[i] = 1.0;
+                let (lu, lv) = MAP_LANTERN_UV[i];
+                self.reveal_map_uv(lu, lv, 0.185);
+            }
+        }
+        if let Some(hex) = save.get_world("v2_map_fog") {
+            let bytes = hex.as_bytes();
+            if bytes.len() == MAP_FOG_LEN {
+                for (i, &ch) in bytes.iter().enumerate() {
+                    let nib = match ch {
+                        b'0'..=b'9' => ch - b'0',
+                        b'a'..=b'f' => ch - b'a' + 10,
+                        b'A'..=b'F' => ch - b'A' + 10,
+                        _ => 0,
+                    };
+                    self.map_fog[i] = self.map_fog[i].max(nib * 17);
+                }
+                self.map_fog_version = self.map_fog_version.wrapping_add(1);
             }
         }
         if mask != 0 {
@@ -403,6 +524,9 @@ impl Story {
                 self.near_unlit_lantern = None;
                 self.near_lit_lantern = Some(idx);
                 self.pending_lantern_save = true;
+                // Igniting a Stone Lantern sweeps away a wide canopy of mist around that landmark on the map!
+                let (lu, lv) = MAP_LANTERN_UV[idx];
+                self.reveal_map_uv(lu, lv, 0.185);
                 let l = ws.lanterns[idx];
                 self.cutscene = Some(Cutscene {
                     kind: CutsceneKind::IgniteLantern(idx),
@@ -610,6 +734,10 @@ impl Story {
 
         // Update 5 Stone Lantern proximity & smooth hearth glow
         let sole = hero.floor() + hero.height;
+        // Clear parchment map fog continuously wherever Hero explores in the valley!
+        if self.reveal_map_world(hero.x, sole, hero.z, 0.115) {
+            self.pending_lantern_save = true;
+        }
         self.near_lit_lantern = None;
         self.near_unlit_lantern = None;
         for (i, l) in ws.lanterns.iter().enumerate() {
@@ -758,4 +886,46 @@ impl Story {
 fn _goal_ref() -> usize {
     let _ = lantern_positions();
     SPRITE_GOAL
+}
+
+#[cfg(test)]
+mod fog_tests {
+    use super::*;
+
+    #[test]
+    fn map_fog_starts_shrouded_outside_hub_reveals_on_exploration_and_persists() {
+        let mut hero = Hero::new();
+        let mut story = Story::new();
+        story.skip_opening(&hero);
+
+        // 1. On fresh start, Hub Sanctuary Pool is revealed while East Summit, West Source & NW Ruins are shrouded in fog!
+        let (hu, hv) = MAP_LANTERN_UV[0];
+        let (eu, ev) = MAP_LANTERN_UV[2];
+        let (wu, wv) = MAP_LANTERN_UV[3];
+        let (nu, nv) = MAP_LANTERN_UV[4];
+        assert!(story.map_visibility_at_uv(hu, hv) > 0.75, "Hub clearing must start revealed");
+        assert!(story.map_visibility_at_uv(eu, ev) < 0.05, "East Snow Summit must start veiled in fog");
+        assert!(story.map_visibility_at_uv(wu, wv) < 0.05, "West Creek Source must start veiled in fog");
+        assert!(story.map_visibility_at_uv(nu, nv) < 0.05, "NW Silvergrass Ruins must start veiled in fog");
+
+        // 2. Walking into West Creek reveals the West creek region on the parchment map while keeping NW & East foggy!
+        let mut env = Environment::new();
+        hero.teleport_to(-155.0, 12.0);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        let (w_walk_u, w_walk_v) = world_to_map_uv(-155.0, hero.floor(), 12.0);
+        assert!(story.map_visibility_at_uv(w_walk_u, w_walk_v) > 0.85, "Explored West trail must clear fog");
+        assert!(story.map_visibility_at_uv(eu, ev) < 0.05, "Unvisited East Summit must remain veiled");
+
+        // 3. Save round-trip persists exact explored fog mask cleanly!
+        let mut save = Save::default();
+        story.write_to_save(&hero, &mut save);
+        let serialized = save.serialize_for_test();
+        let mut reloaded = Save::default();
+        reloaded.deserialize_for_test(&serialized);
+
+        let mut story2 = Story::new();
+        story2.restore_from_save(&reloaded, None);
+        assert!(story2.map_visibility_at_uv(w_walk_u, w_walk_v) > 0.85, "Explored fog clearing must persist in Save");
+        assert!(story2.map_visibility_at_uv(eu, ev) < 0.05, "Unexplored fog must remain shrouded after reload");
+    }
 }
