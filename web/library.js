@@ -50,18 +50,20 @@ addToLibrary({
     }));
   },
 
-  // Comes back when the browser is about to draw, `fps` times a second or as close to that as the screen allows.
+  // Comes back when the browser is about to draw, `fps` times a second or as close to that as the screen allows,
+  // with the seconds since the last time.
   $elFrame: { shown: 0, last: 0 },
   el_next_frame__deps: ["$Asyncify", "$elFrame"],
   el_next_frame__async: true,
   el_next_frame(fps) {
     return Asyncify.handleAsync(() => new Promise(resolve => {
       const look = now => {
-        const refresh = now - elFrame.last;
+        elFrame.shown ||= now - 1000 / fps;
+        const passed = now - elFrame.shown, refresh = now - elFrame.last;
         elFrame.last = now;
-        if (now - elFrame.shown + refresh * 0.6 < 1000 / fps) return requestAnimationFrame(look);
+        if (passed + refresh * 0.6 < 1000 / fps) return requestAnimationFrame(look);
         elFrame.shown = now;
-        resolve();
+        resolve(passed / 1000);
       };
       requestAnimationFrame(look);
     }));

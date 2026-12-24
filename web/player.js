@@ -58,7 +58,7 @@ var Module = {
 };
 /** Called by the game every now and then while it gets ready, with the number of pieces that are done. */
 globalThis.elPrepared = function (pieces) {
-  fill(DOWNLOADED + (1 - DOWNLOADED) * (1 - Math.exp(-pieces / 60)));
+  fill(DOWNLOADED + (1 - DOWNLOADED) * pieces / (pieces + 40));
 };
 globalThis.elScreen = function (screen, paused = false) {
   canvas.dataset.paused = String(paused);

@@ -177,11 +177,15 @@ fn aim_at(fps: i32) {
     }
 }
 
-/// Whether there is another frame to draw. A browser says when it wants one, and just stops asking at the end.
-fn goes_on(#[allow(unused)] fps: i32) -> bool {
+/// Seconds between the last frame and the one to draw now, or `None` at the end. A browser says when it wants the
+/// next one, and just stops asking.
+fn next_frame(#[allow(unused)] fps: i32) -> Option<f32> {
     #[cfg(target_os = "emscripten")]
-    page::next_frame(fps);
-    cfg!(target_os = "emscripten") || !unsafe { rl::WindowShouldClose() }
+    return Some(page::next_frame(fps));
+    #[cfg(not(target_os = "emscripten"))]
+    unsafe {
+        (!rl::WindowShouldClose()).then(|| rl::GetFrameTime())
+    }
 }
 
 fn main() {
@@ -514,7 +518,8 @@ fn main() {
             if quality::paced() {
                 println!("pace: ready after {:.1} s", begun.elapsed().as_secs_f32());
             }
-            while goes_on(pace.step().fps) {
+            while let Some(took) = next_frame(pace.step().fps) {
+                let started = std::time::Instant::now();
                 #[cfg(target_os = "emscripten")]
                 {
                     let next = page::size();
@@ -523,7 +528,6 @@ fn main() {
                         framebuffer = next;
                     }
                 }
-                let (took, started) = (unsafe { rl::GetFrameTime() }, std::time::Instant::now());
                 if quality::paced() {
                     if let Some(step) = pace.note(took) {
                         gouache.scale = step.scale;

@@ -5,7 +5,7 @@ unsafe extern "C" {
     fn el_screen_pixels(axis: i32) -> i32;
     fn el_unpack_assets();
     fn el_breathe(pieces: i32);
-    fn el_next_frame(fps: i32);
+    fn el_next_frame(fps: i32) -> f64;
     fn el_playing();
     fn el_stopped();
     fn el_lite() -> i32;
@@ -48,9 +48,10 @@ pub fn playing() {
     unsafe { el_playing() };
 }
 
-/// Waits for the moment to draw the next picture, `fps` of them a second.
-pub fn next_frame(fps: i32) {
-    unsafe { el_next_frame(fps) };
+/// Waits for the moment to draw the next picture, `fps` of them a second. Returns the seconds between the moments
+/// at which the screen shows the last one and this one; `GetFrameTime` would tell when they were drawn.
+pub fn next_frame(fps: i32) -> f32 {
+    unsafe { el_next_frame(fps) as f32 }
 }
 
 /// Whether the page asks for the light tier.
