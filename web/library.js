@@ -79,64 +79,9 @@ addToLibrary({
     globalThis.elStopped();
   },
 
-  // Whether to draw the light tier: on phones and tablets, which the full one drains and heats, and on computers
-  // whose graphics chip is too slow for it. `?quality=lite` or `full` behind the address of the page decides instead.
-  el_lite__deps: ["el_screen_pixels", "$chipTakes"],
+  // Whether to draw the light tier, as handhelds do. The web version is to show what they show, whatever machine is
+  // behind the page. Only `?quality=full` behind its address picks the tier of the desktop versions.
   el_lite() {
-    const wanted = new URLSearchParams(location.search).get("quality");
-    if (wanted) return wanted === "lite" ? 1 : 0;
-    if (!matchMedia("(any-pointer: fine)").matches) return 1;
-    // An Apple M1 takes 5 ms for the trial, and for a frame of the full tier 2.3 ms and 1.2 ms per million pixels.
-    const million = _el_screen_pixels(0) * _el_screen_pixels(1) / 1e6;
-    const enough = 12 / (2.3 + 1.2 * million) * 5;
-    return chipTakes(enough) > enough ? 1 : 0;
+    return new URLSearchParams(location.search).get("quality") === "full" ? 0 : 1;
   },
-
-  // Milliseconds that the graphics chip takes for a picture about as costly as a frame of the game. Chips that rest
-  // start slowly, so it gets several tries, until one takes no longer than `enough`.
-  $chipTakes(enough) {
-    const gl = document.createElement("canvas").getContext("webgl2");
-    if (!gl) return Infinity;
-    const program = gl.createProgram();
-    for (const [kind, source] of [[gl.VERTEX_SHADER, `out vec2 at;
-      void main() {
-        at = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
-        gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);
-      }`], [gl.FRAGMENT_SHADER, `precision highp float;
-      uniform sampler2D noise;
-      in vec2 at;
-      out vec4 color;
-      void main() {
-        color = vec4(0.0);
-        for (int k = 0; k < 64; k++) {
-          vec4 tap = texture(noise, at * 3.0 + color.xy * 0.37 + float(k) * 0.13);
-          color = mix(color, sqrt(tap * tap.wzyx) + 0.1 * sin(color * 7.0 + tap), 0.3);
-        }
-      }`]]) {
-      const shader = gl.createShader(kind);
-      gl.shaderSource(shader, `#version 300 es\n${source}`);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    gl.useProgram(program);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    const noise = new Uint8Array(256 * 256 * 4).map(() => Math.random() * 256);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    const picture = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, picture);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 1024, 1024);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, picture);
-    gl.viewport(0, 0, 1024, 1024);
-    let best = Infinity;
-    for (const end = performance.now() + 200; best > enough && performance.now() < end;) {
-      const start = performance.now();
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); // waits for the picture
-      best = Math.min(best, performance.now() - start);
-    }
-    return best;
-  }
 });

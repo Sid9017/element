@@ -30,10 +30,16 @@ pub fn unpack_assets() {
     unsafe { el_unpack_assets() };
 }
 
-/// Says that one more piece of the loading is done, and gives the browser a moment now and then to show it.
+thread_local! {
+    static LOADING: Cell<bool> = const { Cell::new(true) };
+    static PIECES: Cell<(i32, Option<Instant>)> = const { Cell::new((0, None)) };
+}
+
+/// Says that one more piece of the loading is done, and gives the browser a moment now and then to show it. Once the
+/// game goes on it gets none: it would show a picture that is only half done.
 pub fn breathe() {
-    thread_local! {
-        static PIECES: Cell<(i32, Option<Instant>)> = const { Cell::new((0, None)) };
+    if !LOADING.get() {
+        return;
     }
     let (pieces, last) = PIECES.get();
     let due = last.is_none_or(|last| last.elapsed().as_millis() > 80);
@@ -45,6 +51,7 @@ pub fn breathe() {
 
 /// The first picture is drawn: the page can stop showing how the loading goes.
 pub fn playing() {
+    LOADING.set(false);
     unsafe { el_playing() };
 }
 
@@ -54,7 +61,7 @@ pub fn next_frame(fps: i32) -> f32 {
     unsafe { el_next_frame(fps) as f32 }
 }
 
-/// Whether the page asks for the light tier.
+/// Whether to draw the light tier. The page can ask for the full one.
 pub fn lite() -> bool {
     unsafe { el_lite() == 1 }
 }

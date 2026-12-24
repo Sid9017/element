@@ -32,7 +32,7 @@ Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a determin
 
 On Gizlet OS the valley is drawn in a light tier made for the Mali-G31 of the R36S family. The system tells there how long the graphics chip worked on each picture, and from that the game picks the finest picture that is ready in time: 60 fps where program and chip can keep up with that, or else an even 30 fps, at which every picture stays for two refreshes of the screen. Elsewhere it goes by the frame rate alone. `ELEMENT_QUALITY=lite` shows this tier on a desktop. It writes its frame rate to the console every ten seconds in lines that begin with `pace:`, and tells in brackets how many milliseconds of a frame went into what: input and physics (`world`), taking in new ground and grass (`land`), drawing (`picture`), and waiting for the graphics chip and the screen (`screen`). Gizlet OS lists these lines under Wi-Fi Access → Logs.
 
-In a browser the game needs WebGL 2. Phones, tablets and computers with a slow graphics chip get the light tier there, all others the full one: the page tries the chip while it loads. `?quality=lite` or `?quality=full` behind the address of the page picks a tier. In both tiers the picture gets less sharp, or goes down to 30 fps, when frames come late, and the console of the browser shows the `pace:` lines.
+The web version is built from the same code and draws the same light tier as a handheld, whatever machine is behind the page. It needs WebGL 2. The picture gets less sharp, or goes down to 30 fps, when frames come late, and the console of the browser shows the `pace:` lines. `?quality=full` behind the address of the page picks the tier of the desktop versions.
 
 ## Development
 

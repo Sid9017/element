@@ -557,7 +557,7 @@ impl Garden {
 
     /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus, worked out on other cores, skipping
     /// far off-route chunks to save memory/CPU while guaranteeing 100% full-screen coverage!
-    pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, haste: Haste) {
+    pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, mut haste: Haste) {
         self.frame_tick += 1;
         let cx = (focus.x / CHUNK_SIZE).floor() as i32;
         let cz = (focus.z / CHUNK_SIZE).floor() as i32;
@@ -577,11 +577,13 @@ impl Garden {
         needed.sort_unstable_by_key(|t| t.0);
 
         if !jobs::THREADS && self.chunks.is_empty() {
-            // Without other cores each chunk holds up the picture, so all that is near gets ready before the first one.
+            // Without other cores each chunk holds up the picture, and so does its grass. All that is near gets ready
+            // before the first one.
             let drafts = jobs::all(needed.len(), |k| draft_chunk(needed[k].1, needed[k].2, unlocked_mask));
             for (&(_, kx, kz), draft) in needed.iter().zip(drafts) {
                 self.chunks.insert((kx, kz), draft.upload(self.frame_tick));
             }
+            haste = Haste::Still;
         }
 
         let mut urgent = Vec::new();

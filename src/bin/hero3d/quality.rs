@@ -1,6 +1,6 @@
 //! How much work one picture may be. Handhelds with a Mali-G31 draw the same valley in the light tier: wider
-//! and fewer blades, smaller paintings, simpler shading. So do phones and slow computers in a browser.
-//! `ELEMENT_QUALITY=lite` or `full` overrides the choice.
+//! and fewer blades, smaller paintings, simpler shading. So does the web version, which is to show what a handheld
+//! shows. `ELEMENT_QUALITY=lite` or `full` overrides the choice.
 use std::sync::OnceLock;
 
 pub fn lite() -> bool {
