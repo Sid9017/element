@@ -18,6 +18,7 @@ use super::{
     scene::{rough_terrain, terrain, LANTERN_COUNT},
     sim::{Hero, SCALE},
     story::Story,
+    view::{drawn_back, set_clip_planes},
     world_spec::{world_spec, HIGHEST_GROUND, MOUNTAIN_AXIS},
     wpe::{
         ch1_layout, PropKind, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, PROP_COUNT,
@@ -76,6 +77,7 @@ in vec3 vertexNormal;
 in vec4 vertexColor;
 uniform mat4 mvp;
 uniform mat4 matModel;
+uniform vec4 uCamPos;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out float vLinDepth;
@@ -86,7 +88,7 @@ void main() {
     vec3 n = mat3(matModel) * vertexNormal;
     vNormal = (dot(n, n) > 0.0001) ? normalize(n) : vec3(0.0, 1.0, 0.0);
     vec4 cp = mvp * vec4(vertexPosition, 1.0);
-    vLinDepth = clamp((cp.w - 1.5) / 50.0, 0.0, 1.0);
+    vLinDepth = clamp((cp.w - uCamPos.w - 1.5) / 50.0, 0.0, 1.0);
     vFoot = vertexPosition.y - (1.0 - vertexColor.a) * 16.0; // as in `grove.vert`
     gl_Position = cp;
 }
@@ -97,7 +99,7 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in float vLinDepth;
 in float vFoot;
-uniform vec4 uCamPos;
+uniform vec4 uCamPos; // w = how much farther than usual the camera stands
 out vec4 finalColor;
 void main() {
     float foot = (uVeilPass.z > -999.0) ? uVeilPass.z : vFoot;
@@ -752,6 +754,8 @@ pub struct Veil {
     pub wide: f32,
     /// Height of the ground Hero walks on; a hop does not move it.
     pub ground: f32,
+    /// How far the camera has drawn back before the mountain (`view.rs`), `0..1`.
+    pub back: f32,
 }
 
 /// The small opening of `veil.glsl` in metres around Hero's centre: half width, how far its middle lies above, half height.
@@ -765,13 +769,18 @@ impl Veil {
         self.strength > 0.004
     }
 
-    /// Eases towards `target` by the share `step`.
+    /// Eases towards `target` by the share `step`, and closes half as fast as it opens.
     pub fn follow(&mut self, target: Self, step: f32) {
         for (now, target) in [(&mut self.strength, target.strength), (&mut self.wide, target.wide)] {
-            *now += (target - *now) * step;
+            *now += (target - *now) * if target < *now { 1.0 - (1.0 - step).sqrt() } else { step };
             if *now < 0.002 && target == 0.0 {
                 *now = 0.0;
             }
+        }
+        if self.wide > 0.9 {
+            // About a second for the whole way at the pace of `main.rs`, and only behind the mist.
+            let most = -0.1 * (1.0 - step).max(1e-6).ln();
+            self.back += (target.back - self.back).clamp(-most, most);
         }
         // From one mountain layer to the next it glides, across the map it jumps.
         let rise = target.ground - self.ground;
@@ -833,11 +842,10 @@ impl Veil {
 
     /// What `veil.glsl` asks for: `pass` 1 is the solid scene, 2 the translucent veil over it, 3 the veil's depth alone.
     pub fn uniforms(&self, hero: &Hero, pass: f32) -> [(&'static CStr, [f32; 4]); 3] {
-        let (x, z) = MOUNTAIN_AXIS;
         let centre = Self::centre(hero);
         [
             (c"uVeilHero", [centre.x, centre.y, centre.z, self.strength]),
-            (c"uVeilSlope", [self.wide, x, z, (hero.x - x).hypot(hero.z - z)]),
+            (c"uVeilSlope", [self.wide, 0.0, 0.0, 0.0]),
             self.pass(hero, pass, Self::OWN_FOOT),
         ]
     }
@@ -870,9 +878,8 @@ impl Opening {
     }
 
     /// What `lite_frag.glsl` asks for on top of `Veil::uniforms`.
-    pub fn uniforms(&self) -> [(&'static CStr, [f32; 4]); 3] {
-        let ([x, y, z], [u, v, w]) = [self.right, self.up].map(|d| [d.x, d.y, d.z]).into();
-        [(c"uVeilWindow", self.window), (c"uVeilRight", [x, y, z, self.distance]), (c"uVeilUp", [u, v, w, 0.0])]
+    pub fn uniforms(&self) -> [(&'static CStr, [f32; 4]); 1] {
+        [(c"uVeilWindow", self.window)]
     }
 
     /// Whether it may cut anything of the box between `low` and `high`.
@@ -1095,7 +1102,7 @@ impl GouachePipeline {
         let hero_center = V::new(hero.x, hero_feet + 0.36, hero.z);
         if terrain_occludes_hero(hero_center, cam_pos) {
             let on_mountain = (hero.x - MOUNTAIN_AXIS.0).hypot(hero.z - MOUNTAIN_AXIS.1) < 125.0;
-            return Veil { strength: 1.0, wide: if on_mountain { 1.0 } else { 0.0 }, ground };
+            return Veil { strength: 1.0, wide: if on_mountain { 1.0 } else { 0.0 }, ground, ..Default::default() };
         }
         let to_hero = hero_center - cam_pos;
         let hero_dist = to_hero.length();
@@ -1115,7 +1122,7 @@ impl GouachePipeline {
             let scale = V::new(length(m.m0, m.m1, m.m2), length(m.m4, m.m5, m.m6), length(m.m8, m.m9, m.m10));
             prop_hides_hero(ins.kind, ins.pos, scale, ins.cull_radius, hero_feet, cam_pos, to_hero)
         });
-        Veil { strength: if hidden { 1.0 } else { 0.0 }, wide: 0.0, ground }
+        Veil { strength: if hidden { 1.0 } else { 0.0 }, ground, ..Default::default() }
     }
 
     /// PASS 2: Screen-space G-Buffer (world normal + linear depth) for delicate gouache micro-silhouettes.
@@ -1131,12 +1138,12 @@ impl GouachePipeline {
         unsafe {
             rl::BeginTextureMode(target);
             rl::ClearBackground(rl::Color::new(128, 255, 128, 255));
-            rl::rlSetClipPlanes(1.0, 620.0);
+            set_clip_planes(&cam);
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
             let sight = Frustum::current();
-            gbuf.set(c"uCamPos", [cam.position.x, cam.position.y, cam.position.z, 0.0]);
+            gbuf.set(c"uCamPos", [cam.position.x, cam.position.y, cam.position.z, drawn_back(&cam)]);
             for (name, value) in veil.uniforms(hero, 1.0) {
                 gbuf.set(name, value);
             }
@@ -1163,7 +1170,7 @@ impl GouachePipeline {
         unsafe {
             rl::BeginTextureMode(self.rt_scene);
             rl::ClearBackground(rl::Color::new(r as u8, g as u8, b as u8, 255));
-            rl::rlSetClipPlanes(1.0, 620.0);
+            set_clip_planes(&cam);
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
         }
@@ -1447,7 +1454,7 @@ mod tests {
         let [half_width, middle, half_height] = OPENING;
         assert!(VEIL.contains(&format!("vec2(dx / {half_width}, (dy - {middle}) / {half_height})")), "`veil.glsl` cuts another opening");
         let (width, height) = (1152, 720);
-        let small = Veil { strength: 1.0, wide: 0.0, ground: 0.0 };
+        let small = Veil { strength: 1.0, ..Default::default() };
         for (x, z) in [(0.0, 0.0), (4.5, 2.0), (-4.5, -2.0), (0.0, 3.0)] {
             // The camera looks at one spot while Hero runs ahead of it or lags behind.
             let mut hero = Hero::new();
@@ -1479,7 +1486,7 @@ mod tests {
     #[test]
     fn the_veil_glides_between_layers_and_jumps_across_the_map() {
         let shut = Veil { ground: 10.0, ..Default::default() };
-        let open = Veil { strength: 1.0, wide: 1.0, ground: 13.2 };
+        let open = Veil { strength: 1.0, wide: 1.0, ground: 13.2, ..Default::default() };
         let mut veil = shut;
         veil.follow(open, 0.25);
         assert!((veil.strength - 0.25).abs() < 1e-4 && (veil.wide - 0.25).abs() < 1e-4);

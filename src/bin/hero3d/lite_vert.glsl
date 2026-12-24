@@ -62,11 +62,8 @@ void cut(vec3 at, float foot) {
         vec3 most = clamp(vec3(rim.y - away * 1.31, rim.z - away * 0.50, (q.y + 0.95) / 0.85), 0.0, 1.0);
         float open = clamp(1.254 * (1.0 - dot(small, small)), 0.0, 1.0) * most.x * most.z;
         if (uVeilSlope.x > 0.0) {
-            float reach = (ground - camPos.y) / min(ray.y, -0.01);
-            float lane = (distance(camPos.xz + ray.xz * reach, uVeilSlope.yz) - uVeilSlope.w + 4.6) / 2.6;
-            float beyond = (along * reach - heroDist) / 2.5;
-            vec2 wide = vec2(q.x / 14.0, (q.y - 1.0) / 9.0);
-            open = max(open, most.y * uVeilSlope.x * clamp(1.434 * (1.0 - dot(wide, wide)), 0.0, 1.0) * clamp(max(lane, beyond), 0.0, 1.0));
+            vec2 wide = vec2(q.x / 18.0, (q.y - 1.0) / 11.5);
+            open = max(open, most.y * uVeilSlope.x * clamp(1.434 * (1.0 - dot(wide, wide)), 0.0, 1.0));
         }
         if (open * uVeilHero.w > 0.95) {
             gl_Position.z = -1.01 * gl_Position.w;

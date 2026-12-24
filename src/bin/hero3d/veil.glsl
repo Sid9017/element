@@ -2,7 +2,7 @@
 // pass along this one opening, and the veil pass lays it over Hero again, thinned.
 uniform vec4 uVeilHero;  // xyz = Hero's centre, w = strength (0..1)
 uniform vec4 uVeilPass;  // x = height of the ground under Hero, y = 0 off, 1 solid pass, 2 veil pass, 3 its depth alone, z = foot of the prop being drawn, w = time
-uniform vec4 uVeilSlope; // behind the east mountain: x = how far (0..1), yz = the mountain's axis, w = Hero's distance from it
+uniform vec4 uVeilSlope; // x = how far all of the slope before Hero has opened, not just the spot that hides him (0..1)
 
 // In the depth pass no paint is needed: a shader may stop as soon as it knows what to cut.
 bool veilDepthOnly() {
@@ -53,21 +53,17 @@ vec3 veilAt(vec3 pos, float foot, vec3 cam) {
     float mist = 0.0;
     float puff = 0.0;
     if (uVeilSlope.x > 0.0) {
-        // Behind the mountain the opening spans the lane before and after Hero and all that lies beyond it.
-        // The slopes piled up in front dissolve into mist; what stands on Hero's own lane stays.
+        // Behind the mountain all slopes piled up in front dissolve. What stands on Hero's own lane stays, and so
+        // does what lies behind him. `mist.rs` fills the cut.
         float shelf = ground + 0.15 + 0.30 * away;
         float mass = smoothstep(shelf, shelf + 0.6, foot) * uVeilSlope.x;
-        // Where the line of sight meets the height of Hero's lane: the mist hangs still over that spot.
-        float reach = (ground - cam.y) / min(ray.y, -0.01);
-        vec2 land = cam.xz + ray.xz * reach;
-        float lane = smoothstep(uVeilSlope.w - 4.6, uVeilSlope.w - 2.0, distance(land, uVeilSlope.yz));
-        float wide = 1.0 - smoothstep(0.55, 1.0, length(vec2(dx / 14.0, (dy - 1.0) / 9.0)));
-        // A ridge before Hero also uncovers the slope behind him, which itself stays.
+        float wide = 1.0 - smoothstep(0.55, 1.0, length(vec2(dx / 18.0, (dy - 1.0) / 11.5)));
         float front = 1.0 - smoothstep(heroDist - 3.0, heroDist - 1.0, along);
-        float beyond = smoothstep(0.0, 2.5, along * reach - heroDist);
         mist = mass * front * smoothstep(1.2, 5.0, pos.y - ground);
-        open = max(open, max(mass * wide * max(lane, front * beyond), 0.09 * mist));
+        open = max(open, max(mass * wide * front, 0.09 * mist));
         if (veilPaints() && mist > 0.0) {
+            // The mist hangs still over the spot where the line of sight meets the height of Hero's lane.
+            vec2 land = cam.xz + ray.xz * ((ground - cam.y) / min(ray.y, -0.01));
             float t = uVeilPass.w;
             puff = veilNoise(land * 0.34 + vec2(t * 0.05, 0.0)) * 0.65 + veilNoise(land * 0.95 - vec2(0.0, t * 0.08)) * 0.35;
         }

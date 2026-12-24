@@ -15,6 +15,7 @@ mod hud;
 mod input;
 mod jobs;
 mod meadow;
+mod mist;
 mod morph;
 mod pace;
 mod physics;
@@ -31,69 +32,21 @@ mod sound;
 mod story;
 mod tread;
 mod vfx;
+mod view;
 mod water_fx;
 mod wisp;
 mod world_spec;
 mod wpe;
 
 use input::{ActionInput, Controls};
-use raylib_sys::{self as rl, Camera3D, CameraProjection, ConfigFlags as F, Vector3 as V};
+use raylib_sys::{self as rl, ConfigFlags as F};
 use save::Save;
 use sim::Hero;
 use std::ffi::CString;
 use story::Story;
-
-// Lower pitch (~36.7° downward), wider 22° perspective FOV for crisp depth,
-// and an ~18° horizontal oblique tilt looking from SE toward NW.
-const CAM_DIR_X: f32 = 4.4;
-const CAM_DIR_Y: f32 = 10.6;
-const CAM_DIR_Z: f32 = 13.5;
-
-fn camera(target_arr: [f32; 3], zoom: f32, aspect: f32) -> (Camera3D, f32) {
-    let [x, y, z] = target_arr;
-    let target = V::new(x, y, z);
-    let view_h = (7.9 - zoom * 4.4) * (1.15 / aspect).clamp(1., 2.);
-    let fovy_deg: f32 = 22.0;
-    let base_dist = (view_h * 0.5) / (fovy_deg.to_radians() * 0.5).tan();
-    let dir = V::new(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
-
-    // Keep exact fixed viewing direction `dir` (zero angle drift!), while ensuring the camera lens
-    // and its 1.0m near-clip frustum NEVER clip underground into steep mountain ridges behind Hero!
-    let clearance_at = |d: f32| -> f32 {
-        let p = target + dir * d;
-        let mut max_g = scene::rough_terrain(p.x, p.z);
-        for &(ox, oz) in &[(-1.6_f32, 0.0_f32), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
-            max_g = max_g.max(scene::rough_terrain(p.x + ox, p.z + oz));
-        }
-        p.y - max_g
-    };
-
-    let mut dist = base_dist;
-    const MIN_CAM_CLEARANCE: f32 = 3.2;
-    if clearance_at(dist) < MIN_CAM_CLEARANCE {
-        // March further back along the EXACT SAME fixed viewing ray `dir` until the camera lens
-        // clears all mountain ridges cleanly, adjusting `fovy` optically to keep exact screen framing (`view_h`)!
-        for step in 1..=140 {
-            let cand = base_dist + step as f32 * 1.4;
-            if clearance_at(cand) >= MIN_CAM_CLEARANCE {
-                dist = cand;
-                break;
-            }
-        }
-    }
-    let eff_fovy = (2.0 * ((view_h * 0.5) / dist).atan()).to_degrees().clamp(5.0, fovy_deg);
-
-    (
-        Camera3D {
-            position: target + dir * dist,
-            target,
-            up: V::new(0., 1., 0.),
-            fovy: eff_fovy,
-            projection: CameraProjection::CAMERA_PERSPECTIVE as i32,
-        },
-        view_h,
-    )
-}
+#[cfg(test)]
+use view::camera;
+use view::{View, CAM_DIR_X, CAM_DIR_Z};
 
 fn align_input(mut action: ActionInput) -> ActionInput {
     let len = CAM_DIR_X.hypot(CAM_DIR_Z);
@@ -129,15 +82,16 @@ fn draw(
         let dpi_scale = if cfg!(target_os = "macos") { (rw / w).max(1.0) } else { 1.0 };
 
         let dir = story.camera_directive(hero);
-        let (cam, view_h) = camera(dir.target, dir.zoom, w / h);
+        let view = View::of(dir.target, dir.zoom, w / h);
+        let hidden = gouache.hero_occlusion_target(hero, view.usual_place());
+        let veil_step = if capture.is_some() { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
+        veil.follow(view.veil(hidden, *veil), veil_step);
+        let veil = *veil;
+        let (cam, view_h) = (view.camera(veil.back), view.height);
         garden.update_streaming(cam.target, story.encounters.unlocked_platforms, capture.is_some());
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
         gouache.prepare_frame(cam.target, hero, story);
-        let veil_target = gouache.hero_occlusion_target(hero, cam.position);
-        let veil_step = if capture.is_some() { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
-        veil.follow(veil_target, veil_step);
-        let veil = *veil;
         let lite = quality::lite();
         if lite {
             garden.paint(gouache, cam.target, capture.is_some());
@@ -157,6 +111,7 @@ fn draw(
         story.draw(hero, cam.target, use_tripo);
         water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
         actor.draw(hero, env, cam.position);
+        mist::draw(hero, &view, cam.position, w / h, veil);
         vfx_fx.draw(hero, env, story, cam.position, cam.target);
         garden::petals(hero, env, cam.position);
         // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
@@ -641,7 +596,9 @@ fn main() {
                     }
                 }
                 prompts.follow(&hero, &story, &controls, dt);
-                draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, dt, None);
+                // The first picture finds everything in its place.
+                let settle = if tick == 0 { 1.0 } else { dt };
+                draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, settle, None);
                 work = started.elapsed().as_secs_f32();
                 unsafe { rl::EndDrawing() };
                 tick += 1;
@@ -665,6 +622,8 @@ mod play_tests;
 #[cfg(test)]
 mod camera_tests {
     use super::*;
+    use raylib_sys::Vector3 as V;
+    use view::CAM_DIR_Y;
 
     #[test]
     fn fixed_camera_never_clips_underground_on_any_ch1_route_or_mountain_layer() {
