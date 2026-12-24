@@ -5,6 +5,7 @@
 //! the lost ones, and lays a sheet of mist before those. It thins out over the ground beside.
 use super::{
     gouache::Veil,
+    gpu::view_projection,
     scene::{rough_terrain, smooth},
     sim::Hero,
     view::View,
@@ -58,12 +59,14 @@ struct End {
     ground: Option<f32>,
 }
 
-/// Where the mist lies, how bright and how thick it is there, both `0..1`.
+/// Where the mist lies, how bright and how thick it is there, both `0..1`, and how far it comes before everything
+/// else in the picture: 1 where only the hollow mountain and splinters of its slopes can lie behind it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Puff {
     at: [f32; 3],
     light: f32,
     thick: f32,
+    first: f32,
 }
 
 /// The place `u` to the right in the picture and `v` towards the camera, and back.
@@ -205,14 +208,16 @@ impl Cut {
         let (_, eye_v, eye_y) = self.eye;
         let falls = |j: usize| (eye_y - self.ground) / (eye_v - level(j));
         let hero = place_in_picture(self.hero.x, self.hero.z);
+        // Hero always stands before the mist around him.
+        let clear = |i: usize, j: usize| smooth(0.5, 1.6, (corner.0 + i as f32 * wide - hero.0).hypot(level(j) - hero.1 + 0.5));
         // How far towards the camera the mist hangs: over the cut, to cover what is left below it. Before that it comes
-        // down among the grass, and to the ground around Hero, so that he always stands before it.
+        // down among the grass.
         let depth: [[f32; ROWS]; COLUMNS] = std::array::from_fn(|i| {
             std::array::from_fn(|j| {
                 let (column, level) = (&columns[i], level(j));
                 let cut = || (0..3).fold(level, |v, _| level + (self.shelf(place(column.u(v), v)) + 0.2) / falls(j));
                 let Some(land) = land[i][j] else { return cut() };
-                let clear = smooth(0.5, 1.6, (corner.0 + i as f32 * wide - hero.0).hypot(level - hero.1 + 0.5));
+                let clear = clear(i, j);
                 let grass = land + OVER * clear / falls(j);
                 let climb = clear * smooth(0.25, 0.95, thick[i][j]);
                 if climb > 0.0 { grass + (cut() - grass).max(0.0) * climb } else { grass }
@@ -226,12 +231,13 @@ impl Cut {
             let (x, z) = place(columns[i].u(v), v);
             let at = [x, eye_y - (eye_v - v) * falls(j), z];
             if thick[i][j] <= 0.0 {
-                return Puff { at, light: 0.5, thick: 0.0 };
+                return Puff { at, light: 0.5, ..Default::default() };
             }
             let (x, z) = place(corner.0 + i as f32 * wide, level(j));
             let banks = (x * 0.62 + time * 0.21).sin() + (z * 0.83 - x * 0.35 - time * 0.17).sin();
             let curls = (x * 1.9 - z * 1.2 + time * 0.33).sin() * (z * 1.7 + x * 0.9 - time * 0.26).sin();
-            Puff { at, light: smooth(-1.7, 1.7, banks + 0.8 * curls), thick: smooth(0.0, 1.0, thick[i][j]) }
+            let first = clear(i, j) * if land[i][j].is_none() { 1.0 } else { smooth(0.5, 0.95, thick[i][j]) };
+            Puff { at, light: smooth(-1.7, 1.7, banks + 0.8 * curls), thick: smooth(0.0, 1.0, thick[i][j]), first }
         };
         (0..COLUMNS).map(|i| std::array::from_fn(|j| puff(i, j))).collect()
     }
@@ -243,9 +249,17 @@ pub fn draw(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) {
     }
     let cut = Cut::new(V::new(hero.x, veil.ground + 0.36, hero.z), veil.ground, camera);
     let half = view.height * 0.5 * aspect.max(1.0) + 2.0 * COLUMN;
-    let mist = cut.mist(view.middle_at(veil.ground), (half / (WIDE as f32 * COLUMN)).max(1.0), hero.time);
+    let mut mist = cut.mist(view.middle_at(veil.ground), (half / (WIDE as f32 * COLUMN)).max(1.0), hero.time);
     // It gathers while the slope before it dissolves.
     let open = smooth(0.05, 0.9, veil.wide);
+    // From the world into the picture, where the sheet may come before everything else without changing its shape.
+    let m = view_projection();
+    for p in mist.iter_mut().flatten() {
+        let [x, y, z] = p.at;
+        let w = m.m3 * x + m.m7 * y + m.m11 * z + m.m15;
+        let depth = (m.m2 * x + m.m6 * y + m.m10 * z + m.m14) / w;
+        p.at = [(m.m0 * x + m.m4 * y + m.m8 * z + m.m12) / w, (m.m1 * x + m.m5 * y + m.m9 * z + m.m13) / w, depth - (0.98 + depth) * p.first];
+    }
     unsafe {
         rl::rlDrawRenderBatchActive();
         // As for the veil: the picture's alpha keeps the share of the scene still seen through it.
@@ -254,6 +268,9 @@ pub fn draw(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) {
         rl::BeginBlendMode(rl::BlendMode::BLEND_CUSTOM_SEPARATE as i32);
         rl::rlDisableDepthMask();
         rl::rlDisableBackfaceCulling();
+        let camera = (rl::rlGetMatrixModelview(), rl::rlGetMatrixProjection());
+        rl::rlSetMatrixModelview(rl::Matrix::identity());
+        rl::rlSetMatrixProjection(rl::Matrix::identity());
         rl::rlBegin(rl::RL_TRIANGLES as i32);
         for (left, right) in mist.iter().zip(&mist[1..]) {
             for j in 1..ROWS {
@@ -270,6 +287,8 @@ pub fn draw(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) {
         }
         rl::rlEnd();
         rl::rlDrawRenderBatchActive();
+        rl::rlSetMatrixModelview(camera.0);
+        rl::rlSetMatrixProjection(camera.1);
         rl::rlEnableBackfaceCulling();
         rl::rlEnableDepthMask();
         rl::EndBlendMode();
