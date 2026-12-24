@@ -3,23 +3,33 @@
 //! and all. In the picture that painting only needs strokes of the brush laid over it, and everything else that
 //! stands in the valley is lit per vertex.
 use super::*;
-use crate::{gouache::{GouachePipeline, Opening}, gpu::{grain, only_upper_sides, smoothly}};
+use crate::{gouache::{GouachePipeline, Opening}, depot::Corners, gpu::{canvas, grain, lay_copy, mean, only_upper_sides, smoothly}};
 use raylib_sys::Matrix;
-use std::ffi::CStr;
+use std::{ffi::CStr, ops::Range};
 
 /// Texels along one side of a painting.
 const SIDE: i32 = 512;
-/// A painting is done strip by strip, one in each frame, so that walking never falters.
-const STRIPS: i32 = 16;
+/// A painting is done strip by strip, a few in each frame, so that walking never falters.
+const STRIPS: i32 = 32;
+/// Smaller copies for ground seen from afar, where a pixel covers up to eight texels each way.
+const COPIES: i32 = 3;
+/// How many strips a frame paints: of ground that is still far off, of ground within `SOON` metres, and while clouds
+/// hide the valley.
+const AT_LEISURE: i32 = 1;
+const BRISKLY: i32 = 2;
+const UNSEEN: i32 = 16;
+/// The picture shows ground from `IN_PICTURE` metres on. Between here and there one walks for more than a second.
+const SOON: f32 = 24.0;
 /// Things farther than this from a chunk throw no shadow into it.
 pub const SHADE_REACH: f32 = 10.0;
 
 const COMMON: &str = concat!(include_str!("lite_vert.glsl"), include_str!("meadow.glsl"));
+const CREEK: &str = include_str!("creek.glsl");
 
 /// One chunk of ground as the full tier shows it, seen from above.
 pub struct Painting {
     pub id: u32,
-    /// Steps done: first the shadows, then the strips.
+    /// Steps done: first the shadows, then the strips, then the smaller copies for ground seen from afar.
     steps: i32,
     /// Whether it has been finished once. One that is painted over stays up meanwhile.
     ready: bool,
@@ -27,9 +37,7 @@ pub struct Painting {
 
 impl Painting {
     fn new() -> Self {
-        let format = rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
-        let id = unsafe { rl::rlLoadTexture(std::ptr::null(), SIDE, SIDE, format, 1) };
-        assert!(id > 0, "no texture for a painting");
+        let id = canvas(SIDE, COPIES);
         smoothly(id, rl::RL_TEXTURE_FILTER_LINEAR, rl::RL_TEXTURE_WRAP_CLAMP);
         Self { id, steps: 0, ready: false }
     }
@@ -42,8 +50,19 @@ impl Painting {
     }
 
     fn is_done(&self) -> bool {
-        self.steps > STRIPS
+        self.steps > STRIPS + COPIES
     }
+}
+
+/// How many strips the step after `steps` others weighs as much as. The shadows fill a frame.
+fn weight(steps: i32) -> i32 {
+    if steps == 0 { BRISKLY } else { 1 }
+}
+
+/// Whether a frame that has painted as much as `done` strips takes on the step after `steps` others as well, if it
+/// has time for `strips` of them.
+fn goes_on(done: i32, steps: i32, strips: i32) -> bool {
+    done == 0 || done + weight(steps) <= strips
 }
 
 impl Drop for Painting {
@@ -60,11 +79,45 @@ pub struct Lite {
     /// What the brush adds to the paintings: height and lightness of the painted blades, strokes on bare ground
     /// and on snow.
     strokes: u32,
+    /// For every `Kind` of ground.
+    ground: [Material; 4],
     /// Each of these comes whole, and with an opening before Hero.
-    ground: [Material; 2],
     far: [Material; 2],
     props: [Material; 2],
     water: Material,
+}
+
+/// What ground needs of `lite_ground.frag`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// The opening before Hero may cut it.
+    Cut,
+    /// He stands on it, or close to it.
+    Near,
+    Snowy,
+    Plain,
+}
+
+impl Kind {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Cut, "#define CUT\n#define NEAR\n#define SNOWY\n"),
+        (Self::Near, "#define NEAR\n#define SNOWY\n"),
+        (Self::Snowy, "#define SNOWY\n"),
+        (Self::Plain, ""),
+    ];
+
+    /// For a chunk within `bounds` but for what is cut, with Hero at `player`: x, z, how high he is above the ground.
+    fn of((low, high): ([f32; 3], [f32; 3]), player: [f32; 3]) -> Self {
+        // His shade falls aside when he jumps, and the ground remembers what he did to it as far as the grid of
+        // `physics.rs` reaches.
+        let reach = (N as f32 * DX * 0.5 + SNAP).max(1.5 + 1.1 * player[2]);
+        let beside = |c: usize, at: f32| (low[c] - at).max(at - high[c]);
+        match () {
+            _ if beside(0, player[0]).max(beside(2, player[1])) < reach => Self::Near,
+            _ if high[1] > 72.0 => Self::Snowy,
+            _ => Self::Plain,
+        }
+    }
 }
 
 /// Lays the carpet of `meadow.rs` and the strokes on bare ground into one texture.
@@ -85,12 +138,12 @@ void main() {
 
 impl Lite {
     pub fn new(meadow: &Meadow, textures: &TerrainTextures) -> Self {
-        let pair = |vertex: &str, fragment: &str| {
-            let vertex = format!("{COMMON}{vertex}");
-            ["", "#define CUT\n"].map(|cut| {
-                Material::with(cut, &vertex, &format!("{}{}{fragment}", include_str!("meadow.glsl"), include_str!("lite_frag.glsl")))
-            })
+        let known = known(textures);
+        let make = |defines: &str, vertex: &str, fragment: &str| {
+            let fragment = format!("{}{}{fragment}", include_str!("meadow.glsl"), include_str!("lite_frag.glsl"));
+            Material::with(&format!("{known}{defines}"), &format!("{COMMON}{vertex}"), &fragment)
         };
+        let pair = |vertex: &str, fragment: &str| ["", "#define CUT\n"].map(|cut| make(cut, vertex, fragment));
         let mixer = Material::new(crate::meadow::COVER_VS, STROKES_FS);
         let strokes = crate::meadow::painted(512, || {
             mixer.bind_texture_slot(c"uCarpet", 1, meadow.carpet);
@@ -106,10 +159,13 @@ impl Lite {
             ),
             frame: unsafe { rl::rlLoadFramebuffer() },
             strokes,
-            ground: pair(include_str!("lite_ground.vert"), include_str!("lite_ground.frag")),
+            ground: Kind::ALL.map(|(_, defines)| make(defines, include_str!("lite_ground.vert"), include_str!("lite_ground.frag"))),
             far: pair(include_str!("lite_far.vert"), include_str!("lite_far.frag")),
             props: pair(include_str!("lite_props.vert"), include_str!("lite_props.frag")),
-            water: Material::new(&format!("{COMMON}{}", include_str!("lite_water.vert")), include_str!("lite_water.frag")),
+            water: Material::new(
+                &format!("{COMMON}{CREEK}{}", include_str!("lite_water.vert")),
+                &format!("{CREEK}{}", include_str!("lite_water.frag")),
+            ),
         }
     }
 
@@ -124,7 +180,7 @@ impl Lite {
                     shadow.draw(mesh);
                 }
             });
-        } else {
+        } else if painting.steps <= STRIPS {
             let texture = rl::Texture2D { id: painting.id, width: SIDE, height: SIDE, mipmaps: 1, format: rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 };
             unsafe {
                 let (colour, plain) = (rl::rlFramebufferAttachType::RL_ATTACHMENT_COLOR_CHANNEL0 as i32, rl::rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32);
@@ -152,15 +208,15 @@ impl Lite {
                 rl::rlEnableColorBlend();
                 rl::EndTextureMode();
             }
+        } else {
+            lay_copy(painting.id, SIDE, painting.steps - STRIPS);
+            if painting.steps == STRIPS + COPIES {
+                smoothly(painting.id, rl::RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST, rl::RL_TEXTURE_WRAP_CLAMP);
+                painting.ready = true;
+                chunk.casters = None;
+            }
         }
         painting.steps += 1;
-        if painting.is_done() {
-            let mut mips = 1;
-            unsafe { rl::rlGenTextureMipmaps(painting.id, SIDE, SIDE, rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32, &mut mips) };
-            smoothly(painting.id, rl::RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST, rl::RL_TEXTURE_WRAP_CLAMP);
-            painting.ready = true;
-            chunk.casters = None;
-        }
     }
 }
 
@@ -171,6 +227,19 @@ impl Drop for Lite {
             rl::rlUnloadTexture(self.strokes);
         }
     }
+}
+
+/// What never changes about the painted textures, for the shaders to know from the start: the mean colour, and for
+/// those laid over things in the valley how many texels lie on a metre, as a power of 2.
+fn known(t: &TerrainTextures) -> String {
+    let tones = [("MEADOW", &t.meadow), ("CLIFF", &t.cliff), ("SNOW", &t.snow_ice)].map(|(name, texture)| {
+        let [r, g, b] = mean(texture);
+        format!("#define {name}_TONE vec3({r:.4}, {g:.4}, {b:.4})\n")
+    });
+    let fine = [("CLIFF", &t.cliff, 0.14), ("SNOW", &t.snow_ice, 0.16), ("STONE", &t.stone, 0.24), ("WOOD", &t.wood, 0.22)].map(|(name, texture, repeats)| {
+        format!("#define {name}_FINE {:.4}\n", (texture.width.max(1) as f32 * repeats).log2())
+    });
+    tones.concat() + &fine.concat()
 }
 
 fn bind(material: &Material, paints: &[(&'static CStr, u32)]) {
@@ -210,31 +279,39 @@ fn sunlight_on((low, high): ([f32; 3], [f32; 3])) -> Matrix {
 }
 
 impl Garden {
-    /// Goes on painting the ground around `focus`, nearest chunks first; those in the picture at once.
-    pub fn paint(&mut self, gouache: &GouachePipeline, focus: V, everything: bool) {
+    /// Goes on painting the ground around `focus`, nearest chunks first.
+    pub fn paint(&mut self, gouache: &GouachePipeline, focus: V, haste: Haste) {
         let Look::Lite(lite) = &self.look else { return };
+        let away = |&(kx, kz): &(i32, i32)| distance_to_chunk(focus, kx, kz);
+        let steps = |chunk: &TerrainChunk| chunk.painting.as_ref().map_or(0, |p| p.steps);
+        let mut done = 0;
         loop {
-            let away = |&(kx, kz): &(i32, i32)| distance_to_chunk(focus, kx, kz);
+            let waiting = || self.chunks.iter().filter(|(_, chunk)| chunk.painting.as_ref().is_none_or(|p| !p.is_done()));
             // The shadows of one chunk lie ready at a time, so what is begun gets finished first.
-            let begun = |chunk: &TerrainChunk| chunk.painting.as_ref().is_some_and(|p| p.steps > 0);
-            let waiting = self.chunks.iter().filter(|(_, chunk)| chunk.painting.as_ref().is_none_or(|p| !p.is_done()));
-            let next = waiting.min_by(|(a, one), (b, other)| begun(other).cmp(&begun(one)).then(away(a).total_cmp(&away(b))));
-            let Some(key) = next.map(|(&key, _)| key) else { return };
-            let in_sight = |chunks: &HashMap<(i32, i32), TerrainChunk>| {
-                chunks.iter().any(|(key, chunk)| away(key) <= IN_PICTURE && chunk.painting().is_none())
+            let begun = |chunk: &TerrainChunk| steps(chunk) > 0;
+            let next = waiting().min_by(|(a, one), (b, other)| begun(other).cmp(&begun(one)).then(away(a).total_cmp(&away(b))));
+            let Some((&key, chunk)) = next else { return };
+            let missed = waiting().any(|(key, chunk)| away(key) <= IN_PICTURE && chunk.painting().is_none());
+            let strips = match haste {
+                Haste::Still => i32::MAX,
+                Haste::Seen if missed => i32::MAX,
+                Haste::Seen if waiting().any(|(key, _)| away(key) <= SOON) => BRISKLY,
+                Haste::Seen => AT_LEISURE,
+                Haste::Hidden => UNSEEN,
             };
-            let hurry = everything || in_sight(&self.chunks);
+            if !goes_on(done, steps(chunk), strips) {
+                self.is_ready &= !missed;
+                return;
+            }
+            done += weight(steps(chunk));
             let chunk = self.chunks.get_mut(&key).expect("it was found above");
             let corner = (key.0 as f32 * CHUNK_SIZE, key.1 as f32 * CHUNK_SIZE);
             lite.step(chunk, corner, &self.props, gouache, &self.meadow, &self.textures);
-            if !hurry {
-                return;
-            }
         }
     }
 
-    /// The whole valley in the picture, but for what hides Hero.
-    pub(super) fn draw_lite(&self, lite: &Lite, uniforms: &[(&'static CStr, [f32; 4])], focus: V, opening: &Opening) {
+    /// The whole valley in the picture, but for what hides Hero. He is at `player`: x, z, how high above the ground.
+    pub(super) fn draw_lite(&self, lite: &Lite, uniforms: &[(&'static CStr, [f32; 4])], focus: V, player: [f32; 3], opening: &Opening) {
         let t = &self.textures;
         let paints = [
             (c"uPainting", 0),
@@ -270,19 +347,54 @@ impl Garden {
         let standing: Vec<&Mesh> = self.props.iter().chain(self.verges_near(focus, VERGE_VIEW)).filter(|mesh| sight.sees(mesh, WAVES)).collect();
         paint(&lite.props, &standing, &|_, _| ());
 
-        // Nearest first: what they hide is never painted.
         let mut chunks: Vec<_> = self.chunks_near(focus, GROUND_VIEW).filter(|chunk| sight.sees(&chunk.ground, 0.0)).collect();
         let depth = |chunk: &TerrainChunk| chunk.ground.bounds.1[2] + chunk.ground.bounds.1[0] * 0.33;
+        // Nearest first, and the creeks before their beds: what is hidden is never painted.
         chunks.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
-        let painted: Vec<(&Mesh, u32)> = chunks.iter().filter_map(|chunk| Some((&chunk.ground, chunk.painting()?.id))).collect();
-        let grounds: Vec<&Mesh> = painted.iter().map(|&(mesh, _)| mesh).collect();
+        let waters: Vec<&Mesh> = chunks.iter().filter_map(|chunk| chunk.water.as_ref()).filter(|water| sight.sees(water, WAVES)).collect();
+        if !waters.is_empty() {
+            ready(&lite.water);
+            waters.iter().for_each(|water| lite.water.draw(water));
+        }
         only_upper_sides(true);
-        paint(&lite.ground, &grounds, &|material, mesh| {
-            let id = painted.iter().find(|(other, _)| std::ptr::eq(*other, mesh)).expect("it is one of them").1;
-            material.bind_texture_slot(c"uPainting", 1, id);
+        // The opening touches a chunk or two, but few of their cells. To cut costs the chip more than all else about the
+        // ground, so only these get the shader that can.
+        let (mut cut, mut rest) = (Vec::new(), Vec::new());
+        let mut painted = Vec::new();
+        for chunk in &chunks {
+            let Some(painting) = chunk.painting() else { continue };
+            let (kind, (low, high)) = (Kind::of(chunk.ground.bounds, player), chunk.ground.bounds);
+            let mut add = |kind: Kind, some: Option<Range<usize>>| painted.push((kind, &chunk.ground, painting.id, some));
+            match &chunk.sheet {
+                Some(sheet) if opening.touches(low, high) => {
+                    let (first, second) = (cut.len(), rest.len());
+                    sheet.pick(|at| opening.marks(at), Opening::cuts, &mut cut, &mut rest);
+                    add(Kind::Cut, Some(first..cut.len()));
+                    add(kind, Some(second..rest.len()));
+                }
+                _ => add(kind, None),
+            }
+        }
+        let corners = (!cut.is_empty()).then(|| [&cut, &rest].map(|some| Corners::new(some)));
+        // What the opening may cut comes first here as well, then what lies around Hero.
+        painted.sort_by_key(|(kind, ..)| (*kind as usize).min(Kind::Snowy as usize));
+        let mut last = None;
+        for (kind, mesh, painting, some) in painted {
+            let material = &lite.ground[kind as usize];
+            if some.as_ref().is_some_and(|some| some.is_empty()) {
+                continue;
+            }
+            if last.replace(kind) != Some(kind) {
+                ready(material);
+            }
+            material.bind_texture_slot(c"uPainting", 1, painting);
             let (low, _) = mesh.bounds;
             material.set(c"uChunk", [low[0], low[2], 0.0, 0.0]);
-        });
+            match (some, &corners) {
+                (Some(some), Some([cut, rest])) => material.draw_some(mesh, if kind == Kind::Cut { cut } else { rest }, some),
+                _ => material.draw(mesh),
+            }
+        }
         let unpainted = chunks.iter().filter(|chunk| chunk.painting().is_none()).map(|chunk| &chunk.ground);
         // The horizon runs on below the chunks. Where a chunk has chunks all around it nobody can look under it,
         // except through the wide opening: there the tile would only stand before the slope Hero walks on.
@@ -299,11 +411,6 @@ impl Garden {
         let far: Vec<&Mesh> = unpainted.chain(horizon).collect();
         paint(&lite.far, &far, &|_, _| ());
         only_upper_sides(false);
-        let waters: Vec<&Mesh> = chunks.iter().filter_map(|chunk| chunk.water.as_ref()).filter(|water| sight.sees(water, WAVES)).collect();
-        if !waters.is_empty() {
-            ready(&lite.water);
-            waters.iter().for_each(|water| lite.water.draw(water));
-        }
     }
 }
 
@@ -330,6 +437,47 @@ mod tests {
         for v in [last.0, last.1] {
             assert!(v > 511.5 && v < 511.6, "and that of the last: {v}");
         }
+    }
+
+    #[test]
+    fn a_painting_is_spread_over_many_frames_and_ready_in_time() {
+        // Frames for a whole painting, none of which has more to do than it should
+        let frames = |strips: i32| {
+            let (mut steps, mut frames) = (0, 0);
+            while steps <= STRIPS + COPIES {
+                let mut done = 0;
+                while steps <= STRIPS + COPIES && goes_on(done, steps, strips) {
+                    done += weight(steps);
+                    steps += 1;
+                }
+                assert!(done <= strips.max(BRISKLY), "{done} strips in one frame");
+                frames += 1;
+            }
+            frames
+        };
+        assert_eq!(frames(AT_LEISURE), 1 + STRIPS + COPIES);
+        assert_eq!(frames(BRISKLY), 1 + (STRIPS + COPIES + 1) / 2);
+        // Hero runs towards a whole row of three, at 30 frames a second
+        const RUN: f32 = 5.03;
+        assert!((SOON - IN_PICTURE) / RUN * 30.0 > 3.0 * frames(BRISKLY) as f32);
+        // Four chunks can meet in the picture; the clouds do not hide it for long.
+        assert!(4 * frames(UNSEEN) <= 12);
+    }
+
+    #[test]
+    fn ground_gets_the_shader_that_does_no_more_than_it_needs() {
+        assert!(Kind::ALL.iter().enumerate().all(|(k, (kind, _))| *kind as usize == k));
+        let kind = |x: f32, top: f32, hero: [f32; 3]| {
+            Kind::of(([x, top - 4.0, 32.0], [x + CHUNK_SIZE, top, 32.0 + CHUNK_SIZE]), hero)
+        };
+        let hero = [40.0, 48.0, 0.0];
+        assert_eq!([32.0, -32.0].map(|x| kind(x, 10.0, hero)), [Kind::Near, Kind::Plain]);
+        assert_eq!([32.0, -32.0].map(|x| kind(x, 90.0, hero)), [Kind::Near, Kind::Snowy]);
+        // All of the grid in which the ground remembers him has to be near, and so has his shade, however high he jumps.
+        let beyond = |far: f32, high: f32| kind(0.0, 10.0, [CHUNK_SIZE + far, 48.0, high]);
+        let grid = N as f32 * DX * 0.5;
+        assert_eq!([grid + 0.9, grid + 1.1].map(|far| beyond(far, 0.0)), [Kind::Near, Kind::Plain]);
+        assert_eq!(beyond(grid + 1.1, 20.0), Kind::Near);
     }
 
     #[test]

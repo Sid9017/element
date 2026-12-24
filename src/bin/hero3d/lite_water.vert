@@ -1,7 +1,6 @@
 // Creeks and pools in the light tier.
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;    // y = 1 + depth, below 1 past the shoreline
-uniform mat4 mvp;
 uniform sampler2D uFields;
 uniform vec4 grid;
 uniform vec4 uGridOrigin;
@@ -12,6 +11,8 @@ out float depth;
 out float wave;
 out vec4 drift;            // where the two layers of light have wandered to
 out vec3 shade;            // place in Hero's shade, whose rim lies at 1; how deep it is
+out vec2 fromHero;
+flat out vec3 melt;        // how far he has melted into the water, one over his radius, phase of the rings around him
 
 void main() {
     vec3 p = vertexPosition;
@@ -28,11 +29,12 @@ void main() {
     }
     p.y += wave;
     float t = player.w;
-    float flow = (p.y > 8.0) ? 0.72 : (p.y > -0.10 && p.y < 0.40) ? 0.35 : clamp(waterFlow.x, 0.12, 1.0);
-    drift = vec4(p.xz * vec2(1.15, 2.35) - vec2(0.0, t * 0.12 * (0.4 + flow)), p.xz * 1.85 + vec2(t * 0.22, -t * 0.16));
+    drift = creekDrift(p, t, waterFlow.x);
     float h = player.z;
     vec2 away = p.xz - player.xy - vec2(0.41, 0.24) * (grid.z * 0.6 + h);
     shade = vec3(away / (grid.z * 1.28 + 0.3 * h), (1.0 - 0.97 * mergeInfo.x) * (1.0 - smoothstep(0.35, 0.7, p.y - grid.w - h)) / (1.0 + 0.65 * h));
+    fromHero = p.xz - player.xy;
+    melt = EACH(vec3(mergeInfo.x, 1.0 / max(0.18, mergeInfo.w), mod(t * 2.8, 6.2831853)));
     world = p;
     gl_Position = mvp * vec4(p, 1.0);
 }

@@ -5,13 +5,15 @@
 //! the lost ones, and lays a sheet of mist before those. It thins out over the ground beside.
 use super::{
     gouache::Veil,
-    gpu::view_projection,
+    gpu::{flush, view_projection},
+    jobs::Helper,
     scene::{rough_terrain, smooth},
     sim::Hero,
     view::View,
-    world_spec::CAMERA_SIDE,
+    world_spec::{CAMERA_SIDE, SIGHT_RISE},
 };
 use raylib_sys::{self as rl, Vector3 as V};
+use std::sync::{mpsc::Receiver, OnceLock};
 
 /// The lattice lies on the level of Hero's lane. So far apart are its columns, which run towards the camera, and its
 /// rows, in a picture of the usual size.
@@ -30,6 +32,9 @@ const STEPS_BEHIND: usize = 27;
 const OVER: f32 = 0.45;
 /// Over so many metres it thins out.
 const FADE: f32 = 1.8;
+/// Hero's size for the mist before him, see `actor.vert`: how far he reaches to either side, and how tall he is.
+const GIRTH: f32 = 0.45;
+const TALL: f32 = 0.82;
 
 /// The cut through the mountain at Hero's place, and the camera that looks at it.
 struct Cut {
@@ -165,11 +170,32 @@ impl Cut {
         column
     }
 
-    /// The mist around `middle`. The lattice keeps its place while the camera moves.
-    fn mist(&self, middle: (f32, f32), size: f32, time: f32) -> Vec<[Puff; ROWS]> {
+    /// Where the lattice around `middle` begins, and how far apart its columns and its rows are.
+    fn lattice(middle: (f32, f32), size: f32) -> ((f32, f32), f32, f32) {
         let (u, v) = place_in_picture(middle.0, middle.1);
         let (wide, row) = (COLUMN * size, ROW * size);
-        let corner = (((u / wide).round() - WIDE as f32) * wide, ((v / row).round() - BEHIND as f32) * row);
+        ((((u / wide).round() - WIDE as f32) * wide, ((v / row).round() - BEHIND as f32) * row), wide, row)
+    }
+
+    /// How thick the mist is that comes before Hero in the picture, whose feet are `rise` above the lane: left and
+    /// right of his feet, then left and right of the top of his head.
+    fn before_hero(&self, mist: &[[Puff; ROWS]], middle: (f32, f32), size: f32, rise: f32) -> [f32; 4] {
+        let (corner, wide, row) = Self::lattice(middle, size);
+        let (u, v) = place_in_picture(self.hero.x, self.hero.z);
+        [(-GIRTH, 0.0), (GIRTH, 0.0), (-GIRTH, TALL), (GIRTH, TALL)].map(|(beside, up)| {
+            // The higher up, the farther behind him the line of sight comes down to the lane.
+            let a = ((u + beside - corner.0) / wide).clamp(0.0, COLUMNS as f32 - 1.001);
+            let b = ((v - (rise + up) / SIGHT_RISE - corner.1) / row).clamp(0.0, ROWS as f32 - 1.001);
+            let (i, j, a, b) = (a as usize, b as usize, a.fract(), b.fract());
+            let along = |j: usize| mist[i][j].thick * (1.0 - a) + mist[i + 1][j].thick * a;
+            along(j) * (1.0 - b) + along(j + 1) * b
+        })
+    }
+
+    /// The mist around `middle`. The lattice keeps its place while the camera moves.
+    fn mist(&self, middle: (f32, f32), size: f32, time: f32) -> Vec<[Puff; ROWS]> {
+        let v = place_in_picture(middle.0, middle.1).1;
+        let (corner, wide, row) = Self::lattice(middle, size);
         let columns: [Column; COLUMNS] = std::array::from_fn(|i| self.column(corner.0 + i as f32 * wide, v, STEP * size));
         let level = |j: usize| corner.1 + j as f32 * row;
         let mut lost = [[0.0_f32; ROWS]; COLUMNS];
@@ -208,7 +234,7 @@ impl Cut {
         let (_, eye_v, eye_y) = self.eye;
         let falls = |j: usize| (eye_y - self.ground) / (eye_v - level(j));
         let hero = place_in_picture(self.hero.x, self.hero.z);
-        // Hero always stands before the mist around him.
+        // Around Hero it comes down to the ground, or it would hide the lane under him.
         let clear = |i: usize, j: usize| smooth(0.5, 1.6, (corner.0 + i as f32 * wide - hero.0).hypot(level(j) - hero.1 + 0.5));
         // How far towards the camera the mist hangs: over the cut, to cover what is left below it. Before that it comes
         // down among the grass.
@@ -243,25 +269,45 @@ impl Cut {
     }
 }
 
-pub fn draw(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) {
-    if veil.wide <= 0.0 {
-        return;
-    }
-    let cut = Cut::new(V::new(hero.x, veil.ground + 0.36, hero.z), veil.ground, camera);
-    let half = view.height * 0.5 * aspect.max(1.0) + 2.0 * COLUMN;
-    let mut mist = cut.mist(view.middle_at(veil.ground), (half / (WIDE as f32 * COLUMN)).max(1.0), hero.time);
+/// The mist of one picture, and how thick it is before Hero. It takes a while to work out, so that is begun before the
+/// picture, on another core.
+pub struct Mist(Option<Receiver<(Vec<[Puff; ROWS]>, [f32; 4])>>);
+
+pub fn gather(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) -> Mist {
+    static HELPER: OnceLock<Helper> = OnceLock::new();
+    Mist((veil.wide > 0.0).then(|| {
+        let cut = Cut::new(V::new(hero.x, veil.ground + 0.36, hero.z), veil.ground, camera);
+        let half = view.height * 0.5 * aspect.max(1.0) + 2.0 * COLUMN;
+        let (middle, size, time) = (view.middle_at(veil.ground), (half / (WIDE as f32 * COLUMN)).max(1.0), hero.time);
+        let rise = hero.floor() + hero.height - veil.ground;
+        HELPER.get_or_init(Helper::new).ask(move || {
+            let mist = cut.mist(middle, size, time);
+            let before = cut.before_hero(&mist, middle, size, rise);
+            (mist, before)
+        })
+    }))
+}
+
+/// Draws the mist, and tells how thick it is before Hero (`Cut::before_hero`). He comes after it, and before whatever
+/// went under in it.
+pub fn draw(mist: Mist, veil: Veil) -> [f32; 4] {
+    let Some(mist) = mist.0 else { return [0.0; 4] };
+    let (mist, before) = mist.recv().expect("the mist has gathered");
     // It gathers while the slope before it dissolves.
     let open = smooth(0.05, 0.9, veil.wide);
     // From the world into the picture, where the sheet may come before everything else without changing its shape.
     let m = view_projection();
-    for p in mist.iter_mut().flatten() {
+    let corner = |p: &Puff| {
         let [x, y, z] = p.at;
         let w = m.m3 * x + m.m7 * y + m.m11 * z + m.m15;
         let depth = (m.m2 * x + m.m6 * y + m.m10 * z + m.m14) / w;
-        p.at = [(m.m0 * x + m.m4 * y + m.m8 * z + m.m12) / w, (m.m1 * x + m.m5 * y + m.m9 * z + m.m13) / w, depth - (0.98 + depth) * p.first];
-    }
+        let at = [(m.m0 * x + m.m4 * y + m.m8 * z + m.m12) / w, (m.m1 * x + m.m5 * y + m.m9 * z + m.m13) / w, depth - (0.98 + depth) * p.first];
+        let [r, g, b] = [(200., 247.), (216., 245.), (217., 235.)].map(|(dim, bright)| (dim + (bright - dim) * p.light) as u8);
+        (at, [r, g, b, (p.thick * open * 255.0) as u8])
+    };
+    let corners: Vec<[_; ROWS]> = mist.iter().map(|column| column.each_ref().map(corner)).collect();
     unsafe {
-        rl::rlDrawRenderBatchActive();
+        flush();
         // As for the veil: the picture's alpha keeps the share of the scene still seen through it.
         let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
         rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);
@@ -271,28 +317,29 @@ pub fn draw(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) {
         let camera = (rl::rlGetMatrixModelview(), rl::rlGetMatrixProjection());
         rl::rlSetMatrixModelview(rl::Matrix::identity());
         rl::rlSetMatrixProjection(rl::Matrix::identity());
-        rl::rlBegin(rl::RL_TRIANGLES as i32);
-        for (left, right) in mist.iter().zip(&mist[1..]) {
+        rl::rlBegin(rl::RL_QUADS as i32);
+        for i in 1..COLUMNS {
             for j in 1..ROWS {
-                let quad = [&left[j - 1], &left[j], &right[j], &left[j - 1], &right[j], &right[j - 1]];
-                if quad.iter().all(|p| p.thick < 0.004) {
+                let quad = [(i - 1, j - 1), (i - 1, j), (i, j), (i, j - 1)];
+                if quad.iter().all(|&(i, j)| mist[i][j].thick < 0.004) {
                     continue;
                 }
-                for p in quad {
-                    let [r, g, b] = [(200., 247.), (216., 245.), (217., 235.)].map(|(dim, bright)| (dim + (bright - dim) * p.light) as u8);
-                    rl::rlColor4ub(r, g, b, (p.thick * open * 255.0) as u8);
-                    rl::rlVertex3f(p.at[0], p.at[1], p.at[2]);
+                for (i, j) in quad {
+                    let ([x, y, z], [r, g, b, a]) = corners[i][j];
+                    rl::rlColor4ub(r, g, b, a);
+                    rl::rlVertex3f(x, y, z);
                 }
             }
         }
         rl::rlEnd();
-        rl::rlDrawRenderBatchActive();
+        flush();
         rl::rlSetMatrixModelview(camera.0);
         rl::rlSetMatrixProjection(camera.1);
         rl::rlEnableBackfaceCulling();
         rl::rlEnableDepthMask();
         rl::EndBlendMode();
     }
+    before.map(|thick| thick * open)
 }
 
 #[cfg(test)]
@@ -381,6 +428,57 @@ mod tests {
             assert!(veil.contains(part), "`Cut::takes` no longer goes with `veil.glsl`: {part}");
         }
         assert!(lite.contains("vec2(q.x / 18.0, (q.y - 1.0) / 11.5)"));
+    }
+
+    /// What went under in the mist must not cut into Hero's outline, so his shader has to know how thick it is there.
+    #[test]
+    fn hero_knows_how_thick_the_mist_before_him_is() {
+        let ws = world_spec();
+        let (mut thick_spots, mut clear_spots) = (0, 0);
+        for t in ws.trails.iter().filter(|t| t.walkable && t.mountain_layer > 0 && t.length_2d() > 4.0) {
+            // From the middle of the lane towards the camera, up to the wall of air
+            for k in 0..12 {
+                let near = k as f32 * 0.4;
+                let (x, z) = ((t.ax + t.bx) * 0.5 + CAMERA_SIDE.0 * near, (t.az + t.bz) * 0.5 + CAMERA_SIDE.1 * near);
+                if ws.playable_corridor_clearance(x, z, 0) > -0.04 {
+                    break;
+                }
+                let Some(cut) = cut_at(x, z) else { continue };
+                let mist = cut.mist((x, z), 1.0, 3.0);
+                let corners = cut.before_hero(&mist, (x, z), 1.0, 0.0);
+                thick_spots += (corners[0] > 0.5) as usize;
+                clear_spots += (corners[0] < 0.1) as usize;
+                // Between the four corners the shader goes straight; the mist itself hardly does anything else.
+                let ((left, far), wide, row) = Cut::lattice((x, z), 1.0);
+                let (u, v) = place_in_picture(x, z);
+                for (a, b) in (0..=4).flat_map(|a| (0..=4).map(move |b| (a as f32 * 0.25, b as f32 * 0.25))) {
+                    let (i, j) = ((u + (2.0 * a - 1.0) * GIRTH - left) / wide, (v - b * TALL / SIGHT_RISE - far) / row);
+                    let own = mist[i.round() as usize][j.round() as usize].thick;
+                    let told = (corners[0] * (1.0 - a) + corners[1] * a) * (1.0 - b) + (corners[2] * (1.0 - a) + corners[3] * a) * b;
+                    // The nearest knot of the lattice lies up to half a column away.
+                    assert!((own - told).abs() < 0.5, "At {x:.1},{z:.1} the mist is {own:.2} thick, and Hero is told {told:.2}");
+                }
+            }
+        }
+        assert!(thick_spots > 40 && clear_spots > 40, "{thick_spots} spots in the mist, {clear_spots} clear of it");
+        // A leap carries him up before mist that hangs farther behind.
+        let (x, z) = (117.5, 28.5);
+        let (cut, middle) = (cut_at(x, z).expect("The slope hides Hero here"), (x, z));
+        let mist = cut.mist(middle, 1.0, 3.0);
+        let (walks, leaps) = (cut.before_hero(&mist, middle, 1.0, 0.0), cut.before_hero(&mist, middle, 1.0, TALL));
+        assert_eq!(walks[2..], leaps[..2], "Where his head was, his feet are now");
+    }
+
+    #[test]
+    fn hero_is_measured_the_same_way_in_his_shader() {
+        let shader = include_str!("actor.vert");
+        for part in [
+            format!("/ {:.2} + 0.5", 2.0 * GIRTH),
+            format!("(away.y - {SIGHT_RISE} * dot(away.xz, vec2({:.3}, {:.3}))) / {TALL}", CAMERA_SIDE.0, CAMERA_SIDE.1),
+            format!("dot(away.xz, vec2({:.3}, -{:.3}))", CAMERA_SIDE.1, CAMERA_SIDE.0),
+        ] {
+            assert!(shader.contains(&part), "`Cut::before_hero` no longer goes with `actor.vert`: {part}");
+        }
     }
 
     #[test]

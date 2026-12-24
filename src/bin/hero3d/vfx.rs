@@ -7,8 +7,9 @@
 //! - Replaces ALL raw geometric VFX (ground rings, translucent spheres, cylinder rings).
 use super::{
     boulder::BoulderPhase,
+    depot::{Load, WHOLE},
     encounters::{Burst, BurstKind, Streak, CHIME_WINDOW, MUSIC_SPRITE_DEPTH},
-    gpu::{grain, Material},
+    gpu::{flush, grain, Material},
     physics::Environment,
     prompts::Act,
     quality,
@@ -27,7 +28,7 @@ pub const VFX_KIND_POLLEN: f32 = 3.0;
 pub const VFX_KIND_MIST_RIBBON: f32 = 4.0;
 
 /// Maximum vertices per dynamic GPU batch (2 batches: alpha-blended + additive).
-const MAX_BATCH_VERTS: usize = 12_000;
+const MAX_BATCH_QUADS: usize = 2_000;
 /// Maximum active distance from camera target to emit world-anchored VFX.
 const VFX_CULL_DIST: f32 = 26.0;
 
@@ -696,48 +697,28 @@ fn emit_collectible_aura(out: &mut VfxFrame, base: V, seed_base: f32, t: f32, wi
 // Dynamic GPU Batch Renderer (zero per-frame allocations, GL 3.3 / GLES 3.0)
 // =============================================================================
 
+/// One corner of a quad, laid out like `depot::WHOLE`: where it is, where in the quad, what `vfx.vert` wants to know
+/// about the whole of it, and its colour.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Corner([f32; 3], [f32; 2], [f32; 3], [u8; 4]);
+
+/// Quads that are laid out anew for every picture.
 struct DynamicBatch {
-    mesh: rl::Mesh,
-    pos: Vec<V>,
-    uv: Vec<[f32; 2]>,
-    param: Vec<V>,
-    col: Vec<Color>,
+    points: Vec<Corner>,
+    /// Two triangles for each quad, always the same
+    corners: Vec<u16>,
 }
 
 impl DynamicBatch {
     fn new() -> Self {
-        let mut pos = vec![V::ZERO; MAX_BATCH_VERTS];
-        let mut uv = vec![[0.0_f32; 2]; MAX_BATCH_VERTS];
-        let mut param = vec![V::ZERO; MAX_BATCH_VERTS];
-        let mut col = vec![Color::WHITE; MAX_BATCH_VERTS];
-        let mut mesh = rl::Mesh {
-            vertexCount: MAX_BATCH_VERTS as i32,
-            triangleCount: (MAX_BATCH_VERTS / 3) as i32,
-            vertices: pos.as_mut_ptr().cast(),
-            texcoords: uv.as_mut_ptr().cast(),
-            normals: param.as_mut_ptr().cast(),
-            colors: col.as_mut_ptr().cast(),
-            ..Default::default()
-        };
-        unsafe { rl::UploadMesh(&mut mesh, true) };
-        mesh.vertices = std::ptr::null_mut();
-        mesh.texcoords = std::ptr::null_mut();
-        mesh.normals = std::ptr::null_mut();
-        mesh.colors = std::ptr::null_mut();
-        mesh.vertexCount = 0;
-        mesh.triangleCount = 0;
-        pos.clear();
-        uv.clear();
-        param.clear();
-        col.clear();
-        Self { mesh, pos, uv, param, col }
+        const CORNERS: u16 = 4 * MAX_BATCH_QUADS as u16;
+        let corners = (0..CORNERS).step_by(4).flat_map(|k| [k, k + 1, k + 2, k, k + 2, k + 3]).collect();
+        Self { points: Vec::with_capacity(CORNERS as usize), corners }
     }
 
     fn clear(&mut self) {
-        self.pos.clear();
-        self.uv.clear();
-        self.param.clear();
-        self.col.clear();
+        self.points.clear();
     }
 
     fn push_quad(
@@ -753,63 +734,19 @@ impl DynamicBatch {
         param: V,
         color: Color,
     ) {
-        if self.pos.len() + 6 > MAX_BATCH_VERTS {
+        if self.points.len() + 4 > 4 * MAX_BATCH_QUADS {
             return;
         }
-        let pts = [p00, p10, p11, p00, p11, p01];
-        let uvs = [uv00, uv10, uv11, uv00, uv11, uv01];
-        for i in 0..6 {
-            self.pos.push(pts[i]);
-            self.uv.push(uvs[i]);
-            self.param.push(param);
-            self.col.push(color);
-        }
+        let corner = |p: V, uv: [f32; 2]| Corner([p.x, p.y, p.z], uv, [param.x, param.y, param.z], [color.r, color.g, color.b, color.a]);
+        self.points.extend([corner(p00, uv00), corner(p10, uv10), corner(p11, uv11), corner(p01, uv01)]);
     }
 
-    fn upload_and_draw(&mut self, mat: &Material) {
-        let count = self.pos.len();
-        if count < 3 {
+    fn draw(&self, mat: &Material) {
+        if self.points.is_empty() {
             return;
         }
-        unsafe {
-            rl::UpdateMeshBuffer(
-                self.mesh,
-                0,
-                self.pos.as_ptr().cast(),
-                (count * std::mem::size_of::<V>()) as i32,
-                0,
-            );
-            rl::UpdateMeshBuffer(
-                self.mesh,
-                1,
-                self.uv.as_ptr().cast(),
-                (count * std::mem::size_of::<[f32; 2]>()) as i32,
-                0,
-            );
-            rl::UpdateMeshBuffer(
-                self.mesh,
-                2,
-                self.param.as_ptr().cast(),
-                (count * std::mem::size_of::<V>()) as i32,
-                0,
-            );
-            rl::UpdateMeshBuffer(
-                self.mesh,
-                3,
-                self.col.as_ptr().cast(),
-                (count * std::mem::size_of::<Color>()) as i32,
-                0,
-            );
-        }
-        self.mesh.vertexCount = count as i32;
-        self.mesh.triangleCount = (count / 3) as i32;
-        mat.draw_raw(self.mesh);
-    }
-}
-
-impl Drop for DynamicBatch {
-    fn drop(&mut self) {
-        unsafe { rl::UnloadMesh(self.mesh) };
+        let quads = self.points.len() / 4;
+        mat.draw_loose(&Load::new(&WHOLE, self.points.iter().copied(), &self.corners[..6 * quads]).upload());
     }
 }
 
@@ -927,19 +864,19 @@ impl VfxRenderer {
             self.mat.bind_texture_slot(c"uNoise", 1, grain());
         }
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlDisableBackfaceCulling();
             rl::rlDisableDepthMask();
             rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
         }
-        self.alpha_batch.upload_and_draw(&self.mat);
+        self.alpha_batch.draw(&self.mat);
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::BeginBlendMode(rl::BlendMode::BLEND_ADDITIVE as i32);
         }
-        self.add_batch.upload_and_draw(&self.mat);
+        self.add_batch.draw(&self.mat);
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();
         }

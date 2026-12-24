@@ -1,6 +1,8 @@
 //! Chapter 1 ("水灵之谷") Story, Camera Rig, 5 Strategic Stone Lanterns (A-button ignite & hub teleport),
 //! Water Spirit Mother Awakening Cutscene, and Smooth Fading Key Prompts & VFX Weights.
 use super::{
+    atlas::{lantern_towards, world_to_map_uv, MAP_LANTERN_UV},
+    crossing::{Crossing, Leap},
     encounters::Encounters,
     input::ActionInput,
     physics::Environment,
@@ -22,41 +24,10 @@ pub const MAP_FOG_H: usize = 18;
 pub const MAP_FOG_LEN: usize = MAP_FOG_W * MAP_FOG_H;
 /// How close to the end of a dead-end lane counts as standing on its lookout.
 const LOOKOUT_REACH: f32 = 2.6;
-
-/// Exact normalized `(u, v)` landmark anchors on `assets/ui/ch1_fast_travel_map.png` for all 5 Stone Lanterns:
-///   0 = Hub Sanctuary Pool, 1 = East Mid-Mountain Camp, 2 = East Snow Summit,
-///   3 = West Root Citadel / Creek Source, 4 = NW Silvergrass High Ruins
-pub const MAP_LANTERN_UV: [(f32, f32); LANTERN_COUNT] = [
-    (0.435, 0.695),
-    (0.742, 0.448),
-    (0.806, 0.215),
-    (0.175, 0.562),
-    (0.172, 0.268),
-];
-
-/// Map any 3D world position `(x, y, z)` continuously onto the illustrated parchment valley scroll UV (`0..1`).
-pub fn world_to_map_uv(x: f32, y: f32, z: f32) -> (f32, f32) {
-    if x > 24.0 {
-        let alt = (y / 116.0).clamp(0.0, 1.0);
-        let u = (0.61 + alt * 0.19 + ((x - 150.0) / 150.0).clamp(-0.07, 0.07)).clamp(0.54, 0.90);
-        let v = (0.71 - alt * 0.50 + (z / 170.0).clamp(-0.05, 0.06)).clamp(0.16, 0.78);
-        (u, v)
-    } else if x < -16.0 && z < -32.0 {
-        let t_nw = (((-x - 16.0) / 140.0) * 0.45 + ((-z - 32.0) / 185.0) * 0.55).clamp(0.0, 1.0);
-        let u = (0.43 - t_nw * 0.26).clamp(0.12, 0.46);
-        let v = (0.56 - t_nw * 0.30).clamp(0.20, 0.60);
-        (u, v)
-    } else if x < -16.0 {
-        let t_w = ((-x - 16.0) / 195.0).clamp(0.0, 1.0);
-        let u = (0.43 - t_w * 0.26).clamp(0.12, 0.46);
-        let v = (0.68 + (z - 10.0) * 0.0022 - t_w * 0.11).clamp(0.46, 0.82);
-        (u, v)
-    } else {
-        let u = (0.48 + x * 0.0042).clamp(0.36, 0.60);
-        let v = (0.68 + z * 0.0066).clamp(0.24, 0.80);
-        (u, v)
-    }
-}
+/// This close to the hub's lantern Hero is at the hub, and the map does not suggest going there.
+const AT_THE_HUB: f32 = 40.0;
+/// Farther than this the camera does not sweep to the Water Spirit Mother, it goes there behind clouds.
+const SWEEP: f32 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CutsceneKind {
@@ -252,6 +223,9 @@ pub struct Story {
     pub fast_travel_open: bool,
     pub fast_travel_cursor: usize,
     nav_cd: f32,
+    pub crossing: Crossing,
+    /// The camera is with the Water Spirit Mother, far from Hero, who waits.
+    away: bool,
 
     pub idle_time: f32,
     pub guide_pulse: f32,
@@ -294,6 +268,8 @@ impl Story {
             fast_travel_open: false,
             fast_travel_cursor: 0,
             nav_cd: 0.0,
+            crossing: Crossing::new(),
+            away: false,
             idle_time: 0.0,
             guide_pulse: 0.0,
             cam_target: init_focus,
@@ -343,7 +319,81 @@ impl Story {
     }
 
     pub fn is_input_locked(&self) -> bool {
-        self.fast_travel_open || self.cutscene.is_some()
+        self.cutscene.is_some() || self.holds_still()
+    }
+
+    /// Hero and all that lives in the valley stand still: over the open map, behind the clouds, and as long as the
+    /// camera is somewhere else.
+    pub fn holds_still(&self) -> bool {
+        self.fast_travel_open || self.crossing.holds() || self.away
+    }
+
+    /// There is a map as soon as there is a lantern to travel to.
+    pub fn can_open_map(&self) -> bool {
+        self.lit_count() > 0 && !self.is_input_locked()
+    }
+
+    /// Whether A would take Hero to another place than the one where he stands.
+    pub fn can_travel(&self) -> bool {
+        self.lanterns_lit[self.fast_travel_cursor] && self.near_lit_lantern != Some(self.fast_travel_cursor)
+    }
+
+    /// The map opens on the lantern Hero most likely wants: from anywhere the one at the hub, from there the one
+    /// he used last.
+    fn open_map(&mut self, hero: &Hero) {
+        let hub = world_spec().lanterns[0];
+        let at_hub = (hero.x - hub.x).hypot(hero.z - hub.z) < AT_THE_HUB;
+        let elsewhere = |i: &usize| self.lanterns_lit[*i] && self.near_lit_lantern != Some(*i) && !(at_hub && *i == 0);
+        let lit = |i: &usize| self.lanterns_lit[*i];
+        self.fast_travel_cursor = Some(0)
+            .filter(elsewhere)
+            .or(self.last_lantern.filter(elsewhere))
+            .or_else(|| (0..LANTERN_COUNT).find(elsewhere))
+            .or_else(|| (0..LANTERN_COUNT).find(lit))
+            .unwrap_or(0);
+        self.fast_travel_open = true;
+        self.nav_cd = 0.0;
+    }
+
+    /// Back to the lantern lit or used last, behind clouds.
+    pub fn return_to_checkpoint(&mut self) {
+        if !self.crossing.holds() && !self.away {
+            self.crossing.begin(Leap::Checkpoint);
+        }
+    }
+
+    /// Hidden by the clouds, the view goes to its new place.
+    fn leap(&mut self, to: Leap, hero: &mut Hero) {
+        self.fast_travel_open = false;
+        self.away = to == Leap::Mother;
+        match to {
+            Leap::Lantern(i) => {
+                let l = world_spec().lanterns[i];
+                hero.teleport_to_xyz(l.x + 1.2, l.y + 0.6, l.z + 1.2);
+                self.last_lantern = Some(i);
+                self.pending_lantern_save = true;
+            }
+            Leap::Checkpoint => {
+                hero.paused = false;
+                self.respawn_at_checkpoint(hero);
+            }
+            Leap::Mother => self.cutscene = Some(Self::mother_wakes()),
+            Leap::Hero => self.cutscene = None,
+        }
+        self.post_cs_relax = 0.0;
+        self.cam_snap = true;
+    }
+
+    fn mother_wakes() -> Cutscene {
+        Cutscene {
+            kind: CutsceneKind::WaterMotherAwakens,
+            age: 0.0,
+            duration: 3.0,
+            focus: [SANCTUARY_POOL.0, 1.4, SANCTUARY_POOL.1],
+            zoom: 0.25,
+            golden_shift: [0.0, 0.0],
+            chime_played: false,
+        }
     }
 
     pub fn lit_count(&self) -> usize {
@@ -471,7 +521,7 @@ impl Story {
         if let Some(h) = hero {
             h.unlocked_platforms = self.encounters.unlocked_platforms;
             if let Some(uf) = save.get_world("v2_unlocked_forms").and_then(|s| s.parse::<usize>().ok()) {
-                h.unlocked_forms = uf.clamp(1, 5);
+                h.unlocked_forms = uf.clamp(if self.encounters.water_mother_awakened { 2 } else { 1 }, 5);
                 h.hud_brush_span = h.unlocked_forms as f32;
             } else if self.encounters.water_mother_awakened {
                 h.unlocked_forms = h.unlocked_forms.max(2);
@@ -511,44 +561,46 @@ impl Story {
         hero: &mut Hero,
         play: &mut impl FnMut(Sfx),
     ) -> bool {
-        self.nav_cd = (self.nav_cd - dt).max(0.0);
         let ws = world_spec();
 
+        // Nothing answers while the clouds close.
+        if self.crossing.holds() {
+            return true;
+        }
         if self.fast_travel_open {
-            if raw.pause_pressed || raw.fuse_pressed {
+            if raw.pause_pressed || raw.fuse_pressed || raw.cycle_shape_pressed {
                 self.fast_travel_open = false;
+                play(Sfx::SwitchClick);
                 return true;
             }
-            if self.nav_cd <= 0.0 && raw.move_x.abs() > 0.45 {
-                let dir: isize = if raw.move_x > 0.0 { 1 } else { -1 };
-                for step in 1..=LANTERN_COUNT {
-                    let cand = (self.fast_travel_cursor as isize + dir * step as isize).rem_euclid(LANTERN_COUNT as isize) as usize;
-                    if self.lanterns_lit[cand] {
-                        self.fast_travel_cursor = cand;
-                        self.nav_cd = 0.22;
-                        play(Sfx::SwitchClick);
-                        break;
-                    }
+            // Held, the pad goes on from lantern to lantern.
+            let push = raw.move_x.hypot(raw.move_y);
+            self.nav_cd = if push > 0.45 { (self.nav_cd - dt).max(0.0) } else { 0.0 };
+            if push > 0.45 && self.nav_cd <= 0.0 {
+                let way = (raw.move_x / push, raw.move_y / push);
+                if let Some(next) = lantern_towards(self.fast_travel_cursor, way, &self.lanterns_lit) {
+                    self.fast_travel_cursor = next;
+                    self.nav_cd = 0.30;
+                    play(Sfx::SwitchClick);
                 }
             }
-            if raw.jump_pressed {
-                let target = self.fast_travel_cursor;
-                if self.lanterns_lit[target] {
-                    let l = ws.lanterns[target];
-                    let tx = l.x + 1.2;
-                    let tz = l.z + 1.2;
-                    hero.teleport_to_xyz(tx, l.y + 0.6, tz);
-                    self.encounters.warp_following_sprites_to(tx, hero.floor(), tz);
-                    self.last_lantern = Some(target);
-                    self.fast_travel_open = false;
-                    self.post_cs_relax = 1.0;
-                    play(Sfx::StandingStone);
-                }
+            if raw.jump_pressed && self.can_travel() {
+                self.crossing.begin(Leap::Lantern(self.fast_travel_cursor));
+                play(Sfx::StandingStone);
             }
             return true;
         }
 
         if self.cutscene.is_some() {
+            return true;
+        }
+        if hero.paused {
+            return false;
+        }
+
+        if raw.cycle_shape_pressed && self.can_open_map() {
+            self.open_map(hero);
+            play(Sfx::SwitchClick);
             return true;
         }
 
@@ -576,19 +628,11 @@ impl Story {
                 play(Sfx::FireIgnite);
                 return true;
             }
-            // 2. At any lit Stone Lantern with >= 2 lit lanterns -> open fast travel (defaults to Hub Foot Mother Lantern #0 when on a peak!)
-            if let Some(idx) = self.near_lit_lantern {
-                if self.lit_count() >= 2 {
-                    self.fast_travel_open = true;
-                    // Smart default cursor: if on a wing summit/end lantern, highlight Hub Mother Lantern #0 immediately!
-                    self.fast_travel_cursor = if idx != 0 && self.lanterns_lit[0] {
-                        0
-                    } else {
-                        (0..LANTERN_COUNT).find(|&i| i != idx && self.lanterns_lit[i]).unwrap_or(idx)
-                    };
-                    play(Sfx::SwitchClick);
-                    return true;
-                }
+            // 2. At any lit Stone Lantern with >= 2 lit lanterns A opens the map as well.
+            if self.near_lit_lantern.is_some() && self.lit_count() >= 2 {
+                self.open_map(hero);
+                play(Sfx::SwitchClick);
+                return true;
             }
             // 3. Kick mountain log shortcuts or flip West seesaw wedge via A!
             if self.encounters.try_interact_a(play) {
@@ -608,18 +652,24 @@ impl Story {
         save: Option<&mut Save>,
         play: &mut impl FnMut(Sfx),
     ) {
-        if any_move {
-            self.idle_time = 0.0;
-        } else {
-            self.idle_time += dt;
+        if let Some(leap) = self.crossing.step(dt) {
+            self.leap(leap, hero);
         }
-        self.guide_pulse = (self.guide_pulse - dt * 0.55).max(0.0);
-        if self.idle_time > 4.0 {
-            self.guide_pulse = 0.75;
+        let rests = |story: &Self| story.holds_still() || hero.paused;
+        if !rests(self) {
+            if any_move {
+                self.idle_time = 0.0;
+            } else {
+                self.idle_time += dt;
+            }
+            self.guide_pulse = (self.guide_pulse - dt * 0.55).max(0.0);
+            if self.idle_time > 4.0 {
+                self.guide_pulse = 0.75;
+            }
         }
 
         // Advance active cutscene
-        if let Some(mut cs) = self.cutscene {
+        if let Some(mut cs) = self.cutscene.filter(|_| !rests(self) || (self.away && !self.crossing.holds())) {
             cs.age += dt;
             if !cs.chime_played && cs.age > 0.35 {
                 cs.chime_played = true;
@@ -629,7 +679,9 @@ impl Story {
                     play(Sfx::StageClear);
                 }
             }
-            if cs.age >= cs.duration {
+            if cs.age >= cs.duration && self.away {
+                self.crossing.begin(Leap::Hero);
+            } else if cs.age >= cs.duration {
                 if cs.kind == CutsceneKind::Wake {
                     self.opening_done = true;
                 }
@@ -639,6 +691,16 @@ impl Story {
             } else {
                 self.cutscene = Some(cs);
             }
+        }
+
+        if rests(self) {
+            if self.away {
+                self.encounters.step_sanctuary(dt);
+            }
+            self.hud_droplet.step(dt, self.encounters.rescued_count(), play);
+            self.update_prompt_and_fades(dt, hero);
+            self.update_camera_rig(dt, hero);
+            return;
         }
 
         // Step world encounters (15 distinct sprites, 3 wings + hub + north waterfall, critters, mushrooms, rafts, boulder, water mother!)
@@ -658,15 +720,11 @@ impl Story {
         if ev.water_mother_just_awakened {
             self.pending_lantern_save = true;
             env.water_flow = 0.85;
-            self.cutscene = Some(Cutscene {
-                kind: CutsceneKind::WaterMotherAwakens,
-                age: 0.0,
-                duration: 3.0,
-                focus: [SANCTUARY_POOL.0, 1.4, SANCTUARY_POOL.1],
-                zoom: 0.25,
-                golden_shift: [0.0, 0.0],
-                chime_played: false,
-            });
+            if (self.cam_target[0] - SANCTUARY_POOL.0).hypot(self.cam_target[2] - SANCTUARY_POOL.1) > SWEEP {
+                self.crossing.begin(Leap::Mother);
+            } else {
+                self.cutscene = Some(Self::mother_wakes());
+            }
         } else if self.cutscene.is_none() {
             // 1.5s gentle causal focus cutscenes (exact fixed gameplay pitch, mild zoom only!)
             if let Some((_, pos)) = ev.bud_just_bloomed {
@@ -739,7 +797,6 @@ impl Story {
             }
         }
         if ev.sprite_rescued.is_some()
-            || ev.sprite_delivered_batch > 0
             || ev.bud_just_bloomed.is_some()
             || ev.west_bramble_just_smashed
             || ev.west_waterwheel_just_activated
@@ -898,7 +955,7 @@ impl Story {
         ];
 
         let (goal_target, goal_zoom, omega_pos, omega_zoom) = if let Some(cs) = self.cutscene {
-            let tail = if cs.kind.is_hard_cut() { 0.0 } else { smooth(cs.duration - 1.0, cs.duration, cs.age) };
+            let tail = if cs.kind.is_hard_cut() || self.away { 0.0 } else { smooth(cs.duration - 1.0, cs.duration, cs.age) };
             let cs_goal = [
                 cs.focus[0] + cs.golden_shift[0],
                 cs.focus[1],
@@ -998,5 +1055,166 @@ mod fog_tests {
         story2.restore_from_save(&reloaded, None);
         assert!(story2.map_visibility_at_uv(w_walk_u, w_walk_v) > 0.85, "Explored fog clearing must persist in Save");
         assert!(story2.map_visibility_at_uv(eu, ev) < 0.05, "Unexplored fog must remain shrouded after reload");
+    }
+}
+
+#[cfg(test)]
+mod travel_tests {
+    use super::*;
+    use crate::{go_on, left_for_hero, world_spec::SPRITE_GOAL};
+
+    const DT: f32 = 1. / 60.;
+    const MAP: ActionInput = ActionInput { cycle_shape_pressed: true, ..NOTHING };
+    const A: ActionInput = ActionInput { jump_pressed: true, ..NOTHING };
+    const NOTHING: ActionInput = ActionInput {
+        move_x: 0.0,
+        move_y: 0.0,
+        jump_held: false,
+        jump_pressed: false,
+        mold_pressed: false,
+        fuse_pressed: false,
+        cycle_shape_pressed: false,
+        pause_pressed: false,
+        restart_pressed: false,
+        next_elem_pressed: false,
+        prev_elem_pressed: false,
+    };
+
+    struct Play {
+        hero: Hero,
+        story: Story,
+        env: Environment,
+    }
+
+    impl Play {
+        /// Hero stands beside the lantern `at`, those of `lit` burn.
+        fn beside(at: usize, lit: &[usize]) -> Self {
+            let (mut hero, mut story) = (Hero::new(), Story::new());
+            let l = world_spec().lanterns[at];
+            hero.teleport_to_xyz(l.x + 1.2, l.y + 0.6, l.z + 1.2);
+            story.skip_opening(&hero);
+            for &i in lit {
+                (story.lanterns_lit[i], story.lantern_glow[i]) = (true, 1.0);
+            }
+            let mut play = Self { hero, story, env: Environment::new() };
+            play.tick(NOTHING);
+            play
+        }
+
+        /// One round of the main loop.
+        fn tick(&mut self, input: ActionInput) {
+            let action = left_for_hero(DT, input, &mut self.hero, &mut self.story, &mut |_| {});
+            go_on(DT, &mut self.hero, &mut self.env, &self.story, action, |_| {});
+            self.story.step(DT, &mut self.hero, &mut self.env, false, None, &mut |_| {});
+        }
+
+        fn camera_away(&self) -> f32 {
+            let [x, _, z] = self.story.cam_target;
+            (x - self.hero.x).hypot(z - self.hero.z)
+        }
+    }
+
+    #[test]
+    fn hero_travels_out_of_sight_and_the_camera_is_there_before_him() {
+        let mut play = Play::beside(4, &[0, 4]);
+        play.tick(MAP);
+        assert!(play.story.fast_travel_open && play.story.fast_travel_cursor == 0, "the map suggests the hub");
+        play.tick(A);
+        // The new place takes its time to come in.
+        play.story.crossing.ready = false;
+        let from = (play.hero.x, play.hero.z);
+        for _ in 0..60 {
+            assert!((play.hero.x, play.hero.z) == from || play.story.crossing.is_closed(), "he leaves in full view");
+            play.tick(ActionInput { move_x: 1.0, jump_pressed: true, ..NOTHING });
+        }
+        let hub = world_spec().lanterns[0];
+        assert!((play.hero.x - hub.x).hypot(play.hero.z - hub.z) < 2.0 && !play.story.fast_travel_open);
+        assert!(play.story.crossing.is_closed() && play.story.is_input_locked(), "the land is not there yet");
+        assert!(play.camera_away() < 1.5, "{}", play.camera_away());
+        play.story.crossing.ready = true;
+        play.tick(NOTHING);
+        play.tick(NOTHING);
+        assert!(!play.story.crossing.is_closed() && !play.story.is_input_locked(), "he may go on while the clouds part");
+        assert_eq!(play.story.last_lantern, Some(0));
+        // From the hub the map suggests the way back.
+        for _ in 0..60 {
+            play.tick(NOTHING);
+        }
+        play.tick(MAP);
+        assert_eq!(play.story.fast_travel_cursor, 4);
+    }
+
+    #[test]
+    fn the_valley_waits_while_the_map_is_open_and_during_a_pause() {
+        let mut play = Play::beside(3, &[0, 3]);
+        play.story.encounters.water_mother_awakened = true;
+        play.story.encounters.west_rings_active = true;
+        play.story.encounters.west_rings_timer = 20.0;
+        let left = |play: &Play| play.story.encounters.west_rings_timer;
+        play.tick(MAP);
+        let before = (left(&play), play.hero.x, play.hero.z);
+        for _ in 0..30 {
+            play.tick(ActionInput { move_y: 1.0, ..NOTHING });
+        }
+        assert!(play.story.fast_travel_open);
+        assert_eq!((left(&play), play.hero.x, play.hero.z), before);
+        // Start closes the map, and only that.
+        let start = ActionInput { pause_pressed: true, ..NOTHING };
+        play.tick(start);
+        assert!(!play.story.fast_travel_open && !play.hero.paused);
+        play.tick(start);
+        assert!(play.hero.paused);
+        let before = left(&play);
+        for input in [NOTHING, MAP, A, NOTHING] {
+            play.tick(input);
+        }
+        assert!(play.hero.paused && !play.story.fast_travel_open);
+        assert_eq!(left(&play), before, "the rings do not run out during a pause");
+        play.tick(start);
+        play.tick(NOTHING);
+        assert!(!play.hero.paused && left(&play) < before);
+    }
+
+    #[test]
+    fn the_mother_wakes_wherever_hero_finds_the_last_droplet() {
+        // On the summit, far from the pool, and right beside it
+        for (at, far) in [(2, true), (0, false)] {
+            let mut play = Play::beside(at, &[at]);
+            for sprite in &mut play.story.encounters.sprites[..SPRITE_GOAL] {
+                sprite.rescued = true;
+            }
+            let stood = (play.hero.x, play.hero.z);
+            let pool = |play: &Play| (play.story.cam_target[0] - SANCTUARY_POOL.0).hypot(play.story.cam_target[2] - SANCTUARY_POOL.1);
+            let (mut seen, mut clouds, mut saved, mut waits) = (0, 0, false, None);
+            for _ in 0..60 * 8 {
+                play.tick(NOTHING);
+                if play.story.holds_still() {
+                    let here = (play.hero.x, play.hero.z);
+                    assert_eq!(*waits.get_or_insert(here), here, "Hero moves out of sight");
+                }
+                clouds += play.story.crossing.is_closed() as usize;
+                let shown = play.story.cutscene.is_some_and(|cs| cs.kind == CutsceneKind::WaterMotherAwakens);
+                if shown && play.story.crossing.cover() == 0.0 && pool(&play) < 6.0 {
+                    seen += 1;
+                    if !saved {
+                        // Whoever stops playing right now finds everything done.
+                        saved = true;
+                        let mut save = Save::default();
+                        play.story.write_to_save(&play.hero, &mut save);
+                        let (mut story, mut hero) = (Story::new(), Hero::new());
+                        story.restore_from_save(&save, Some(&mut hero));
+                        assert!(story.encounters.water_mother_awakened && hero.unlocked_forms >= 2 && !story.is_input_locked());
+                        assert!((hero.x - play.hero.x).hypot(hero.z - play.hero.z) < 0.1);
+                    }
+                }
+            }
+            assert!(seen > 60, "she was in the picture for {seen} ticks only");
+            assert_eq!(clouds > 0, far, "the camera sweeps there only if it is near");
+            assert!(play.story.encounters.water_mother_awakened && !play.story.is_input_locked());
+            // The ice of the summit lets him slide a little.
+            assert!((play.hero.x - stood.0).hypot(play.hero.z - stood.1) < 2.0);
+            assert!(play.hero.unlocked_forms >= 2 && play.hero.form == crate::sim::Form::Water);
+            assert!(play.camera_away() < 2.5, "{}", play.camera_away());
+        }
     }
 }

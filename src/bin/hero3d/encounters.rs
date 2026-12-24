@@ -1,6 +1,7 @@
 //! Chapter 1 ("水灵之谷") Interactive World Simulation (LDD Vertical Slice Greybox):
-//! - Central Water Spirit Mother & 15 Water Elemental Sprites (12 mainline + 3 gold-crown hidden;
-//!   awaken threshold: >= 12 delivered AND >= 3 from each of East, West, and NW wings -> Form::Water!)
+//! - Central Water Spirit Mother & 15 Water Elemental Sprites (12 mainline + 3 gold-crown hidden): a touch collects
+//!   a droplet, it swims home to her pool by itself, and she wakes wherever Hero is (>= 12 collected AND >= 3 from
+//!   each of East, West, and NW wings -> Form::Water!)
 //! - 15 Completely Distinct Pure-Nature Gameplay Archetypes (zero wasted props, zero killable monsters):
 //!   #1 Hub Shore Burr-Bud (shake + water-droplet bubble -> push into Sanctuary Pool -> bloom!)
 //!   #2 West Dual Alternating Vine-Raft Relay -> South Reed Island
@@ -25,7 +26,7 @@ use super::{
     physics::Environment,
     save::Save,
     scene::{
-        sanctuary_crown_pillar_pos, sanctuary_socket_pos, scene, terrain, CREEK_WATER_LEVEL, SANCTUARY_POOL,
+        sanctuary_crown_pillar_pos, sanctuary_socket_pos, scene, smooth, terrain, CREEK_WATER_LEVEL, SANCTUARY_POOL,
     },
     sim::{Form, Hero, SCALE},
     sound::Sfx,
@@ -71,6 +72,12 @@ const LEVER_TILT: f32 = 0.24;
 
 /// How far sprite #9 waits below the ground until its tune is played.
 pub const MUSIC_SPRITE_DEPTH: f32 = 0.85;
+/// Seconds a collected droplet takes to come home; for the last part of the way it rises from the pool.
+const HOMEWARD: f32 = 1.2;
+const RISES: f32 = 0.6;
+/// The Water Spirit Mother wakes this long after the last droplet she needed was collected, in seconds. By then its
+/// light has reached the counter.
+const MOTHER_STIRS: f32 = 1.2;
 
 /// A short burst of particles, drawn by `vfx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,8 +128,10 @@ pub struct WaterSpriteState {
     pub z: f32,
     pub yaw: f32,
     pub hop_phase: f32,
+    /// Collected. From then on it lives in the sanctuary pool.
     pub rescued: bool,
-    pub delivered: bool,
+    /// How far it has come home since: in the last part of the way, up to `1`, it rises from the pool.
+    pub home: f32,
     pub bonus_crown: bool,
     pub condition: SpriteCondition,
     pub wing: SpriteWing,
@@ -220,7 +229,6 @@ pub struct RaftState {
 #[derive(Default)]
 pub struct EncounterEvents {
     pub sprite_rescued: Option<(usize, [f32; 3])>,
-    pub sprite_delivered_batch: usize,
     pub water_mother_just_awakened: bool,
     pub water_gate_blocked: bool,
     pub bud_just_bloomed: Option<(usize, [f32; 3])>,
@@ -242,6 +250,8 @@ pub struct Encounters {
     pub carried: CarriedProp,
     pub water_mother_awakened: bool,
     pub water_mother_glow: f32,
+    /// Seconds since enough droplets are home for her to wake
+    mother_stirs: f32,
     pub sprites: [WaterSpriteState; SPRITE_TOTAL],
     pub shrooms: Vec<ShroomState>,
     pub spores: Vec<SporeState>,
@@ -324,7 +334,7 @@ impl Encounters {
                 yaw: 0.0,
                 hop_phase: i as f32 * 0.85,
                 rescued: false,
-                delivered: false,
+                home: 0.0,
                 bonus_crown: sp.bonus_crown,
                 condition: sp.condition,
                 wing: sp.wing,
@@ -427,6 +437,7 @@ impl Encounters {
             carried: CarriedProp::None,
             water_mother_awakened: false,
             water_mother_glow: 0.25,
+            mother_stirs: 0.0,
             sprites,
             shrooms,
             spores,
@@ -487,22 +498,16 @@ impl Encounters {
         self.sprites.iter().filter(|s| s.rescued).count()
     }
 
-    pub fn delivered_count(&self) -> usize {
-        self.sprites.iter().filter(|s| s.delivered).count()
+    /// Returns `(east, west, nw)`: how many have been collected in each wing.
+    pub fn wing_rescued_counts(&self) -> (usize, usize, usize) {
+        let of = |wing| self.sprites.iter().filter(|s| s.rescued && s.wing == wing).count();
+        (of(SpriteWing::East), of(SpriteWing::West), of(SpriteWing::Nw))
     }
 
-    /// Returns `(east_delivered, west_delivered, nw_delivered)`.
-    pub fn wing_delivered_counts(&self) -> (usize, usize, usize) {
-        let east = self.sprites.iter().filter(|s| s.delivered && s.wing == SpriteWing::East).count();
-        let west = self.sprites.iter().filter(|s| s.delivered && s.wing == SpriteWing::West).count();
-        let nw = self.sprites.iter().filter(|s| s.delivered && s.wing == SpriteWing::Nw).count();
-        (east, west, nw)
-    }
-
-    /// Awakening threshold: >= 12 delivered total AND >= 3 from each of East, West, and NW wings!
+    /// Awakening threshold: >= 12 collected in total AND >= 3 in each of East, West, and NW wings!
     pub fn can_awaken_mother(&self) -> bool {
-        let (east, west, nw) = self.wing_delivered_counts();
-        self.delivered_count() >= SPRITE_GOAL
+        let (east, west, nw) = self.wing_rescued_counts();
+        self.rescued_count() >= SPRITE_GOAL
             && east >= WING_MIN_GOAL
             && west >= WING_MIN_GOAL
             && nw >= WING_MIN_GOAL
@@ -559,7 +564,7 @@ impl Encounters {
         env.bodies.clear();
         env.bodies.extend(self.beetles.iter().filter_map(|b| body(b.x, terrain(b.x, b.z), b.z, SHELL_RADIUS, (b.vx, b.vz))));
         env.bodies.extend(self.burr_buds.iter().filter_map(|b| body(b.x, b.y - b.radius, b.z, b.radius, (b.vx, b.vz))));
-        env.bodies.extend(self.sprites.iter().filter(|s| !s.delivered).filter_map(|s| body(s.x, s.y, s.z, 0.26, (0.0, 0.0))));
+        env.bodies.extend(self.sprites.iter().filter(|s| !s.rescued).filter_map(|s| body(s.x, s.y, s.z, 0.26, (0.0, 0.0))));
         let stone = &self.west_boulder;
         let way = (stone.heading.0 * stone.speed, stone.heading.1 * stone.speed);
         env.bodies.extend(body(stone.x, stone.y - BOULDER_FLAT, stone.z, BOULDER_RADIUS * 0.8, way));
@@ -627,20 +632,6 @@ impl Encounters {
             }
         }
         best
-    }
-
-    /// Teleport following sprites right beside Hero when warping via Stone Lantern!
-    pub fn warp_following_sprites_to(&mut self, hx: f32, hy: f32, hz: f32) {
-        let mut slot = 0usize;
-        for s in &mut self.sprites {
-            if s.rescued && !s.delivered {
-                slot += 1;
-                let ang = slot as f32 * 0.9;
-                s.x = hx + ang.cos() * (0.85 + 0.2 * slot as f32);
-                s.z = hz + ang.sin() * (0.85 + 0.2 * slot as f32);
-                s.y = hy + 0.15;
-            }
-        }
     }
 
     /// Handle A-button presses on non-lantern interactables (shortcut logs, seesaw wedge, waterwheel debris, sluice gates).
@@ -1250,87 +1241,53 @@ impl Encounters {
             play(Sfx::WaterDrop);
         }
 
-        // 15. All 15 Water Elemental Sprites: Rescue -> LocoRoco Follow Parade -> Deliver to Sanctuary Pool!
-        let mut leader = (hero.x, sole, hero.z);
-        let mut delivered_now = 0usize;
-        let near_sanctuary = (hero.x - SANCTUARY_POOL.0).hypot(hero.z - SANCTUARY_POOL.1) < 7.8 && sole < 2.8;
-
+        // 15. The Water Elemental Sprites that still wait somewhere: a touch collects them.
         for idx in 0..SPRITE_TOTAL {
             let mut s = self.sprites[idx];
+            if s.rescued {
+                continue;
+            }
             s.hop_phase += dt * 7.2;
             let unlocked = self.is_sprite_unlocked(s.condition);
-
-            if !s.rescued {
-                let ground_y = terrain(s.x, s.z).max(ws.sprites[idx].y_hint);
-                let bob = if unlocked {
-                    (s.hop_phase * 0.7).sin().abs() * 0.20
-                } else {
-                    0.04 * (s.hop_phase * 0.5).sin().abs()
-                };
-                s.y = ground_y + bob;
-                s.yaw = (hero.z - s.z).atan2(hero.x - s.x);
-                if idx == 6 && !unlocked {
-                    (s.y, s.yaw) = (self.nw_wisp.y, self.nw_wisp.yaw);
-                }
-                if idx == 8 {
-                    // Rises out of the ground as the centre stone sinks away.
-                    s.y -= MUSIC_SPRITE_DEPTH * (1.0 - self.nw_music_sink);
-                }
-                let can_touch = unlocked && (s.condition != SpriteCondition::NorthWaterfallDive || hero.form == Form::Water);
-                if can_touch && (hero.x - s.x).hypot(hero.z - s.z) < 1.65 && (sole - ground_y).abs() < 1.8 {
-                    s.rescued = true;
-                    ev.sprite_rescued = Some((idx, [s.x, s.y + 0.45, s.z]));
-                    play(Sfx::NpcCheer);
-                }
-            } else if !s.delivered {
-                if near_sanctuary {
-                    s.delivered = true;
-                    delivered_now += 1;
-                    play(Sfx::WaterDrop);
-                } else {
-                    let dx = leader.0 - s.x;
-                    let dz = leader.2 - s.z;
-                    let dist = dx.hypot(dz);
-                    let target_gap = 0.85;
-                    if dist > 16.0 {
-                        s.x = leader.0 - dx / dist * 2.2;
-                        s.z = leader.2 - dz / dist * 2.2;
-                        s.y = leader.1 + 0.2;
-                    } else if dist > target_gap {
-                        let spd = (dist * 4.5).clamp(3.2, 11.0);
-                        let step = (spd * dt).min(dist - target_gap);
-                        s.x += dx / dist * step;
-                        s.z += dz / dist * step;
-                        s.yaw = dz.atan2(dx);
-                    }
-                    let floor_y = scene().floor_below(s.x, s.z, leader.1 + 1.0, self.unlocked_platforms).0;
-                    s.y = floor_y + s.hop_phase.sin().abs() * 0.24;
-                    leader = (s.x, s.y, s.z);
-                }
+            let ground_y = terrain(s.x, s.z).max(ws.sprites[idx].y_hint);
+            let bob = if unlocked {
+                (s.hop_phase * 0.7).sin().abs() * 0.20
             } else {
-                let ang = self.timer * 0.85 + idx as f32 * (TAU / SPRITE_TOTAL as f32);
-                let orbit_r = 2.65 + 0.35 * (self.timer * 1.4 + idx as f32).sin();
-                s.x = SANCTUARY_POOL.0 + ang.cos() * orbit_r;
-                s.z = SANCTUARY_POOL.1 + ang.sin() * orbit_r;
-                s.y = 0.14 + (self.timer * 4.5 + idx as f32).sin().abs() * 0.18;
-                s.yaw = ang + PI * 0.5;
+                0.04 * (s.hop_phase * 0.5).sin().abs()
+            };
+            s.y = ground_y + bob;
+            s.yaw = (hero.z - s.z).atan2(hero.x - s.x);
+            if idx == 6 && !unlocked {
+                (s.y, s.yaw) = (self.nw_wisp.y, self.nw_wisp.yaw);
+            }
+            if idx == 8 {
+                // Rises out of the ground as the centre stone sinks away.
+                s.y -= MUSIC_SPRITE_DEPTH * (1.0 - self.nw_music_sink);
+            }
+            let can_touch = unlocked && (s.condition != SpriteCondition::NorthWaterfallDive || hero.form == Form::Water);
+            if can_touch && (hero.x - s.x).hypot(hero.z - s.z) < 1.65 && (sole - ground_y).abs() < 1.8 {
+                s.rescued = true;
+                ev.sprite_rescued = Some((idx, [s.x, s.y + 0.45, s.z]));
+                self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [s.x, s.y + 0.4, s.z], age: 0.0 });
+                play(Sfx::NpcCheer);
             }
             self.sprites[idx] = s;
         }
-        ev.sprite_delivered_batch = delivered_now;
+        self.step_pool(dt);
 
-        // 16. Water Spirit Mother Awakening (delivered >= 12 AND East/West/NW each >= 3 -> teaches Form::Water!)
-        let delivered = self.delivered_count();
-        let target_glow = 0.22 + 0.78 * (delivered as f32 / SPRITE_GOAL as f32).clamp(0.0, 1.0);
-        self.water_mother_glow += (target_glow - self.water_mother_glow) * (1.0 - (-3.5 * dt).exp());
+        // 16. Water Spirit Mother Awakening (>= 12 collected AND East/West/NW each >= 3 -> teaches Form::Water!)
+        // She waits a moment, so that the last droplet reaches the counter first.
         if !self.water_mother_awakened && self.can_awaken_mother() {
-            self.water_mother_awakened = true;
-            ev.water_mother_just_awakened = true;
-            if hero.unlocked_forms < 2 {
-                hero.unlock_next_form();
+            self.mother_stirs += dt;
+            if self.mother_stirs >= MOTHER_STIRS {
+                self.water_mother_awakened = true;
+                ev.water_mother_just_awakened = true;
+                if hero.unlocked_forms < 2 {
+                    hero.unlock_next_form();
+                }
+                hero.switch_form(Form::Water, false);
+                play(Sfx::LearnChord);
             }
-            hero.switch_form(Form::Water, false);
-            play(Sfx::LearnChord);
         }
 
         // 17. North Water-Curtain Gate (`GATE_POS`): Origin Ink bounces softly back; Water Form glides right through!
@@ -1345,19 +1302,36 @@ impl Encounters {
         ev
     }
 
+    /// Only the sanctuary pool goes on; everything else in the valley holds still.
+    pub fn step_sanctuary(&mut self, dt: f32) {
+        self.timer += dt;
+        self.step_pool(dt);
+    }
+
+    /// The collected droplets dance around the Water Spirit Mother, who glows the brighter the more of them are home.
+    fn step_pool(&mut self, dt: f32) {
+        for (idx, s) in self.sprites.iter_mut().enumerate().filter(|(_, s)| s.rescued) {
+            s.home = (s.home + dt / HOMEWARD).min(1.0);
+            s.hop_phase += dt * 7.2;
+            let ang = self.timer * 0.85 + idx as f32 * (TAU / SPRITE_TOTAL as f32);
+            let orbit_r = 2.65 + 0.35 * (self.timer * 1.4 + idx as f32).sin();
+            s.x = SANCTUARY_POOL.0 + ang.cos() * orbit_r;
+            s.z = SANCTUARY_POOL.1 + ang.sin() * orbit_r;
+            s.y = 0.14 + (self.timer * 4.5 + idx as f32).sin().abs() * 0.18;
+            s.yaw = ang + PI * 0.5;
+        }
+        let target_glow = 0.22 + 0.78 * (self.rescued_count() as f32 / SPRITE_GOAL as f32).clamp(0.0, 1.0);
+        self.water_mother_glow += (target_glow - self.water_mother_glow) * (1.0 - (-3.5 * dt).exp());
+    }
+
     pub fn write_to_save(&self, save: &mut Save) {
         let mut res_mask: u16 = 0;
-        let mut del_mask: u16 = 0;
         for (i, s) in self.sprites.iter().enumerate() {
             if s.rescued {
                 res_mask |= 1 << i;
             }
-            if s.delivered {
-                del_mask |= 1 << i;
-            }
         }
         save.set_world("v2_sprites_rescued", res_mask.to_string());
-        save.set_world("v2_sprites_delivered", del_mask.to_string());
         save.set_world("v2_mother_awake", if self.water_mother_awakened { "1" } else { "0" });
         save.set_world("v2_unlocked_plat", self.unlocked_platforms.to_string());
         save.set_world(
@@ -1405,11 +1379,7 @@ impl Encounters {
         if let Some(v) = save.get_world("v2_sprites_rescued").and_then(|s| s.parse::<u16>().ok()) {
             for (i, s) in self.sprites.iter_mut().enumerate() {
                 s.rescued = (v & (1 << i)) != 0;
-            }
-        }
-        if let Some(v) = save.get_world("v2_sprites_delivered").and_then(|s| s.parse::<u16>().ok()) {
-            for (i, s) in self.sprites.iter_mut().enumerate() {
-                s.delivered = (v & (1 << i)) != 0;
+                s.home = if s.rescued { 1.0 } else { 0.0 };
             }
         }
         if save.get_world("v2_mother_awake") == Some("1") {
@@ -1491,19 +1461,19 @@ impl Encounters {
                 self.water_mother_awakened,
                 t,
             );
-            let delivered = self.delivered_count();
+            let rescued = self.rescued_count();
             for i in 0..SPRITE_GOAL {
                 let (sx, sz) = sanctuary_socket_pos(i);
                 let sy = terrain(sx, sz) + 0.14;
-                let lit = i < delivered;
+                let lit = i < rescued;
                 let col = if lit { rgb(0x52e8ff) } else { rgb(0x6d7d82) };
                 flat::ball(V::new(sx, sy + if lit { 0.10 } else { 0.03 }, sz), if lit { 0.22 } else { 0.17 }, col);
             }
-            let crown_delivered = self.sprites.iter().filter(|s| s.bonus_crown && s.delivered).count();
+            let crowns = self.sprites.iter().filter(|s| s.bonus_crown && s.rescued).count();
             for i in 0..3 {
                 let (px, pz) = sanctuary_crown_pillar_pos(i);
                 let py = terrain(px, pz);
-                let lit = i < crown_delivered;
+                let lit = i < crowns;
                 flat::peg(V::new(px, py - 0.1, pz), V::new(px, py + 1.15, pz), 0.34, 0.28, 8, rgb(0x888f86));
                 flat::ball(V::new(px, py + 1.32, pz), 0.20, if lit { rgb(0xffd94a) } else { rgb(0x677270) });
             }
@@ -1521,8 +1491,16 @@ impl Encounters {
                 continue;
             }
             if vis(s.x, s.z, 44.0) {
-                let up = if i == 6 && !self.nw_wisp.is_caught() { self.nw_wisp.up } else { 1.0 };
-                draw_water_sprite(s, t, up);
+                let up = if s.rescued {
+                    smooth(RISES, 1.0, s.home)
+                } else if i == 6 && !self.nw_wisp.is_caught() {
+                    self.nw_wisp.up
+                } else {
+                    1.0
+                };
+                if !s.rescued || up > 0.0 {
+                    draw_water_sprite(s, t, up);
+                }
             }
         }
 
@@ -1979,27 +1957,72 @@ mod tests {
         let mut enc = Encounters::new();
         let mut hero = Hero::new();
 
-        // Deliver 12 sprites total, but only 2 from East (Hub=1, West=4, NW=4, East=2, North=1 -> 12 total)
+        // Collect 12 sprites total, but only 2 from East (Hub=1, West=4, NW=4, East=2, North=1 -> 12 total)
         for idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14] {
             enc.sprites[idx].rescued = true;
-            enc.sprites[idx].delivered = true;
         }
-        assert_eq!(enc.delivered_count(), 12);
-        assert_eq!(enc.wing_delivered_counts(), (2, 4, 4));
+        assert_eq!(enc.rescued_count(), 12);
+        assert_eq!(enc.wing_rescued_counts(), (2, 4, 4));
         assert!(!enc.can_awaken_mother(), "Must NOT awaken Mother with only 2 East sprites");
-        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        for _ in 0..180 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        }
         assert!(!enc.water_mother_awakened);
         assert_eq!(hero.unlocked_forms, 1);
 
-        // Deliver 3rd East sprite -> now East=3, West=4, NW=4, total=13 >= 12 -> awakens!
+        // Collect 3rd East sprite -> now East=3, West=4, NW=4, total=13 >= 12 -> awakens, once its light has reached
+        // the counter!
         enc.sprites[11].rescued = true;
-        enc.sprites[11].delivered = true;
         assert!(enc.can_awaken_mother());
-        let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
-        assert!(ev.water_mother_just_awakened);
+        let waited = (1..=120).find(|_| enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {}).water_mother_just_awakened);
+        assert!((60..=90).contains(&waited.expect("she wakes")), "{waited:?}");
         assert!(enc.water_mother_awakened);
         assert_eq!(hero.unlocked_forms, 2);
         assert_eq!(hero.form, Form::Water);
+    }
+
+    #[test]
+    fn a_touch_collects_a_droplet_and_it_goes_home_by_itself() {
+        let ws = world_spec();
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+        let spot = ws.sprites[1];
+        hero.teleport_to_xyz(spot.x, spot.y_hint, spot.z);
+        let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(matches!(ev.sprite_rescued, Some((1, _))) && enc.rescued_count() == 1);
+        assert!(enc.bursts.iter().any(|b| b.kind == BurstKind::Droplets), "it splashes where it was");
+
+        // Hero goes on alone: from the first moment the droplet is in the pool, where it rises little by little.
+        let mut before = 0.0;
+        for tick in 0..90 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            let s = enc.sprites[1];
+            assert!((s.x - hero.x).hypot(s.z - hero.z) > 40.0, "tick {tick}: it follows Hero");
+            assert!((s.x - SANCTUARY_POOL.0).hypot(s.z - SANCTUARY_POOL.1) < 3.2);
+            assert!(s.home >= before && (tick > 10 || smooth(RISES, 1.0, s.home) == 0.0));
+            before = s.home;
+        }
+        assert_eq!(before, 1.0);
+        assert_eq!(enc.rescued_count(), 1, "nothing is lost or counted twice");
+    }
+
+    /// Until 0.1.0-dev.30 droplets followed Hero until he brought them to the pool.
+    #[test]
+    fn droplets_that_followed_hero_in_an_old_save_count_as_collected() {
+        let mut save = Save::default();
+        save.set_world("v2_sprites_rescued", 0b0111_1111_1111_u16.to_string());
+        save.set_world("v2_sprites_delivered", 0b0011_u16.to_string());
+        save.set_world("v2_mother_awake", "0");
+        let mut enc = Encounters::new();
+        enc.restore_from_save(&save);
+        assert_eq!(enc.rescued_count(), 11);
+        assert!(!enc.can_awaken_mother());
+        save.set_world("v2_sprites_rescued", 0b1111_1111_1111_u16.to_string());
+        enc.restore_from_save(&save);
+        assert!(enc.can_awaken_mother());
+        let mut hero = Hero::new();
+        let woke = (0..120).any(|_| enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {}).water_mother_just_awakened);
+        assert!(woke, "nobody has to be brought home any more");
     }
 
     #[test]
@@ -2271,7 +2294,6 @@ mod tests {
 
         story.encounters.sprites[0].rescued = true;
         story.encounters.sprites[14].rescued = true;
-        story.encounters.sprites[14].delivered = true;
         story.encounters.bud_bloomed = [true, true];
         story.encounters.west_wheel_debris_cleared = true;
         story.encounters.west_sluice_opened = true;
@@ -2292,7 +2314,9 @@ mod tests {
         story2.restore_from_save(&reloaded, Some(&mut hero2));
 
         assert!(story2.encounters.sprites[0].rescued);
-        assert!(story2.encounters.sprites[14].rescued && story2.encounters.sprites[14].delivered);
+        assert!(story2.encounters.sprites[14].rescued && !story2.encounters.sprites[1].rescued);
+        let at_home = story2.encounters.sprites.iter().filter(|s| s.home == 1.0).count();
+        assert_eq!(at_home, 2, "what was collected before is in the pool from the start");
         assert_eq!(story2.encounters.bud_bloomed, [true, true]);
         assert!(story2.encounters.west_wheel_debris_cleared && story2.encounters.west_sluice_opened);
         assert!(story2.encounters.west_rings_completed);

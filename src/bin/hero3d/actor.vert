@@ -9,11 +9,27 @@ uniform vec4 forms;      // water, wind, flame, stone
 uniform vec4 waterMerge; // merge (0..1), live_water_y, edge_dist, speed
 uniform vec4 morphFx;    // strain, burst_swell, cool_p, ripple
 uniform vec4 stoneQuat;  // unit quaternion for physical Earth boulder rolling
+uniform vec4 misty;      // how thick the mist is left and right of his feet, left and right of the top of his head
 out float distanceToEye;
 out vec3 local;
 out vec3 normal;
 out vec3 shell;
 out vec3 worldPos;
+#ifdef LITE
+// All that is the same everywhere on Hero, or changes evenly, is worked out here: see `lite_actor.frag`.
+uniform vec4 uEye;
+uniform vec4 face;       // yaw, pitch, blink, morph
+uniform vec4 waterFlow;
+out vec4 look;
+out float above;
+out vec4 drift;
+flat out vec4 weights;
+flat out vec4 eyes;
+flat out vec4 lids;
+flat out vec4 mood;
+flat out vec4 melt;
+flat out vec3 creek;
+#endif
 
 // Inverse-rotate vector v by unit quaternion q = (x, y, z, w)
 vec3 qRotInv(vec4 q, vec3 v) {
@@ -69,9 +85,11 @@ vec3 surface(vec3 d) {
     vec3 p = d;
 
     // Chiseled 14-face polygonal stone boulder rotating in world space via stoneQuat!
-    vec3 rockQ = qRotInv(stoneQuat, d);
-    vec3 rockP = d * stonePolyRadius(rockQ);
-    p = mix(p, rockP, rock);
+    if (rock > 0.0) {
+        vec3 rockQ = qRotInv(stoneQuat, d);
+        vec3 rockP = d * stonePolyRadius(rockQ);
+        p = mix(p, rockP, rock);
+    }
     float fold = .5+.5*cos(8.0*d.x+t*1.6)*sin(6.0*d.z+t*1.1);
     // Subtle organic straining micro-wobble (smooth low-frequency, zero striping) & Water capillary ripple
     float strainVib = strain * strain * 0.012 * sin(d.x*3.2 + t*48.0) * cos(d.z*3.2 - t*42.0);
@@ -96,14 +114,16 @@ vec3 surface(vec3 d) {
     // Lift the flame on the back of the head so its tips never cross the eyes.
     // Smoothly retract flame tips during Fire cooling (`coolP`) & flare outward during ignition burst!
     float fireAlive = fire * (1.0 - smoothstep(0.0, 0.85, coolP));
-    float fireFlare = 1.0 + max(0.0, swell) * 0.65;
-    float up = smoothstep(.1,.98,y*.8-d.z*.6);
-    float x = d.x+.09*sin(t*5.2+d.z*4.5);
-    float tongue = (.87+.16*sin(t*9.3))*exp(-x*x*20.0)
-                 + (.56+.16*sin(t*7.1))*exp(-pow(abs(x+.55),2.)*38.)
-                 + (.72+.19*cos(t*8.2))*exp(-pow(abs(x-.54),2.)*42.);
-    p.y += fireAlive*up*(.16+.89*tongue)*fireFlare;
-    p.xz += fireAlive*up*(vec2(.16*sin(t*5.0)-.12,-.32)-v*.25);
+    if (fireAlive > 0.0) {
+        float fireFlare = 1.0 + max(0.0, swell) * 0.65;
+        float up = smoothstep(.1,.98,y*.8-d.z*.6);
+        float x = d.x+.09*sin(t*5.2+d.z*4.5);
+        float tongue = (.87+.16*sin(t*9.3))*exp(-x*x*20.0)
+                     + (.56+.16*sin(t*7.1))*exp(-pow(abs(x+.55),2.)*38.)
+                     + (.72+.19*cos(t*8.2))*exp(-pow(abs(x-.54),2.)*42.);
+        p.y += fireAlive*up*(.16+.89*tongue)*fireFlare;
+        p.xz += fireAlive*up*(vec2(.16*sin(t*5.0)-.12,-.32)-v*.25);
+    }
 
     p *= 0.76;
 
@@ -142,16 +162,75 @@ vec3 surface(vec3 d) {
     return p;
 }
 
+#ifdef LITE
+void readyForPaint() {
+    const float TURN = 6.2831853;
+    float t = positionTime.w;
+    float a = face.x, shut = face.z;
+    float m = waterMerge.x;
+    float level = waterMerge.y;
+    weights = EACH(forms);
+    above = worldPos.y - level;
+
+    // The middle of what the camera sees of him, then his face on it, turned the way he looks
+    float onLand = 0.76 * ((0.90 - 0.19 * forms.x - 0.10 * forms.y - 0.04 * forms.w) * (1.0 + motion.z)
+                         - 0.16 * (1.0 - forms.w) * (1.0 - smoothstep(0.0, 0.24, motion.w))
+                         + forms.y * (0.24 + 0.095 * sin(4.2 * t)));
+    float middle = mix(onLand, (level - positionTime.y) / max(0.05, sizeAlpha.x) + 0.25, m);
+    vec3 across = normalize(cross(vec3(0.0, 1.0, 0.0), uEye.xyz));
+    vec2 disc = vec2(dot(shell, across), dot(shell - vec3(0.0, middle, 0.0), cross(uEye.xyz, across)));
+    vec2 gaze = mix(vec2(0.53 * sin(a), 0.46 * sin(face.y) - 0.045 + 0.07 * forms.w), vec2(0.28 * sin(a), 0.14 * sin(face.y) + 0.025), m);
+    look = vec4(disc - gaze, disc);
+    look.y -= look.x * (0.12 * a + 0.04 * motion.x);
+
+    float turned = cos(a * 0.64);
+    eyes = EACH(vec4(mix(0.236, 0.178, m) * cos(a * 0.86),
+                     1.0 / (mix(0.101, 0.082, m) * turned),
+                     1.0 / mix(mix(0.196 + motion.z * 0.15, 0.025, shut), mix(0.152, 0.020, shut), m),
+                     shut));
+    vec2 lid = vec2(0.124 * turned, 0.086);
+    lids = EACH(vec4(smoothstep(0.08, 0.36, morphFx.x), 0.056 * turned, lid.x, 1.0 / dot(lid, lid)));
+    float burst = max(0.0, morphFx.y);
+    mood = EACH(vec4(clamp(face.w * 0.72 + burst * 0.85 + morphFx.x * 0.32, 0.0, 1.0), burst * 0.45, clamp(morphFx.z, 0.0, 1.0), mod(5.0 * t, TURN)));
+    melt = EACH(vec4(m, sizeAlpha.y, mod(4.0 * t, TURN), mod(t, TURN)));
+    creek = EACH(creekTone(waterMerge.z, level));
+    drift = creekDrift(vec3(worldPos.x, level, worldPos.z), t, waterFlow.x);
+}
+#endif
+
+// Blades of grass and banks of snow that went under in the mist no longer hide him: where it is thick he counts as so
+// much nearer to the camera that he comes before them. Elsewhere he goes on wading through the grass.
+void comeBeforeTheMist(vec3 away) {
+    vec2 at = vec2(dot(away.xz, vec2(0.951, -0.310)) / 0.90 + 0.5, (away.y - 0.745 * dot(away.xz, vec2(0.310, 0.951))) / 0.82);
+    at = clamp(at, 0.0, 1.0);
+    float thick = mix(mix(misty.x, misty.y, at.x), mix(misty.z, misty.w, at.x), at.y);
+    vec3 toCamera = vec3(0.2486, 0.5974, 0.7626);
+    vec4 nearer = mvp * vec4(worldPos + toCamera * (2.0 * smoothstep(0.1, 0.5, thick)), 1.0);
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+}
+
 void main() {
     vec3 n = vertexPosition;
     vec3 a = normalize(cross(n, abs(n.y) > .95 ? vec3(1,0,0) : vec3(0,1,0)));
     vec3 b = cross(n,a);
-    vec3 da = surface(normalize(n+a*.005))-surface(normalize(n-a*.005));
-    vec3 db = surface(normalize(n+b*.005))-surface(normalize(n-b*.005));
-    normal = normalize(cross(da,db));
     local = n;
     shell = surface(n);
+#ifdef LITE
+    // One step to either side will do: a handheld spends more on these than on all else about a point.
+    vec3 da = surface(normalize(n+a*.005))-shell;
+    vec3 db = surface(normalize(n+b*.005))-shell;
+#else
+    vec3 da = surface(normalize(n+a*.005))-surface(normalize(n-a*.005));
+    vec3 db = surface(normalize(n+b*.005))-surface(normalize(n-b*.005));
+#endif
+    normal = normalize(cross(da,db));
     worldPos = positionTime.xyz + sizeAlpha.x * shell;
     gl_Position = mvp * vec4(worldPos, 1.);
     distanceToEye = gl_Position.w;
+    if (dot(misty, vec4(1.0)) > 0.0) {
+        comeBeforeTheMist(worldPos - positionTime.xyz);
+    }
+#ifdef LITE
+    readyForPaint();
+#endif
 }

@@ -52,7 +52,8 @@ pub struct Prompt {
 const A: &[Button] = &[Button::A];
 const B: &[Button] = &[Button::B];
 const X: &[Button] = &[Button::X];
-const SIDES: &[Button] = &[Button::Left, Button::Right];
+const Y: &[Button] = &[Button::Y];
+const PAD: &[Button] = &[Button::Up, Button::Left, Button::Down, Button::Right];
 const SHOULDERS: &[Button] = &[Button::L1, Button::R1];
 const START: &[Button] = &[Button::Start];
 const SELECT: &[Button] = &[Button::Select];
@@ -69,15 +70,18 @@ pub fn offered(hero: &Hero, story: &Story) -> Vec<Prompt> {
     let mut row = Vec::with_capacity(4);
     if story.fast_travel_open {
         if story.lit_count() >= 2 {
-            row.push(plain(SIDES, Act::Choose));
+            row.push(plain(PAD, Act::Choose));
         }
-        row.extend([plain(A, Act::Travel), plain(B, Act::Close)]);
+        if story.can_travel() {
+            row.push(plain(A, Act::Travel));
+        }
+        row.push(plain(B, Act::Close));
         return row;
     }
     if hero.paused {
         return vec![plain(SELECT, Act::LastLantern), plain(START, Act::Resume)];
     }
-    if story.cutscene.is_some() {
+    if story.is_input_locked() {
         return row;
     }
     if hero.unlocked_forms >= 2 {
@@ -87,6 +91,9 @@ pub fn offered(hero: &Hero, story: &Story) -> Vec<Prompt> {
         row.push(plain(B, Act::BackToInk));
     }
     row.push(plain(X, if hero.close { Act::LookWide } else { Act::LookCloser }));
+    if story.can_open_map() {
+        row.push(plain(Y, Act::OpenMap));
+    }
     if story.usables().iter().any(|u| u.near) {
         return row;
     }
@@ -102,7 +109,7 @@ pub fn offered(hero: &Hero, story: &Story) -> Vec<Prompt> {
 #[derive(Clone, Copy)]
 struct Slot {
     prompt: Prompt,
-    faces: [Option<Face>; 2],
+    faces: [Option<Face>; 4],
     shown: f32,
 }
 
@@ -126,11 +133,11 @@ impl Prompts {
             .into_iter()
             .map(|prompt| {
                 let face = |k: usize| prompt.buttons.get(k).and_then(|&b| controls.face(b));
-                // One directional pad stands for both of its sides.
-                let second = face(1).filter(|&other| !face(0).is_some_and(|first| is_pad(first) && is_pad(other)));
-                Slot { prompt, faces: [face(0), second], shown: 0.0 }
+                // One directional pad stands for all of its sides.
+                let faces = std::array::from_fn(|k| face(k).filter(|&one| !is_pad(one) || !(0..k).any(|j| face(j).is_some_and(is_pad))));
+                Slot { prompt, faces, shown: 0.0 }
             })
-            .filter(|slot| slot.faces != [None, None])
+            .filter(|slot| slot.faces.iter().any(Option::is_some))
             .collect();
         let step = dt * 7.0;
         for old in &mut self.slots {
@@ -211,6 +218,14 @@ impl Prompts {
         put(sheet, pictogram(act, true), P::new(start + inner - picture * 0.5, y), P::new(picture, picture), tint(INK, alpha));
     }
 }
+
+/// Hero cut out of paper, for the map; `side` is that of the whole cell.
+pub fn draw_hero_mark(sheet: Texture2D, centre: P, side: f32) {
+    put(sheet, HERO_MARK, centre, P::new(side, side), tint([255; 3], 1.0));
+}
+
+/// The cell behind the last pictogram
+const HERO_MARK: Rectangle = Rectangle { x: 576.0, y: 768.0, width: 96.0, height: 96.0 };
 
 const INK: [u8; 3] = [46, 35, 28];
 /// Room for a pictogram in the row
@@ -367,8 +382,51 @@ mod tests {
         story.lanterns_lit[1] = true;
         walk(&mut story, &mut hero, 40);
         assert!(story.prompt.alpha > 0.9 && story.prompt.act == Act::OpenMap);
+        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap]);
         assert!(story.handle_ui_input(1.0 / 60.0, press, &mut hero, &mut |_| {}));
         assert_eq!(acts(&hero, &story), [Act::Choose, Act::Travel, Act::Close]);
+    }
+
+    #[test]
+    fn the_map_opens_anywhere_once_a_lantern_burns() {
+        let (mut hero, mut story, _) = on_the_meadow();
+        let map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
+        let press = |story: &mut Story, hero: &mut Hero, input| story.handle_ui_input(1.0 / 60.0, input, hero, &mut |_| {});
+        assert!(!press(&mut story, &mut hero, map) && !story.fast_travel_open, "there is nowhere to go yet");
+        assert!(!acts(&hero, &story).contains(&Act::OpenMap));
+
+        let far = world_spec().sprites[4];
+        hero.teleport_to_xyz(far.x, far.y_hint, far.z);
+        story.lanterns_lit[0] = true;
+        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap, Act::Jump]);
+        hero.paused = true;
+        assert!(!press(&mut story, &mut hero, map) && !story.fast_travel_open, "not over the pause");
+        hero.paused = false;
+        assert!(press(&mut story, &mut hero, map) && story.fast_travel_open);
+        assert_eq!(acts(&hero, &story), [Act::Travel, Act::Close], "with one lantern there is nothing to choose");
+        assert!(press(&mut story, &mut hero, map) && !story.fast_travel_open, "the same button closes it");
+
+        // Where Hero stands already he need not travel to.
+        let hub = world_spec().lanterns[0];
+        hero.teleport_to(hub.x + 0.9, hub.z + 0.9);
+        story.near_lit_lantern = Some(0);
+        assert!(press(&mut story, &mut hero, map));
+        assert_eq!(acts(&hero, &story), [Act::Close]);
+    }
+
+    #[test]
+    fn the_whole_pad_takes_one_cap_and_the_arrow_keys_take_four() {
+        let (mut hero, mut story, _) = on_the_meadow();
+        story.lanterns_lit = [true; crate::scene::LANTERN_COUNT];
+        story.handle_ui_input(1.0 / 60.0, ActionInput { cycle_shape_pressed: true, ..Default::default() }, &mut hero, &mut |_| {});
+        for (device, caps) in [(crate::input::Device::Handheld, 1), (crate::input::Device::Keyboard, 4)] {
+            let mut controls = Controls::new();
+            controls.pretend(device);
+            let mut prompts = Prompts::default();
+            prompts.follow(&hero, &story, &controls, 1.0 / 60.0);
+            let choose = prompts.slots.iter().find(|s| s.prompt.act == Act::Choose).unwrap();
+            assert_eq!(choose.faces.iter().flatten().count(), caps, "{device:?}");
+        }
     }
 
     #[test]
@@ -444,6 +502,8 @@ mod tests {
             }
         }
         assert_eq!(pictogram(Act::Travel, true).x as usize, (2 * ACTS - 1) % 10 * 96, "one cell for each act");
+        assert_eq!((HERO_MARK.x as usize, HERO_MARK.y as usize), (2 * ACTS % 10 * 96, 480 + 2 * ACTS / 10 * 96), "the next cell");
+        assert!(painted(HERO_MARK) > 1800, "Hero's mark for the map");
         unsafe { rl::UnloadImage(image) };
     }
 }

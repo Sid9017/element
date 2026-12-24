@@ -7,10 +7,10 @@
 use super::{
     assets::Pictures,
     gouache::{sun_dir, Veil},
-    gpu::{only_upper_sides, Frustum, Material, Mesh, Texels, Triangles},
+    gpu::{flush, only_upper_sides, Frustum, Material, Mesh, Packed, Sheet, Texels, Triangles},
     jobs::{self, Job},
-    meadow::{Meadow, Plot, PlotMap, SAMPLES},
-    physics::{Environment, DX, N},
+    meadow::{Meadow, Plot, PlotMap, Stir, SAMPLES},
+    physics::{Environment, DX, N, SNAP},
     quality,
     scene::{scene, smooth, terrain, Rng, LANTERN_COUNT},
     sim::{Hero, SCALE},
@@ -49,10 +49,23 @@ const GROUND_VIEW: f32 = 108.0;
 /// Water, and leaves in the wind, leave the shape of their mesh by at most this much.
 const WAVES: f32 = 0.35;
 const MAX_CACHED_CHUNKS: usize = 40;
-/// Chunks worked out at the same time on other cores. Without other cores each one holds up the picture.
+/// Chunks worked out at the same time on other cores, and that many when nothing else is going on. Without other
+/// cores each one holds up the picture.
 const DRAFTS: usize = if jobs::THREADS { 2 } else { 1 };
+const DRAFTS_UNSEEN: usize = if jobs::THREADS { 3 } else { 1 };
 /// The picture shows ground this far around the camera target: what is missing there cannot wait.
 const IN_PICTURE: f32 = 14.0;
+
+/// How soon what is missing in the picture has to be there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Haste {
+    /// All of it at once, for a still.
+    Still,
+    /// Whatever would be missed at once, the rest while the pictures go on.
+    Seen,
+    /// Nothing at once, as clouds hide the valley. There is nothing else to draw, so more comes in with each picture.
+    Hidden,
+}
 
 /// True when chunk `(cx, cz)` touches the rendered corridor envelope around designed paths.
 pub fn is_chunk_rendered(cx: i32, cz: i32) -> bool {
@@ -103,6 +116,8 @@ impl Drop for TerrainTextures {
 
 struct TerrainChunk {
     ground: Mesh,
+    /// Light tier: the triangles of `ground`, so that the opening before Hero can be cut out of some of them.
+    sheet: Option<Sheet>,
     /// Creeks and pools; in the full tier they are part of `ground`.
     water: Option<Mesh>,
     meadow: Option<Plot>,
@@ -117,23 +132,24 @@ struct TerrainChunk {
 
 /// A chunk as another core works it out, not yet on the graphics card.
 struct ChunkDraft {
-    ground: Triangles,
-    water: Triangles,
+    ground: Packed,
+    sheet: Option<Sheet>,
+    water: Option<Packed>,
     meadow: Option<PlotMap>,
-    verge: Triangles,
-    casters: Triangles,
+    verge: Option<Packed>,
+    casters: Option<Packed>,
     unlocked_mask: u8,
 }
 
 impl ChunkDraft {
     fn upload(self, tick: u64) -> TerrainChunk {
-        let some = |triangles: Triangles| (!triangles.is_empty()).then(|| triangles.upload());
         TerrainChunk {
             ground: self.ground.upload(),
-            water: some(self.water),
+            sheet: self.sheet,
+            water: self.water.map(Packed::upload),
             meadow: self.meadow.map(PlotMap::upload),
-            verge: some(self.verge),
-            casters: some(self.casters),
+            verge: self.verge.map(Packed::upload),
+            casters: self.casters.map(Packed::upload),
             painting: None,
             last_used: tick,
             unlocked_mask: self.unlocked_mask,
@@ -158,6 +174,8 @@ pub struct Garden {
     props: Vec<Mesh>,
     chunks: HashMap<(i32, i32), TerrainChunk>,
     drafts: HashMap<(i32, i32), Job<ChunkDraft>>,
+    /// Whether nothing is missing in the picture any more. Only behind clouds it may be.
+    pub is_ready: bool,
     frame_tick: u64,
     look: Look,
     /// What `physics.rs` works out around Hero.
@@ -198,6 +216,9 @@ struct Spot {
     at: V,
     normal: V,
     worn: f32,
+    turf: f32,
+    /// From `-1` in a hollow or at the foot of a step to `1` on a crest.
+    relief: f32,
 }
 
 impl Spot {
@@ -205,7 +226,14 @@ impl Spot {
         let gx = (terrain(x + 0.45, z) - terrain(x - 0.45, z)) / 0.90;
         let gz = (terrain(x, z + 0.45) - terrain(x, z - 0.45)) / 0.90;
         let len = (gx * gx + 1.0 + gz * gz).sqrt();
-        Self { at: V::new(x, terrain(x, z), z), normal: V::new(-gx / len, 1.0 / len, -gz / len), worn: world_spec().trodden(x, z) }
+        let (y, turf) = world_spec().elevation_and_turf(x, z);
+        Self {
+            at: V::new(x, y, z),
+            normal: V::new(-gx / len, 1.0 / len, -gz / len),
+            worn: world_spec().trodden(x, z),
+            turf,
+            relief: 0.0,
+        }
     }
 
     /// How far the ground falls or rises per metre.
@@ -213,9 +241,40 @@ impl Spot {
         self.normal.x.hypot(self.normal.z) / self.normal.y
     }
 
-    /// Adds this point of a sheet of ground; `grove.frag` paints it from where it lies, its slope and its wear.
+    /// Adds this point of a sheet of ground; `grove.frag` paints it from where it lies, its slope and its wear. What
+    /// its colour lacks tells how far turf covers it (red), and whether it lies in a hollow (green) or on a crest.
     fn lay(&self, mesh: &mut Triangles) {
-        mesh.lit(self.at, self.normal, Color::WHITE, [self.worn, -0.01]);
+        let but = |share: f32| 255 - (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+        mesh.lit(self.at, self.normal, Color::new(but(self.turf), but(-self.relief), but(self.relief), 255), [self.worn, -0.01]);
+    }
+}
+
+/// Tells the points of one chunk where the ground around them is higher or lower than they are.
+fn shape(spots: &mut [Spot], [x0, z0]: [f32; 2]) {
+    const RIM: usize = 3;
+    const WIDE: usize = SAMPLES + 2 * RIM;
+    let inner = RIM..RIM + SAMPLES;
+    let heights: Vec<f32> = (0..WIDE * WIDE)
+        .map(|k| match (k % WIDE, k / WIDE) {
+            (i, j) if inner.contains(&i) && inner.contains(&j) => spots[(j - RIM) * SAMPLES + i - RIM].at.y,
+            (i, j) => terrain(x0 + (i as f32 - RIM as f32) * CHUNK_STEP, z0 + (j as f32 - RIM as f32) * CHUNK_STEP),
+        })
+        .collect();
+    // Each time the mean of a point and its neighbours. A step is hardly wider than one cell: told from the bare
+    // points, its shade would come out in beads.
+    let blur = |of: &[f32]| -> Vec<f32> {
+        let line = |k: usize| (of[k - 1] + of[k + 1]) * 0.25 + of[k] * 0.5;
+        let inside = |k: usize| (1..WIDE - 1).contains(&(k % WIDE)) && (1..WIDE - 1).contains(&(k / WIDE));
+        let mean = |k: usize| (line(k - WIDE) + line(k + WIDE)) * 0.25 + line(k) * 0.5;
+        (0..WIDE * WIDE).map(|k| if inside(k) { mean(k) } else { of[k] }).collect()
+    };
+    let fine = blur(&heights);
+    let wide = blur(&blur(&fine));
+    for (k, spot) in spots.iter_mut().enumerate() {
+        let at = (k / SAMPLES + RIM) * WIDE + k % SAMPLES + RIM;
+        let relief = ((fine[at] - wide[at]) / 0.15).clamp(-1.0, 1.0);
+        // The lanes themselves stay bright between their banks.
+        spot.relief = if relief < 0.0 { relief * (1.0 - 0.8 * spot.worn) } else { relief };
     }
 }
 
@@ -379,14 +438,15 @@ fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8) -> ChunkDraft {
     // Emit continuous crack-free ground geometry for the entire rendered chunk (whole off-route chunks
     // are already culled by `is_chunk_rendered`, so never punch mid-chunk triangle holes!).
     let mut ground = Triangles::default();
-    let spots: Vec<Spot> = (0..SAMPLES * SAMPLES)
+    let mut spots: Vec<Spot> = (0..SAMPLES * SAMPLES)
         .map(|k| Spot::at(x0 + (k % SAMPLES) as f32 * CHUNK_STEP, z0 + (k / SAMPLES) as f32 * CHUNK_STEP))
         .collect();
+    shape(&mut spots, [x0, z0]);
     spots.iter().for_each(|spot| spot.lay(&mut ground));
     ground.knit(SAMPLES, |_, _| true);
     let meadow = PlotMap::survey([x0, z0], |i, j| {
         let spot = spots[j * SAMPLES + i];
-        (spot.at.y, spot.steep(), spot.normal.dot(sun_dir()))
+        (spot.at.y, spot.steep(), spot.normal.dot(sun_dir()), spot.turf, spot.relief)
     });
 
     // Water surfaces intersecting this chunk
@@ -446,7 +506,16 @@ fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8) -> ChunkDraft {
         stand(&mut casters, lite::SHADE_REACH);
     }
 
-    ChunkDraft { ground, water, meadow, verge: verge.weld(), casters: casters.weld(), unlocked_mask }
+    let some = |triangles: Triangles, pack: fn(Triangles) -> Packed| (!triangles.is_empty()).then(|| pack(triangles));
+    ChunkDraft {
+        sheet: lite.then(|| ground.sheet()),
+        ground: ground.slim(),
+        water: some(water, Triangles::slim),
+        meadow,
+        verge: some(verge, |verge| verge.weld().slim()),
+        casters: some(casters, Triangles::shape),
+        unlocked_mask,
+    }
 }
 
 /// How far `at` lies from chunk `(kx, kz)`, `0` within it.
@@ -477,6 +546,7 @@ impl Garden {
             props: props_tri.upload_tiles(CHUNK_SIZE),
             chunks: HashMap::with_capacity(MAX_CACHED_CHUNKS),
             drafts: HashMap::new(),
+            is_ready: false,
             frame_tick: 1,
             look,
             fields: Texels::new(&vec![[0; 4]; N * N], rl::RL_TEXTURE_WRAP_CLAMP),
@@ -487,7 +557,7 @@ impl Garden {
 
     /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus, worked out on other cores, skipping
     /// far off-route chunks to save memory/CPU while guaranteeing 100% full-screen coverage!
-    pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, force_all_near: bool) {
+    pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, haste: Haste) {
         self.frame_tick += 1;
         let cx = (focus.x / CHUNK_SIZE).floor() as i32;
         let cz = (focus.z / CHUNK_SIZE).floor() as i32;
@@ -515,6 +585,7 @@ impl Garden {
         }
 
         let mut urgent = Vec::new();
+        self.is_ready = true;
         for (_, kx, kz) in needed {
             let key = (kx, kz);
             let missing = match self.chunks.get_mut(&key) {
@@ -528,8 +599,9 @@ impl Garden {
                 None => true,
             };
             let in_picture = distance_to_chunk(focus, kx, kz) <= IN_PICTURE;
-            let at_once = force_all_near || (missing && in_picture);
-            if at_once || self.drafts.len() < DRAFTS {
+            let at_once = haste == Haste::Still || (haste == Haste::Seen && missing && in_picture);
+            self.is_ready &= at_once || !(missing && in_picture);
+            if at_once || self.drafts.len() < if haste == Haste::Hidden { DRAFTS_UNSEEN } else { DRAFTS } {
                 self.drafts.entry(key).or_insert_with(|| Job::start(move || draft_chunk(kx, kz, unlocked_mask)));
             }
             if at_once {
@@ -548,6 +620,9 @@ impl Garden {
                 self.chunks.get_mut(&key).expect("it was just put in").painting = Some(painting.renewed());
             }
         }
+
+        let plot = |key| self.chunks.get(&key).and_then(|chunk| chunk.meadow.as_ref());
+        self.is_ready &= self.meadow.tend((focus.x, focus.z), haste, plot);
 
         // LRU eviction beyond MAX_CACHED_CHUNKS
         while self.chunks.len() > MAX_CACHED_CHUNKS {
@@ -615,6 +690,7 @@ impl Garden {
             (c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]),
             (c"waterFlow", [env.water_flow, env.breeze_intensity(), 0., 0.]),
             (c"view", [x, z, width * 0.5, height * 0.5]),
+            (c"uPixel", gouache.pixel()),
         ];
         uniforms.extend(veil.uniforms(hero, 1.0));
         uniforms.extend(gouache.opening.uniforms());
@@ -622,17 +698,17 @@ impl Garden {
         self.meadow.bend(&env.tread);
 
         // 1. What stands on the ground: the meadow, landmarks & alpine pines, whatever stands beside nearby lanes
-        let near = self.chunks_near(cam_target, GROUND_VIEW);
         let light = match &self.look {
             Look::Full { light, .. } => light,
             Look::Lite(lite) => {
-                let plots = near.filter_map(|ch| Some((ch.meadow.as_ref()?, ch.painting()?.id)));
-                self.meadow.draw(plots, (x, z), &uniforms, gouache.light_vp, &[(c"uFields", self.fields.id)]);
-                return self.draw_lite(lite, &uniforms, cam_target, &gouache.opening);
+                let painting = |key| Some(self.chunks.get(&key)?.painting()?.id);
+                let stir = Stir { hero, env, lanterns: [gouache.lantern0, gouache.lantern1], opening: &gouache.opening };
+                self.meadow.draw_lite((x, z), painting, &uniforms, self.fields.id, &stir);
+                return self.draw_lite(lite, &uniforms, cam_target, [hero.x, hero.z, hero.height], &gouache.opening);
             }
         };
-        let plots = near.filter_map(|ch| Some((ch.meadow.as_ref()?, gouache.shadow_tex_id())));
-        self.meadow.draw(plots, (x, z), &uniforms, gouache.light_vp, &[(c"uFields", self.fields.id)]);
+        let plots = self.chunks_near(cam_target, GROUND_VIEW).filter_map(|ch| ch.meadow.as_ref());
+        self.meadow.draw(plots, (x, z), &uniforms, gouache.light_vp, &[(c"uShadow", gouache.shadow_tex_id()), (c"uFields", self.fields.id)]);
         light.set_mat(c"lightVP", gouache.light_vp);
         light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
         self.bind_paints(light);
@@ -668,7 +744,7 @@ impl Garden {
     /// Call `draw` last, so that no ground is painted under props either.
     pub fn lay_ground_depth(&self, hero: &Hero, cam_pos: V, cam_target: V, veil: Veil) {
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlColorMask(false, false, false, false);
             self.draw_ground_depth(hero, cam_pos, cam_target, veil, 1.0);
             rl::rlColorMask(true, true, true, true);
@@ -880,7 +956,7 @@ mod tests {
             for dj in -2..=2 {
                 for di in -2..=2 {
                     let spot = Spot::at(gx + di as f32 * 0.60, gz + dj as f32 * 0.60);
-                    let grown = crate::meadow::growth(spot.at.x, spot.at.z, spot.at.y, spot.steep());
+                    let grown = crate::meadow::growth(spot.at.x, spot.at.z, spot.at.y, spot.steep(), spot.turf);
                     if grown.length > 0.15 && grown.worn <= 0.62 {
                         grass_hits += 1;
                     }
@@ -907,7 +983,7 @@ mod tests {
                 }
                 seen += 1;
                 let spot = Spot::at(x, z);
-                let grown = crate::meadow::growth(x, z, spot.at.y, spot.steep());
+                let grown = crate::meadow::growth(x, z, spot.at.y, spot.steep(), spot.turf);
                 let kind = ws.sample_trails(x, z).2;
                 let stone_steps = clear < 0.0 && matches!(kind, TrailKind::NorthFinale | TrailKind::MountainIceRamp);
                 let pool = (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 6.5;

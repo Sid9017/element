@@ -1,5 +1,8 @@
 // Light tier, vertex shaders: light and air are worked out per vertex and handed on as `color * gain + glow`.
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
+uniform mat4 mvp;
+uniform vec4 uPixel;    // metres one pixel covers a metre before the camera; one over the square of how far `mvp`
+                        // draws things out sideways and upwards
 uniform vec4 view;      // xy = what the camera looks at
 uniform vec4 player;    // hero.x, hero.z, hero.height, hero.time
 uniform vec4 uLantern0; // xyz = where, w = how bright
@@ -26,6 +29,16 @@ void haze(vec3 at, inout vec3 gain, inout vec3 glow) {
 vec3 daylight(float facing) {
     vec3 light = mix(vec3(0.42, 0.58, 0.72), vec3(1.02, 0.99, 0.91), smoothstep(-0.14, 0.30, facing));
     return mix(light, vec3(1.12, 1.08, 0.95), smoothstep(0.48, 0.84, facing) * 0.28);
+}
+
+// How many metres one pixel covers, as a power of 2, on a surface that faces `normal`: so fine a texture has to be
+// there. In the pixel shader neighbours may take different branches, and then no texture can tell by itself.
+// To be called once `gl_Position` is known, by what stands in the valley as it is.
+float fineness(vec3 normal) {
+    vec3 facing = (mvp * vec4(normal, 0.0)).xyw; // to the right, up, and away from the camera
+    facing *= facing;
+    float slant = max(facing.x * uPixel.y, facing.y * uPixel.z) / max(facing.z, 0.03);
+    return log2(gl_Position.w * uPixel.x) + 0.5 * log2(1.0 + slant);
 }
 
 #ifdef CUT

@@ -1,10 +1,15 @@
 //! Fixed-angle 3D fluid character & Chapter 1 winding single-spine valley for Elements.
 mod actor;
 mod assets;
+mod atlas;
+mod beat;
 mod boulder;
+mod chip;
 /// A browser cannot ask for the film, and its scenery would more than double the download.
 #[cfg(not(target_os = "emscripten"))]
 mod cinema;
+mod crossing;
+mod depot;
 mod encounters;
 mod flat;
 mod garden;
@@ -43,9 +48,10 @@ mod world_spec;
 mod wpe;
 
 use input::{ActionInput, Controls};
+use pace::Part;
 use raylib_sys::{self as rl, ConfigFlags as F};
 use save::Save;
-use sim::Hero;
+use sim::{Form, Hero};
 use std::ffi::CString;
 use story::Story;
 #[cfg(test)]
@@ -62,7 +68,28 @@ fn align_input(mut action: ActionInput) -> ActionInput {
     action
 }
 
-/// Draws a whole frame, which `EndDrawing` then brings to the screen.
+/// What is left for Hero of what was pressed, once the map and the lanterns have taken theirs.
+fn left_for_hero(dt: f32, raw: ActionInput, hero: &mut Hero, story: &mut Story, play: &mut impl FnMut(sound::Sfx)) -> ActionInput {
+    let over_map = story.fast_travel_open;
+    if story.handle_ui_input(dt, raw, hero, play) || story.is_input_locked() {
+        // On the map that button closes the map.
+        return ActionInput { pause_pressed: raw.pause_pressed && !over_map, ..Default::default() };
+    }
+    align_input(ActionInput { restart_pressed: false, ..raw })
+}
+
+/// Hero goes on by `dt`, with the air and the water around him. While the valley holds still only what the wind moves
+/// goes on moving.
+fn go_on(dt: f32, hero: &mut Hero, env: &mut Environment, story: &Story, action: ActionInput, play: impl FnMut(sound::Sfx)) {
+    if story.holds_still() {
+        hero.time += dt;
+        return;
+    }
+    hero.extra_floor = story.dynamic_floor_for_hero(hero);
+    env.step(dt, hero, action, play);
+}
+
+/// Draws a whole frame, which `EndDrawing` then brings to the screen. Returns whether the valley was painted for it.
 fn draw(
     hero: &Hero,
     env: &Environment,
@@ -77,7 +104,11 @@ fn draw(
     veil: &mut gouache::Veil,
     dt: f32,
     capture: Option<&str>,
-) {
+) -> bool {
+    // Behind closed clouds there is nothing to see, and a handheld need not paint what lies still under the map.
+    let hidden = story.crossing.is_closed();
+    let lite = quality::lite();
+    let paints = !hidden && !(lite && story.fast_travel_open && capture.is_none());
     unsafe {
         let w = rl::GetScreenWidth().max(1) as f32;
         let h = rl::GetScreenHeight().max(1) as f32;
@@ -87,66 +118,76 @@ fn draw(
 
         let dir = story.camera_directive(hero);
         let view = View::of(dir.target, dir.zoom, w / h);
-        let hidden = gouache.hero_occlusion_target(hero, view.usual_place());
-        let veil_step = if capture.is_some() { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
-        veil.follow(view.veil(hidden, *veil), veil_step);
+        let behind = gouache.hero_occlusion_target(hero, view.usual_place());
+        let veil_step = if capture.is_some() || hidden { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
+        veil.follow(view.veil(behind, *veil), veil_step);
         let veil = *veil;
         let (cam, view_h) = (view.camera(veil.back), view.height);
-        garden.update_streaming(cam.target, story.encounters.unlocked_platforms, capture.is_some());
+        let mist = paints.then(|| mist::gather(hero, &view, cam.position, w / h, veil));
+        pace::lap(Part::Picture);
+        let haste = match () {
+            _ if capture.is_some() => garden::Haste::Still,
+            _ if hidden => garden::Haste::Hidden,
+            _ => garden::Haste::Seen,
+        };
+        garden.update_streaming(cam.target, story.encounters.unlocked_platforms, haste);
+        pace::lap(Part::Land);
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
         gouache.prepare_frame(cam.target, hero, story);
-        let lite = quality::lite();
         if lite {
-            garden.paint(gouache, cam.target, capture.is_some());
-        } else {
+            garden.paint(gouache, cam.target, haste);
+        } else if paints {
             gouache.render_shadow_pass(cam.target, garden);
             gouache.render_gbuf_pass(cam, hero, veil, garden);
         }
 
         // PASS 3: Full 3D Matte Gouache world pass (560m chunked LOD terrain, grass, Tripo GLBs, story, water FX, hero, petals/snow)
-        let use_tripo = gouache.has_tripo_props();
-        gouache.begin_scene_pass(cam, hero, veil);
-        if !lite {
-            garden.lay_ground_depth(hero, cam.position, cam.target, veil);
+        if let Some(mist) = mist {
+            let use_tripo = gouache.has_tripo_props();
+            gouache.begin_scene_pass(cam, hero, veil);
+            if !lite {
+                garden.lay_ground_depth(hero, cam.position, cam.target, veil);
+            }
+            gouache.draw_tripo_props(cam.position, cam.target, hero, veil, hero.time);
+            garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil);
+            story.draw(hero, cam.target, use_tripo);
+            water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
+            // Hero comes after the mist, so that it never veils him however close to the cut he stands.
+            let misty = mist::draw(mist, veil);
+            actor.draw(hero, env, cam.position, misty);
+            vfx_fx.draw(hero, env, story, cam.position, cam.target);
+            garden::petals(hero, env, cam.position);
+            // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
+            if veil.is_open() && !lite {
+                gouache.draw_veil(hero, cam, veil, |gouache, pass| {
+                    garden.draw_cutout_overlay(hero, cam.position, cam.target, veil, pass);
+                    gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, veil, pass, hero.time);
+                });
+            }
+            gouache.end_scene_pass();
         }
-        gouache.draw_tripo_props(cam.position, cam.target, hero, veil, hero.time);
-        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil);
-        story.draw(hero, cam.target, use_tripo);
-        water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
-        actor.draw(hero, env, cam.position);
-        mist::draw(hero, &view, cam.position, w / h, veil);
-        vfx_fx.draw(hero, env, story, cam.position, cam.target);
-        garden::petals(hero, env, cam.position);
-        // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
-        if veil.is_open() && !lite {
-            gouache.draw_veil(hero, cam, veil, |gouache, pass| {
-                garden.draw_cutout_overlay(hero, cam.position, cam.target, veil, pass);
-                gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, veil, pass, hero.time);
-            });
-        }
-        gouache.end_scene_pass();
 
         // PASS 4: Matte Gouache Storybook post-process (delicate micro-silhouette + vignette + ACES) + sharp HUD
         rl::BeginDrawing();
         rl::ClearBackground(rl::Color::BLACK);
-        gouache.present_post_pass(dpi_scale);
-        if cfg!(target_os = "macos") {
-            hud::draw(hero, story, hud_assets, prompts, cam, rw, rh, dpi_scale);
-            hud::draw_fast_travel(story, hud_assets, prompts, hero.time, rw, rh);
-        } else {
-            hud::draw(hero, story, hud_assets, prompts, cam, w, h, 1.0);
-            hud::draw_fast_travel(story, hud_assets, prompts, hero.time, w, h);
+        if !hidden {
+            let (w, h) = if cfg!(target_os = "macos") { (rw, rh) } else { (w, h) };
+            gouache.present_post_pass(dpi_scale);
+            hud::draw(hero, story, hud_assets, prompts, cam, w, h, dpi_scale);
+            hud::draw_fast_travel(hero, story, hud_assets, prompts, w, h);
         }
+        hud::draw_clouds(story, hud_assets, hero.time, w, h);
         if let Some(path) = capture {
             let file = CString::new(path).unwrap();
-            rl::rlDrawRenderBatchActive();
+            gpu::flush();
             let image = rl::LoadImageFromScreen();
             let saved = rl::ExportImage(image, file.as_ptr());
             rl::UnloadImage(image);
             assert!(saved, "could not export {path}");
         }
     }
+    paints
 }
 
 #[cfg(not(target_os = "emscripten"))]
@@ -214,6 +255,7 @@ fn main() {
         println!("element 3d check passed: moved to x={:.2}.", hero.x);
         return;
     }
+    quality::tune_driver();
     #[cfg(not(target_os = "emscripten"))]
     if std::env::args().any(|arg| arg == "--film") {
         cinema::run();
@@ -288,6 +330,8 @@ fn main() {
         // The sounds are composed on other cores while this one loads the pictures.
         let score = audio.then(|| jobs::Job::start(sound::compose));
         let mut controls = Controls::new();
+        let _gatherer = gpu::Gatherer::new();
+        let _depot = depot::Keeper::open();
         let mut gouache = gouache::GouachePipeline::new();
         let hud_assets = hud::HudAssets::load();
         let mut prompts = prompts::Prompts::default();
@@ -325,8 +369,6 @@ fn main() {
                     "hub" | "ring" => {
                         hero.teleport_to(0.0, 2.8);
                         story.encounters.sprites[0].rescued = true;
-                        story.encounters.sprites[0].delivered = false;
-                        story.encounters.warp_following_sprites_to(hero.x, hero.floor(), hero.z);
                         story.hud_droplet.sync_count(story.encounters.rescued_count());
                         story.skip_opening(&hero);
                     }
@@ -339,7 +381,6 @@ fn main() {
                         hero.teleport_to(0.0, 2.6);
                         for i in 0..4 {
                             story.encounters.sprites[i].rescued = true;
-                            story.encounters.sprites[i].delivered = true;
                         }
                         story.hud_droplet.sync_count(4);
                         story.encounters.sprites[4].rescued = true;
@@ -354,7 +395,6 @@ fn main() {
                         story.encounters.water_mother_awakened = true;
                         for i in 0..world_spec::SPRITE_TOTAL {
                             story.encounters.sprites[i].rescued = true;
-                            story.encounters.sprites[i].delivered = true;
                         }
                         story.hud_droplet.sync_count(world_spec::SPRITE_TOTAL);
                         story.skip_opening(&hero);
@@ -367,7 +407,6 @@ fn main() {
                         story.encounters.water_mother_awakened = true;
                         for i in 0..world_spec::SPRITE_GOAL {
                             story.encounters.sprites[i].rescued = true;
-                            story.encounters.sprites[i].delivered = true;
                         }
                         story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                         story.skip_opening(&hero);
@@ -383,15 +422,14 @@ fn main() {
                         story.fast_travel_cursor = 2;
                         // Simulate mid-game exploration: Hub + East Foothill -> Mid-Camp -> Snow Peak cleared,
                         // while West Creek, NW Silvergrass Ruins & North Waterfall remain shrouded in mist!
-                        story.reveal_map_uv(story::MAP_LANTERN_UV[0].0, story::MAP_LANTERN_UV[0].1, 0.19);
+                        story.reveal_map_uv(atlas::MAP_LANTERN_UV[0].0, atlas::MAP_LANTERN_UV[0].1, 0.19);
                         story.reveal_map_uv(0.62, 0.68, 0.13);
                         story.reveal_map_uv(0.70, 0.56, 0.14);
-                        story.reveal_map_uv(story::MAP_LANTERN_UV[1].0, story::MAP_LANTERN_UV[1].1, 0.19);
+                        story.reveal_map_uv(atlas::MAP_LANTERN_UV[1].0, atlas::MAP_LANTERN_UV[1].1, 0.19);
                         story.reveal_map_uv(0.77, 0.34, 0.14);
-                        story.reveal_map_uv(story::MAP_LANTERN_UV[2].0, story::MAP_LANTERN_UV[2].1, 0.19);
+                        story.reveal_map_uv(atlas::MAP_LANTERN_UV[2].0, atlas::MAP_LANTERN_UV[2].1, 0.19);
                         for i in [0, 1, 2, 4, 5, 11] {
                             story.encounters.sprites[i].rescued = true;
-                            story.encounters.sprites[i].delivered = true;
                         }
                         story.encounters.sprites[3].rescued = true;
                         story.hud_droplet.sync_count(7);
@@ -405,6 +443,25 @@ fn main() {
                         story.fast_travel_open = true;
                         story.fast_travel_cursor = 0;
                         story.skip_opening(&hero);
+                    }
+                    // From the hub to the source in the west: the clouds close, and part from about frame 30 on
+                    "travel" => {
+                        hero.teleport_to(0.0, 2.8);
+                        story.skip_opening(&hero);
+                        (story.lanterns_lit[0], story.lanterns_lit[3]) = (true, true);
+                        story.fast_travel_open = true;
+                        story.fast_travel_cursor = 3;
+                        story.crossing.begin(crossing::Leap::Lantern(3));
+                    }
+                    // The last droplet is collected on the summit, and the Water Spirit Mother wakes far below.
+                    "mother_wakes" => {
+                        let l2 = ws.lanterns[2];
+                        hero.teleport_to_xyz(l2.x - 1.8, l2.y + 0.5, l2.z + 2.2);
+                        story.skip_opening(&hero);
+                        for i in 0..world_spec::SPRITE_GOAL {
+                            story.encounters.sprites[i].rescued = true;
+                        }
+                        story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                     }
                     "east_alpine" => {
                         // East Band 3 Alpine Gold Ridge (~66m altitude) slope & dense golden grass audit!
@@ -485,9 +542,21 @@ fn main() {
                     }
                 }
             }
+            // `HERO_FORM=water`: the form he takes in the first frame. `HERO_FORM=fire,ink`: and in frame 60 the next
+            let forms: Vec<Form> = std::env::var("HERO_FORM").map_or_else(|_| vec![], |list| list.split(',').map(|form| match form {
+                "ink" => Form::Ink,
+                "water" => Form::Water,
+                "wind" => Form::Wind,
+                "fire" => Form::Fire,
+                "stone" => Form::Earth,
+                _ => panic!("HERO_FORM=ink, water, wind, fire or stone expected, got {form}"),
+            }).collect());
             let mut veil = gouache::Veil::default();
             let sequence = path.contains("{frame}");
             for i in 0..=frame {
+                if let Some(&form) = forms.get(i / 60).filter(|_| i % 60 == 0) {
+                    hero.switch_form(form, false);
+                }
                 let raw = replay.map_or_else(Default::default, |f| f(i));
                 let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
                 let action = if story.is_input_locked() {
@@ -495,8 +564,7 @@ fn main() {
                 } else {
                     align_input(raw)
                 };
-                hero.extra_floor = story.dynamic_floor_for_hero(&hero);
-                env.step(1. / 60., &mut hero, action, |_| {});
+                go_on(1. / 60., &mut hero, &mut env, &story, action, |_| {});
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 prompts.follow(&hero, &story, &controls, 1. / 60.);
                 if sequence && i % 2 == 0 {
@@ -514,12 +582,33 @@ fn main() {
             let mut framebuffer = unsafe { (rl::GetScreenWidth(), rl::GetScreenHeight()) };
             let mut tick = 0;
             let mut veil = gouache::Veil::default();
-            let (mut pace, mut diary, mut work) = (pace::Pace::default(), pace::Diary::default(), 0.0);
+            // On a handheld there is one screen, and its beat tells when a picture is due.
+            let refreshes = if kms { unsafe { rl::GetMonitorRefreshRate(0) } } else { 0 };
+            let refreshes = if refreshes > 0 { refreshes } else { 60 };
+            let mut beat = if quality::lite() { beat::find() } else { None };
+            let mut trust = beat::Trust::default();
+            // It takes both to know whether a picture is in time.
+            let chip = if beat.is_some() { chip::Chip::find() } else { None };
+            let mut orders = chip::Orders::default();
+            let mut pace = if chip.is_some() { pace::Pace::with_loads(refreshes) } else { pace::Pace::on(refreshes) };
+            let (mut diary, mut work) = (pace::Diary::default(), 0.0);
+            // Whether the last picture tells how long the valley takes to paint
+            let mut telling = true;
             if quality::paced() {
-                println!("pace: ready after {:.1} s", begun.elapsed().as_secs_f32());
+                gouache.scale = pace.step().scale;
+                if chip.is_some() {
+                    gouache.keep_targets(pace::Pace::scales());
+                }
+                let known = if beat.is_some() { format!("{refreshes} Hz") } else { "not known".into() };
+                let loads = if chip.is_some() { "known" } else { "not known" };
+                println!("pace: ready after {:.1} s; the beat of the screen: {known}; the loads of the chip: {loads}", begun.elapsed().as_secs_f32());
             }
+            // A screen that keeps its beat says itself when the next picture is due.
+            let timer = |beat: bool, fps: i32| aim_at(if beat { 0 } else { fps });
+            timer(beat.is_some(), pace.step().fps);
             while let Some(took) = next_frame(pace.step().fps) {
-                let started = std::time::Instant::now();
+                pace::lap(Part::Screen);
+                let (started, begins) = (std::time::Instant::now(), chip::now());
                 #[cfg(target_os = "emscripten")]
                 {
                     let next = page::size();
@@ -528,15 +617,28 @@ fn main() {
                         framebuffer = next;
                     }
                 }
-                if quality::paced() {
+                while let Some(load) = orders.next_done() {
+                    pace.drew(load);
+                    diary.drew(load);
+                }
+                if quality::paced() && telling {
+                    pace.worked(work);
                     if let Some(step) = pace.note(took) {
                         gouache.scale = step.scale;
-                        aim_at(step.fps);
+                        timer(beat.is_some(), step.fps);
                         println!("pace: from now on {} fps at {} of the screen's sharpness", step.fps, step.scale);
                     }
+                    diary.spent(took, pace::laps());
                     if let Some(line) = diary.note(took, work) {
                         let step = pace.step();
                         println!("pace: {line} ({} fps at {}, Hero at {:.0},{:.0})", step.fps, step.scale, hero.x, hero.z);
+                        if trust.look_again(beat.is_some()) {
+                            beat = beat::find();
+                            if beat.is_some() {
+                                timer(true, step.fps);
+                                println!("pace: the screen keeps its beat again");
+                            }
+                        }
                     }
                 }
                 let dt = took.clamp(0., 0.05);
@@ -554,35 +656,17 @@ fn main() {
                     replay = None;
                 }
                 if input.restart_pressed {
-                    // Restart cleanly at the most recently ignited Stone Lantern checkpoint!
-                    story.respawn_at_checkpoint(&mut hero);
-                    if all_forms {
-                        hero.unlocked_forms = 5;
-                        hero.hud_brush_span = 5.0;
-                    }
+                    story.return_to_checkpoint();
                 }
                 let raw = replay.map_or(input, |f| f(tick));
                 let dt = if replay.is_some() { 1. / 60. } else { dt };
 
-                let ui_consumed = story.handle_ui_input(dt, raw, &mut hero, &mut |effect| {
+                let action = left_for_hero(dt, raw, &mut hero, &mut story, &mut |effect| {
                     if let Some(sound) = &sounds {
                         sound.play(effect);
                     }
                 });
-
-                let action = if ui_consumed || story.is_input_locked() {
-                    ActionInput {
-                        pause_pressed: raw.pause_pressed,
-                        ..Default::default()
-                    }
-                } else {
-                    align_input(ActionInput {
-                        restart_pressed: false,
-                        ..raw
-                    })
-                };
-                hero.extra_floor = story.dynamic_floor_for_hero(&hero);
-                env.step(dt, &mut hero, action, |effect| {
+                go_on(dt, &mut hero, &mut env, &story, action, |effect| {
                     if let Some(sound) = &sounds {
                         sound.play(effect);
                     }
@@ -608,13 +692,34 @@ fn main() {
                 prompts.follow(&hero, &story, &controls, dt);
                 // The first picture finds everything in its place.
                 let settle = if tick == 0 { 1.0 } else { dt };
-                draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, settle, None);
+                pace::lap(Part::World);
+                let painted = draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, settle, None);
+                let was_telling = std::mem::replace(&mut telling, painted && story.crossing.cover() == 0.0);
+                if telling && !was_telling {
+                    pace.moved();
+                }
+                story.crossing.ready = garden.is_ready;
+                pace::lap(Part::Picture);
                 work = started.elapsed().as_secs_f32();
+                let step = pace.step();
+                if let Some(screen) = beat.as_mut() {
+                    // The graphics chip gets on with the picture meanwhile.
+                    gpu::begin();
+                    if let Some(receipt) = chip.as_ref().filter(|_| telling).and_then(chip::Chip::receipt) {
+                        orders.add(begins, chip::now(), step.scale, receipt);
+                    }
+                    if !screen.wait((refreshes as f32 / step.fps as f32).round().max(1.0) as u32) {
+                        beat = None;
+                        timer(false, step.fps);
+                        println!("pace: the screen does not keep its beat, from now on a timer does");
+                    }
+                }
                 unsafe { rl::EndDrawing() };
                 #[cfg(target_os = "emscripten")]
                 if tick == 0 {
                     page::playing();
                 }
+                depot::Keeper::next_picture();
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
