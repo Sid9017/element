@@ -57,23 +57,28 @@ entry = "index.html"
 
 [[controls]]
 button = "dpad"
-action = "Move across the valley, meadow, and creek"
-actions = { zh-CN = "在山谷草地与浅溪中移动" }
+action = "Move across the valley; pick a lantern on the map"
+actions = { zh-CN = "在山谷草地与浅溪中移动 / 在地图上选石灯" }
 
 [[controls]]
 button = "a"
-action = "Jump, double jump, light lanterns, work levers, confirm"
-actions = { zh-CN = "跳跃 / 二段跳 / 跳顶敌人 / 点亮石灯 / 撬动机关 / 打开地图 / 确认" }
+action = "Jump, light lanterns, work levers, travel by map"
+actions = { zh-CN = "跳跃 / 二段跳 / 跳顶敌人 / 点亮石灯 / 撬动机关 / 传送到选中的石灯" }
 
 [[controls]]
 button = "b"
-action = "Return to Origin Ink form or close fast-travel"
-actions = { zh-CN = "退回原初黑质形态 / 关闭石灯传送" }
+action = "Return to Origin Ink form or close the map"
+actions = { zh-CN = "退回原初黑质形态 / 关闭地图" }
 
 [[controls]]
 button = "x"
 action = "Toggle close-up camera"
 actions = { zh-CN = "切换近景视角" }
+
+[[controls]]
+button = "y"
+action = "Open or close the map, once a lantern burns"
+actions = { zh-CN = "打开 / 关闭地图（点亮任一石灯后）" }
 
 [[controls]]
 button = "l"

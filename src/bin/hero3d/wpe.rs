@@ -2759,16 +2759,15 @@ mod tests {
         assert_eq!(hero.unlocked_forms, 1, "Hero begins Chapter 1 with Origin Ink only");
         assert!(!story.encounters.water_mother_awakened);
 
-        // Rescue 8 sprites and bring them back to the Central Sanctuary Pool
+        // Collect enough sprites, 3 or more in each wing
         for i in 0..SPRITE_GOAL {
             story.encounters.sprites[i].rescued = true;
-            story.encounters.sprites[i].delivered = false;
         }
         hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.0);
-        for _ in 0..30 {
+        for _ in 0..90 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
-        assert!(story.encounters.water_mother_awakened, "Delivering >= 8 Water Sprites must awaken Water Spirit Mother");
+        assert!(story.encounters.water_mother_awakened, "Collecting >= 12 Water Sprites must awaken Water Spirit Mother");
         assert!(hero.unlocked_forms >= 2, "Awakening Water Spirit Mother must unlock Form::Water!");
         assert_eq!(hero.form, Form::Water, "Hero should morph into Water form upon receiving the skill");
 
@@ -2798,7 +2797,7 @@ mod tests {
         story2.restore_from_save(&reloaded, Some(&mut hero2));
         assert!(story2.encounters.water_mother_awakened);
         assert!(hero2.unlocked_forms >= 2);
-        assert_eq!(story2.encounters.delivered_count(), SPRITE_GOAL);
+        assert_eq!(story2.encounters.rescued_count(), SPRITE_GOAL);
         assert!(story2.lanterns_lit[0] && story2.lanterns_lit[2]);
         assert!((story2.encounters.burr_buds[0].x - saved_bud.x).abs() < 0.02);
         assert_eq!(story2.encounters.sprites.len(), SPRITE_TOTAL);

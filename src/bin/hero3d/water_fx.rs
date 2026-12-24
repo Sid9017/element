@@ -2,7 +2,7 @@
 //! and West Gorge Wooden Waterwheel cascade.
 use super::{
     garden::{rgb, tint},
-    gpu::{grain, Material, Mesh, Triangles},
+    gpu::{flush, grain, Frustum, Material, Mesh, Triangles},
     quality,
     scene::{terrain, CASCADE_PLUNGE, GATE_POS, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WHEEL_PLUNGE},
     sim::Hero,
@@ -107,8 +107,14 @@ impl WaterFx {
             draw_west_waterwheel(wheel_spin);
         }
 
+        let sight = Frustum::current();
+        let seen = |mesh: &&Mesh| sight.sees(mesh, 0.0);
+        let [foam, ribbons, curtain] = [&self.plunge_foam, &self.ribbons, &self.gate_curtain].map(|mesh| Some(mesh).filter(seen));
+        if foam.or(ribbons).or(curtain).is_none() {
+            return;
+        }
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
             rl::rlDisableDepthMask();
         }
@@ -116,16 +122,20 @@ impl WaterFx {
         if quality::lite() {
             self.mat.bind_texture_slot(c"uNoise", 1, grain());
         }
-        self.mat.set(c"timeFlow", [t, 0.55 + 0.45 * flow, flow, 1.0]);
-        self.mat.draw(&self.plunge_foam);
-        self.mat.set(c"timeFlow", [t, 0.55 + 0.45 * flow, flow, 0.0]);
-        self.mat.draw(&self.ribbons);
         // Gate water-curtain softens slightly when Hero is in Water form to visually invite gliding right through!
         let curtain_alpha = if hero.form == super::sim::Form::Water { 0.48 } else { 0.92 };
-        self.mat.set(c"timeFlow", [t, 0.65, curtain_alpha, 0.0]);
-        self.mat.draw(&self.gate_curtain);
+        for (mesh, run) in [
+            (foam, [t, 0.55 + 0.45 * flow, flow, 1.0]),
+            (ribbons, [t, 0.55 + 0.45 * flow, flow, 0.0]),
+            (curtain, [t, 0.65, curtain_alpha, 0.0]),
+        ] {
+            if let Some(mesh) = mesh {
+                self.mat.set(c"timeFlow", run);
+                self.mat.draw(mesh);
+            }
+        }
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();
         }

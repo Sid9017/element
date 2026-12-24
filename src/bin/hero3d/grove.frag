@@ -283,7 +283,8 @@ vec3 groundLight(vec3 N, float sunVis) {
     float alpineCool = smoothstep(72.0, 96.0, world.y);
     vec3 shadowTint = mix(vec3(0.54, 0.66, 0.69), vec3(0.72, 0.82, 0.93), alpineCool);
     vec3 gLight = mix(shadowTint, mix(vec3(1.01, 0.99, 0.91), vec3(1.00, 1.02, 1.05), alpineCool), lit);
-    return mix(gLight, vec3(1.06, 1.06, 1.02), topSun * 0.16);
+    // Hollows and the feet of steps are darker, crests lighter: one sees at once where the ground rises.
+    return mix(gLight, vec3(1.06, 1.06, 1.02), topSun * 0.16) * (1.0 - vec3(0.36, 0.30, 0.24) * wave.y + 0.18 * wave.z);
 }
 
 // The colour of the ground, from bottom to top: the painted blades of the meadow, trodden earth on the lanes,
@@ -331,14 +332,15 @@ vec3 groundPaint(vec3 N, out float kind) {
 
     // Triplanar hand-painted mossy cliff strata on EVERY slope & cliff wall (eliminates flat bare slopes!)
     float strataNoise = noise(p * 0.35 + vec2(world.y * 0.25, -world.y * 0.18));
-    float cliffMask = smoothstep(0.82, 0.70, slopeY + (strataNoise - 0.5) * 0.08) * (1.0 - earthMask * 0.7);
+    // but the grassy steps beside the lanes. `wave.x`: how far turf covers the ground there.
+    float cliffMask = smoothstep(0.82, 0.70, slopeY + 0.42 * wave.x + (strataNoise - 0.5) * 0.08) * (1.0 - earthMask * 0.7);
     vec3 rockTinted = mix(cliffTex, cliffTex * vec3(0.82, 0.89, 0.98), smoothstep(56.0, 88.0, world.y) * 0.52);
     groundPig = mix(groundPig, rockTinted, cliffMask);
 
     // High-altitude hand-painted snow blanket & pale-cyan glacial ice veins
     float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
     float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
-                   * smoothstep(0.42, 0.78, slopeY + (snowNoise - 0.45) * 0.25);
+                   * smoothstep(0.42, 0.78, slopeY + 0.42 * wave.x + (snowNoise - 0.45) * 0.25);
     float iceVein = smoothstep(93.0, 102.0, world.y) * smoothstep(0.62, 0.86, sin(p.x * 0.22 + p.y * 0.19) * 0.5 + 0.5);
     groundPig = mix(groundPig, snowTex, snowMask);
     groundPig = mix(groundPig, mix(snowTex, vec3(0.74, 0.92, 0.99), 0.38), iceVein * 0.55);

@@ -11,31 +11,20 @@ uniform sampler2D uMap;    // ground height, blade length, wear (> 0) or silverg
 uniform sampler2D uPlots;  // tone, tallness, raggedness, flowers
 uniform sampler2D uFields; // `physics.rs`: height of the water, moisture, charred, heat
 uniform sampler2D uTread;  // `tread.rs`: lean of the tips, trodden down, flash
-#ifdef LITE
-uniform sampler2D uPainting; // the ground under the grass in sun and shade (`lite.rs`)
-#else
 uniform WHOLE sampler2D uShadow;
-#endif
 uniform vec4 grid;         // size, spacing, contact radius, surface elevation
 uniform vec4 uGridOrigin;
 uniform vec4 player;       // hero.x, hero.z, hero.height, hero.time
 uniform vec4 forms;
 uniform vec4 waterFlow;    // y: breeze
 uniform vec4 camPos;
-uniform vec4 view;         // xy = what the camera looks at
 uniform vec4 uLantern0;
 uniform vec4 uLantern1;
 out vec3 paint;
 
-const float LEAST = 0.20; // the shortest a middling blade grows
-// How far a blade of the greatest width reaches from its middle, or a row of blades in the light tier
-#ifdef LITE
-const float SPREAD = 0.16;
-#else
-const float SPREAD = 0.06;
-#endif
+const float LEAST = 0.20;  // the shortest a middling blade grows
+const float SPREAD = 0.06; // how far a blade of the greatest width reaches from its middle
 
-#ifndef LITE
 float sunAt(vec3 at) {
     vec3 q = (lightVP * vec4(at, 1.0)).xyz * 0.5 + 0.5;
     if (q.x < 0.004 || q.x > 0.996 || q.y < 0.004 || q.y > 0.996 || q.z > 0.999) {
@@ -43,7 +32,6 @@ float sunAt(vec3 at) {
     }
     return step(q.z - 0.0022, dot(texture(uShadow, q.xy).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0)));
 }
-#endif
 
 vec2 windAt(vec2 root, float chance) {
     const vec2 WIND = vec2(-0.80, -0.60);
@@ -86,7 +74,7 @@ void main() {
     // Grass ends in a ragged fringe, never in stubble, and does not climb rock: a sheer face often lies between
     // two level points of the map.
     vec2 rise = vec2(texture(uMap, mapAt + vec2(0.0076, 0.0)).x, texture(uMap, mapAt + vec2(0.0, 0.0076)).x) - map.x;
-    if (map.y < 0.02 + 0.8 * LEAST * plot.b || dot(rise, rise) > 0.0576) {
+    if (map.y < 0.02 + 0.8 * LEAST * plot.b || dot(rise, rise) > 0.110) {
         return;
     }
     float size = max(map.y, LEAST) * min(vertexPosition.w * 1.5 * (0.76 + 0.54 * plot.g), 1.40);
@@ -101,9 +89,6 @@ void main() {
     // The grid of `tread.rs` wraps around every 16 m: only what is near Hero is meant.
     vec4 tread = texture(uTread, (root + 0.125) / 16.0) * (1.0 - smoothstep(6.4, 7.4, distance(root, player.xy)));
     size *= mix(1.0, 0.10 + 0.22 * chance, field.z) * (1.0 - 0.62 * tread.z);
-#ifdef LITE
-    size *= smoothstep(17.0, 13.5, distance(root, view.xy)); // beyond, only the painted blades are left
-#endif
     if (litter) {
         size = 0.0;
     } else if (size < 0.07) {
@@ -124,20 +109,12 @@ void main() {
     } else {
         vec2 across = vertexTexCoord.zw * (vertexTexCoord.y * vertexNormal.z * SPREAD);
         at = meadowBlade(along, size, bend, across);
-#ifdef LITE
-        at.y += dot(across, rise) / 0.249; // a row follows the slope it stands on
-#endif
     }
     at += foot - vec3(0.0, 0.035, 0.0);
 
     // One colour per blade, taken from the spot it roots in: neighbours melt into one painted field, and
     // only where a dark clump stands before a light patch do its tips draw a crisp edge.
-#ifdef LITE
-    HALF vec4 under = texture(uPainting, ((root - uChunk.xy) * (511.0 / 32.0) + 0.5) / 512.0);
-    HALF vec3 grass = mix(under.rgb, meadowPatch(meadowTone(foot), plot.r), smoothstep(0.12, 0.40, under.a));
-#else
     HALF vec3 grass = meadowPatch(meadowTone(foot), plot.r);
-#endif
     grass *= 0.95 + 0.09 * vertexNormal.w;
     HALF vec3 color = grass * mix(vec3(0.90, 0.91, 0.94), vec3(1.09, 1.07, 0.97), along);
     // Where something parts the grass one looks down between the blades.
@@ -149,16 +126,8 @@ void main() {
     } else if (plume) {
         color = mix(color, vertexColor.rgb, smoothstep(0.12, 0.55, along));
     }
-#ifdef LITE
-    // The light on the grass is in the painting. Pebbles take theirs from how bright the earth around them is.
-    HALF vec3 light = vec3(1.0);
-    if (litter) {
-        light = mix(vec3(0.56, 0.67, 0.68), vec3(1.02, 1.00, 0.93), smoothstep(0.40, 0.60, under.r));
-    }
-#else
     float sun = sunAt(foot + vec3(0.0, 0.12, 0.0)) * map.w;
     HALF vec3 light = mix(vec3(0.56, 0.67, 0.68), vec3(1.02, 1.00, 0.93), sun);
-#endif
     if (uLantern0.w > 0.01) {
         light += lanternAt(at, uLantern0) * mix(0.55, 1.45, along);
     }

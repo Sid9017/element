@@ -167,6 +167,8 @@ impl Hero {
         self.vz = 0.0;
         self.vy = 0.0;
         self.height = 0.0;
+        // What carried him a moment ago has stayed behind.
+        self.extra_floor = None;
         let (by, surf) = scene().floor_below(self.x, self.z, y_hint, self.unlocked_platforms);
         self.base_floor_y = by;
         self.surface_mat = Some(crate::wpe::surface_material_from_kind(surf));
@@ -983,6 +985,12 @@ mod tests {
         assert!(story.fast_travel_open);
         story.fast_travel_cursor = 0;
         story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {});
+        // The clouds close, part again over the new place, and Hero may walk on.
+        let travelled = (1..=90).find(|_| {
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+            !story.is_input_locked()
+        });
+        assert!(travelled.is_some_and(|ticks| ticks < 60), "{travelled:?}");
         assert!(!story.fast_travel_open);
         assert!((hero.x - lpos[0].0).hypot(hero.z - lpos[0].1) < 2.8);
 
@@ -1000,12 +1008,12 @@ mod tests {
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         assert!(hero.z > crate::scene::GATE_POS.1 + 0.9, "Water-curtain must gently bounce back Ink form");
 
-        // Rescue >= 8 sprites -> deliver to Water Spirit Mother -> unlock Form::Water -> clear Chapter 1!
+        // Collect >= 12 sprites -> Water Spirit Mother wakes -> unlock Form::Water -> clear Chapter 1!
         for i in 0..SPRITE_GOAL {
             story.encounters.sprites[i].rescued = true;
         }
         hero.teleport_to(crate::scene::SANCTUARY_POOL.0, crate::scene::SANCTUARY_POOL.1 + 4.8);
-        for _ in 0..30 {
+        for _ in 0..90 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
         assert!(story.encounters.water_mother_awakened);

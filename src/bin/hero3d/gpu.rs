@@ -1,10 +1,14 @@
 //! A small owner for each uploaded triangle list and its material.
-use super::quality;
+use super::{
+    depot::{self, Corners, Layout, Load, Store},
+    quality,
+};
 use raylib_sys::{self as rl, Color, Matrix, Vector3};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
     ffi::{c_char, CStr, CString},
+    ops::Range,
     sync::OnceLock,
 };
 
@@ -71,10 +75,17 @@ impl Triangles {
         fits.then(|| Self { colors: vec![Color::WHITE; count], shared: count, points, uv, roots: normals, corners })
     }
 
+    /// Where the points of the joined triangles lie, to pick some of these later.
+    pub fn sheet(&self) -> Sheet {
+        assert_eq!(self.shared, self.points.len(), "all of them have to be joined");
+        Sheet { points: self.points.clone(), corners: self.corners.clone() }
+    }
+
     /// Joins the points added since the last call, rows of `width`, into one sheet that shares them, and leaves
     /// out every cell that is not wanted. What is joined comes before all loose triangles. The last row is drawn
-    /// first: on the ground it is the one nearest to the camera, which hides what follows. Returns how many cells
-    /// the sheet has.
+    /// first: on the ground it is the one nearest to the camera, which hides what follows. Each cell is folded
+    /// where it is most level, so that a step running slantwise over the sheet has an even edge and no teeth.
+    /// Returns how many cells the sheet has.
     pub fn knit(&mut self, width: usize, wanted: impl Fn(usize, usize) -> bool) -> usize {
         let (first, count, corners) = (self.shared, self.points.len() - self.shared, self.corners.len());
         assert!(count % width == 0 && self.points.len() <= 1 << 16, "{count} points in rows of {width}");
@@ -82,7 +93,12 @@ impl Triangles {
             for i in (0..width - 1).filter(|&i| wanted(i, j)) {
                 let k = (first + j * width + i) as u16;
                 let w = width as u16;
-                self.corners.extend([k, k + 1, k + w, k + 1, k + w + 1, k + w]);
+                let rise = |a: u16, b: u16| (self.points[a as usize].y - self.points[b as usize].y).abs();
+                self.corners.extend(if rise(k, k + w + 1) + 0.001 < rise(k + 1, k + w) {
+                    [k, k + 1, k + w + 1, k, k + w + 1, k + w]
+                } else {
+                    [k, k + 1, k + w, k + 1, k + w + 1, k + w]
+                });
             }
         }
         self.shared = self.points.len();
@@ -125,7 +141,7 @@ impl Triangles {
                 tile.lit(self.points[k], self.roots[k], self.colors[k], self.uv[k]);
             }
         }
-        tiles.into_values().map(|tile| tile.weld().upload()).collect()
+        tiles.into_values().map(|tile| tile.weld().slim().upload()).collect()
     }
 
     #[cfg(test)]
@@ -152,54 +168,178 @@ impl Triangles {
         })
     }
 
-    pub fn upload(mut self) -> Mesh {
+    pub fn upload(self) -> Mesh {
+        self.pack().upload()
+    }
+
+    /// Everything as it is, laid out for the graphics card. On any core.
+    pub fn pack(self) -> Packed {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Point([f32; 3], [f32; 2], [f32; 3], [u8; 4]);
+        self.laid_out(&depot::WHOLE, Point)
+    }
+
+    /// The same in two thirds of the room: enough for all but a texture that has to fit to the texel.
+    pub fn slim(self) -> Packed {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Point([f32; 3], [u16; 2], u32, [u8; 4]);
+        self.laid_out(&depot::SLIM, |at, uv, normal, colour| Point(at, uv.map(half), depot::tenths(normal), colour))
+    }
+
+    fn laid_out<T: Copy>(mut self, layout: &'static Layout, point: impl Fn([f32; 3], [f32; 2], [f32; 3], [u8; 4]) -> T) -> Packed {
         let loose = self.points.len() - self.shared;
         assert_eq!(loose % 3, 0);
-        let bounds = self.bounds();
+        assert!(self.roots.is_empty() || self.roots.len() == self.points.len());
         if !self.corners.is_empty() {
             assert!(self.points.len() <= 1 << 16, "{} points are too many to share", self.points.len());
             self.corners.extend((self.shared..self.points.len()).map(|k| k as u16));
         }
-        let corners = if self.corners.is_empty() { loose } else { self.corners.len() };
-        let mut mesh = rl::Mesh {
-            vertexCount: self.points.len() as i32,
-            triangleCount: (corners / 3) as i32,
-            vertices: self.points.as_mut_ptr().cast(),
-            colors: self.colors.as_mut_ptr().cast(),
-            texcoords: self.uv.as_mut_ptr().cast(),
-            ..Default::default()
-        };
-        if !self.corners.is_empty() {
-            mesh.indices = self.corners.as_mut_ptr();
+        let points = (0..self.points.len()).map(|k| {
+            let (p, c) = (self.points[k], self.colors[k]);
+            let normal = self.roots.get(k).map_or([0.0, 0.0, 1.0], |n| [n.x, n.y, n.z]);
+            point([p.x, p.y, p.z], self.uv[k], normal, [c.r, c.g, c.b, c.a])
+        });
+        Packed { load: Load::new(layout, points, &self.corners), bounds: self.bounds() }
+    }
+
+    /// Nothing but where the triangles are: the sun asks no more of what throws a shadow.
+    pub fn shape(self) -> Packed {
+        assert!(self.corners.is_empty());
+        let mut points: Vec<[f32; 3]> = Vec::new();
+        let mut known: HashMap<[u32; 3], u16> = HashMap::with_capacity(self.points.len() / 4);
+        let mut corners: Vec<u16> = Vec::with_capacity(self.points.len());
+        for three in self.points.chunks_exact(3) {
+            let [a, b, c] = [three[0], three[1], three[2]].map(|p| {
+                let at = [p.x, p.y, p.z];
+                *known.entry(at.map(f32::to_bits)).or_insert_with(|| {
+                    assert!(points.len() < 1 << 16, "too many points to share");
+                    points.push(at);
+                    (points.len() - 1) as u16
+                })
+            });
+            if a != b && b != c && c != a {
+                corners.extend([a, b, c]);
+            }
         }
-        if !self.roots.is_empty() {
-            assert_eq!(self.points.len(), self.roots.len());
-            mesh.normals = self.roots.as_mut_ptr().cast();
+        Packed { load: Load::new(&depot::SHAPE, points.into_iter(), &corners), bounds: self.bounds() }
+    }
+}
+
+/// The triangles of a mesh that lies on the graphics card, kept on this side so that each picture can draw some of them
+/// in another way than the rest.
+pub struct Sheet {
+    points: Vec<Vector3>,
+    corners: Vec<u16>,
+}
+
+impl Sheet {
+    /// Adds the corners of all cells, two triangles each, either to `picked` or to `rest`. What a point is like is told
+    /// by the bits that `marks` gives it, and `wanted` gets all bits that any corner of a cell has.
+    pub fn pick(&self, marks: impl Fn(Vector3) -> u8, wanted: impl Fn(u8) -> bool, picked: &mut Vec<u16>, rest: &mut Vec<u16>) {
+        let marks: Vec<u8> = self.points.iter().map(|&at| marks(at)).collect();
+        for cell in self.corners.chunks_exact(6) {
+            let all = cell.iter().fold(0, |all, &k| all | marks[k as usize]);
+            if wanted(all) { &mut *picked } else { &mut *rest }.extend_from_slice(cell);
         }
-        // UploadMesh copies the buffers to GPU memory synchronously. Detach the
-        // borrowed CPU pointers before raylib can free them with its allocator.
-        unsafe { rl::UploadMesh(&mut mesh, false) };
-        mesh.vertices = std::ptr::null_mut();
-        mesh.colors = std::ptr::null_mut();
-        mesh.normals = std::ptr::null_mut();
-        mesh.texcoords = std::ptr::null_mut();
-        if !mesh.indices.is_null() {
-            // `DrawMesh` only asks whether there are any.
-            mesh.indices = std::ptr::NonNull::dangling().as_ptr();
-        }
-        Mesh { raw: mesh, bounds }
+    }
+}
+
+/// A mesh as the graphics card will take it.
+pub struct Packed {
+    load: Load,
+    bounds: ([f32; 3], [f32; 3]),
+}
+
+impl Packed {
+    /// Needs the window.
+    pub fn upload(self) -> Mesh {
+        Mesh { store: self.load.upload(), bounds: self.bounds }
     }
 }
 
 pub struct Mesh {
-    raw: rl::Mesh,
+    store: Store,
     pub bounds: ([f32; 3], [f32; 3]),
 }
 
-impl Drop for Mesh {
+/// What raylib gathers up before it draws it: balls, ribbons, the HUD.
+///
+/// raylib lays it into one of a ring of buffers and goes on to the next whenever blending, camera or target change,
+/// even if there was nothing to draw. Writing into a buffer that the GPU has yet to read means waiting for the GPU,
+/// and the ring of Gizlet OS was through after a single picture. A picture takes 10 to 16 turns, so this ring lasts
+/// for the four or five that can wait in line.
+pub struct Gatherer(*mut rl::rlRenderBatch);
+
+thread_local! {
+    static GATHERED: Cell<*const rl::rlRenderBatch> = const { Cell::new(std::ptr::null()) };
+}
+
+impl Gatherer {
+    const BUFFERS: i32 = 80;
+    const QUADS: i32 = 512;
+
+    /// Needs the window. raylib's own ring takes over again when this is dropped.
+    pub fn new() -> Self {
+        let batch = Box::into_raw(Box::new(unsafe { rl::rlLoadRenderBatch(Self::BUFFERS, Self::QUADS) }));
+        unsafe { rl::rlSetRenderBatchActive(batch) };
+        GATHERED.set(batch);
+        Self(batch)
+    }
+}
+
+impl Drop for Gatherer {
     fn drop(&mut self) {
-        self.raw.indices = std::ptr::null_mut();
-        unsafe { rl::UnloadMesh(self.raw) };
+        GATHERED.set(std::ptr::null());
+        unsafe {
+            rl::rlSetRenderBatchActive(std::ptr::null_mut());
+            rl::rlUnloadRenderBatch(*Box::from_raw(self.0));
+        }
+    }
+}
+
+/// Draws what raylib has gathered up, if anything. To be called before anything else is drawn, or drawn differently.
+pub fn flush() {
+    let batch = GATHERED.get();
+    unsafe {
+        if batch.is_null() || (*batch).drawCounter > 1 || (*(*batch).draws).vertexCount > 0 {
+            rl::rlDrawRenderBatchActive();
+        }
+    }
+}
+
+/// Nobody looks at the depth of a picture once it is done. A handheld's GPU works on the picture tile by tile in a
+/// memory of its own, and told so it need not write the depth out into the memory that everything shares.
+/// To be called while the picture's render target is still in use.
+pub fn forget_depth() {
+    #[cfg(feature = "gizlet-os")]
+    {
+        type Invalidate = unsafe extern "C" fn(target: u32, count: i32, attachments: *const u32);
+        static INVALIDATE: std::sync::OnceLock<Option<Invalidate>> = std::sync::OnceLock::new();
+        const FRAMEBUFFER: u32 = 0x8D40;
+        const DEPTH: u32 = 0x8D00;
+        unsafe {
+            // Part of OpenGL ES 3.0
+            let invalidate = INVALIDATE.get_or_init(|| std::mem::transmute(rl::rlGetProcAddress(c"glInvalidateFramebuffer".as_ptr())));
+            if let Some(invalidate) = invalidate {
+                invalidate(FRAMEBUFFER, 1, &DEPTH);
+            }
+        }
+    }
+}
+
+/// Lets the graphics chip begin with all it has been told so far.
+pub fn begin() {
+    flush();
+    #[cfg(feature = "gizlet-os")]
+    {
+        static FLUSH: std::sync::OnceLock<Option<unsafe extern "C" fn()>> = std::sync::OnceLock::new();
+        unsafe {
+            if let Some(flush) = FLUSH.get_or_init(|| std::mem::transmute(rl::rlGetProcAddress(c"glFlush".as_ptr()))) {
+                flush();
+            }
+        }
     }
 }
 
@@ -251,6 +391,8 @@ pub struct Material {
     raw: rl::Material,
     /// Where the shader keeps each parameter. Names are literals, so their address tells them apart.
     places: RefCell<Vec<(*const c_char, i32)>>,
+    /// What it was told last for each of these places. The driver would take the same number again for a new one.
+    told: RefCell<Vec<(i32, [f32; 16])>>,
 }
 
 impl Material {
@@ -260,6 +402,10 @@ impl Material {
 
     /// The same with `defines` for the preprocessor before both shaders. They mark as HALF what 16 bits are enough
     /// for: a handheld works out two such numbers in the time of one. WHOLE keeps all bits of a texture.
+    ///
+    /// EACH hands a number that is the same for the whole mesh from the vertex to the pixel shader. It makes it look
+    /// like the vertex's own: what a driver knows to be the same for every pixel it may work out in the pixel shader
+    /// after all, or build into it, and then compile that again whenever the number changes.
     pub fn with(defines: &str, vertex: &str, fragment: &str) -> Self {
         let mut header = if cfg!(any(feature = "gizlet-os", target_os = "emscripten")) {
             "#version 300 es\nprecision highp float;\n#define HALF mediump\n#define WHOLE highp\n"
@@ -267,6 +413,7 @@ impl Material {
             "#version 330\n#define HALF\n#define WHOLE\n"
         }
         .to_string();
+        header += "#define EACH(v) ((v) * step(-1.0e9, vertexPosition.x))\n";
         if quality::lite() {
             header += "#define LITE\n";
         }
@@ -280,7 +427,7 @@ impl Material {
                 material.shader.id != rl::rlGetShaderIdDefault() && material.shader.id > 0,
                 "shader failed"
             );
-            Self { raw: material, places: RefCell::default() }
+            Self { raw: material, places: RefCell::default(), told: RefCell::default() }
         }
     }
 
@@ -313,52 +460,65 @@ impl Material {
         self.raw.shader.id
     }
 
-    pub fn set(&self, name: &'static CStr, values: [f32; 4]) {
-        unsafe {
-            let loc = self.place(name);
-            if loc >= 0 {
-                rl::SetShaderValue(
-                    self.raw.shader,
-                    loc,
-                    values.as_ptr().cast(),
-                    rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32,
-                );
+    /// Whether `values` are new to the parameter at `place`. From then on they are not.
+    fn is_news(&self, place: i32, values: &[f32]) -> bool {
+        let mut new = [0.0; 16];
+        new[..values.len()].copy_from_slice(values);
+        let mut told = self.told.borrow_mut();
+        match told.iter_mut().find(|(at, _)| *at == place) {
+            Some((_, old)) if old.map(f32::to_bits) == new.map(f32::to_bits) => false,
+            Some((_, old)) => {
+                *old = new;
+                true
+            }
+            None => {
+                told.push((place, new));
+                true
             }
         }
     }
 
-    /// Fills the shader's `uniform vec4 uCell[64]`.
-    pub fn set_cells(&self, cells: &[[f32; 4]]) {
-        assert!(cells.len() <= 64);
+    pub fn set(&self, name: &'static CStr, values: [f32; 4]) {
+        let loc = self.place(name);
+        if loc >= 0 && self.is_news(loc, &values) {
+            self.set_row(name, &[values]);
+        }
+    }
+
+    /// Fills a `uniform vec4 name[…]`.
+    pub fn set_row(&self, name: &'static CStr, row: &[[f32; 4]]) {
+        let kind = rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32;
         unsafe {
-            let loc = self.place(c"uCell");
-            let kind = rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32;
-            rl::SetShaderValueV(self.raw.shader, loc, cells.as_ptr().cast(), kind, cells.len() as i32);
+            rl::rlEnableShader(self.id());
+            rl::rlSetUniform(self.place(name), row.as_ptr().cast(), kind, row.len() as i32);
         }
     }
 
     pub fn set_mat(&self, name: &'static CStr, matrix: Matrix) {
-        unsafe {
-            let loc = self.place(name);
-            if loc >= 0 {
-                rl::SetShaderValueMatrix(self.raw.shader, loc, matrix);
+        let loc = self.place(name);
+        let m = &matrix;
+        // In the order of the fields: it only has to tell one matrix from another.
+        let all = [m.m0, m.m4, m.m8, m.m12, m.m1, m.m5, m.m9, m.m13, m.m2, m.m6, m.m10, m.m14, m.m3, m.m7, m.m11, m.m15];
+        if loc >= 0 && self.is_news(loc, &all) {
+            unsafe {
+                rl::rlEnableShader(self.id());
+                rl::rlSetUniformMatrix(loc, matrix);
             }
         }
     }
 
     pub fn bind_texture_slot(&self, name: &'static CStr, slot: i32, tex_id: u32) {
+        let loc = self.place(name);
+        if loc < 0 {
+            return;
+        }
         unsafe {
-            let loc = self.place(name);
-            if loc >= 0 {
-                rl::rlActiveTextureSlot(slot);
-                rl::rlEnableTexture(tex_id);
-                rl::SetShaderValue(
-                    self.raw.shader,
-                    loc,
-                    (&slot as *const i32).cast(),
-                    rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32,
-                );
-                rl::rlActiveTextureSlot(0);
+            rl::rlActiveTextureSlot(slot);
+            rl::rlEnableTexture(tex_id);
+            rl::rlActiveTextureSlot(0);
+            if self.is_news(loc, &[slot as f32]) {
+                rl::rlEnableShader(self.id());
+                rl::rlSetUniform(loc, (&slot as *const i32).cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32, 1);
             }
         }
     }
@@ -386,19 +546,47 @@ impl Material {
     }
 
     pub fn draw(&self, mesh: &Mesh) {
-        self.draw_raw(mesh.raw);
+        self.draw_loose(&mesh.store);
     }
 
-    pub fn draw_raw(&self, mesh: rl::Mesh) {
-        unsafe { rl::DrawMesh(mesh, self.raw, Matrix::identity()) };
+    /// The same for triangles whose bounds nobody asks for.
+    pub fn draw_loose(&self, triangles: &Store) {
+        self.prepare(Matrix::identity(), self.paint());
+        triangles.draw();
+        Store::done();
+    }
+
+    /// Draws the triangles between the points of `mesh` whose `corners` lie at `range`.
+    pub fn draw_some(&self, mesh: &Mesh, corners: &Corners, range: Range<usize>) {
+        self.prepare(Matrix::identity(), self.paint());
+        mesh.store.draw_some(corners, range);
+        Store::done();
     }
 
     /// Draws `mesh` at `at`, with `texture` as its paint.
     pub fn draw_at(&self, mesh: &Mesh, at: Matrix, texture: u32) {
+        self.prepare(at, texture);
+        mesh.store.draw();
+        Store::done();
+    }
+
+    fn paint(&self) -> u32 {
+        unsafe { (*self.raw.maps).texture.id }
+    }
+
+    /// The parameters have the names that raylib gives them.
+    fn prepare(&self, at: Matrix, texture: u32) {
         unsafe {
-            let own = std::mem::replace(&mut (*self.raw.maps).texture.id, texture);
-            rl::DrawMesh(mesh.raw, self.raw, at);
-            (*self.raw.maps).texture.id = own;
+            let at = rl::MatrixMultiply(at, rl::rlGetMatrixTransform());
+            self.set_mat(c"matModel", at);
+            self.set_mat(c"mvp", rl::MatrixMultiply(rl::MatrixMultiply(at, rl::rlGetMatrixModelview()), rl::rlGetMatrixProjection()));
+            let more = |map: usize| (*self.raw.maps.add(map)).texture.id;
+            for (slot, name, id) in [(0, c"texture0", texture), (1, c"texture1", more(1)), (2, c"texture2", more(2))] {
+                if id > 0 {
+                    self.bind_texture_slot(name, slot, id);
+                }
+            }
+            rl::rlEnableShader(self.id());
         }
     }
 }
@@ -406,6 +594,22 @@ impl Material {
 impl Drop for Material {
     fn drop(&mut self) {
         unsafe { rl::UnloadMaterial(self.raw) };
+    }
+}
+
+/// The mean colour of a texture that has been shrunk down to a single texel.
+pub fn mean(texture: &rl::Texture2D) -> [f32; 3] {
+    unsafe {
+        let frame = rl::rlLoadFramebuffer();
+        let (colour, plain) = (rl::rlFramebufferAttachType::RL_ATTACHMENT_COLOR_CHANNEL0 as i32, rl::rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32);
+        rl::rlFramebufferAttach(frame, texture.id, colour, plain, texture.mipmaps.max(1) - 1);
+        rl::rlEnableFramebuffer(frame);
+        let texel = rl::rlReadScreenPixels(1, 1);
+        rl::rlDisableFramebuffer();
+        rl::rlUnloadFramebuffer(frame);
+        let tone = [0, 1, 2].map(|c| *texel.add(c) as f32 / 255.0);
+        rl::MemFree(texel.cast());
+        tone
     }
 }
 
@@ -418,6 +622,71 @@ pub fn smoothly(texture: u32, min_filter: u32, wrap: u32) {
             (rl::RL_TEXTURE_WRAP_T, wrap),
         ] {
             rl::rlTextureParameters(texture, what as i32, how as i32);
+        }
+    }
+}
+
+/// The parts of OpenGL that raylib keeps to itself. Browsers offer them to nobody else.
+struct Copier {
+    shrink: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32),
+    limit: unsafe extern "C" fn(u32, u32, i32),
+}
+
+fn copier() -> Option<&'static Copier> {
+    static COPIER: std::sync::OnceLock<Option<Copier>> = std::sync::OnceLock::new();
+    if cfg!(target_os = "emscripten") {
+        return None;
+    }
+    let find = || unsafe {
+        let (shrink, limit): (Option<_>, Option<_>) =
+            (std::mem::transmute(rl::rlGetProcAddress(c"glBlitFramebuffer".as_ptr())), std::mem::transmute(rl::rlGetProcAddress(c"glTexParameteri".as_ptr())));
+        Some(Copier { shrink: shrink?, limit: limit? })
+    };
+    COPIER.get_or_init(find).as_ref()
+}
+
+/// Room for a square picture to be painted on the graphics card and, beneath it, for `copies` of it, each half as wide
+/// as the one before.
+pub fn canvas(side: i32, copies: i32) -> u32 {
+    const TEXTURE: u32 = 0x0DE1; // GL_TEXTURE_2D
+    const LAST_LEVEL: u32 = 0x813D; // GL_TEXTURE_MAX_LEVEL
+    let format = rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
+    let copier = copier();
+    unsafe {
+        let id = rl::rlLoadTexture(std::ptr::null(), side, side, format, if copier.is_some() { 1 + copies } else { 1 });
+        assert!(id > 0, "no room for a picture");
+        if let Some(copier) = copier {
+            rl::rlEnableTexture(id);
+            (copier.limit)(TEXTURE, LAST_LEVEL, copies);
+            rl::rlDisableTexture();
+        }
+        id
+    }
+}
+
+/// Lays down copy number `copy` of a `canvas`, made of the one before. All copies at once would hold up a handheld for
+/// a third of a picture, but in a browser they come with the first.
+pub fn lay_copy(canvas: u32, side: i32, copy: i32) {
+    const READ: u32 = 0x8CA8; // GL_READ_FRAMEBUFFER
+    const DRAW: u32 = 0x8CA9; // GL_DRAW_FRAMEBUFFER
+    unsafe {
+        if let Some(copier) = copier() {
+            let (colour, plain) = (rl::rlFramebufferAttachType::RL_ATTACHMENT_COLOR_CHANNEL0 as i32, rl::rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32);
+            let [from, to] = [copy - 1, copy].map(|level| {
+                let frame = rl::rlLoadFramebuffer();
+                rl::rlFramebufferAttach(frame, canvas, colour, plain, level);
+                frame
+            });
+            rl::rlBindFramebuffer(READ, from);
+            rl::rlBindFramebuffer(DRAW, to);
+            let (big, small) = (side >> (copy - 1), side >> copy);
+            (copier.shrink)(0, 0, big, big, 0, 0, small, small, 0x4000, rl::RL_TEXTURE_FILTER_LINEAR); // GL_COLOR_BUFFER_BIT
+            rl::rlDisableFramebuffer();
+            rl::rlUnloadFramebuffer(from);
+            rl::rlUnloadFramebuffer(to);
+        } else if copy == 1 {
+            let mut all = 1;
+            rl::rlGenTextureMipmaps(canvas, side, side, rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32, &mut all);
         }
     }
 }
@@ -462,6 +731,8 @@ pub fn half(v: f32) -> u16 {
 pub struct Texels {
     pub id: u32,
     side: i32,
+    /// What the graphics card has
+    there: RefCell<Vec<[u16; 4]>>,
 }
 
 impl Texels {
@@ -474,11 +745,16 @@ impl Texels {
         let id = unsafe { rl::rlLoadTexture(texels.as_ptr().cast(), side, side, Self::FORMAT, 1) };
         assert!(id > 0, "no texture of half floats");
         smoothly(id, rl::RL_TEXTURE_FILTER_LINEAR, wrap);
-        Self { id, side }
+        Self { id, side, there: RefCell::new(texels.to_vec()) }
     }
 
     pub fn update(&self, texels: &[[u16; 4]]) {
         assert_eq!((self.side * self.side) as usize, texels.len());
+        let mut there = self.there.borrow_mut();
+        if there[..] == *texels {
+            return;
+        }
+        there.copy_from_slice(texels);
         unsafe { rl::rlUpdateTexture(self.id, 0, 0, self.side, self.side, Self::FORMAT, texels.as_ptr().cast()) };
     }
 }
@@ -492,6 +768,49 @@ impl Drop for Texels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{gouache, hud};
+
+    /// A number that is the same for all pixels is worked out again for each of them, and some drivers even compile
+    /// the shader again when it changes (`quality::tune_driver`). So the light tier has such numbers made
+    /// ready by the program or the vertex shader. The few that are left meet what differs from pixel to pixel at
+    /// once, and none decides alone which way a shader goes.
+    #[test]
+    fn pixel_shaders_of_the_light_tier_get_their_numbers_ready_made() {
+        let shaders: [(&str, &str, &[&str]); 13] = [
+            ("lite_frag.glsl", include_str!("lite_frag.glsl"), &["uVeilHero", "uVeilSlope", "uVeilWindow"]),
+            ("lite_ground.frag", include_str!("lite_ground.frag"), &[]),
+            ("lite_props.frag", include_str!("lite_props.frag"), &[]),
+            ("lite_far.frag", include_str!("lite_far.frag"), &[]),
+            ("lite_water.frag", include_str!("lite_water.frag"), &[]),
+            ("creek.glsl", include_str!("creek.glsl"), &[]),
+            ("lite_actor.frag", include_str!("lite_actor.frag"), &["uEye", "uGloss"]),
+            ("meadow.frag", include_str!("meadow.frag"), &[]),
+            ("vfx.frag", include_str!("vfx.frag"), &[]),
+            ("waterfall.frag", include_str!("waterfall.frag"), &["camPos"]),
+            ("MAP_FOG_FS", hud::MAP_FOG_FS, &[]),
+            ("PROP_LITE_FS", gouache::PROP_LITE_FS, &[]),
+            ("POST_LITE_FS", gouache::POST_LITE_FS, &[]),
+        ];
+        for (name, source, known) in shaders {
+            let code: String = source.lines().map(|line| line.split("//").next().unwrap().to_string() + "\n").collect();
+            let numbers: Vec<&str> = code
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("uniform ")?.strip_suffix(';'))
+                .filter(|kind| !kind.contains("sampler"))
+                .map(|kind| kind.rsplit(' ').next().unwrap())
+                .collect();
+            assert_eq!(numbers, known, "{name}: what is new here is better made ready in the vertex shader");
+            for choice in code.split("if (").skip(1) {
+                let mut open = 1;
+                let end = choice.find(|c| {
+                    open += (c == '(') as i32 - (c == ')') as i32;
+                    open == 0
+                });
+                let choice = &choice[..end.unwrap()];
+                assert!(!numbers.iter().any(|number| choice.contains(number)), "{name}: if ({choice})");
+            }
+        }
+    }
 
     #[test]
     fn half_floats_keep_ten_bits() {
@@ -501,6 +820,24 @@ mod tests {
         assert_eq!(half(0.1), 0x2e66);
         assert_eq!(half(2.0 - 1e-7), 0x4000);
         assert_eq!(half(5.9604645e-8), 1);
+    }
+
+    #[test]
+    fn a_sheet_falls_into_the_picked_cells_and_the_rest() {
+        let mut points = Triangles::default();
+        (0..12).for_each(|k| points.vertex(Vector3::new((k % 4) as f32, 0.0, (k / 4) as f32), Color::WHITE, [0.0; 2]));
+        points.knit(4, |_, _| true);
+        let sheet = points.sheet();
+        let (mut picked, mut rest) = (Vec::new(), Vec::new());
+        // The cells on both sides of a line
+        sheet.pick(|at| if at.x < 1.5 { 1 } else { 2 }, |marks| marks == 3, &mut picked, &mut rest);
+        assert_eq!((picked.len(), rest.len()), (2 * 6, 4 * 6));
+        assert!(picked.iter().all(|k| [1, 2].contains(&(k % 4))), "{picked:?}");
+        let sorted = |mut corners: Vec<u16>| {
+            corners.sort_unstable();
+            corners
+        };
+        assert_eq!(sorted([picked, rest].concat()), sorted(sheet.corners), "no cell is lost or drawn twice");
     }
 
     #[test]

@@ -3,7 +3,7 @@ in vec2 uv;
 in vec3 world;
 in vec3 vNormal;
 in float phaseOffset;
-uniform vec4 timeFlow; // time, speed, flow, mode
+flat in vec3 run; // see `waterfall.vert`
 uniform vec4 camPos;
 out vec4 finalColor;
 
@@ -31,8 +31,8 @@ float noise(vec2 p) {
 #endif
 
 void main() {
-    float t = timeFlow.x * timeFlow.y;
-    if (timeFlow.w > 0.5) {
+    float t = run.x;
+    if (run.z > 0.5) {
         // Tight, crisp aerated plunge-pool foam rings (high-frequency fine water spray, no big blurry disc).
         vec2 d = uv * 2.0 - 1.0;
         float r = length(d);
@@ -91,6 +91,6 @@ void main() {
     col += vec3(1.0, 0.98, 0.90) * specGlint * 0.85;
 
     float edgeFade = smoothstep(0.0, 0.07, u) * smoothstep(1.0, 0.93, u) * smoothstep(0.0, 0.03, v);
-    float alpha = mix(0.78, 0.97, foam) * edgeFade * timeFlow.z;
+    float alpha = mix(0.78, 0.97, foam) * edgeFade * run.y;
     finalColor = vec4(col, alpha);
 }

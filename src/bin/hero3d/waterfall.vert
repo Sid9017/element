@@ -9,8 +9,10 @@ out vec2 uv;
 out vec3 world;
 out vec3 vNormal;
 out float phaseOffset;
+flat out vec3 run;     // how far the water has run, how clear it is, mode
 
 void main() {
+    run = EACH(vec3(timeFlow.x * timeFlow.y, timeFlow.z, timeFlow.w));
     vec3 p = vertexPosition;
     uv = vertexTexCoord;
     vNormal = normalize(vertexNormal + vec3(0.0001));

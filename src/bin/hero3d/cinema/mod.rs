@@ -153,7 +153,7 @@ impl Renderer {
         let (a, b, c, d) = (-X - Y, X - Y, X + Y, -X + Y);
         geo.flat(&[a, b, c, a, c, d], Color::WHITE);
         Self {
-            hero: Actor::new(),
+            hero: Actor::for_film(),
             sun: Material::new(include_str!("film.vert"), include_str!("sun.frag")),
             light: Material::new(
                 include_str!("film.vert"),

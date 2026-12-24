@@ -30,7 +30,7 @@ pub const WORLD_MIN_Z: f32 = -260.0;
 pub const WORLD_MAX_Z: f32 = 260.0;
 
 /// Hero rescue threshold to awaken the Water Spirit Mother & learn Water Morph:
-/// 15 total sprites (12 mainline + 3 gold-crown hidden); awakening requires >= 12 delivered AND >= 3 from each of East/West/NW wings.
+/// 15 total sprites (12 mainline + 3 gold-crown hidden); awakening requires >= 12 collected AND >= 3 from each of East/West/NW wings.
 pub const SPRITE_TOTAL: usize = 15;
 pub const SPRITE_GOAL: usize = 12;
 pub const WING_MIN_GOAL: usize = 3;
@@ -616,8 +616,23 @@ struct Ground {
     base: f32,
     bank: f32,
     run: f32,
+    /// From `-1` behind the lane to `1` between the lane and the camera.
+    toward: f32,
     kind: TrailKind,
 }
+
+/// See `WorldSpec::shoulder`.
+struct Shoulder {
+    top: f32,
+    /// How much of the step there is: `0` at the wall of air, `1` on its top.
+    part: f32,
+    /// `1` where grass or snow covers it, `0` where it shows earth and stone.
+    turf: f32,
+}
+
+/// The shoulders beside the lanes end within this distance, and none rises higher above its lane.
+const SHOULDER_REACH: f32 = 6.5;
+const SHOULDER_TOP: f32 = 2.1;
 
 #[inline]
 pub fn smooth(lo: f32, hi: f32, v: f32) -> f32 {
@@ -1476,7 +1491,7 @@ impl WorldSpec {
             let radial = (x * 0.0042).hypot(z * 0.0045);
             let east_massif = smooth(18.0, 240.0, x) * (1.0 - smooth(70.0, 150.0, z.abs())) * 108.0;
             let base = (2.5 + east_massif + radial * 18.0).min(120.0);
-            return Ground { clear: 999.0, base, bank: 3.8, run: 1.8, kind: TrailKind::MainPath };
+            return Ground { clear: 999.0, base, bank: 3.8, run: 1.8, toward: 0.0, kind: TrailKind::MainPath };
         }
         let mut near = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); CELL_MAX];
         let mut clear = f32::INFINITY;
@@ -1496,7 +1511,7 @@ impl WorldSpec {
         const CORE: f32 = -1.2;
         let floor = clear.max(CORE);
         let cutoff = (-BLEND_REACH * BLEND_RATE).exp();
-        let (mut w_sum, mut base, mut bank, mut run) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut w_sum, mut base, mut bank, mut run, mut toward) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
         for (&(edge, u, dist, toward_camera), &idx) in near.iter().zip(cell) {
             let over = edge.max(CORE) - floor;
             if over >= BLEND_REACH {
@@ -1509,9 +1524,10 @@ impl WorldSpec {
             base += w * seg.elev_at(u, dist);
             bank += w * (seg.bank.back + (seg.bank.front - seg.bank.back) * front);
             run += w * seg.bank.run;
+            toward += w * toward_camera;
         }
         let k = 1.0 / w_sum.max(1e-6);
-        Ground { clear, base: base * k, bank: bank * k, run: run * k, kind }
+        Ground { clear, base: base * k, bank: bank * k, run: run * k, toward: toward * k, kind }
     }
 
     /// How trodden the ground is: `1` on the bare earth of a trail, `0` on untouched grass.
@@ -1534,9 +1550,31 @@ impl WorldSpec {
         legs.fold(most, f32::max)
     }
 
-    /// Analytical elevation at any `(x, z)` in the 560m × 520m valley.
-    pub fn elevation(&self, x: f32, z: f32) -> f32 {
-        let g = self.sample_ground(x, z);
+    /// The step in the ground behind the wall of air: nobody walks on there, and everybody should see it. `rocky` is
+    /// that of `valley`.
+    fn shoulder(&self, x: f32, z: f32, g: &Ground, rocky: f32) -> Shoulder {
+        let wall = self.route_render_clearance(x, z);
+        // Stretches of bare rock and stretches of turf take turns, and neither keeps one height for long.
+        let turn = (0.37 * x - 0.29 * z + 1.2 * (0.19 * x + 0.17 * z).sin() + 2.0).sin();
+        let long = (0.61 * x + 0.47 * z + 1.3 * (0.23 * z - 0.11 * x).sin()).sin();
+        let short = (0.93 * x - 1.07 * z + 0.7).cos();
+        // Rock shows only where one looks straight at it, or where the banks are of rock anyway. High up it lies
+        // under drifts of snow: no more than a few triangles wide, bare rock would look like splinters there.
+        let turf = smooth(-0.05, 0.25, turn).max(smooth(-0.78, -0.60, g.toward)) * (1.0 - rocky);
+        let turf = turf.max(smooth(BIOME_SNOW_START_Y - 6.0, BIOME_SNOW_START_Y, g.base));
+        let rock_top = 1.72 + 0.24 * long + 0.06 * short;
+        let turf_top = 1.15 + 0.20 * long + 0.10 * short;
+        // Between the camera and the lane it stays below the sight line to Hero's feet.
+        let top = (rock_top + (turf_top - rock_top) * turf).min(0.58 / g.toward.max(0.2));
+        let foot = 0.02 + 0.06 * short;
+        // Where the valley falls away behind it, it rounds off and lets go of the slope.
+        let beyond = (wall - 1.3).max(0.0);
+        Shoulder { top: g.base + top - 0.45 * beyond * beyond, part: smooth(foot, foot + 0.95 + 0.30 * turf, wall), turf }
+    }
+
+    /// The valley and its mountain as they lie, before anything is stepped up or carved, and how far the bank beside
+    /// the lane is steep enough there to be bare rock.
+    fn valley(&self, x: f32, z: f32, g: &Ground) -> (f32, f32) {
         let rough = 0.05 * (0.31 * x + 0.27 * z).sin() + 0.035 * (0.53 * z - 0.24 * x).cos();
         let mr = (x - 150.0).hypot(z);
         let on_bank = smooth(-0.1, g.run, g.clear);
@@ -1547,7 +1585,9 @@ impl WorldSpec {
         };
 
         // Valley: every lane is a shallow trench between two banks.
-        let mut h = g.base + rough + on_bank * (g.bank + wall_noise * g.bank / 3.8);
+        let bank = g.bank + wall_noise * g.bank / 3.8;
+        let mut h = g.base + rough + on_bank * bank;
+        let mut rocky = smooth(1.25, 1.60, bank);
 
         // Solid conical East Snow Mountain massif beneath the 36 carved switchbacks so the
         // mountain stands as a grand, unmistakable +116m snow-capped peak from every vantage point!
@@ -1559,8 +1599,42 @@ impl WorldSpec {
             // a few metres away from a lane only the bare cone remains.
             let trail_cut = rough + if g.clear > 4.674 { 1.0 } else { g.base };
             let off_trail = smooth(-0.15, 3.8, g.clear);
-            let massif = trail_cut * (1.0 - off_trail) + (cone_h + wall_noise * 1.4).max(trail_cut - 2.0) * off_trail;
-            h = massif + (h - massif) * smooth(108.0, 126.0, mr);
+            let cone = (cone_h + wall_noise * 1.4).max(trail_cut - 2.0);
+            let massif = trail_cut * (1.0 - off_trail) + cone * off_trail;
+            let valley = smooth(108.0, 126.0, mr);
+            h = massif + (h - massif) * valley;
+            let steep = smooth(2.2, 3.2, cone - trail_cut);
+            rocky = steep + (rocky - steep) * valley;
+        }
+        (h, rocky)
+    }
+
+    /// Analytical elevation at any `(x, z)` in the 560m × 520m valley.
+    pub fn elevation(&self, x: f32, z: f32) -> f32 {
+        self.ground::<false>(x, z).0
+    }
+
+    /// The elevation, and how far turf covers the ground there however steep it is: `1` on the grassy steps beside
+    /// the lanes.
+    pub fn elevation_and_turf(&self, x: f32, z: f32) -> (f32, f32) {
+        self.ground::<true>(x, z)
+    }
+
+    fn ground<const TURF: bool>(&self, x: f32, z: f32) -> (f32, f32) {
+        let g = self.sample_ground(x, z);
+        let (mut h, rocky) = self.valley(x, z, &g);
+        let mut turf = 0.0;
+        // Beside the lanes the ground steps up, wherever it does not already.
+        let from = if TURF { -0.8 } else { -0.05 };
+        if g.clear > from && g.clear < SHOULDER_REACH && h < g.base + SHOULDER_TOP {
+            let step = self.shoulder(x, z, &g, rocky);
+            turf = step.turf
+                * (1.0 - smooth(SHOULDER_TOP - 0.4, SHOULDER_TOP, h - g.base))
+                * (1.0 - smooth(SHOULDER_REACH - 2.0, SHOULDER_REACH, g.clear));
+            let lacking = step.top - h;
+            if lacking > 0.0 {
+                h += step.part * lacking * lacking / (lacking + 0.12);
+            }
         }
 
         // Flatten Central Sanctuary Hub gently around (0, 0) & carve shallow Sanctuary Pool at (0, -4.5)
@@ -1569,7 +1643,7 @@ impl WorldSpec {
 
         // Carve West Creek main channel (-1.15m bed under -0.35m water)
         let creek_carve = self.water_bodies[1].carve(x, z, -0.8, 0.9);
-        h = h * (1.0 - creek_carve) + (-1.15 + 0.05 * rough) * creek_carve;
+        h = h * (1.0 - creek_carve) - 1.15 * creek_carve;
 
         // Carve West Waterwheel Plunge Basin
         let wheel_carve = self.water_bodies[2].carve(x, z, -0.7, 0.8);
@@ -1577,7 +1651,7 @@ impl WorldSpec {
 
         // Carve North Upper Spring Pool at (0, -56)
         let up_carve = self.water_bodies[3].carve(x, z, -0.6, 0.4);
-        h * (1.0 - up_carve) + (15.10 - 0.72) * up_carve
+        (h * (1.0 - up_carve) + (15.10 - 0.72) * up_carve, turf)
     }
 
     /// Keeps a body that dropped over a one-way ledge from crossing back up.
@@ -2052,5 +2126,46 @@ pub(crate) mod tests {
             walked = d;
         }
         assert!(walked >= 1200.0, "Summit is only {walked:.0} m of walking away");
+    }
+
+    /// Nobody shall wonder why there is no way on: wherever Hero is held back, the ground rises before him.
+    #[test]
+    fn the_ground_steps_up_where_hero_is_held_back() {
+        let ws = world_spec();
+        let clear = |x: f32, z: f32| ws.route_render_clearance(x, z);
+        let edges = crate::jobs::all(1040, |j| {
+            let z = -260.0 + j as f32 * 0.5;
+            let mut edges = Vec::new();
+            for x in (0..1120).map(|i| -280.0 + i as f32 * 0.5) {
+                let away = clear(x, z);
+                if !(0.0..0.5).contains(&away) {
+                    continue;
+                }
+                let (dx, dz) = (clear(x + 0.3, z) - clear(x - 0.3, z), clear(x, z + 0.3) - clear(x, z - 0.3));
+                let len = dx.hypot(dz);
+                let (nx, nz) = (dx / len, dz / len);
+                let at = |far: f32| (x + nx * (far - away), z + nz * (far - away));
+                let (lane, behind) = (at(-0.17), at(1.08));
+                let over = |(x, z)| ws.water_at(x, z).is_some() || ws.platforms.iter().any(|p| p.contains_xz(x, z, 0.3));
+                // Between two lanes that meet there is no room for a step, and none belongs on a shore or a deck.
+                if len < 0.3 || clear(behind.0, behind.1) < 0.9 || over(lane) || over(behind) {
+                    continue;
+                }
+                let rise = ws.elevation(behind.0, behind.1) - ws.elevation(lane.0, lane.1);
+                edges.push((rise, nx * CAMERA_SIDE.0 + nz * CAMERA_SIDE.1, x, z));
+            }
+            edges
+        })
+        .concat();
+        let share = |picked: &dyn Fn(f32, f32) -> bool, enough: f32| {
+            let picked: Vec<_> = edges.iter().filter(|e| picked(e.1, e.2)).collect();
+            picked.iter().filter(|e| e.0 >= enough).count() as f32 / picked.len() as f32
+        };
+        assert!(edges.len() > 8000, "only {} places found", edges.len());
+        for (place, east) in [("valley", false), ("mountain", true)] {
+            let here = |x: f32| (x > 38.0) == east;
+            assert!(share(&|side, x| here(x) && side < 0.3, 0.6) > 0.95, "{place}: behind and beside the lanes");
+            assert!(share(&|side, x| here(x) && side >= 0.3, 0.3) > 0.95, "{place}: before the lanes");
+        }
     }
 }

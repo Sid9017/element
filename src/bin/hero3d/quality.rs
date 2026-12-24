@@ -10,3 +10,21 @@ pub fn lite() -> bool {
         _ => cfg!(feature = "gizlet-os"),
     })
 }
+
+/// Settles how the graphics driver of Gizlet OS goes about its work. It looks at this once, when the window opens; no
+/// other thread may run yet.
+///
+/// Each pixel shader is compiled once. By itself the driver compiles them again while the game runs, whenever a number
+/// changes that is the same for all pixels: that suits shaders whose numbers stay as they are, but here time and Hero
+/// change them in every frame, and frames come late by the hundred. 1920 leaves out just that and keeps what else the
+/// driver does for this GPU (1024, 512, 256 and 128).
+///
+/// And it gets no thread of its own to work through what it is told. The game gives its other cores enough to do, and
+/// with that thread among them an R36MAX2 was busy with each picture for 28 ms instead of 18.
+pub fn tune_driver() {
+    for (name, value) in [("PAN_OPT", "1920"), ("mesa_glthread", "false")] {
+        if cfg!(feature = "gizlet-os") && std::env::var_os(name).is_none() {
+            std::env::set_var(name, value);
+        }
+    }
+}

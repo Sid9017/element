@@ -6,9 +6,9 @@ const float PLOTS = 48.0;                    // metres one repeat of the plots c
 
 // The grass of a spot in the valley, before its patches and the light.
 HALF vec3 meadowTone(vec3 at) {
-    HALF vec3 foothill = vec3(0.290, 0.462, 0.204);
-    HALF vec3 forest = vec3(0.232, 0.384, 0.216);
-    HALF vec3 alpine = vec3(0.540, 0.462, 0.232);
+    HALF vec3 foothill = vec3(0.306, 0.486, 0.190);
+    HALF vec3 forest = vec3(0.262, 0.434, 0.200);
+    HALF vec3 alpine = vec3(0.580, 0.486, 0.214);
     HALF vec3 slate = vec3(0.500, 0.560, 0.600);
     HALF vec3 grass = mix(foothill, forest, smoothstep(21.0, 31.0, at.y));
     grass = mix(grass, alpine, smoothstep(51.0, 61.0, at.y));
@@ -20,7 +20,7 @@ HALF vec3 meadowTone(vec3 at) {
 
 // `tone` runs from the deep blue-green clumps (0) to the light patches (1).
 HALF vec3 meadowPatch(HALF vec3 grass, HALF float tone) {
-    return grass * mix(vec3(0.62, 0.76, 0.98), vec3(1.40, 1.24, 1.12), tone);
+    return grass * mix(vec3(0.70, 0.84, 0.98), vec3(1.42, 1.26, 1.08), tone);
 }
 
 // Position of a blade's point above its root: `along` its length `size`, leaning by `bend` (tangent).
