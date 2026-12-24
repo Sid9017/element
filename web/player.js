@@ -3,7 +3,7 @@ const loading = document.querySelector("#loading");
 const retry = document.querySelector("#retry");
 
 /** How full the drop on the page is once everything has come in. The game fills the rest while it gets ready. */
-const DOWNLOADED = 0.7;
+const DOWNLOADED = 0.6;
 
 function fill(part) {
   loading.style.setProperty("--level", part.toFixed(3));
@@ -58,7 +58,7 @@ var Module = {
 };
 /** Called by the game every now and then while it gets ready, with the number of pieces that are done. */
 globalThis.elPrepared = function (pieces) {
-  fill(DOWNLOADED + (1 - DOWNLOADED) * (1 - Math.exp(-pieces / 200)));
+  fill(DOWNLOADED + (1 - DOWNLOADED) * (1 - Math.exp(-pieces / 60)));
 };
 globalThis.elScreen = function (screen, paused = false) {
   canvas.dataset.paused = String(paused);

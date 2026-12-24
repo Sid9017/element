@@ -49,8 +49,8 @@ const GROUND_VIEW: f32 = 108.0;
 /// Water, and leaves in the wind, leave the shape of their mesh by at most this much.
 const WAVES: f32 = 0.35;
 const MAX_CACHED_CHUNKS: usize = 40;
-/// Chunks worked out at the same time on other cores.
-const DRAFTS: usize = 2;
+/// Chunks worked out at the same time on other cores. Without other cores each one holds up the picture.
+const DRAFTS: usize = if jobs::THREADS { 2 } else { 1 };
 /// The picture shows ground this far around the camera target: what is missing there cannot wait.
 const IN_PICTURE: f32 = 14.0;
 

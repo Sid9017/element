@@ -264,8 +264,9 @@ fn main() {
             rl::IsWindowReady() && rl::rlGetShaderIdDefault() != 0,
             "3D window unavailable"
         );
-        if quality::lite() {
-            println!("pace: light tier on a screen of {}x{}", rl::GetRenderWidth(), rl::GetRenderHeight());
+        if quality::paced() {
+            let tier = if quality::lite() { "light" } else { "full" };
+            println!("pace: {tier} tier on a screen of {}x{}", rl::GetRenderWidth(), rl::GetRenderHeight());
         }
         rl::SetExitKey(0);
         if !kms {
@@ -510,7 +511,7 @@ fn main() {
             let mut tick = 0;
             let mut veil = gouache::Veil::default();
             let (mut pace, mut diary, mut work) = (pace::Pace::default(), pace::Diary::default(), 0.0);
-            if quality::lite() {
+            if quality::paced() {
                 println!("pace: ready after {:.1} s", begun.elapsed().as_secs_f32());
             }
             while goes_on(pace.step().fps) {
@@ -523,7 +524,7 @@ fn main() {
                     }
                 }
                 let (took, started) = (unsafe { rl::GetFrameTime() }, std::time::Instant::now());
-                if quality::lite() {
+                if quality::paced() {
                     if let Some(step) = pace.note(took) {
                         gouache.scale = step.scale;
                         aim_at(step.fps);

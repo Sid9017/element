@@ -10,7 +10,7 @@ use std::{
     thread::{available_parallelism, scope, spawn, JoinHandle},
 };
 
-const THREADS: bool = !cfg!(target_os = "emscripten");
+pub const THREADS: bool = !cfg!(target_os = "emscripten");
 
 /// Something being made on another core.
 pub enum Job<T> {
