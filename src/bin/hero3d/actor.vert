@@ -9,6 +9,7 @@ uniform vec4 forms;      // water, wind, flame, stone
 uniform vec4 waterMerge; // merge (0..1), live_water_y, edge_dist, speed
 uniform vec4 morphFx;    // strain, burst_swell, cool_p, ripple
 uniform vec4 stoneQuat;  // unit quaternion for physical Earth boulder rolling
+uniform vec4 misty;      // how thick the mist is left and right of his feet, left and right of the top of his head
 out float distanceToEye;
 out vec3 local;
 out vec3 normal;
@@ -197,6 +198,17 @@ void readyForPaint() {
 }
 #endif
 
+// Blades of grass and banks of snow that went under in the mist no longer hide him: where it is thick he counts as so
+// much nearer to the camera that he comes before them. Elsewhere he goes on wading through the grass.
+void comeBeforeTheMist(vec3 away) {
+    vec2 at = vec2(dot(away.xz, vec2(0.951, -0.310)) / 0.90 + 0.5, (away.y - 0.745 * dot(away.xz, vec2(0.310, 0.951))) / 0.82);
+    at = clamp(at, 0.0, 1.0);
+    float thick = mix(mix(misty.x, misty.y, at.x), mix(misty.z, misty.w, at.x), at.y);
+    vec3 toCamera = vec3(0.2486, 0.5974, 0.7626);
+    vec4 nearer = mvp * vec4(worldPos + toCamera * (2.0 * smoothstep(0.1, 0.5, thick)), 1.0);
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+}
+
 void main() {
     vec3 n = vertexPosition;
     vec3 a = normalize(cross(n, abs(n.y) > .95 ? vec3(1,0,0) : vec3(0,1,0)));
@@ -215,6 +227,9 @@ void main() {
     worldPos = positionTime.xyz + sizeAlpha.x * shell;
     gl_Position = mvp * vec4(worldPos, 1.);
     distanceToEye = gl_Position.w;
+    if (dot(misty, vec4(1.0)) > 0.0) {
+        comeBeforeTheMist(worldPos - positionTime.xyz);
+    }
 #ifdef LITE
     readyForPaint();
 #endif

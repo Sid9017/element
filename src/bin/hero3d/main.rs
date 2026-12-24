@@ -150,8 +150,8 @@ fn draw(
             story.draw(hero, cam.target, use_tripo);
             water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
             // Hero comes after the mist, so that it never veils him however close to the cut he stands.
-            mist::draw(mist, veil);
-            actor.draw(hero, env, cam.position);
+            let misty = mist::draw(mist, veil);
+            actor.draw(hero, env, cam.position, misty);
             vfx_fx.draw(hero, env, story, cam.position, cam.target);
             garden::petals(hero, env, cam.position);
             // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!

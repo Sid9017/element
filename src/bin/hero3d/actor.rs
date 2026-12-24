@@ -67,7 +67,8 @@ impl Actor {
         self.skin.draw(&self.shell);
     }
 
-    pub fn draw(&self, hero: &Hero, env: &super::physics::Environment, cam_pos: V) {
+    /// `misty` tells how thick the mist before him is, see `mist::draw`.
+    pub fn draw(&self, hero: &Hero, env: &super::physics::Environment, cam_pos: V, misty: [f32; 4]) {
         let wave_h = if hero.wet() { env.surface(hero.x, hero.z) } else { 0. };
         let wl = hero.water_level().unwrap_or(WATER_LEVEL);
         let live_water_y = wl + wave_h;
@@ -92,6 +93,7 @@ impl Actor {
             .set(c"waterMerge", [hero.water_merge, live_water_y, edge_dist, speed]);
         self.skin.set(c"morphFx", hero.morph.shader_uniform());
         self.skin.set(c"stoneQuat", hero.stone_quat);
+        self.skin.set(c"misty", misty);
         self.skin
             .set(c"face", [hero.gaze[0], hero.gaze[1], hero.blink, hero.turn]);
         if quality::lite() {
