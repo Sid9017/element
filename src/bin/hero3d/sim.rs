@@ -345,6 +345,13 @@ impl Hero {
                 }
             }
         }
+        // One-way ledges: after dropping off the lip, the face below cannot be crossed back up.
+        let ledge = crate::world_spec::world_spec().one_way_block((old_x, old_z), (self.x, self.z), radius);
+        if let Some((x, z, nx, nz)) = ledge {
+            self.x = x;
+            self.z = z;
+            self.stop_into(nx, nz);
+        }
         let (u, v) = map.gate.local(self.x, self.z);
         let span = 1.52 + radius;
         let depth = 0.105 + radius;

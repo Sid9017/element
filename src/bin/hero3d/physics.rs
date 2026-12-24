@@ -1,45 +1,52 @@
-//! Fixed-rate sliding local `80m × 80m` physics clipmap (wind, grass bending, water waves,
-//! moisture & snow/grass trample) centered dynamically around Hero anywhere in the 560m × 520m world.
+//! Wind, waves, moisture, heat and burnt grass at a fixed rate in a window of `40m × 40m` that travels with
+//! Hero through the 560m × 520m world. How grass bends is up to `tread.rs`.
 use super::{
+    gpu::half,
     input::ActionInput,
-    scene::{scene, smooth, water_tier_at, Rng, CASCADE_PLUNGE, POST, WHEEL_PLUNGE},
+    scene::{ground_point, scene, smooth, water_tier_at, water_tier_over, Rng, CASCADE_PLUNGE, POINT_STEP, POST, WHEEL_PLUNGE},
     sim::Hero,
     sound::Sfx,
+    tread::{Body, Tread},
 };
 
-/// 160 × 160 cells @ 0.50m = 80m × 80m high-precision sliding window (3x faster CPU, constant O(1) cost!).
-pub const N: usize = 160;
-pub const DX: f32 = 0.50;
+/// Cells along one side of the window. The picture shows 8 m around Hero; waves die out over the outer 6 m.
+pub const N: usize = 80;
+pub const DX: f32 = POINT_STEP;
 const CELLS: usize = N * N;
 const STEP: f32 = 1. / 60.;
-const SNAP: f32 = 4.0; // Snap sliding window origin in 4m increments (8 cells)
+/// The window follows Hero in steps of this many metres.
+const SNAP: f32 = 1.0;
 
 #[derive(Default, Clone, Copy)]
 struct Site {
     water_tier: u8,
-    shelter: f32,
     fuel: bool,
-    damping: f32,
+    shelter: f32,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Cell {
     wind: [f32; 2],
-    rate: [f32; 2],
-    bend: [f32; 2],
     height: f32,
     vertical: f32,
-    pressure: f32,
     moisture: f32,
     heat: f32,
     charred: f32,
     recovery: f32,
-    pressed: f32,
+}
+
+impl Cell {
+    /// Nothing is going on here: no wind, dry, cold and green.
+    fn asleep(&self) -> bool {
+        self.wind == [0.; 2] && self.moisture == 0. && self.heat == 0. && self.charred == 0.
+    }
 }
 
 pub struct Environment {
     origin: [f32; 2],
     sites: Vec<Site>,
+    /// How much of its speed the water keeps in every step: less towards the rim of the window.
+    damping: Vec<f32>,
     cells: Vec<Cell>,
     next: Vec<Cell>,
     rng: Rng,
@@ -56,18 +63,23 @@ pub struct Environment {
     elapsed: f32,
     sim_time: f32,
     wet_feet: f32,
-    pub samples: Vec<[f32; 4]>,
+    /// Height of the water, moisture, how charred the ground is and its heat, cell by cell, as half floats.
+    pub samples: Vec<[u16; 4]>,
+    /// How the grass around Hero bends.
+    pub tread: Tread,
+    /// Whatever else moves through it.
+    pub bodies: Vec<Body>,
 }
 
-fn sample_site(x: f32, z: f32, col: usize, row: usize) -> Site {
+fn sample_site(x: f32, z: f32) -> Site {
     let map = scene();
-    let ground = map.terrain(x, z);
-    let water_tier = water_tier_at(x, z);
+    let (i, j) = ((x / DX).round() as i32, (z / DX).round() as i32);
+    let ground = ground_point(i, j);
+    let water_tier = water_tier_over(x, z, || ground);
     let (u, v) = map.gate.local(x, z);
     let post = (u.abs() - POST).hypot(v) < 0.34;
     let lamp = map.lamps.iter().any(|lamp| (x - lamp.x).hypot(z - lamp.z) < 0.38);
-    let slope = (map.terrain(x + DX, z) - ground).hypot(map.terrain(x, z + DX) - ground) / DX;
-    let rim = col.min(N - 1 - col).min(row).min(N - 1 - row) as f32;
+    let slope = (ground_point(i + 1, j) - ground).hypot(ground_point(i, j + 1) - ground) / DX;
     Site {
         water_tier,
         fuel: water_tier == 0 && !post && !lamp && slope < 1.2 && ground < 82.0,
@@ -76,7 +88,25 @@ fn sample_site(x: f32, z: f32, col: usize, row: usize) -> Site {
         } else {
             1. - 0.68 * smooth(0.63, 2.7, slope)
         },
-        damping: 0.968 - 0.25 * (1. - smooth(1., 12., rim)),
+    }
+}
+
+fn damping_at(col: usize, row: usize) -> f32 {
+    let rim = col.min(N - 1 - col).min(row).min(N - 1 - row) as f32;
+    0.968 - 0.25 * (1. - smooth(1., 12., rim))
+}
+
+/// Fills `new` with `old` moved by whole cells; what comes in from outside is made by `fresh(col, row)`.
+fn slide<T: Copy>(old: &[T], new: &mut [T], by: (isize, isize), fresh: impl Fn(usize, usize) -> T) {
+    let inside = |at: usize, by: isize| (at as isize + by >= 0 && at as isize + by < N as isize).then(|| (at as isize + by) as usize);
+    for row in 0..N {
+        let from = inside(row, by.1);
+        for col in 0..N {
+            new[row * N + col] = match (inside(col, by.0), from) {
+                (Some(c), Some(r)) => old[r * N + c],
+                _ => fresh(col, row),
+            };
+        }
     }
 }
 
@@ -88,6 +118,7 @@ impl Environment {
         let mut env = Self {
             origin: [ox, oz],
             sites: vec![Site::default(); CELLS],
+            damping: (0..CELLS).map(|i| damping_at(i % N, i / N)).collect(),
             cells: vec![Cell::default(); CELLS],
             next: vec![Cell::default(); CELLS],
             rng: Rng(0x93affa13),
@@ -104,7 +135,9 @@ impl Environment {
             elapsed: 0.,
             sim_time: 0.,
             wet_feet: 0.,
-            samples: vec![[0.; 4]; CELLS * 2],
+            samples: vec![[0; 4]; CELLS],
+            tread: Tread::new(),
+            bodies: Vec::new(),
         };
         env.rebuild_sites();
         env
@@ -130,51 +163,26 @@ impl Environment {
     }
 
     fn rebuild_sites(&mut self) {
-        for row in 0..N {
-            let z = self.origin[1] + row as f32 * DX;
-            for col in 0..N {
-                let x = self.origin[0] + col as f32 * DX;
-                self.sites[row * N + col] = sample_site(x, z, col, row);
-            }
+        for i in 0..CELLS {
+            let (x, z) = self.position(i);
+            self.sites[i] = sample_site(x, z);
         }
     }
 
-    /// Recenter sliding 80m × 80m clipmap around Hero when Hero moves > 10m from center.
+    /// Moves the window along as soon as Hero is a metre off its middle.
     fn maybe_recenter(&mut self, hero_x: f32, hero_z: f32) {
         let half = (N as f32) * DX * 0.5;
-        let cx = self.origin[0] + half;
-        let cz = self.origin[1] + half;
-        if (hero_x - cx).abs() < 10.0 && (hero_z - cz).abs() < 10.0 {
+        let [x, z] = self.origin;
+        if (hero_x - x - half).abs() < SNAP && (hero_z - z - half).abs() < SNAP {
             return;
         }
-        let new_ox = (hero_x / SNAP).round() * SNAP - half;
-        let new_oz = (hero_z / SNAP).round() * SNAP - half;
-        let shift_x = ((new_ox - self.origin[0]) / DX).round() as isize;
-        let shift_z = ((new_oz - self.origin[1]) / DX).round() as isize;
-        if shift_x == 0 && shift_z == 0 {
-            return;
-        }
-        let mut shifted_cells = vec![Cell::default(); CELLS];
-        let mut shifted_sites = vec![Site::default(); CELLS];
-        for row in 0..N {
-            let src_row = row as isize + shift_z;
-            let wz = new_oz + row as f32 * DX;
-            for col in 0..N {
-                let src_col = col as isize + shift_x;
-                let dst = row * N + col;
-                if src_row >= 0 && src_row < N as isize && src_col >= 0 && src_col < N as isize {
-                    let src = (src_row as usize) * N + (src_col as usize);
-                    shifted_cells[dst] = self.cells[src];
-                    shifted_sites[dst] = self.sites[src];
-                } else {
-                    let wx = new_ox + col as f32 * DX;
-                    shifted_sites[dst] = sample_site(wx, wz, col, row);
-                }
-            }
-        }
-        self.origin = [new_ox, new_oz];
-        self.cells = shifted_cells;
-        self.sites = shifted_sites;
+        self.origin = [hero_x, hero_z].map(|v| (v / SNAP).round() * SNAP - half);
+        let [new_x, new_z] = self.origin;
+        let by = (((new_x - x) / DX).round() as isize, ((new_z - z) / DX).round() as isize);
+        slide(&self.cells, &mut self.next, by, |_, _| Cell::default());
+        std::mem::swap(&mut self.cells, &mut self.next);
+        let old = self.sites.clone();
+        slide(&old, &mut self.sites, by, |col, row| sample_site(new_x + col as f32 * DX, new_z + row as f32 * DX));
     }
 
     pub fn breeze_intensity(&self) -> f32 {
@@ -274,7 +282,7 @@ impl Environment {
         self.update_breeze();
         let breeze = self.breeze_level;
         let [bdx, bdz] = self.breeze_dir;
-        let [water, air, fire, earth] = hero.weights;
+        let [water, air, fire, _] = hero.weights;
         let wet = hero.wet();
         if wet {
             self.wet_feet = 1.;
@@ -292,7 +300,6 @@ impl Environment {
         let proximity = 1. - smooth(0., 0.58, hero.height);
         let pace = hero.vx.hypot(hero.vz);
         let radius = hero.radius();
-        let active = hero.height < 0.10;
         let t = self.sim_time;
         let flow_k = smooth(0.15, 0.85, self.water_flow);
         let cascade_pulse = ((t * 14.2).sin() * 0.0055 + (t * 21.7).cos() * 0.0032) * flow_k;
@@ -306,21 +313,24 @@ impl Environment {
                 let (dx, dz) = (x - hero.x, z - hero.z);
                 let d2 = dx * dx + dz * dz;
                 let near = d2 < 3.2;
-                let d = if near { d2.sqrt() } else { 2. };
-                let touch = proximity * (1. - smooth(0.14, radius + 0.25, d));
                 let mut c = self.cells[i];
+                let neighbors = [i - 1, i + 1, i - N, i + N];
+                let winds = neighbors.map(|n| self.cells[n].wind);
+                if !near && breeze <= 0.005 && site.water_tier == 0 && c.asleep() && winds == [[0.; 2]; 4] {
+                    self.next[i] = c;
+                    continue;
+                }
+                let d = if near { d2.sqrt() } else { 2. };
+                let touch = if near { proximity * (1. - smooth(0.14, radius + 0.25, d)) } else { 0. };
 
                 let [wx, wz] = c.wind;
-                let sx = if wx < 0. { i + 1 } else { i - 1 };
-                let sz = if wz < 0. { i + N } else { i - N };
                 let advect = |a: [f32; 2], b: [f32; 2], s: f32| {
                     let s = (s * STEP / DX).min(0.45);
                     [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]
                 };
-                let mut w = advect(c.wind, self.cells[sx].wind, wx.abs());
-                w = advect(w, self.cells[sz].wind, wz.abs());
-                let neighbors = [i - 1, i + 1, i - N, i + N];
-                let avg = neighbors.iter().fold([0., 0.], |a, &n| [a[0] + self.cells[n].wind[0], a[1] + self.cells[n].wind[1]]);
+                let mut w = advect(c.wind, winds[(wx < 0.) as usize], wx.abs());
+                w = advect(w, winds[2 + (wz < 0.) as usize], wz.abs());
+                let avg = winds.iter().fold([0., 0.], |a, n| [a[0] + n[0], a[1] + n[1]]);
                 w[0] += (avg[0] * 0.25 - w[0]) * 0.16;
                 w[1] += (avg[1] * 0.25 - w[1]) * 0.16;
 
@@ -337,34 +347,7 @@ impl Environment {
                     w[0] += (hero.vx * 0.55 + dx * air * 1.2) * swirl * STEP * 8.0;
                     w[1] += (hero.vz * 0.55 + dz * air * 1.2) * swirl * STEP * 8.0;
                 }
-                c.wind = [w[0].clamp(-6.5, 6.5), w[1].clamp(-6.5, 6.5)];
-
-                let push_x = c.wind[0] * 0.24 * site.shelter;
-                let push_z = c.wind[1] * 0.24 * site.shelter;
-                let (mut bx, mut bz) = (c.bend[0], c.bend[1]);
-                let (mut rx, mut rz) = (c.rate[0], c.rate[1]);
-                rx += ((push_x - bx) * 26. - rx * 6.8) * STEP;
-                rz += ((push_z - bz) * 26. - rz * 6.8) * STEP;
-                if near && touch > 0.01 {
-                    let inv = 1. / d.max(0.18);
-                    rx += dx * inv * touch * 11. * STEP;
-                    rz += dz * inv * touch * 11. * STEP;
-                }
-                bx = (bx + rx * STEP).clamp(-1.4, 1.4);
-                bz = (bz + rz * STEP).clamp(-1.4, 1.4);
-                c.bend = [bx, bz];
-                c.rate = [rx, rz];
-
-                let press_target = if near && active {
-                    (1. - smooth(0.10, radius * 1.25, d)) * (0.55 + 0.35 * earth)
-                } else {
-                    0.
-                };
-                if press_target > c.pressed {
-                    c.pressed = press_target;
-                } else {
-                    c.pressed = (c.pressed - STEP * 0.32).max(0.);
-                }
+                c.wind = w.map(|v| if v.abs() < 0.001 { 0. } else { v.clamp(-6.5, 6.5) });
 
                 if site.water_tier > 0 {
                     let mut sum = 0.;
@@ -376,7 +359,7 @@ impl Environment {
                         }
                     }
                     let lap = if count > 0. { sum / count - c.height } else { 0. };
-                    let mut v = (c.vertical + lap * 46. * STEP) * site.damping;
+                    let mut v = (c.vertical + lap * 46. * STEP) * self.damping[i];
                     if near && site.water_tier == hero_tier && immersion > 0.01 {
                         let ring = 1. - smooth(0.12, radius + 0.35, d);
                         v -= (pace * 0.42 + hero.splash * 2.8) * ring * immersion * STEP * 5.2;
@@ -389,6 +372,9 @@ impl Environment {
                     }
                     c.vertical = v.clamp(-1.8, 1.8);
                     c.height = (c.height + c.vertical * STEP).clamp(-0.22, 0.22);
+                    if c.vertical.abs() < 1e-5 && c.height.abs() < 1e-5 {
+                        (c.vertical, c.height) = (0., 0.);
+                    }
                     c.moisture = 1.;
                 } else {
                     c.height = 0.;
@@ -414,14 +400,14 @@ impl Environment {
                     c.charred = (c.charred - STEP * 0.045 * c.recovery.min(1.)).max(0.);
                 }
 
-                c.pressure = 0.;
                 self.next[i] = c;
             }
         }
         std::mem::swap(&mut self.cells, &mut self.next);
-        for (i, c) in self.cells.iter().enumerate() {
-            self.samples[i] = [c.bend[0], c.bend[1], c.charred, c.heat];
-            self.samples[CELLS + i] = [c.height, c.moisture, c.pressed, 0.];
+        for (c, sample) in self.cells.iter().zip(&mut self.samples) {
+            let shown = [c.height, c.moisture, c.charred, c.heat];
+            *sample = if shown == [0.; 4] { [0; 4] } else { shown.map(half) };
         }
+        self.tread.tick(STEP, hero, &self.bodies);
     }
 }

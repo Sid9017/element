@@ -2,7 +2,8 @@
 //! and West Gorge Wooden Waterwheel cascade.
 use super::{
     garden::{rgb, tint},
-    gpu::{Material, Mesh, Triangles},
+    gpu::{grain, Material, Mesh, Triangles},
+    quality,
     scene::{terrain, CASCADE_PLUNGE, GATE_POS, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WHEEL_PLUNGE},
     sim::Hero,
 };
@@ -112,6 +113,9 @@ impl WaterFx {
             rl::rlDisableDepthMask();
         }
         self.mat.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
+        if quality::lite() {
+            self.mat.bind_texture_slot(c"uNoise", 1, grain());
+        }
         self.mat.set(c"timeFlow", [t, 0.55 + 0.45 * flow, flow, 1.0]);
         self.mat.draw(&self.plunge_foam);
         self.mat.set(c"timeFlow", [t, 0.55 + 0.45 * flow, flow, 0.0]);

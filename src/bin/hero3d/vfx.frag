@@ -12,6 +12,15 @@ uniform vec4 uTimeInfo; // x = time, y = breeze, z = 0, w = 0
 
 out vec4 finalColor;
 
+#ifdef LITE
+uniform sampler2D uNoise; // random values, one per whole number
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return textureLod(uNoise, (i + f + 0.5) / 256.0, 0.0).r;
+}
+#else
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -27,6 +36,7 @@ float vnoise(vec2 p) {
         f.y
     );
 }
+#endif
 
 float fbm(vec2 p) {
     return vnoise(p) * 0.58 + vnoise(p * 2.13 + vec2(3.7, 1.9)) * 0.28 + vnoise(p * 4.31 - vec2(1.5, 2.6)) * 0.14;

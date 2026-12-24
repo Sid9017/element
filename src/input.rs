@@ -53,8 +53,46 @@ pub struct ActionInput {
     pub restart_pressed: bool,
 }
 
+/// What the player sees on the key or button behind a [`Button`], on the device used last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// A keyboard key: its index in `gizlet_device_input::KEYS`
+    Key(usize),
+    /// A button of the handheld, whose letters are known: its index in `gizlet_device_input::POSITIONS`
+    Handheld(usize),
+    /// The same on any other controller. Makers print different letters, only the place is sure.
+    Place(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Device {
+    Keyboard,
+    Handheld,
+    Controller,
+}
+
+impl Device {
+    const PAD: Device = if cfg!(feature = "gizlet-os") { Device::Handheld } else { Device::Controller };
+
+    /// Before anything has been pressed. A browser never tells which device it was, so this stays.
+    fn first() -> Device {
+        #[cfg(target_os = "emscripten")]
+        {
+            unsafe extern "C" {
+                fn emscripten_run_script_int(script: *const std::ffi::c_char) -> i32;
+            }
+            // On a touch screen the player page draws the handheld's buttons.
+            let touch = unsafe { emscripten_run_script_int(c"matchMedia('(pointer: coarse)').matches ? 1 : 0".as_ptr()) };
+            return if touch == 1 { Device::Handheld } else { Device::Keyboard };
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if cfg!(feature = "gizlet-os") { Device::Handheld } else { Device::Keyboard }
+    }
+}
+
 pub struct Controls {
     input: device::Input,
+    device: Device,
     cur: [bool; BUTTONS],
     prev: [bool; BUTTONS],
     taps: [bool; BUTTONS],
@@ -77,6 +115,7 @@ impl Controls {
         config.swap_ab(swap);
         Self {
             input: device::Input::new(config),
+            device: Device::first(),
             cur: [false; BUTTONS],
             prev: [false; BUTTONS],
             taps: [false; BUTTONS],
@@ -114,7 +153,30 @@ impl Controls {
         self.update(&frame, dt);
     }
 
+    /// The key or button to press for `b`; none when the player's mapping leaves it out.
+    pub fn face(&self, b: Button) -> Option<Face> {
+        let config = &self.input.config;
+        match self.device {
+            Device::Keyboard => config.keyboard[b as usize].first().map(|&key| Face::Key(key)),
+            Device::Handheld => config.gamepad[b as usize].first().map(|&at| Face::Handheld(at)),
+            Device::Controller => config.gamepad[b as usize].first().map(|&at| Face::Place(at)),
+        }
+    }
+
+    /// Shows the prompts of `device` in captured stills.
+    pub fn pretend(&mut self, device: Device) {
+        self.device = device;
+    }
+
     fn update(&mut self, frame: &Frame, dt: f32) {
+        if !cfg!(target_os = "emscripten") {
+            let used = |m: &device::Mapped| m.buttons.contains(&true) || m.raw.iter().any(|s| s.0.hypot(s.1) > STEER);
+            if used(&frame.keys) {
+                self.device = Device::Keyboard;
+            } else if used(&frame.pads) || frame.presses.contains(&true) {
+                self.device = Device::PAD;
+            }
+        }
         let mut buttons = frame.mapped.buttons;
         self.stick = frame.mapped.sticks[0];
         self.right_stick = frame.mapped.sticks[1];
@@ -197,5 +259,71 @@ impl Controls {
             pause_pressed: self.pressed(Button::Start),
             restart_pressed: self.pressed(Button::Select),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use device::{Pad, Raw};
+
+    fn controls(config: InputConfig) -> Controls {
+        let mut controls = Controls::new();
+        controls.input = device::Input::new(config);
+        controls
+    }
+
+    fn frame(controls: &Controls, key: Option<&str>, pad: Option<usize>) -> Frame {
+        let config = &controls.input.config;
+        let (mut keys, mut pads) = (Raw::default(), Raw::default());
+        if let Some(key) = key {
+            keys.set_key(key);
+        }
+        if let Some(at) = pad {
+            let mut held = Pad::default();
+            held.buttons[at] = true;
+            pads.pads.push(held);
+        }
+        let both = Raw { keys: keys.keys, pads: pads.pads.clone() };
+        Frame { mapped: config.resolve(&both), keys: config.resolve(&keys), pads: config.resolve(&pads), ..Frame::default() }
+    }
+
+    #[test]
+    fn prompts_follow_the_device_used_last() {
+        let mut c = controls(InputConfig::default());
+        let key = |name: &str| Some(Face::Key(device::key_index(name).unwrap()));
+        let at = |name: &str| device::position_index(name).unwrap();
+        c.pretend(Device::Keyboard);
+        assert_eq!(c.face(Button::A), key("Space"));
+
+        let pressed = frame(&c, None, Some(at("east")));
+        c.update(&pressed, 1.0 / 60.0);
+        assert!(c.pressed(Button::A));
+        let shown = if cfg!(feature = "gizlet-os") { Face::Handheld(at("east")) } else { Face::Place(at("east")) };
+        assert_eq!(c.face(Button::A), Some(shown));
+
+        // Nothing touched: it stays.
+        let idle = frame(&c, None, None);
+        c.update(&idle, 1.0 / 60.0);
+        assert_eq!(c.face(Button::A), Some(shown));
+
+        let typed = frame(&c, Some("KeyW"), None);
+        c.update(&typed, 1.0 / 60.0);
+        assert_eq!((c.face(Button::A), c.face(Button::L1)), (key("Space"), key("KeyQ")));
+    }
+
+    #[test]
+    fn prompts_show_what_the_player_mapped() {
+        let mut swapped = InputConfig::default();
+        swapped.swap_ab(true);
+        let mut c = controls(swapped);
+        c.pretend(Device::Handheld);
+        assert_eq!(c.face(Button::A), Some(Face::Handheld(device::position_index("south").unwrap())));
+
+        let own = InputConfig::parse(r#"{"version": 1, "keyboard": {"a": ["KeyZ"], "x": []}}"#).unwrap();
+        let mut c = controls(own);
+        c.pretend(Device::Keyboard);
+        assert_eq!(c.face(Button::A), Some(Face::Key(device::key_index("KeyZ").unwrap())));
+        assert_eq!(c.face(Button::X), None, "a button without a key has nothing to show");
     }
 }

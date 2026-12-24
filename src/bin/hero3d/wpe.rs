@@ -17,7 +17,7 @@ use super::{
         corridor_clearance, scene, standing_stone_pos, terrain, water_level_at, Rng, LAMP_BASE, POST, POST_BASE,
         WORLD_MAX_X, WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z,
     },
-    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y},
+    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, SIGHT_RISE},
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
@@ -791,12 +791,13 @@ pub struct RootArchSpec {
     pub dark: bool,
 }
 
-/// All 4 West Ancient Root Citadel arches — EVERY endpoint is embedded deep below `terrain(x, z)`.
+/// All 4 West Ancient Root Citadel arches: each spans the root spiral from bank to bank, high enough to
+/// jump beneath, with EVERY endpoint embedded deep below `terrain(x, z)`.
 pub const ROOT_ARCHES: [RootArchSpec; 4] = [
-    RootArchSpec { ax: -162.0, az: 24.0, a_embed: 0.24, bx: -154.0, bz: 18.0, b_embed: 0.22, lift: 2.10, radius: 0.28, dark: true },
-    RootArchSpec { ax: -158.0, az: 16.0, a_embed: 0.24, bx: -150.0, bz: 12.0, b_embed: 0.22, lift: 1.95, radius: 0.26, dark: true },
-    RootArchSpec { ax: -152.0, az: 4.0, a_embed: 0.24, bx: -144.0, bz: -4.0, b_embed: 0.22, lift: 1.85, radius: 0.25, dark: true },
-    RootArchSpec { ax: -148.0, az: -6.0, a_embed: 0.22, bx: -140.0, bz: -12.0, b_embed: 0.22, lift: 1.75, radius: 0.24, dark: false },
+    RootArchSpec { ax: -156.9, az: 15.2, a_embed: 0.36, bx: -160.9, bz: 18.8, b_embed: 0.36, lift: 4.60, radius: 0.30, dark: true },
+    RootArchSpec { ax: -153.7, az: 9.5, a_embed: 0.36, bx: -154.7, bz: 4.1, b_embed: 0.36, lift: 4.40, radius: 0.27, dark: true },
+    RootArchSpec { ax: -147.8, az: -4.5, a_embed: 0.36, bx: -151.7, bz: -0.7, b_embed: 0.36, lift: 4.40, radius: 0.27, dark: true },
+    RootArchSpec { ax: -148.1, az: -6.4, a_embed: 0.36, bx: -152.3, bz: -9.8, b_embed: 0.36, lift: 4.60, radius: 0.28, dark: false },
 ];
 
 // ============================================================================
@@ -1532,7 +1533,8 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         );
     }
     // Creek lily pads & boulders
-    for &(lx, lz) in &[(-54.0, 16.0), (-64.0, 18.0), (-78.0, 30.0), (-84.0, 22.0)] {
+    // (kept to the quiet north shore, clear of the drifting rafts)
+    for &(lx, lz) in &[(-55.0, 13.6), (-66.5, 17.6), (-73.6, 19.1), (-79.4, 19.6)] {
         push(
             PropKind::LilyPad,
             [lx, -0.34, lz],
@@ -1561,7 +1563,7 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
     let nw_l = ws.lanterns[4];
     push(
         PropKind::Arch,
-        [nw_l.x, terrain(nw_l.x, nw_l.z - 5.5) - 0.12, nw_l.z - 5.5],
+        [nw_l.x, terrain(nw_l.x, nw_l.z - 3.4) - 0.12, nw_l.z - 3.4],
         [0.0, 0.15, 0.0],
         [1.30, 1.30, 1.20],
         [1.0, 1.0, 1.0],
@@ -1649,7 +1651,109 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         push(PropKind::MossVines, [mx, my - 0.08, mz], [0.0, 0.0, 0.0], [1.05, 1.0, 1.05], [1.0, 1.0, 1.0], 0.30, 2.2, false);
     }
 
+    // Rock screens: standing stones over a mossy boulder, tall enough to hide where a fork leads.
+    for s in &ws.rock_screens {
+        let k = s.r / 2.2;
+        let mut stone = |kind: PropKind, dx: f32, dz: f32, wide: f32, tall: f32, moss: f32| {
+            let (x, z) = (s.x + dx * k, s.z + dz * k);
+            list.push(PropPlacement {
+                kind,
+                x,
+                y: terrain(x, z) - 0.12,
+                z,
+                rot: [0.0; 3],
+                scale: [wide * k, tall, wide * k],
+                tint: [1.0; 3],
+                moss,
+                cull_radius: s.h * 1.15,
+                pinned: true,
+            });
+        };
+        stone(PropKind::Monolith, -0.66, -0.18, 1.95, s.h / 1.32, 0.30);
+        stone(PropKind::Monolith, 0.80, -0.66, 1.42, s.h / 2.05, 0.36);
+        stone(PropKind::MossyBoulder, 0.24, 1.16, 1.24, s.h / 2.35, 0.24);
+    }
+
+    // Everything that is not a landmark steps aside for the lanes.
+    for p in &mut list {
+        let Some((foot, crown)) = room_beside_lanes(p) else { continue };
+        let sunk = p.y - terrain(p.x, p.z);
+        (p.x, p.z) = off_lane_spot(p.x, p.z, foot, crown);
+        p.y = terrain(p.x, p.z) + sunk;
+    }
     list
+}
+
+/// Radius of the ground a prop beside the lanes takes up, and its crown. Others stand where a puzzle wants them.
+pub fn room_beside_lanes(p: &PropPlacement) -> Option<(f32, Crown)> {
+    let wide = p.scale[0].max(p.scale[2]);
+    Some(match p.kind {
+        _ if p.pinned => return None,
+        PropKind::CanopyTree => (0.95 * wide, Crown { height: 4.9 * p.scale[1], radius: 2.55 * wide }),
+        PropKind::CliffTree => (1.15 * wide, Crown { height: 3.4 * p.scale[1], radius: 1.9 * wide }),
+        PropKind::MossyBoulder => (0.80 * wide, Crown::NONE),
+        PropKind::Monolith => (0.55 * wide, Crown::NONE),
+        PropKind::FernBush | PropKind::MossVines | PropKind::RiverPebble => (0.60 * wide, Crown::NONE),
+        _ => return None,
+    })
+}
+
+/// Leaves above a prop's foot, in metres.
+#[derive(Clone, Copy)]
+pub struct Crown {
+    pub height: f32,
+    pub radius: f32,
+}
+
+impl Crown {
+    pub const NONE: Self = Self { height: 0.0, radius: 0.0 };
+}
+
+/// Nearest spot to `(x, z)` where a prop with a ground radius of `foot` leaves every lane, whatever stands
+/// beside it and every crag free, on ground the camera sees. The ground its crown covers, seen from the camera, stays free of lanes too, so a tree
+/// does not hang over the lane it stands beside.
+pub fn off_lane_spot(x: f32, z: f32, foot: f32, crown: Crown) -> (f32, f32) {
+    /// Half of Hero, who walks down the middle of a lane and may brush its edge.
+    const HERO: f32 = 0.36;
+    let ws = world_spec();
+    let apart = |px: f32, pz: f32, cx: f32, cz: f32, r: f32| (px - cx).hypot(pz - cz) >= r + foot;
+    let stands = |px: f32, pz: f32| {
+        ws.route_render_clearance(px, pz) >= foot + 0.30
+            && water_level_at(px, pz).is_none()
+            && ws.camera_sees_ground(px, pz, foot)
+            && ws.verges.iter().all(|v| apart(px, pz, v.x, v.z, v.reach * 0.85))
+            && ws.rock_screens.iter().all(|s| apart(px, pz, s.x, s.z, s.r))
+    };
+    let clears = |px: f32, pz: f32, share: f32| {
+        if crown.radius == 0.0 {
+            return true;
+        }
+        let foot_y = terrain(px, pz);
+        (0..=5).all(|k| {
+            // Down the sight line to the ground, which on the mountain may be a lower layer.
+            let leaf_y = foot_y + crown.height * (0.25 + 0.15 * k as f32);
+            let mut back = 0.0;
+            while back < 26.0 && terrain(px - CAMERA_SIDE.0 * back, pz - CAMERA_SIDE.1 * back) < leaf_y - SIGHT_RISE * back {
+                back += 0.5;
+            }
+            ws.route_render_clearance(px - CAMERA_SIDE.0 * back, pz - CAMERA_SIDE.1 * back) >= crown.radius * share + HERO
+        })
+    };
+    // Where lanes crowd together a wide crown may have to settle for less.
+    for share in [0.85, 0.55, 0.25] {
+        for ring in 0..32 {
+            let r = ring as f32 * 0.5;
+            let around = if ring == 0 { 1 } else { 8 + ring * 2 };
+            for k in 0..around {
+                let (s, c) = (k as f32 * TAU / around as f32).sin_cos();
+                let (px, pz) = (x + c * r, z + s * r);
+                if clears(px, pz, share) && stands(px, pz) {
+                    return (px, pz);
+                }
+            }
+        }
+    }
+    (x, z)
 }
 
 /// Smallest unsigned angular distance between two radian angles on the circle (`[0..PI]`).
@@ -2295,9 +2399,10 @@ impl WpeBody {
                 self.vz = -self.vz.abs() * mat.restitution.min(0.85);
             }
 
-            // 4. Keep dynamic bodies inside playable valley corridors (reflect gently off outer canyon cliffs)
+            // 4. Keep dynamic bodies inside playable valley corridors (reflect gently off outer canyon cliffs).
+            //    High in the air they sail over the ridge between two lanes.
             let clear = corridor_clearance(self.x, self.z);
-            if clear > 1.8 {
+            if clear > 1.8 && self.y - self.radius < terrain(self.x, self.z) + 0.9 {
                 let (gx, gz, gmag) = terrain_gradient(self.x, self.z);
                 if gmag > 0.25 {
                     // Normal pointing downhill back into the valley

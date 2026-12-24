@@ -5,34 +5,54 @@
 //!   full valley panorama visible from anywhere at locked 60 FPS!
 //! - Automatic snowfall above `+75m` in `petals()`.
 use super::{
-    gpu::{Material, Mesh, Triangles},
+    assets::Pictures,
+    gouache::{sun_dir, Veil},
+    gpu::{only_upper_sides, Frustum, Material, Mesh, Texels, Triangles},
+    jobs::{self, Job},
+    meadow::{Meadow, Plot, PlotMap, SAMPLES},
     physics::{Environment, DX, N},
-    scene::{
-        path_center, scene, smooth, terrain, water_level_at, Rng, LANTERN_COUNT, RING_CENTER,
-        SANCTUARY_POOL,
-    },
+    quality,
+    scene::{scene, smooth, terrain, Rng, LANTERN_COUNT},
     sim::{Hero, SCALE},
-    world_spec::{world_spec, PlatformKind, BIOME_FOOTHILL_MAX_Y, BIOME_MIST_FOREST_MAX_Y, BIOME_SNOW_START_Y},
+    world_spec::{
+        valley_paths::{UNLOCK_BRAMBLE, UNLOCK_CRACKED_WALL},
+        world_spec, PlatformKind, MOUNTAIN_AXIS,
+    },
 };
-use raylib_sys::{self as rl, Color, Matrix, Vector3 as V};
+use raylib_sys::{self as rl, Color, Vector3 as V};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
-use std::ffi::CString;
-use std::path::PathBuf;
 
+#[path = "lite.rs"]
+mod lite;
 #[path = "shrine.rs"]
 mod shrine;
+#[path = "verge_shapes.rs"]
+mod verge_shapes;
 
-const CHUNK_SIZE: f32 = 32.0;
-const CHUNK_STEP: f32 = 0.80; // 40 × 40 cells per 32m chunk -> crisp cliffs at 60 FPS!
+pub const CHUNK_SIZE: f32 = 32.0;
+pub const CHUNK_STEP: f32 = 0.80; // 40 × 40 cells per 32m chunk -> crisp cliffs at 60 FPS!
 const FAR_STEP: f32 = 4.0;    // Path-scoped scenic horizon skirt covering every visible corner!
+/// Cells along one side of a tile of the horizon; only the tiles in the picture are drawn.
+const FAR_TILE: usize = 16;
 /// Path-focused render margin (metres outside designed playable routes): comfortably covers the full
 /// diagonal 16:10 camera screen footprint (~22m) plus elevated down-slope views with ZERO dead corners,
 /// while skipping far-away non-designed map voids to save RAM, build time, and draw calls!
 pub const PATH_CHUNK_MARGIN: f32 = 42.0;
 pub const FAR_HORIZON_MARGIN: f32 = 96.0;
+/// What stands beside the lanes is off screen farther than this from the camera target.
+const VERGE_VIEW: f32 = 30.0;
+/// From the summit the valley is seen this far around the mountain.
+const SUMMIT_VIEW: f32 = 260.0;
+/// Detailed ground is drawn this far around the camera target.
+const GROUND_VIEW: f32 = 108.0;
+/// Water, and leaves in the wind, leave the shape of their mesh by at most this much.
+const WAVES: f32 = 0.35;
 const MAX_CACHED_CHUNKS: usize = 40;
-const BUILD_BUDGET_PER_FRAME: usize = 2;
+/// Chunks worked out at the same time on other cores.
+const DRAFTS: usize = 2;
+/// The picture shows ground this far around the camera target: what is missing there cannot wait.
+const IN_PICTURE: f32 = 14.0;
 
 /// True when chunk `(cx, cz)` touches the rendered corridor envelope around designed paths.
 pub fn is_chunk_rendered(cx: i32, cz: i32) -> bool {
@@ -44,101 +64,36 @@ pub fn is_chunk_rendered(cx: i32, cz: i32) -> bool {
     )
 }
 
-/// True when a world position `(x, z)` is walkable/visible grassy ground that MUST carry dense 3D grass.
-pub fn should_have_grass(x: f32, z: f32) -> bool {
-    let ws = world_spec();
-    let clr = ws.route_render_clearance(x, z);
-    if clr > 15.0 || water_level_at(x, z).is_some() {
-        return false;
-    }
-    if (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 5.6 {
-        return false;
-    }
-    let y = terrain(x, z);
-    if y >= BIOME_SNOW_START_Y - 1.5 {
-        return false;
-    }
-    if slope_at(x, z) > 0.88 {
-        return false;
-    }
-    if path_factor(x, z) > 0.62 {
-        return false;
-    }
-    // Keep narrow stone staircases/flagstones clean while grassing EVERY meadow, moss, and alpine gold trail!
-    let (_, _, kind) = ws.sample_trails(x, z);
-    if matches!(kind, super::world_spec::TrailKind::NorthFinale | super::world_spec::TrailKind::MountainIceRamp) && clr < 0.0 {
-        return false;
-    }
-    let near_landmark = ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 0.78)
-        || ws.mushrooms.iter().any(|m| (x - m.x).hypot(z - m.z) < 0.78);
-    !near_landmark
-}
-
 struct TerrainTextures {
     meadow: rl::Texture2D,
     cliff: rl::Texture2D,
-    alpine: rl::Texture2D,
     snow_ice: rl::Texture2D,
     wood: rl::Texture2D,
     stone: rl::Texture2D,
 }
 
-fn find_asset_path(rel: &str) -> Option<PathBuf> {
-    let p = PathBuf::from(rel);
-    if p.exists() {
-        return Some(p);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        for anc in exe.ancestors().take(5) {
-            let cand = anc.join(rel);
-            if cand.exists() {
-                return Some(cand);
-            }
-        }
-    }
-    None
-}
-
-fn load_tiled_texture(rel: &str) -> rl::Texture2D {
-    if let Some(path) = find_asset_path(rel) {
-        if let Ok(cpath) = CString::new(path.to_string_lossy().as_ref()) {
-            unsafe {
-                let mut tex = rl::LoadTexture(cpath.as_ptr());
-                if tex.id > 0 {
-                    rl::GenTextureMipmaps(&mut tex);
-                    rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_TRILINEAR as i32);
-                    rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_REPEAT as i32);
-                    return tex;
-                }
-            }
-        }
-    }
-    rl::Texture2D {
-        id: unsafe { rl::rlGetTextureIdDefault() },
-        width: 1,
-        height: 1,
-        mipmaps: 1,
-        format: 0,
-    }
-}
-
 impl TerrainTextures {
     fn load() -> Self {
-        Self {
-            meadow: load_tiled_texture("assets/textures/tex_meadow_gouache.png"),
-            cliff: load_tiled_texture("assets/textures/tex_cliff_strata_gouache.png"),
-            alpine: load_tiled_texture("assets/textures/tex_alpine_gold_gouache.png"),
-            snow_ice: load_tiled_texture("assets/textures/tex_snow_ice_gouache.png"),
-            wood: load_tiled_texture("assets/textures/tex_wood_bark_gouache.png"),
-            stone: load_tiled_texture("assets/textures/tex_stone_moss_gouache.png"),
-        }
+        const NAMES: [&str; 5] = [
+            "textures/tex_meadow_gouache.png",
+            "textures/tex_cliff_strata_gouache.png",
+            "textures/tex_snow_ice_gouache.png",
+            "textures/tex_wood_bark_gouache.png",
+            "textures/tex_stone_moss_gouache.png",
+        ];
+        let mut art = Pictures::read(&NAMES);
+        let [meadow, cliff, snow_ice, wood, stone] = NAMES.map(|name| match art.texture(name, true, true) {
+            missing if missing.id == 0 => rl::Texture2D { id: unsafe { rl::rlGetTextureIdDefault() }, ..missing },
+            texture => texture,
+        });
+        Self { meadow, cliff, snow_ice, wood, stone }
     }
 }
 
 impl Drop for TerrainTextures {
     fn drop(&mut self) {
         let def_id = unsafe { rl::rlGetTextureIdDefault() };
-        for t in [self.meadow, self.cliff, self.alpine, self.snow_ice, self.wood, self.stone] {
+        for t in [self.meadow, self.cliff, self.snow_ice, self.wood, self.stone] {
             if t.id > 0 && t.id != def_id {
                 unsafe { rl::UnloadTexture(t) };
             }
@@ -148,17 +103,66 @@ impl Drop for TerrainTextures {
 
 struct TerrainChunk {
     ground: Mesh,
-    meadow: Option<Mesh>,
+    /// Creeks and pools; in the full tier they are part of `ground`.
+    water: Option<Mesh>,
+    meadow: Option<Plot>,
+    /// What stands beside the lanes of this chunk; it casts shadows.
+    verge: Option<Mesh>,
+    /// Light tier: what throws a shadow into this chunk, until it is painted.
+    casters: Option<Mesh>,
+    painting: Option<lite::Painting>,
     last_used: u64,
     unlocked_mask: u8,
 }
 
+/// A chunk as another core works it out, not yet on the graphics card.
+struct ChunkDraft {
+    ground: Triangles,
+    water: Triangles,
+    meadow: Option<PlotMap>,
+    verge: Triangles,
+    casters: Triangles,
+    unlocked_mask: u8,
+}
+
+impl ChunkDraft {
+    fn upload(self, tick: u64) -> TerrainChunk {
+        let some = |triangles: Triangles| (!triangles.is_empty()).then(|| triangles.upload());
+        TerrainChunk {
+            ground: self.ground.upload(),
+            water: some(self.water),
+            meadow: self.meadow.map(PlotMap::upload),
+            verge: some(self.verge),
+            casters: some(self.casters),
+            painting: None,
+            last_used: tick,
+            unlocked_mask: self.unlocked_mask,
+        }
+    }
+}
+
+/// How the valley is shaded.
+#[allow(clippy::large_enum_variant)]
+enum Look {
+    Full {
+        /// Lays down the depth of the ground before `light` paints it.
+        depth: Material,
+        light: Material,
+    },
+    Lite(lite::Lite),
+}
+
 pub struct Garden {
-    far_horizon: Mesh,
-    props: Mesh,
+    far_horizon: Vec<Mesh>,
+    /// Landmarks, in tiles.
+    props: Vec<Mesh>,
     chunks: HashMap<(i32, i32), TerrainChunk>,
+    drafts: HashMap<(i32, i32), Job<ChunkDraft>>,
     frame_tick: u64,
-    light: Material,
+    look: Look,
+    /// What `physics.rs` works out around Hero.
+    fields: Texels,
+    meadow: Meadow,
     textures: TerrainTextures,
 }
 
@@ -188,112 +192,87 @@ pub fn noise(x: f32, z: f32) -> f32 {
     row(v) * (1. - b) + row(v + 1.) * b
 }
 
-fn path_factor(x: f32, z: f32) -> f32 {
-    let (u, v) = scene().gate.local(x, z);
-    let d = (u - path_center(v * 0.25)).abs() + 0.22 * noise(x * 1.5, z * 1.8);
-    (1. - smooth(0.85, 1.85, d)) * (1. - smooth(24.0, 28.0, v)) * smooth(-14.0, -6.0, v)
+/// One point of the ground: where it lies, its normal and how trodden it is.
+#[derive(Clone, Copy)]
+struct Spot {
+    at: V,
+    normal: V,
+    worn: f32,
 }
 
-fn slope_at(x: f32, z: f32) -> f32 {
-    (terrain(x + 0.35, z) - terrain(x - 0.35, z)).hypot(terrain(x, z + 0.35) - terrain(x, z - 0.35)) / 0.70
-}
-
-/// 4-Band Altitude Biome palette (`root_color`, `tip_color`, `lushness`).
-fn biome_lawn(x: f32, y: f32, z: f32) -> (Color, Color, f32) {
-    let patch = noise(x * 0.16 + 27., z * 0.18 + 5.) * 0.6 + noise(x * 0.62, z * 0.68) * 0.4;
-    let tuft = noise(x * 1.9, z * 2.1);
-    let dry = (patch + tuft * 0.15 - 0.08).clamp(0., 1.);
-
-    // Band 1 (0..26m): Luminous spring emerald meadow
-    let root_b1 = rgb(0x2b8236).lerp(rgb(0x57a638), dry);
-    let tip_b1 = rgb(0x4cb03a).lerp(rgb(0x98cf46), smooth(0.20, 0.94, dry));
-
-    // Band 2 (26..56m): Deeper cool mossy pine forest
-    let root_b2 = rgb(0x28633d).lerp(rgb(0x447c45), dry);
-    let tip_b2 = rgb(0x3f8449).lerp(rgb(0x6da154), dry);
-
-    // Band 3 (56..86m): Golden-ochre autumn alpine ridge grass
-    let root_b3 = rgb(0x7c6a36).lerp(rgb(0xa8873d), dry);
-    let tip_b3 = rgb(0xb89648).lerp(rgb(0xdcb95e), dry);
-
-    // Band 4 (>= 86m): Cold alpine slate rock (snow blanket blended smoothly in grove.frag!)
-    let root_b4 = rgb(0x6d7782).lerp(rgb(0x8894a0), dry);
-    let tip_b4 = rgb(0xa8b8c6);
-
-    let t12 = smooth(BIOME_FOOTHILL_MAX_Y - 5.0, BIOME_FOOTHILL_MAX_Y + 5.0, y);
-    let t23 = smooth(BIOME_MIST_FOREST_MAX_Y - 5.0, BIOME_MIST_FOREST_MAX_Y + 5.0, y);
-    let t34 = smooth(BIOME_SNOW_START_Y - 4.0, BIOME_SNOW_START_Y + 5.0, y);
-
-    let mut root = root_b1.lerp(root_b2, t12).lerp(root_b3, t23).lerp(root_b4, t34);
-    let mut tip = tip_b1.lerp(tip_b2, t12).lerp(tip_b3, t23).lerp(tip_b4, t34);
-
-    // Warm sunlit golden-wheat meadow shift in NW Silvergrass Ruins!
-    if x < -18.0 && z < -36.0 && y < 32.0 {
-        let nw_blend = smooth(-18.0, -48.0, x) * smooth(-36.0, -68.0, z);
-        root = root.lerp(rgb(0x7d9644), nw_blend * 0.45);
-        tip = tip.lerp(rgb(0xc6ba62), nw_blend * 0.55);
+impl Spot {
+    fn at(x: f32, z: f32) -> Self {
+        let gx = (terrain(x + 0.45, z) - terrain(x - 0.45, z)) / 0.90;
+        let gz = (terrain(x, z + 0.45) - terrain(x, z - 0.45)) / 0.90;
+        let len = (gx * gx + 1.0 + gz * gz).sqrt();
+        Self { at: V::new(x, terrain(x, z), z), normal: V::new(-gx / len, 1.0 / len, -gz / len), worn: world_spec().trodden(x, z) }
     }
 
-    let dirt = path_factor(x, z);
-    root = root.lerp(rgb(0xc89d56), dirt * (1.0 - t34));
-    let lush = (1. - 0.80 * dirt) * (0.78 + 0.40 * tuft + 0.16 * patch) * (1.0 - t34 * 0.95);
-    (root, tip, lush)
-}
-
-fn terrain_vertex(x: f32, z: f32, y_offset: f32) -> (V, V, Color) {
-    let h = terrain(x, z);
-    let mut color = biome_lawn(x, h, z).0;
-    let gx = (terrain(x + 0.45, z) - terrain(x - 0.45, z)) / 0.90;
-    let gz = (terrain(x, z + 0.45) - terrain(x, z - 0.45)) / 0.90;
-    let len = (gx * gx + 1.0 + gz * gz).sqrt();
-    let normal = V::new(-gx / len, 1.0 / len, -gz / len);
-    let steep = gx.hypot(gz);
-    if steep > 0.46 {
-        let strata = noise(x * 0.65 + z * 0.55, h * 1.4);
-        let low_rock = rgb(0x6d5642).lerp(rgb(0x9a8468), strata);
-        let alpine_rock = rgb(0x5c6874).lerp(rgb(0x8895a3), strata);
-        let rock = low_rock.lerp(alpine_rock, smooth(52.0, 88.0, h));
-        color = color.lerp(rock, smooth(0.46, 1.25, steep));
+    /// How far the ground falls or rises per metre.
+    pub fn steep(&self) -> f32 {
+        self.normal.x.hypot(self.normal.z) / self.normal.y
     }
-    (V::new(x, h + y_offset, z), normal, color)
+
+    /// Adds this point of a sheet of ground; `grove.frag` paints it from where it lies, its slope and its wear.
+    fn lay(&self, mesh: &mut Triangles) {
+        mesh.lit(self.at, self.normal, Color::WHITE, [self.worn, -0.01]);
+    }
 }
 
 /// Build the lightweight Path-Scoped Scenic Horizon Mesh (`step = 4.0m`), emitting ONLY cells
 /// within `FAR_HORIZON_MARGIN` of designed paths (plus the visible East Snow Mountain massif cone)
 /// so distant unvisited corners waste zero vertices while every screen vista stays 100% seamless!
-fn build_far_horizon() -> Mesh {
+fn build_far_horizon() -> Vec<Mesh> {
     let ws = world_spec();
-    let mut mesh = Triangles::default();
     let nx = (576.0 / FAR_STEP) as i32;
     let nz = (512.0 / FAR_STEP) as i32;
     let x0 = -288.0_f32;
     let z0 = -256.0_f32;
+    // The skirt lies under the detailed chunks. Lanes are sunk between banks narrower than one skirt
+    // quad, so every vertex drops to the lowest ground around it: no quad ever pokes up into a lane.
+    const FINE: usize = 3;
+    let fine_x = nx as usize * FINE + 1;
+    let fine_step = FAR_STEP / FINE as f32;
+    let heights: Vec<f32> = jobs::all(nz as usize * FINE + 1, |j| {
+        let z = z0 + j as f32 * fine_step;
+        (0..fine_x).map(|i| terrain(x0 + i as f32 * fine_step, z)).collect::<Vec<_>>()
+    })
+    .concat();
+    let lowest = |i: i32, j: i32| {
+        let around = |c: i32, end: i32| (c * FINE as i32 - FINE as i32).max(0)..=(c * FINE as i32 + FINE as i32).min(end * FINE as i32);
+        around(j, nz)
+            .flat_map(|fj| around(i, nx).map(move |fi| fj as usize * fine_x + fi as usize))
+            .fold(f32::INFINITY, |low, k| low.min(heights[k]))
+    };
     let row = |j: i32| {
         let z = z0 + j as f32 * FAR_STEP;
         (0..=nx)
             .map(|i| {
                 let x = x0 + i as f32 * FAR_STEP;
                 let near_route = ws.route_render_clearance(x, z) <= FAR_HORIZON_MARGIN
-                    || (x - 150.0).hypot(z) <= 172.0;
-                (terrain_vertex(x, z, -0.22), near_route)
+                    || (x - MOUNTAIN_AXIS.0).hypot(z - MOUNTAIN_AXIS.1) <= SUMMIT_VIEW;
+                let mut spot = Spot::at(x, z);
+                spot.at.y = lowest(i, j) - 0.30;
+                (spot, near_route)
             })
             .collect::<Vec<_>>()
     };
-    let mut prev = row(0);
-    for j in 0..nz {
-        let next = row(j + 1);
-        for i in 0..nx as usize {
-            let ((a, fa), (b, fb), (c, fc), (d, fd)) = (prev[i], prev[i + 1], next[i], next[i + 1]);
-            if !(fa || fb || fc || fd) {
-                continue;
-            }
-            for (p, n, col) in [a, b, c, b, c, d] {
-                mesh.lit(p, n, col, [0., -0.01]);
+    let rows = jobs::all(nz as usize + 1, |j| row(j as i32));
+    // In the light tier each tile lies under one chunk: see `lite.rs`.
+    let side = if quality::lite() { (CHUNK_SIZE / FAR_STEP) as usize } else { FAR_TILE };
+    let mut tiles = Vec::new();
+    for z in (0..nz as usize).step_by(side) {
+        for x in (0..nx as usize).step_by(side) {
+            let (wide, deep) = (side.min(nx as usize - x) + 1, side.min(nz as usize - z) + 1);
+            let mut tile = Triangles::default();
+            rows[z..z + deep].iter().flat_map(|row| &row[x..x + wide]).for_each(|(spot, _)| spot.lay(&mut tile));
+            let near = |i: usize, j: usize| rows[z + j][x + i].1;
+            if tile.knit(wide, |i, j| near(i, j) || near(i + 1, j) || near(i, j + 1) || near(i + 1, j + 1)) > 0 {
+                tiles.push(tile.upload());
             }
         }
-        prev = next;
     }
-    mesh.upload()
+    tiles
 }
 
 /// Emit sculpted 3D solid geometry for a `SolidPlatform` (pillars, bridges, ice ramps, floating docks).
@@ -369,332 +348,111 @@ fn emit_platform_mesh(mesh: &mut Triangles, p: &super::world_spec::SolidPlatform
     }
 }
 
-fn emit_grass_tuft(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, edge_scale: f32) {
-    let y = terrain(x, z);
-    if y >= BIOME_SNOW_START_Y - 1.5 {
-        return;
-    }
-    let (root, tip, lush) = biome_lawn(x, y, z);
-    if lush < 0.08 {
-        return;
-    }
-    // Altitude-driven blade height shrinkage: tall lush meadow at 0m -> medium moss at 40m -> lush alpine gold at 70m!
-    let alt_scale = if y < BIOME_FOOTHILL_MAX_Y {
-        1.0
-    } else if y < BIOME_MIST_FOREST_MAX_Y {
-        0.78
-    } else {
-        0.64
-    };
-    let length = rng.range(0.38, 0.68) * lush * edge_scale * alt_scale;
-    let tilt_x = rng.range(-0.14, 0.14);
-    let tilt_z = rng.range(-0.14, 0.14);
-    let tinting = rng.range(0.92, 1.06);
-    for _ in 0..3 {
-        let dx = rng.range(-0.14, 0.14);
-        let dz = rng.range(-0.13, 0.13);
-        let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.020, z + dz);
-        let h = length * rng.range(0.74, 1.18);
-        let width = rng.range(0.052, 0.080) * lush.clamp(0.70, 1.15);
-        let (s, c) = rng.range(-1.35, 1.35).sin_cos();
-        let cross = V::new(c * width, 0., s * width);
-        let lean = V::new(dx * 1.15 + h * tilt_x, 0., dz * 1.15 + h * tilt_z);
-        let base = tint(root, tinting * 0.94);
-        let end = tint(tip, tinting * rng.range(0.94, 1.08));
-        let joint = |t: f32, side: f32| {
-            let p = foot + V::new(0., h * t, 0.) + lean * t * t + cross * (1. - t * t) * side;
-            (p, base.lerp(end, t), t)
-        };
-        let (a, b) = (joint(0., -1.), joint(0., 1.));
-        let (c, d) = (joint(0.46, -1.), joint(0.46, 1.));
-        let g = joint(1., 0.);
-        for (p, col, t) in [a, b, c, c, b, d, c, d, g] {
-            mesh.stem(p, col, foot, t);
-        }
-    }
+/// Heading and half width of the lane at a point on it, a little wider so a barrier leaves no gap.
+fn lane_across((x, z): (f32, f32)) -> ((f32, f32), f32) {
+    let near = |t: &&crate::world_spec::TrailSeg| t.edge_dist(x, z);
+    let lane = world_spec().trails.iter().filter(|t| t.unlock_id != 0 && t.length_2d() > 0.1);
+    let t = lane.min_by(|a, b| near(a).total_cmp(&near(b))).expect("barriers stand on a locked lane");
+    let (dx, dz) = (t.bx - t.ax, t.bz - t.az);
+    let d = dx.hypot(dz);
+    ((dx / d, dz / d), t.hw + 0.45)
 }
 
-fn emit_pampas_tuft(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32) {
-    let y = terrain(x, z);
-    if y > 48.0 {
-        return;
-    }
-    let (root, _, lush) = biome_lawn(x, y, z);
-    let stalk_count = if rng.next() < 0.35 { 2 } else { 1 };
-    for _ in 0..stalk_count {
-        let dx = rng.range(-0.11, 0.11);
-        let dz = rng.range(-0.11, 0.11);
-        let foot = V::new(x + dx, terrain(x + dx, z + dz) - 0.024, z + dz);
-        let h = rng.range(0.68, 1.04) * lush.clamp(0.84, 1.12);
-        let arch_ang = rng.range(0.0, TAU);
-        let arch_dir = V::new(arch_ang.cos(), 0.0, arch_ang.sin());
-        let arch_reach = h * rng.range(0.18, 0.36);
-        let spine = |t: f32| -> V {
-            let sy = h * (t * 1.12 - 0.20 * t * t * t);
-            let bend = arch_reach * (t * t * 0.80 + t * t * t * 0.20);
-            foot + V::new(arch_dir.x * bend, sy, arch_dir.z * bend)
-        };
-        let stem_base = rgb(0x3a7632).lerp(root, 0.45);
-        let stem_top = rgb(0x8ea45c);
-        let plume_base = rgb(0xb8b278);
-        let plume_mid = rgb(0xdfd6aa);
-        let plume_tip = rgb(0xf2ebd0);
-        let horiz_side = V::new(-arch_dir.z, 0.0, arch_dir.x);
-        let up_dir = V::new(0.0, 1.0, 0.0);
-
-        let stem_side = horiz_side * 0.011;
-        let s0 = spine(0.0);
-        let s1 = spine(0.32);
-        let s2 = spine(0.58);
-        let stem_mid = stem_base.lerp(stem_top, 0.55);
-        for (p, col, fl) in [
-            (s0 - stem_side, stem_base, 0.0), (s0 + stem_side, stem_base, 0.0), (s1 - stem_side * 0.85, stem_mid, 0.32),
-            (s1 - stem_side * 0.85, stem_mid, 0.32), (s0 + stem_side, stem_base, 0.0), (s1 + stem_side * 0.85, stem_mid, 0.32),
-            (s1 - stem_side * 0.85, stem_mid, 0.32), (s1 + stem_side * 0.85, stem_mid, 0.32), (s2 - stem_side * 0.65, stem_top, 0.58),
-            (s2 - stem_side * 0.65, stem_top, 0.58), (s1 + stem_side * 0.85, stem_mid, 0.32), (s2 + stem_side * 0.65, stem_top, 0.58),
-        ] {
-            mesh.pampas(p, col, foot, fl);
-        }
-
-        let c_axis = (horiz_side * 0.72 + up_dir * 0.69).normalize();
-        let c_w = rng.range(0.019, 0.026);
-        let c_pt = |u: f32, side: f32| {
-            let t = 0.50 + u * 0.50;
-            let prof = (u * std::f32::consts::PI).sin().powf(0.85) * (1.0 - 0.35 * u);
-            let col = if u < 0.45 { plume_base.lerp(plume_mid, u / 0.45) } else { plume_mid.lerp(plume_tip, (u - 0.45) / 0.55) };
-            (spine(t) + c_axis * (c_w * prof * side), col, t)
-        };
-        let cp0 = c_pt(0.0, 0.0);
-        let (cp1l, cp1r) = (c_pt(0.38, -1.0), c_pt(0.38, 1.0));
-        let (cp2l, cp2r) = (c_pt(0.72, -1.0), c_pt(0.72, 1.0));
-        let cp3 = c_pt(1.0, 0.0);
-        for (p, col, fl) in [cp0, cp1l, cp1r, cp1l, cp2l, cp1r, cp1r, cp2l, cp2r, cp2l, cp3, cp2r] {
-            mesh.pampas(p, col, foot, fl);
-        }
-
-        for f_idx in 0..3 {
-            let frac = f_idx as f32 / 2.0;
-            let t_root = 0.54 + frac * 0.30;
-            let side_sign = if f_idx % 2 == 0 { 1.0 } else { -1.0 };
-            let root_p = spine(t_root);
-            let frond_len = rng.range(0.16, 0.27) * (1.0 - 0.32 * frac);
-            let frond_w = rng.range(0.010, 0.015);
-            let dir_f = (arch_dir * 0.78 + horiz_side * (side_sign * rng.range(0.28, 0.52)) + up_dir * rng.range(0.26, 0.54)).normalize();
-            let droop = V::new(arch_dir.x * 0.08, -0.065, arch_dir.z * 0.08);
-            let f_cross = dir_f.cross(up_dir);
-            let f_side = if f_cross.length() > 0.05 { f_cross.normalize() * frond_w } else { horiz_side * frond_w };
-            let p_mid = root_p + dir_f * (frond_len * 0.52) + droop * 0.30;
-            let p_tip = root_p + dir_f * frond_len + droop;
-            let c_root = plume_base.lerp(plume_mid, frac * 0.65);
-            let c_mid = plume_mid.lerp(plume_tip, 0.40 + frac * 0.35);
-            let t_mid = (t_root + 0.14).min(0.96);
-            let t_tip = (t_root + 0.26).min(1.0);
-            for (p, col, fl) in [
-                (root_p - f_side * 0.45, c_root, t_root), (root_p + f_side * 0.45, c_root, t_root), (p_mid - f_side, c_mid, t_mid),
-                (p_mid - f_side, c_mid, t_mid), (root_p + f_side * 0.45, c_root, t_root), (p_mid + f_side, c_mid, t_mid),
-                (p_mid - f_side, c_mid, t_mid), (p_mid + f_side, c_mid, t_mid), (p_tip, plume_tip, t_tip),
-            ] {
-                mesh.pampas(p, col, foot, fl);
-            }
-        }
-    }
-}
-
-fn emit_flower(mesh: &mut Triangles, rng: &mut Rng, x: f32, z: f32, petal: Color) {
-    let y = terrain(x, z);
-    if y > BIOME_FOOTHILL_MAX_Y || path_factor(x, z) > 0.2 || slope_at(x, z) > 0.65 || water_level_at(x, z).is_some() {
-        return;
-    }
-    let root = V::new(x, y, z);
-    let center = root + V::new(rng.range(-0.14, 0.14), rng.range(0.42, 0.62), 0.);
-    let size = rng.range(0.032, 0.062);
-    let mut vertex = |p, c, w| mesh.blossom(p, c, root, w);
-    vertex(root, rgb(0x296945), 0.);
-    vertex(root + V::new(0.022, 0., 0.), rgb(0x296945), 0.);
-    vertex(center, rgb(0x82ac44), 1.);
-    let a = rng.next() * TAU;
-    for i in 0..5 {
-        let (s, c) = (a + i as f32 * TAU / 5.).sin_cos();
-        let end = center + V::new(s, 0.27 - c * 0.42, c * 0.86) * size;
-        let w = V::new(c, s * 0.42, -s * 0.86) * size * 0.43;
-        let mid = center.lerp(end, 0.62);
-        let pa = end + w * 0.64;
-        let pb = end - w * 0.64;
-        for p in [center, mid + w, pa, center, pa, pb, center, pb, mid - w] {
-            vertex(p, if p == center { rgb(0xffd259) } else { petal }, 1.);
-        }
-    }
-}
-
-/// Build one `32m × 32m` high-detail streaming TerrainChunk (ground + local water + 3D SolidPlatforms + biome vegetation).
-fn build_chunk(cx: i32, cz: i32, unlocked_mask: u8, tick: u64) -> TerrainChunk {
+/// Bits of the unlock mask that change what stands in a chunk: only that chunk is rebuilt when one flips.
+fn unlocks_in_chunk(cx: i32, cz: i32) -> u8 {
     let ws = world_spec();
+    let gates = [(ws.west_bramble_pos, UNLOCK_BRAMBLE), (ws.nw_cracked_wall_pos, UNLOCK_CRACKED_WALL)];
+    let platforms = ws.platforms.iter().filter(|p| p.unlock_id != 0).map(|p| ((p.x, p.z), p.unlock_id));
+    let here = |(x, z): (f32, f32)| (x / CHUNK_SIZE).floor() as i32 == cx && (z / CHUNK_SIZE).floor() as i32 == cz;
+    gates.into_iter().chain(platforms).filter(|&(at, _)| here(at)).fold(0, |bits, (_, id)| bits | 1 << id)
+}
+
+/// Work out one `32m × 32m` high-detail streaming chunk (ground + local water + 3D SolidPlatforms + biome vegetation).
+fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8) -> ChunkDraft {
+    let ws = world_spec();
+    let lite = quality::lite();
     let x0 = cx as f32 * CHUNK_SIZE;
     let z0 = cz as f32 * CHUNK_SIZE;
     let x1 = x0 + CHUNK_SIZE;
     let z1 = z0 + CHUNK_SIZE;
-    let cells = (CHUNK_SIZE / CHUNK_STEP).round() as usize;
 
     // Emit continuous crack-free ground geometry for the entire rendered chunk (whole off-route chunks
     // are already culled by `is_chunk_rendered`, so never punch mid-chunk triangle holes!).
     let mut ground = Triangles::default();
-    let row = |j: usize| {
-        let z = z0 + j as f32 * CHUNK_STEP;
-        (0..=cells)
-            .map(|i| terrain_vertex(x0 + i as f32 * CHUNK_STEP, z, 0.0))
-            .collect::<Vec<_>>()
-    };
-    let mut prev = row(0);
-    for j in 0..cells {
-        let next = row(j + 1);
-        for i in 0..cells {
-            let (a, b, c, d) = (prev[i], prev[i + 1], next[i], next[i + 1]);
-            for (p, n, col) in [a, b, c, b, c, d] {
-                ground.lit(p, n, col, [0., -0.01]);
-            }
-        }
-        prev = next;
-    }
+    let spots: Vec<Spot> = (0..SAMPLES * SAMPLES)
+        .map(|k| Spot::at(x0 + (k % SAMPLES) as f32 * CHUNK_STEP, z0 + (k / SAMPLES) as f32 * CHUNK_STEP))
+        .collect();
+    spots.iter().for_each(|spot| spot.lay(&mut ground));
+    ground.knit(SAMPLES, |_, _| true);
+    let meadow = PlotMap::survey([x0, z0], |i, j| {
+        let spot = spots[j * SAMPLES + i];
+        (spot.at.y, spot.steep(), spot.normal.dot(sun_dir()))
+    });
 
     // Water surfaces intersecting this chunk
+    let mut water = Triangles::default();
     for wb in &ws.water_bodies {
-        let w_step = 0.80_f32;
-        let wn = (CHUNK_SIZE / w_step).round() as usize;
-        for j in 0..wn {
-            let wz = z0 + j as f32 * w_step;
-            for i in 0..wn {
-                let wx = x0 + i as f32 * w_step;
-                let mx = wx + w_step * 0.5;
-                let mz = wz + w_step * 0.5;
-                if wb.sdf(mx, mz) > 0.35 {
-                    continue;
-                }
-                if wb.tier == 2 && (mx + 69.0).hypot(mz - 43.0) < 8.0 {
-                    continue;
-                }
-                let pt = |px: f32, pz: f32| {
-                    let edge = (-wb.sdf(px, pz)).max(0.01);
-                    (V::new(px, wb.level, pz), [0., 1. + edge])
-                };
-                let (a, b, c, d) = (pt(wx, wz), pt(wx + w_step, wz), pt(wx, wz + w_step), pt(wx + w_step, wz + w_step));
-                for (p, uv) in [a, b, c, b, c, d] {
-                    ground.lit(p, V::new(0., 1., 0.), Color::WHITE, uv);
-                }
+        let sheet = if lite { &mut water } else { &mut ground };
+        let at = |i: usize, j: usize| (x0 + i as f32 * CHUNK_STEP, z0 + j as f32 * CHUNK_STEP);
+        // Every cell the shoreline can cross; the shader trims the water along it.
+        let wet = |i: usize, j: usize| {
+            let (x, z) = at(i, j);
+            let (x, z) = (x + CHUNK_STEP * 0.5, z + CHUNK_STEP * 0.5);
+            wb.may_reach(x, z, 0.60) && wb.sdf(x, z) <= 0.60 && !(wb.tier == 2 && (x + 69.0).hypot(z - 43.0) < 8.0)
+        };
+        let cells: Vec<bool> = (0..(SAMPLES - 1) * (SAMPLES - 1)).map(|k| wet(k % (SAMPLES - 1), k / (SAMPLES - 1))).collect();
+        if cells.contains(&true) {
+            for (x, z) in (0..SAMPLES * SAMPLES).map(|k| at(k % SAMPLES, k / SAMPLES)) {
+                let depth = (-wb.sdf(x, z)).max(-0.9);
+                sheet.lit(V::new(x, wb.level, z), V::new(0., 1., 0.), Color::WHITE, [0., 1. + depth]);
             }
+            sheet.knit(SAMPLES, |i, j| cells[j * (SAMPLES - 1) + i]);
         }
     }
 
     // 3D SolidPlatforms centered inside this chunk
+    let mut verge = Triangles::default();
     for p in &ws.platforms {
         if p.unlock_id != 0 && (unlocked_mask & (1 << p.unlock_id)) == 0 {
             continue;
         }
         if p.x >= x0 && p.x < x1 && p.z >= z0 && p.z < z1 {
-            emit_platform_mesh(&mut ground, p);
+            emit_platform_mesh(&mut verge, p);
         }
     }
 
-    // Guaranteed Zero-Bald-Grassland Stratified Path-Corridor Vegetation!
-    // Uses a deterministic jittered grid strictly inside the visible corridor around designed paths
-    // (clr <= 15m), ensuring EVERY walkable emerald, misty-moss, AND alpine-gold grassland patch has
-    // dense lush 3D grass blades with ZERO bald spots and ZERO wasted off-map blades!
-    let mut patch = Triangles::default();
     let seed = ((cx as u32).wrapping_mul(73856093)) ^ ((cz as u32).wrapping_mul(19349663)) ^ 0x51a7c9;
-    let mut rng = Rng(seed | 1);
-    let mid_y = terrain(x0 + 16.0, z0 + 16.0);
-    if mid_y < BIOME_SNOW_START_Y + 14.0 {
-        // Tier A: Dense walkable & trail-shoulder stratified grid (`0.60m` cell spacing -> ~2.8 tufts/m², ZERO bald spots!)
-        let cell_a = 0.60_f32;
-        let na = (CHUNK_SIZE / cell_a).ceil() as usize;
-        for gy in 0..na {
-            for gx in 0..na {
-                let x = x0 + (gx as f32 + rng.range(0.12, 0.88)) * cell_a;
-                let z = z0 + (gy as f32 + rng.range(0.12, 0.88)) * cell_a;
-                if x >= x1 || z >= z1 {
-                    continue;
-                }
-                let clr = ws.route_render_clearance(x, z);
-                if clr > 6.5 {
-                    continue;
-                }
-                if !should_have_grass(x, z) {
-                    continue;
-                }
-                let edge_scale = 1.0 - 0.18 * smooth(2.0, 6.5, clr);
-                emit_grass_tuft(&mut patch, &mut rng, x, z, edge_scale);
-            }
+    // Everything beside the lanes whose foot is at most `around` metres outside this chunk
+    let stand = |mesh: &mut Triangles, around: f32| {
+        let mut rng = Rng(seed ^ 0x2f6e2b1);
+        let inside = |x: f32, z: f32| x >= x0 - around && x < x1 + around && z >= z0 - around && z < z1 + around;
+        for piece in ws.verges.iter().filter(|p| inside(p.x, p.z)) {
+            verge_shapes::emit(mesh, piece);
         }
-
-        // Tier B: Visible screen-edge scenic grass skirt (`6.5m < clr <= 15.0m`, `0.95m` stratified spacing)
-        let cell_b = 0.95_f32;
-        let nb = (CHUNK_SIZE / cell_b).ceil() as usize;
-        for gy in 0..nb {
-            for gx in 0..nb {
-                let x = x0 + (gx as f32 + rng.range(0.12, 0.88)) * cell_b;
-                let z = z0 + (gy as f32 + rng.range(0.12, 0.88)) * cell_b;
-                if x >= x1 || z >= z1 {
-                    continue;
-                }
-                let clr = ws.route_render_clearance(x, z);
-                if clr <= 6.5 || clr > 15.0 {
-                    continue;
-                }
-                if !should_have_grass(x, z) {
-                    continue;
-                }
-                let edge_scale = 0.88 - 0.25 * smooth(6.5, 15.0, clr);
-                emit_grass_tuft(&mut patch, &mut rng, x, z, edge_scale);
-            }
+        // What still shuts a lane goes the moment its bit is set
+        let (bramble, wall) = (ws.west_bramble_pos, ws.nw_cracked_wall_pos);
+        if inside(bramble.0, bramble.1) && unlocked_mask & (1 << UNLOCK_BRAMBLE) == 0 {
+            let (heading, half) = lane_across(bramble);
+            shrine::emit_bramble(mesh, &mut rng, bramble, heading, half);
         }
-
-        // Option 2 swaying Silvergrass drifts (richer in NW Silvergrass Wing!)
-        let is_nw = x0 < -12.0 && z0 < -28.0;
-        let pampas_budget = if is_nw { 780 } else { 320 };
-        for _ in 0..pampas_budget {
-            let x = x0 + rng.next() * CHUNK_SIZE;
-            let z = z0 + rng.next() * CHUNK_SIZE;
-            if ws.route_render_clearance(x, z) > 8.0 || water_level_at(x, z).is_some() || slope_at(x, z) > 0.65 {
-                continue;
-            }
-            if (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 6.5 {
-                continue;
-            }
-            let swath = noise(x * 0.16 + 11.3, z * 0.18 - 7.1) * 0.68 + noise(x * 0.48, z * 0.50) * 0.32;
-            if swath < if is_nw { 0.34 } else { 0.54 } {
-                continue;
-            }
-            let near_landmark = ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 1.5)
-                || ws.mushrooms.iter().any(|m| (x - m.x).hypot(z - m.z) < 1.4);
-            if !near_landmark {
-                emit_pampas_tuft(&mut patch, &mut rng, x, z);
-            }
+        if inside(wall.0, wall.1) && unlocked_mask & (1 << UNLOCK_CRACKED_WALL) == 0 {
+            let (heading, half) = lane_across(wall);
+            shrine::emit_cracked_wall(mesh, &mut rng, wall, heading, half);
         }
-
-        // Delicate ivory & gold wildflowers in Emerald Foothill band along designed routes
-        for _ in 0..24 {
-            let x = x0 + rng.next() * CHUNK_SIZE;
-            let z = z0 + rng.next() * CHUNK_SIZE;
-            if ws.route_render_clearance(x, z) > 4.5 || water_level_at(x, z).is_some() {
-                continue;
-            }
-            let color = if rng.next() < 0.72 { rgb(0xfffdea) } else { rgb(0xffc834) };
-            for _ in 0..5 {
-                let fx = x + rng.range(-0.55, 0.55);
-                let fz = z + rng.range(-0.45, 0.45);
-                if (fx - SANCTUARY_POOL.0).hypot(fz - SANCTUARY_POOL.1) > 6.0 {
-                    emit_flower(&mut patch, &mut rng, fx, fz, color);
-                }
-            }
-        }
+    };
+    stand(&mut verge, 0.0);
+    let mut casters = Triangles::default();
+    if lite {
+        stand(&mut casters, lite::SHADE_REACH);
     }
 
-    let meadow = if patch.is_empty() { None } else { Some(patch.upload()) };
-    TerrainChunk {
-        ground: ground.upload(),
-        meadow,
-        last_used: tick,
-        unlocked_mask,
-    }
+    ChunkDraft { ground, water, meadow, verge: verge.weld(), casters: casters.weld(), unlocked_mask }
+}
+
+/// How far `at` lies from chunk `(kx, kz)`, `0` within it.
+fn distance_to_chunk(at: V, kx: i32, kz: i32) -> f32 {
+    let off = |at: f32, k: i32| (k as f32 * CHUNK_SIZE - at).max(at - (k + 1) as f32 * CHUNK_SIZE).max(0.0);
+    off(at.x, kx).hypot(off(at.z, kz))
 }
 
 impl Garden {
@@ -702,36 +460,37 @@ impl Garden {
         let far_horizon = build_far_horizon();
         let mut props_tri = Triangles::default();
         shrine::build_props(&mut props_tri, &mut Rng(83417), use_tripo_props);
-        let mut garden = Self {
-            far_horizon,
-            props: props_tri.upload(),
-            chunks: HashMap::with_capacity(MAX_CACHED_CHUNKS),
-            frame_tick: 1,
-            light: Material::new(include_str!("grove.vert"), include_str!("grove.frag")).with_fields(N),
-            textures: TerrainTextures::load(),
-        };
-        // Pre-warm immediate path-intersecting chunks around spawn so frame 0 is instant & lush!
-        let cx0 = (RING_CENTER.0 / CHUNK_SIZE).floor() as i32;
-        let cz0 = (RING_CENTER.1 / CHUNK_SIZE).floor() as i32;
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let key = (cx0 + dx, cz0 + dz);
-                if is_chunk_rendered(key.0, key.1) {
-                    garden.chunks.insert(key, build_chunk(key.0, key.1, 0, 1));
-                }
+        let (meadow, textures) = (Meadow::new(), TerrainTextures::load());
+        let look = if quality::lite() {
+            Look::Lite(lite::Lite::new(&meadow, &textures))
+        } else {
+            Look::Full {
+                depth: Material::new(include_str!("ground_depth.vert"), concat!(include_str!("veil.glsl"), "\n", include_str!("ground_depth.frag"))),
+                light: Material::new(
+                    concat!(include_str!("meadow.glsl"), include_str!("grove.vert")),
+                    concat!(include_str!("veil.glsl"), include_str!("meadow.glsl"), include_str!("grove.frag")),
+                ),
             }
+        };
+        Self {
+            far_horizon,
+            props: props_tri.upload_tiles(CHUNK_SIZE),
+            chunks: HashMap::with_capacity(MAX_CACHED_CHUNKS),
+            drafts: HashMap::new(),
+            frame_tick: 1,
+            look,
+            fields: Texels::new(&vec![[0; 4]; N * N], rl::RL_TEXTURE_WRAP_CLAMP),
+            meadow,
+            textures,
         }
-        garden
     }
 
-    /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus (budgeted to 2 chunks/frame),
-    /// skipping far off-route chunks to save memory/CPU while guaranteeing 100% full-screen coverage!
+    /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus, worked out on other cores, skipping
+    /// far off-route chunks to save memory/CPU while guaranteeing 100% full-screen coverage!
     pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, force_all_near: bool) {
         self.frame_tick += 1;
         let cx = (focus.x / CHUNK_SIZE).floor() as i32;
         let cz = (focus.z / CHUNK_SIZE).floor() as i32;
-        let mut built = 0usize;
-        let budget = if force_all_near { 25 } else { BUILD_BUDGET_PER_FRAME };
         let radius = 2;
 
         // Spiral outward from center chunk so closest terrain builds first
@@ -747,18 +506,38 @@ impl Garden {
         }
         needed.sort_unstable_by_key(|t| t.0);
 
+        let mut urgent = Vec::new();
         for (_, kx, kz) in needed {
             let key = (kx, kz);
-            let needs_rebuild = match self.chunks.get_mut(&key) {
+            let missing = match self.chunks.get_mut(&key) {
                 Some(ch) => {
                     ch.last_used = self.frame_tick;
-                    ch.unlocked_mask != unlocked_mask
+                    if (ch.unlocked_mask ^ unlocked_mask) & unlocks_in_chunk(kx, kz) == 0 {
+                        continue;
+                    }
+                    false
                 }
                 None => true,
             };
-            if needs_rebuild && built < budget {
-                self.chunks.insert(key, build_chunk(kx, kz, unlocked_mask, self.frame_tick));
-                built += 1;
+            let in_picture = distance_to_chunk(focus, kx, kz) <= IN_PICTURE;
+            let at_once = force_all_near || (missing && in_picture);
+            if at_once || self.drafts.len() < DRAFTS {
+                self.drafts.entry(key).or_insert_with(|| Job::start(move || draft_chunk(kx, kz, unlocked_mask)));
+            }
+            if at_once {
+                urgent.push(key);
+            }
+        }
+        if urgent.is_empty() {
+            // One at a time: the graphics card takes them in while the picture goes on.
+            urgent.extend(self.drafts.iter().find(|(_, draft)| draft.is_done()).map(|(&key, _)| key));
+        }
+        for key in urgent {
+            let draft = self.drafts.remove(&key).expect("it was started above").take();
+            let old = self.chunks.insert(key, draft.upload(self.frame_tick));
+            // One that has changed shows its old painting until the new one is done.
+            if let Some(painting) = old.and_then(|chunk| chunk.painting) {
+                self.chunks.get_mut(&key).expect("it was just put in").painting = Some(painting.renewed());
             }
         }
 
@@ -772,22 +551,36 @@ impl Garden {
         }
     }
 
-    pub fn props_mesh(&self) -> rl::Mesh {
-        self.props.raw()
+    /// Draw every shadow-casting static prop near `focus` that `sight` holds: landmarks and what stands beside the lanes.
+    pub fn draw_props_with(&self, mat: &Material, sight: &Frustum, focus: V, reach: f32) {
+        for mesh in self.props.iter().chain(self.verges_near(focus, reach)) {
+            if sight.sees(mesh, WAVES) {
+                mat.draw(mesh);
+            }
+        }
+    }
+
+    fn verges_near(&self, focus: V, reach: f32) -> impl Iterator<Item = &Mesh> {
+        self.chunks_near(focus, reach + CHUNK_SIZE * 0.71).filter_map(|ch| ch.verge.as_ref())
     }
 
     /// Draw Far Horizon + active near chunks into G-buffer for gouache ink silhouettes.
-    pub fn draw_ground_for_gbuf(&self, mat_gbuf: rl::Material, focus: V) {
-        unsafe {
-            rl::DrawMesh(self.far_horizon.raw(), mat_gbuf, Matrix::identity());
-            for (&(kx, kz), ch) in &self.chunks {
-                let cx = kx as f32 * CHUNK_SIZE + CHUNK_SIZE * 0.5;
-                let cz = kz as f32 * CHUNK_SIZE + CHUNK_SIZE * 0.5;
-                if (cx - focus.x).hypot(cz - focus.z) <= 68.0 {
-                    rl::DrawMesh(ch.ground.raw(), mat_gbuf, Matrix::identity());
-                }
+    pub fn draw_ground_for_gbuf(&self, mat: &Material, sight: &Frustum, focus: V) {
+        self.draw_ground(mat, sight, focus, 68.0);
+    }
+
+    /// The ground in the picture: detailed within `reach` metres of `focus`, the far horizon under and behind it.
+    /// Slopes that face away are left out: they show only in the opening before Hero, as remains of a ridge that
+    /// is cut away there.
+    fn draw_ground(&self, mat: &Material, sight: &Frustum, focus: V, reach: f32) {
+        let near = self.chunks_near(focus, reach).map(|ch| &ch.ground);
+        only_upper_sides(true);
+        for mesh in near.chain(&self.far_horizon) {
+            if sight.sees(mesh, WAVES) {
+                mat.draw(mesh);
             }
         }
+        only_upper_sides(false);
     }
 
     pub fn draw(
@@ -799,92 +592,123 @@ impl Garden {
         cam_pos: V,
         cam_target: V,
         gouache: &super::gouache::GouachePipeline,
-        cutout_strength: f32,
+        veil: Veil,
     ) {
         let (x, z) = (cam_target.x, cam_target.z);
-        let hero_feet = hero.floor() + hero.height;
-        let hero_center_y = hero_feet + 0.36;
-        let cutout_mode = if cutout_strength > 0.004 { 1.0 } else { 0.0 };
-        let orig = env.origin();
-        self.light.set_mat(c"lightVP", gouache.light_vp);
-        self.light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
-        self.light.bind_texture_slot(c"uTexMeadow", 2, self.textures.meadow.id);
-        self.light.bind_texture_slot(c"uTexCliff", 3, self.textures.cliff.id);
-        self.light.bind_texture_slot(c"uTexAlpine", 4, self.textures.alpine.id);
-        self.light.bind_texture_slot(c"uTexSnowIce", 5, self.textures.snow_ice.id);
-        self.light.bind_texture_slot(c"uTexWood", 6, self.textures.wood.id);
-        self.light.bind_texture_slot(c"uTexStone", 7, self.textures.stone.id);
-        self.light.set(c"uLantern0", gouache.lantern0);
-        self.light.set(c"uLantern1", gouache.lantern1);
-        self.light.set(c"uCutout", [cutout_mode, hero_center_y, hero_feet, cutout_strength]);
-        self.light.set(c"uGridOrigin", [orig[0], orig[1], 0.0, 0.0]);
-        self.light.set(c"player", [hero.x, hero.z, hero.height, hero.time]);
-        self.light.set(c"forms", hero.weights);
-        self.light.set(c"mergeInfo", [hero.water_merge, hero.vx, hero.vz, hero.radius()]);
-        self.light.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
-        self.light.set(c"waterFlow", [env.water_flow, env.breeze_intensity(), 0., 0.]);
-        self.light.fields(&env.samples);
-        self.light.set(c"grid", [N as f32, DX, hero.radius(), hero.floor()]);
-        self.light.set(c"view", [x, z, width * 0.5, height * 0.5]);
+        let [grid_x, grid_z] = env.origin();
+        let mut uniforms = vec![
+            (c"uLantern0", gouache.lantern0),
+            (c"uLantern1", gouache.lantern1),
+            (c"uGridOrigin", [grid_x, grid_z, 0.0, 0.0]),
+            (c"grid", [N as f32, DX, hero.radius(), hero.floor()]),
+            (c"player", [hero.x, hero.z, hero.height, hero.time]),
+            (c"forms", hero.weights),
+            (c"mergeInfo", [hero.water_merge, hero.vx, hero.vz, hero.radius()]),
+            (c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]),
+            (c"waterFlow", [env.water_flow, env.breeze_intensity(), 0., 0.]),
+            (c"view", [x, z, width * 0.5, height * 0.5]),
+        ];
+        uniforms.extend(veil.uniforms(hero, 1.0));
+        uniforms.extend(gouache.opening.uniforms());
+        self.fields.update(&env.samples);
+        self.meadow.bend(&env.tread);
 
-        // 1. Far horizon silhouette (entire 576×512m world + +116m snow summit!)
-        self.light.draw(&self.far_horizon);
-        // 2. Active near high-res chunks + altitude vegetation
-        for (&(kx, kz), ch) in &self.chunks {
+        // 1. What stands on the ground: the meadow, landmarks & alpine pines, whatever stands beside nearby lanes
+        let near = self.chunks_near(cam_target, GROUND_VIEW);
+        let light = match &self.look {
+            Look::Full { light, .. } => light,
+            Look::Lite(lite) => {
+                let plots = near.filter_map(|ch| Some((ch.meadow.as_ref()?, ch.painting()?.id)));
+                self.meadow.draw(plots, (x, z), &uniforms, gouache.light_vp, &[(c"uFields", self.fields.id)]);
+                return self.draw_lite(lite, &uniforms, cam_target, &gouache.opening);
+            }
+        };
+        let plots = near.filter_map(|ch| Some((ch.meadow.as_ref()?, gouache.shadow_tex_id())));
+        self.meadow.draw(plots, (x, z), &uniforms, gouache.light_vp, &[(c"uFields", self.fields.id)]);
+        light.set_mat(c"lightVP", gouache.light_vp);
+        light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
+        self.bind_paints(light);
+        for (name, value) in uniforms {
+            light.set(name, value);
+        }
+        let sight = Frustum::current();
+        self.draw_props_with(light, &sight, cam_target, VERGE_VIEW);
+        // 2. Active near high-res chunks, then the far horizon silhouette (entire 576×512m world + +116m snow summit!)
+        self.draw_ground(light, &sight, cam_target, GROUND_VIEW);
+    }
+
+    /// Every hand-painted surface the world shader mixes.
+    fn bind_paints(&self, light: &Material) {
+        let t = &self.textures;
+        let paints = [
+            (c"uTexMeadow", t.meadow.id),
+            (c"uTexCliff", t.cliff.id),
+            (c"uTexSnowIce", t.snow_ice.id),
+            (c"uTexWood", t.wood.id),
+            (c"uTexStone", t.stone.id),
+            (c"uCarpet", self.meadow.carpet),
+            (c"uPlots", self.meadow.plots),
+            (c"uFields", self.fields.id),
+        ];
+        for (slot, (name, id)) in (2..).zip(paints) {
+            light.bind_texture_slot(name, slot, id);
+        }
+    }
+
+    /// First step of the scene: the depth of the ground alone. Hills and terraces stand in rows behind each
+    /// other, and painting ground is what costs most: with its depth known only what is seen gets painted.
+    /// Call `draw` last, so that no ground is painted under props either.
+    pub fn lay_ground_depth(&self, hero: &Hero, cam_pos: V, cam_target: V, veil: Veil) {
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::rlColorMask(false, false, false, false);
+            self.draw_ground_depth(hero, cam_pos, cam_target, veil, 1.0);
+            rl::rlColorMask(true, true, true, true);
+        }
+    }
+
+    fn chunks_near(&self, focus: V, reach: f32) -> impl Iterator<Item = &TerrainChunk> {
+        self.chunks.iter().filter_map(move |(&(kx, kz), ch)| {
             let cx = kx as f32 * CHUNK_SIZE + CHUNK_SIZE * 0.5;
             let cz = kz as f32 * CHUNK_SIZE + CHUNK_SIZE * 0.5;
-            let dist = (cx - x).hypot(cz - z);
-            if dist <= 108.0 {
-                self.light.draw(&ch.ground);
-                if let Some(meadow) = &ch.meadow {
-                    if dist <= width.max(height) * 1.15 + CHUNK_SIZE * 0.85 {
-                        self.light.draw(meadow);
-                    }
-                }
-            }
+            ((cx - focus.x).hypot(cz - focus.z) <= reach).then_some(ch)
+        })
+    }
+
+    /// The depth of all ground in view, cut open like the paint that follows; still water is left out.
+    fn draw_ground_depth(&self, hero: &Hero, cam_pos: V, cam_target: V, veil: Veil, pass: f32) {
+        let Look::Full { depth, .. } = &self.look else { return };
+        depth.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
+        for (name, value) in veil.uniforms(hero, pass) {
+            depth.set(name, value);
         }
-        // 3. Landmark architectural & alpine pine props
-        self.light.draw(&self.props);
+        self.draw_ground(depth, &Frustum::current(), cam_target, GROUND_VIEW);
     }
 
     pub fn draw_cutout_overlay(
         &self,
         hero: &Hero,
+        cam_pos: V,
         cam_target: V,
-        _width: f32,
-        _height: f32,
-        cutout_strength: f32,
+        veil: Veil,
+        pass: f32,
     ) {
-        if cutout_strength <= 0.004 {
+        let Look::Full { light, .. } = &self.look else { return };
+        if !veil.is_open() {
             return;
         }
-        let hero_feet = hero.floor() + hero.height;
-        let hero_center_y = hero_feet + 0.36;
-        self.light.bind_texture_slot(c"uTexMeadow", 2, self.textures.meadow.id);
-        self.light.bind_texture_slot(c"uTexCliff", 3, self.textures.cliff.id);
-        self.light.bind_texture_slot(c"uTexAlpine", 4, self.textures.alpine.id);
-        self.light.bind_texture_slot(c"uTexSnowIce", 5, self.textures.snow_ice.id);
-        self.light.bind_texture_slot(c"uTexWood", 6, self.textures.wood.id);
-        self.light.bind_texture_slot(c"uTexStone", 7, self.textures.stone.id);
-        self.light.set(c"uCutout", [2.0, hero_center_y, hero_feet, cutout_strength]);
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
-            rl::rlDisableDepthMask();
+        self.bind_paints(light);
+        for (name, value) in veil.uniforms(hero, pass) {
+            light.set(name, value);
         }
-        for (&(kx, kz), ch) in &self.chunks {
-            let cx = kx as f32 * CHUNK_SIZE + CHUNK_SIZE * 0.5;
-            let cz = kz as f32 * CHUNK_SIZE + CHUNK_SIZE * 0.5;
-            if (cx - cam_target.x).hypot(cz - cam_target.z) <= 44.0 {
-                self.light.draw(&ch.ground);
-            }
+        // All ground between the camera, some 40 m off, and Hero: `draw` has cut the opening out of it.
+        let sight = Frustum::current();
+        if pass > 2.5 {
+            self.draw_ground_depth(hero, cam_pos, cam_target, veil, pass);
+        } else {
+            self.draw_ground(light, &sight, cam_target, GROUND_VIEW);
         }
-        self.light.draw(&self.props);
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::rlEnableDepthMask();
-            rl::EndBlendMode();
-        }
+        self.draw_props_with(light, &sight, cam_target, VERGE_VIEW);
     }
 }
 
@@ -906,7 +730,7 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
         let fall_rate = rng.range(0.08, 0.16);
         let seed_x = rng.range(0., 26.);
         let seed_z = rng.range(0., 22.);
-        let size_base = rng.range(0.044, 0.088);
+        let size_base = rng.range(0.026, 0.046) * (1.0 + 0.8 * snow_mix);
         let tint_pick = rng.next();
 
         let gate = if snow_mix > 0.05 {
@@ -941,10 +765,6 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
         let p = V::new(x, y, z);
         let long = V::new(spin.cos(), (phase - t * 1.4).sin() * 0.45, spin.sin()) * r;
         let wide = V::new(-spin.sin(), (phase + t * 1.2).cos(), spin.cos()) * r * if snow_mix > 0.4 { 0.88 } else { 0.56 };
-        let a = p - long;
-        let b = p + long * 0.45 + wide;
-        let c = p + long;
-        let d = p + long * 0.45 - wide;
         let (col1, col2) = if snow_mix > 0.35 {
             (rgb(0xf6fbff), rgb(0xdcf0fa))
         } else if tint_pick < 0.72 {
@@ -952,9 +772,10 @@ pub fn petals(hero: &Hero, env: &Environment, cam_pos: V) {
         } else {
             (rgb(0xfff1a8), rgb(0xf4df86))
         };
-        unsafe {
-            rl::DrawTriangle3D(a, b, c, col1);
-            rl::DrawTriangle3D(a, c, d, col2);
+        // Rounded at one end, narrow at the other
+        let rim = [(-1.0, 0.0), (-0.35, 0.72), (0.40, 1.0), (0.94, 0.55), (0.94, -0.55), (0.40, -1.0), (-0.35, -0.72)].map(|(l, w)| p + long * l + wide * w);
+        for (k, pair) in rim[1..].windows(2).enumerate() {
+            unsafe { rl::DrawTriangle3D(rim[0], pair[0], pair[1], if k < 3 { col1 } else { col2 }) };
         }
     }
 }
@@ -967,6 +788,21 @@ fn _lantern_count_check() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{scene::SANCTUARY_POOL, world_spec::{TrailKind, BIOME_SNOW_START_Y}};
+
+    #[test]
+    fn a_gate_that_opens_rebuilds_only_the_chunk_it_stands_in() {
+        let ws = world_spec();
+        let chunks = || (-8..=7).flat_map(|cz| (-9..=8).map(move |cx| (cx, cz)));
+        for (id, at) in [(UNLOCK_BRAMBLE, ws.west_bramble_pos), (UNLOCK_CRACKED_WALL, ws.nw_cracked_wall_pos)] {
+            let touched: Vec<_> = chunks().filter(|&(cx, cz)| unlocks_in_chunk(cx, cz) & (1 << id) != 0).collect();
+            assert_eq!(touched, [((at.0 / CHUNK_SIZE).floor() as i32, (at.1 / CHUNK_SIZE).floor() as i32)]);
+        }
+        for p in ws.platforms.iter().filter(|p| p.unlock_id != 0) {
+            let (cx, cz) = ((p.x / CHUNK_SIZE).floor() as i32, (p.z / CHUNK_SIZE).floor() as i32);
+            assert!(unlocks_in_chunk(cx, cz) & (1 << p.unlock_id) != 0, "Platform at ({}, {}) never appears", p.x, p.z);
+        }
+    }
 
     #[test]
     fn designed_paths_have_full_screen_coverage_and_zero_bald_grassland() {
@@ -1035,9 +871,9 @@ mod tests {
             let mut grass_hits = 0usize;
             for dj in -2..=2 {
                 for di in -2..=2 {
-                    let x = gx + di as f32 * 0.60;
-                    let z = gz + dj as f32 * 0.60;
-                    if should_have_grass(x, z) {
+                    let spot = Spot::at(gx + di as f32 * 0.60, gz + dj as f32 * 0.60);
+                    let grown = crate::meadow::growth(spot.at.x, spot.at.z, spot.at.y, spot.steep());
+                    if grown.length > 0.15 && grown.worn <= 0.62 {
                         grass_hits += 1;
                     }
                 }
@@ -1047,5 +883,36 @@ mod tests {
                 "{label} at ({gx:.1},{gz:.1}) looks bald — only {grass_hits}/25 stratified cells emit grass!"
             );
         }
+    }
+
+    /// Whatever the camera can see from a lane is grown over, unless it is water, trodden earth, stone or snow.
+    #[test]
+    fn no_green_ground_lies_bare_anywhere_in_sight() {
+        let ws = world_spec();
+        let (mut seen, mut wild, mut tall) = (0, 0, 0);
+        for j in -108..=108 {
+            for i in -116..=116 {
+                let (x, z) = (i as f32 * 2.4 + 0.7, j as f32 * 2.4 - 0.4);
+                let clear = ws.route_render_clearance(x, z);
+                if clear > 14.0 {
+                    continue;
+                }
+                seen += 1;
+                let spot = Spot::at(x, z);
+                let grown = crate::meadow::growth(x, z, spot.at.y, spot.steep());
+                let kind = ws.sample_trails(x, z).2;
+                let stone_steps = clear < 0.0 && matches!(kind, TrailKind::NorthFinale | TrailKind::MountainIceRamp);
+                let pool = (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1) < 6.5;
+                let bare = grown.worn > 0.26 || ws.water_at(x, z).is_some() || pool || stone_steps;
+                let rock = spot.steep() > 0.86 || spot.at.y > BIOME_SNOW_START_Y - 7.0;
+                assert!(grown.length > 0.15 || bare || rock, "bare ground at ({x:.1}, {z:.1}): {grown:?}, slope {}", spot.steep());
+                if clear > 1.0 && !bare && !rock {
+                    wild += 1;
+                    tall += (grown.length > 0.5) as usize;
+                }
+            }
+        }
+        assert!(seen > 3000 && wild > 1500, "{seen} spots in sight, {wild} of them wild");
+        assert!(tall * 5 > wild * 4, "only {tall} of {wild} wild spots stand in tall grass");
     }
 }

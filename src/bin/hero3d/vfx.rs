@@ -6,8 +6,12 @@
 //!   crystalline glints on collectibles, sunlit pollen flecks, and golden mushroom spore bursts.
 //! - Replaces ALL raw geometric VFX (ground rings, translucent spheres, cylinder rings).
 use super::{
-    gpu::Material,
+    boulder::BoulderPhase,
+    encounters::{Burst, BurstKind, Streak, CHIME_WINDOW, MUSIC_SPRITE_DEPTH},
+    gpu::{grain, Material},
     physics::Environment,
+    prompts::Act,
+    quality,
     scene::{smooth, terrain, SANCTUARY_POOL},
     sim::Hero,
     story::Story,
@@ -327,7 +331,122 @@ pub fn emit_ch1_vfx(
         if sp.rescued || !in_range(sp.x, sp.z) {
             continue;
         }
-        emit_collectible_aura(out, V::new(sp.x, sp.y, sp.z), i as f32 * 5.7 + 1.0, t, true, 0.92);
+        // The hide-and-seek wisp only sparkles while it peeks out, so every giggle shows where it is.
+        let wisp = &story.encounters.nw_wisp;
+        let fade = if i == 6 && !wisp.is_caught() { 0.92 * wisp.up } else { 0.92 };
+        if fade > 0.03 {
+            // The last music sprite waits under its cover stone: the glints play on the stone.
+            let cover = if i == 8 { MUSIC_SPRITE_DEPTH * (1.0 - story.encounters.nw_music_sink) } else { 0.0 };
+            emit_collectible_aura(out, V::new(sp.x, sp.y + cover, sp.z), i as f32 * 5.7 + 1.0, t, true, fade);
+        }
+    }
+
+    // Whatever answers to A and has not been used yet twinkles until Hero stands before it
+    for (i, u) in story.usables().iter().enumerate() {
+        if u.near || u.act == Act::OpenMap || !in_range(u.pos[0], u.pos[2]) {
+            continue;
+        }
+        for k in 0..2 {
+            let seed = 930.0 + i as f32 * 17.3 + k as f32 * 6.1;
+            let turn = t * 0.42 + k as f32 * 0.5 + hash1(seed);
+            // Each time somewhere else on it
+            let spot = seed + turn.floor() * 2.7;
+            let flash = (turn.fract() * PI).sin().powi(3);
+            if flash < 0.02 {
+                continue;
+            }
+            let pos = V::new(
+                u.pos[0] + (hash1(spot) - 0.5) * 0.9,
+                u.pos[1] - 0.35 - 0.55 * hash1(spot + 1.3),
+                u.pos[2] + (hash1(spot + 2.9) - 0.5) * 0.5,
+            );
+            for (radius, color, additive) in [
+                (0.40, Color::new(255, 255, 246, (250.0 * flash) as u8), false),
+                (0.62, Color::new(226, 255, 170, (120.0 * flash) as u8), true),
+            ] {
+                let radius = radius * (0.55 + 0.45 * flash);
+                out.push_billboard(VfxBillboard { pos, radius, color, kind: VFX_KIND_GLINT, seed, rot: 0.0, additive });
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3b. Boulder dust, bramble splinters, splashes, and the tagged wisp's water streak
+    // -------------------------------------------------------------------------
+    let stone = &story.encounters.west_boulder;
+    if stone.phase == BoulderPhase::Rolling && in_range(stone.x, stone.z) {
+        let (hx, hz) = stone.heading;
+        let stir = (stone.speed / 9.0).min(1.0);
+        for k in 0..14 {
+            let seed = 610.0 + k as f32 * 3.9;
+            let u = (t * 1.5 + hash1(seed)).fract();
+            let side = (hash1(seed + 1.7) - 0.5) * 2.0;
+            let back = 0.7 + u * (1.4 + stone.speed * 0.32);
+            let (px, pz) = (stone.x - hx * back - hz * side * (0.7 + u * 0.6), stone.z - hz * back + hx * side * (0.7 + u * 0.6));
+            out.push_billboard(VfxBillboard {
+                pos: V::new(px, terrain(px, pz) + 0.14 + u * (0.5 + 0.5 * hash1(seed + 4.1)), pz),
+                radius: 0.13 + 0.26 * u,
+                color: Color::new(214, 190, 148, (150.0 * stir * (1.0 - u) * smooth(0.0, 0.12, u)) as u8),
+                kind: VFX_KIND_POLLEN,
+                seed,
+                rot: 0.0,
+                additive: false,
+            });
+        }
+    }
+    for (bi, burst) in story.encounters.bursts.iter().enumerate() {
+        let [bx, by, bz] = burst.pos;
+        if in_range(bx, bz) {
+            emit_burst(out, burst.kind, V::new(bx, by, bz), (burst.age / Burst::SECS).min(1.0), 700.0 + bi as f32 * 53.0);
+        }
+    }
+    // A chime that still waits for the other one keeps humming.
+    let enc = &story.encounters;
+    let hum = if enc.nw_cage_broken { 0.0 } else { enc.nw_chime_window / CHIME_WINDOW };
+    for (ci, &(cx, cz)) in world_spec().nw_chime_pos.iter().enumerate() {
+        if !enc.nw_chimes_rung[ci] || hum <= 0.0 || !in_range(cx, cz) {
+            continue;
+        }
+        for k in 0..10 {
+            let seed = 860.0 + ci as f32 * 31.0 + k as f32 * 3.3;
+            let u = (t * 0.7 + hash1(seed)).fract();
+            let (s, c) = (k as f32 * TAU / 10.0 + t * 1.1).sin_cos();
+            out.push_billboard(VfxBillboard {
+                pos: V::new(cx + c * (0.75 + 0.25 * u), terrain(cx, cz) + 0.3 + 1.7 * u, cz + s * (0.75 + 0.25 * u)),
+                radius: 0.09,
+                color: Color::new(255, 220, 128, (220.0 * hum * smooth(0.0, 0.2, u) * (1.0 - u)) as u8),
+                kind: VFX_KIND_POLLEN,
+                seed,
+                rot: 0.0,
+                additive: true,
+            });
+        }
+    }
+    if let Some(streak) = &story.encounters.streak {
+        let u = streak.age / Streak::SECS;
+        let ([ax, ay, az], [cx, cy, cz]) = (streak.from, streak.to);
+        let head = smooth(0.0, 0.72, u);
+        let tail = smooth(0.18, 1.0, u);
+        let points = (0..=14)
+            .map(|k| {
+                let f = k as f32 / 14.0;
+                let s = tail + (head - tail) * f;
+                let sway = (s * 9.0 + f * 2.0).sin() * 0.35 * (s * PI).sin();
+                let p = V::new(
+                    ax + (cx - ax) * s + sway,
+                    ay + (cy - ay) * s + 0.45 + 2.6 * (s * PI).sin(),
+                    az + (cz - az) * s - sway * 0.6,
+                );
+                (p, 0.05 + 0.17 * f)
+            })
+            .collect();
+        out.push_ribbon(VfxRibbon {
+            points,
+            color: Color::new(128, 236, 255, (215.0 * (1.0 - smooth(0.78, 1.0, u))) as u8),
+            seed: 97.0,
+            scroll_speed: 1.3,
+            additive: false,
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -431,6 +550,63 @@ pub fn emit_ch1_vfx(
                 additive: true,
             });
         }
+    }
+}
+
+/// One-shot spray around `at`; `u` runs from `0` to `1` over its life.
+fn emit_burst(out: &mut VfxFrame, kind: BurstKind, at: V, u: f32, seed_base: f32) {
+    if kind == BurstKind::Chime {
+        for ring in 0..3 {
+            let v = u * 1.35 - ring as f32 * 0.16;
+            if !(0.0..1.0).contains(&v) {
+                continue;
+            }
+            let r = 0.6 + 4.2 * (1.0 - (1.0 - v) * (1.0 - v));
+            out.push_ribbon(VfxRibbon {
+                points: (0..=28)
+                    .map(|k| {
+                        let (s, c) = (k as f32 * TAU / 28.0).sin_cos();
+                        (V::new(at.x + c * r, at.y + 0.05 * (k as f32 * 1.9 + v * 9.0).sin(), at.z + s * r), 0.05 + 0.05 * (1.0 - v))
+                    })
+                    .collect(),
+                color: Color::new(255, 218, 120, (210.0 * (1.0 - v) * smooth(0.0, 0.08, v)) as u8),
+                seed: seed_base + ring as f32,
+                scroll_speed: 0.6,
+                additive: true,
+            });
+        }
+        return;
+    }
+    let (count, reach, rise, fall, size) = match kind {
+        BurstKind::Splinters => (34, 3.4, 3.2, 3.6, 0.10),
+        BurstKind::Rubble => (30, 2.8, 2.4, 3.6, 0.13),
+        BurstKind::Droplets => (22, 1.5, 2.0, 2.6, 0.075),
+        BurstKind::Dust | BurstKind::Chime => (18, 2.2, 0.8, 0.2, 0.22),
+    };
+    let spread = 1.0 - (-u * 3.0).exp();
+    let fade = 1.0 - smooth(0.45, 1.0, u);
+    for k in 0..count {
+        let seed = seed_base + k as f32 * 4.7;
+        let ang = k as f32 * (TAU / count as f32) + (hash1(seed) - 0.5) * 0.6;
+        let far = reach * (0.35 + 0.65 * hash1(seed + 1.1)) * spread;
+        let (px, pz) = (at.x + ang.cos() * far, at.z + ang.sin() * far);
+        let up = rise * (0.4 + 0.6 * hash1(seed + 2.3)) * spread - fall * u * u;
+        let (color, flake) = match kind {
+            BurstKind::Splinters if k % 3 == 0 => (Color::new(126, 164, 70, (235.0 * fade) as u8), VFX_KIND_GOLD_LEAF),
+            BurstKind::Splinters => (Color::new(118, 80, 46, (240.0 * fade) as u8), VFX_KIND_GOLD_LEAF),
+            BurstKind::Rubble => (Color::new(168, 162, 138, (235.0 * fade) as u8), VFX_KIND_GOLD_LEAF),
+            BurstKind::Droplets => (Color::new(150, 238, 255, (235.0 * fade) as u8), VFX_KIND_POLLEN),
+            BurstKind::Dust | BurstKind::Chime => (Color::new(214, 190, 148, (170.0 * fade) as u8), VFX_KIND_POLLEN),
+        };
+        out.push_billboard(VfxBillboard {
+            pos: V::new(px, (at.y + up).max(terrain(px, pz) + 0.06), pz),
+            radius: size * (0.7 + 0.6 * hash1(seed + 5.1)) * if kind == BurstKind::Dust { 1.0 + u } else { 1.0 - 0.3 * u },
+            color,
+            kind: flake,
+            seed,
+            rot: u * 7.0 + seed,
+            additive: false,
+        });
     }
 }
 
@@ -747,6 +923,9 @@ impl VfxRenderer {
         }
 
         self.mat.set(c"uTimeInfo", [hero.time, env.breeze_intensity(), 0.0, 0.0]);
+        if quality::lite() {
+            self.mat.bind_texture_slot(c"uNoise", 1, grain());
+        }
         unsafe {
             rl::rlDrawRenderBatchActive();
             rl::rlDisableBackfaceCulling();

@@ -1,16 +1,25 @@
 //! Fixed-angle 3D fluid character & Chapter 1 winding single-spine valley for Elements.
 mod actor;
+mod assets;
+mod boulder;
 mod cinema;
 mod encounters;
+mod flat;
 mod garden;
+mod glb;
 mod gouache;
 mod gpu;
 mod hud;
 #[allow(dead_code)]
 #[path = "../../input.rs"]
 mod input;
+mod jobs;
+mod meadow;
 mod morph;
+mod pace;
 mod physics;
+mod prompts;
+mod quality;
 #[allow(dead_code)]
 #[path = "../../save.rs"]
 mod save;
@@ -20,8 +29,10 @@ mod sim;
 #[path = "../../sound.rs"]
 mod sound;
 mod story;
+mod tread;
 mod vfx;
 mod water_fx;
+mod wisp;
 mod world_spec;
 mod wpe;
 
@@ -50,9 +61,9 @@ fn camera(target_arr: [f32; 3], zoom: f32, aspect: f32) -> (Camera3D, f32) {
     // and its 1.0m near-clip frustum NEVER clip underground into steep mountain ridges behind Hero!
     let clearance_at = |d: f32| -> f32 {
         let p = target + dir * d;
-        let mut max_g = scene::terrain(p.x, p.z);
+        let mut max_g = scene::rough_terrain(p.x, p.z);
         for &(ox, oz) in &[(-1.6_f32, 0.0_f32), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6)] {
-            max_g = max_g.max(scene::terrain(p.x + ox, p.z + oz));
+            max_g = max_g.max(scene::rough_terrain(p.x + ox, p.z + oz));
         }
         p.y - max_g
     };
@@ -94,17 +105,19 @@ fn align_input(mut action: ActionInput) -> ActionInput {
     action
 }
 
+/// Draws a whole frame, which `EndDrawing` then brings to the screen.
 fn draw(
     hero: &Hero,
     env: &Environment,
     story: &Story,
     hud_assets: &hud::HudAssets,
+    prompts: &prompts::Prompts,
     garden: &mut garden::Garden,
     gouache: &mut gouache::GouachePipeline,
     water_fx: &water_fx::WaterFx,
     vfx_fx: &mut vfx::VfxRenderer,
     actor: &actor::Actor,
-    cutout_strength: &mut f32,
+    veil: &mut gouache::Veil,
     dt: f32,
     capture: Option<&str>,
 ) {
@@ -121,34 +134,37 @@ fn draw(
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
         gouache.prepare_frame(cam.target, hero, story);
-        let cutout_target = gouache.hero_occlusion_target(hero, cam.position);
-        if capture.is_some() {
-            *cutout_strength = cutout_target;
+        let veil_target = gouache.hero_occlusion_target(hero, cam.position);
+        let veil_step = if capture.is_some() { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
+        veil.follow(veil_target, veil_step);
+        let veil = *veil;
+        let lite = quality::lite();
+        if lite {
+            garden.paint(gouache, cam.target, capture.is_some());
         } else {
-            let alpha_step = 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp();
-            *cutout_strength += (cutout_target - *cutout_strength) * alpha_step;
-            if *cutout_strength < 0.002 && cutout_target == 0.0 {
-                *cutout_strength = 0.0;
-            }
+            gouache.render_shadow_pass(cam.target, garden);
+            gouache.render_gbuf_pass(cam, hero, veil, garden);
         }
-        let cutout = *cutout_strength;
-        gouache.render_shadow_pass(cam.target, garden.props_mesh());
-        gouache.render_gbuf_pass(cam, hero, cutout, garden);
 
         // PASS 3: Full 3D Matte Gouache world pass (560m chunked LOD terrain, grass, Tripo GLBs, story, water FX, hero, petals/snow)
         let use_tripo = gouache.has_tripo_props();
-        gouache.begin_scene_pass(cam);
-        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, cutout);
-        gouache.draw_tripo_props(cam.position, cam.target, hero, cutout, hero.time);
+        gouache.begin_scene_pass(cam, hero, veil);
+        if !lite {
+            garden.lay_ground_depth(hero, cam.position, cam.target, veil);
+        }
+        gouache.draw_tripo_props(cam.position, cam.target, hero, veil, hero.time);
+        garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil);
         story.draw(hero, cam.target, use_tripo);
         water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
         actor.draw(hero, env, cam.position);
         vfx_fx.draw(hero, env, story, cam.position, cam.target);
         garden::petals(hero, env, cam.position);
         // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
-        if cutout > 0.004 {
-            garden.draw_cutout_overlay(hero, cam.target, view_h * w / h, view_h, cutout);
-            gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, cutout, hero.time);
+        if veil.is_open() && !lite {
+            gouache.draw_veil(hero, cam, veil, |gouache, pass| {
+                garden.draw_cutout_overlay(hero, cam.position, cam.target, veil, pass);
+                gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, veil, pass, hero.time);
+            });
         }
         gouache.end_scene_pass();
 
@@ -157,11 +173,11 @@ fn draw(
         rl::ClearBackground(rl::Color::BLACK);
         gouache.present_post_pass(dpi_scale);
         if cfg!(target_os = "macos") {
-            hud::draw(hero, story, hud_assets, cam, rw, rh, dpi_scale);
-            hud::draw_fast_travel(story, hud_assets, hero.time, rw, rh);
+            hud::draw(hero, story, hud_assets, prompts, cam, rw, rh, dpi_scale);
+            hud::draw_fast_travel(story, hud_assets, prompts, hero.time, rw, rh);
         } else {
-            hud::draw(hero, story, hud_assets, cam, w, h, 1.0);
-            hud::draw_fast_travel(story, hud_assets, hero.time, w, h);
+            hud::draw(hero, story, hud_assets, prompts, cam, w, h, 1.0);
+            hud::draw_fast_travel(story, hud_assets, prompts, hero.time, w, h);
         }
         if let Some(path) = capture {
             let file = CString::new(path).unwrap();
@@ -171,7 +187,6 @@ fn draw(
             rl::UnloadImage(image);
             assert!(saved, "could not export {path}");
         }
-        rl::EndDrawing();
     }
 }
 
@@ -204,6 +219,7 @@ fn browser_framebuffer() -> (i32, i32) {
 }
 
 fn main() {
+    let begun = std::time::Instant::now();
     if std::env::args().nth(1).as_deref() == Some("--version") {
         let version = option_env!("GIZLET_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         println!("element {version}");
@@ -259,7 +275,10 @@ fn main() {
     let kms = cfg!(feature = "gizlet-os");
     let mut flags = F::FLAG_VSYNC_HINT as u32;
     if !kms && !cfg!(target_os = "emscripten") {
-        flags |= F::FLAG_MSAA_4X_HINT as u32 | F::FLAG_WINDOW_RESIZABLE as u32 | F::FLAG_WINDOW_HIGHDPI as u32;
+        flags |= F::FLAG_WINDOW_RESIZABLE as u32 | F::FLAG_WINDOW_HIGHDPI as u32;
+        if !quality::lite() {
+            flags |= F::FLAG_MSAA_4X_HINT as u32;
+        }
     }
     if capture.is_some() {
         flags |= F::FLAG_WINDOW_HIDDEN as u32;
@@ -276,6 +295,9 @@ fn main() {
             rl::IsWindowReady() && rl::rlGetShaderIdDefault() != 0,
             "3D window unavailable"
         );
+        if quality::lite() {
+            println!("pace: light tier on a screen of {}x{}", rl::GetRenderWidth(), rl::GetRenderHeight());
+        }
         rl::SetExitKey(0);
         if !kms {
             rl::SetWindowMinSize(320, 240);
@@ -289,10 +311,12 @@ fn main() {
             rl::IsAudioDeviceReady()
         };
     {
-        let mut sounds = audio.then(|| sound::Sounds::with_ambience_and_bgm(false, bgm_path.as_deref()));
+        // The sounds are composed on other cores while this one loads the pictures.
+        let score = audio.then(|| jobs::Job::start(sound::compose));
         let mut controls = Controls::new();
         let mut gouache = gouache::GouachePipeline::new();
         let hud_assets = hud::HudAssets::load();
+        let mut prompts = prompts::Prompts::default();
         let mut garden = garden::Garden::new(gouache.has_tripo_props());
         let water_fx = water_fx::WaterFx::new();
         let mut vfx_fx = vfx::VfxRenderer::new();
@@ -312,7 +336,15 @@ fn main() {
             story.skip_opening(&hero);
         }
 
+        let mut sounds = score.map(|score| sound::Sounds::new(score.take(), bgm_path.as_deref()));
+
         if let Some(path) = capture {
+            // Stills show the keyboard's prompts unless told otherwise.
+            controls.pretend(match std::env::var("HERO_KEYS").as_deref() {
+                Ok("handheld") => input::Device::Handheld,
+                Ok("controller") => input::Device::Controller,
+                _ => input::Device::Keyboard,
+            });
             let ws = world_spec::world_spec();
             if let Some(shot) = capture_shot.as_deref() {
                 match shot {
@@ -442,12 +474,44 @@ fn main() {
                         hero.teleport_to(scene::GATE_POS.0, scene::GATE_POS.1 + 3.2);
                         story.skip_opening(&hero);
                     }
+                    // Puzzles in motion: how far they have come depends on the captured frame
+                    "west_boulder" => {
+                        let (lx, lz) = ws.west_wedge_pos;
+                        hero.teleport_to(lx - 1.4, lz - 1.8);
+                        story.skip_opening(&hero);
+                        story.encounters.near_west_wedge = true;
+                        story.encounters.try_interact_a(&mut |_| {});
+                    }
+                    "nw_wisp" => {
+                        let (wx, wz) = ws.nw_chase_waypoints[0];
+                        hero.teleport_to(wx + 4.9, wz - 3.6);
+                        story.skip_opening(&hero);
+                    }
+                    "nw_chime" => {
+                        let (cx, cz) = ws.nw_chime_pos[0];
+                        hero.teleport_to(cx - 2.6, cz + 3.1);
+                        story.skip_opening(&hero);
+                        let shell = story.encounters.beetles.iter_mut().find(|b| b.arena_id == 1).unwrap();
+                        (shell.x, shell.z) = (cx - 5.0, cz + 1.6);
+                        (shell.vx, shell.vz) = (12.9, -4.1);
+                        shell.mode = encounters::BeetleMode::ShellSliding;
+                    }
+                    // `at:x,z` or `at:x,z,y`: any spot in the valley, for checking a lane or a prop
+                    spot if spot.starts_with("at:") => {
+                        let at: Vec<f32> = spot[3..].split(',').filter_map(|v| v.parse().ok()).collect();
+                        match at[..] {
+                            [x, z] => hero.teleport_to(x, z),
+                            [x, z, y] => hero.teleport_to_xyz(x, y, z),
+                            _ => panic!("HERO_SHOT=at:x,z[,y] expected, got {spot}"),
+                        }
+                        story.skip_opening(&hero);
+                    }
                     _ => {
                         story.skip_opening(&hero);
                     }
                 }
             }
-            let mut cutout_strength = 0.0_f32;
+            let mut veil = gouache::Veil::default();
             let sequence = path.contains("{frame}");
             for i in 0..=frame {
                 let raw = replay.map_or_else(Default::default, |f| f(i));
@@ -460,13 +524,16 @@ fn main() {
                 hero.extra_floor = story.dynamic_floor_for_hero(&hero);
                 env.step(1. / 60., &mut hero, action, |_| {});
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
+                prompts.follow(&hero, &story, &controls, 1. / 60.);
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &hud_assets, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&filename));
+                    draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, 1. / 60., Some(&filename));
+                    unsafe { rl::EndDrawing() };
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &hud_assets, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, 1. / 60., Some(&path));
+                draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, 1. / 60., Some(&path));
+                unsafe { rl::EndDrawing() };
             }
         } else {
             #[cfg(target_os = "emscripten")]
@@ -474,7 +541,11 @@ fn main() {
             #[cfg(target_os = "emscripten")]
             let mut reported_screen = false;
             let mut tick = 0;
-            let mut cutout_strength = 0.0_f32;
+            let mut veil = gouache::Veil::default();
+            let (mut pace, mut diary, mut work) = (pace::Pace::default(), pace::Diary::default(), 0.0);
+            if quality::lite() {
+                println!("pace: ready after {:.1} s", begun.elapsed().as_secs_f32());
+            }
             while !unsafe { rl::WindowShouldClose() } {
                 #[cfg(target_os = "emscripten")]
                 {
@@ -491,7 +562,19 @@ fn main() {
                         reported_screen = true;
                     }
                 }
-                let dt = unsafe { rl::GetFrameTime() }.clamp(0., 0.05);
+                let (took, started) = (unsafe { rl::GetFrameTime() }, std::time::Instant::now());
+                if quality::lite() {
+                    if let Some(step) = pace.note(took) {
+                        gouache.scale = step.scale;
+                        unsafe { rl::SetTargetFPS(step.fps) };
+                        println!("pace: from now on {} fps at {} of the screen's sharpness", step.fps, step.scale);
+                    }
+                    if let Some(line) = diary.note(took, work) {
+                        let step = pace.step();
+                        println!("pace: {line} ({} fps at {}, Hero at {:.0},{:.0})", step.fps, step.scale, hero.x, hero.z);
+                    }
+                }
+                let dt = took.clamp(0., 0.05);
                 controls.poll(dt, unsafe { rl::GetTime() });
                 let input = controls.sample_action();
                 let any_move = input.move_x != 0. || input.move_y != 0. || input.jump_pressed;
@@ -557,7 +640,10 @@ fn main() {
                         sound.play_breeze(0.86);
                     }
                 }
-                draw(&hero, &env, &story, &hud_assets, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut cutout_strength, dt, None);
+                prompts.follow(&hero, &story, &controls, dt);
+                draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, dt, None);
+                work = started.elapsed().as_secs_f32();
+                unsafe { rl::EndDrawing() };
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
@@ -572,6 +658,9 @@ fn main() {
         rl::CloseWindow();
     }
 }
+
+#[cfg(test)]
+mod play_tests;
 
 #[cfg(test)]
 mod camera_tests {

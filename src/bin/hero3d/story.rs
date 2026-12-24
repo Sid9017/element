@@ -4,6 +4,7 @@ use super::{
     encounters::Encounters,
     input::ActionInput,
     physics::Environment,
+    prompts::Act,
     save::Save,
     scene::{
         lantern_positions, smooth, terrain, LANTERN_COUNT, RING_CENTER, SANCTUARY_POOL, UPPER_POOL_X, UPPER_POOL_Z,
@@ -19,6 +20,8 @@ use raylib_sys::Vector3 as V;
 pub const MAP_FOG_W: usize = 32;
 pub const MAP_FOG_H: usize = 18;
 pub const MAP_FOG_LEN: usize = MAP_FOG_W * MAP_FOG_H;
+/// How close to the end of a dead-end lane counts as standing on its lookout.
+const LOOKOUT_REACH: f32 = 2.6;
 
 /// Exact normalized `(u, v)` landmark anchors on `assets/ui/ch1_fast_travel_map.png` for all 5 Stone Lanterns:
 ///   0 = Hub Sanctuary Pool, 1 = East Mid-Mountain Camp, 2 = East Snow Summit,
@@ -64,6 +67,14 @@ pub enum CutsceneKind {
     FinaleCleared,
 }
 
+impl CutsceneKind {
+    /// The boulder smashes the bramble 60 m away from Hero: the camera cuts there and back instead of
+    /// sweeping across the valley.
+    fn is_hard_cut(self) -> bool {
+        self == Self::PuzzleFocus(2)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct FlyingDroplet {
     pub start_world: [f32; 3],
@@ -71,6 +82,9 @@ pub struct FlyingDroplet {
     pub duration: f32,
     pub gold_crown: bool,
 }
+
+/// Version of the Chapter 1 lane layout. Positions saved under another version are not used.
+pub const LAYOUT: &str = "2";
 
 #[derive(Clone, Debug)]
 pub struct HudDropletState {
@@ -129,7 +143,8 @@ impl HudDropletState {
             self.icon_bounce = 1.0;
             self.ripple_age = 0.0;
             self.num_bump = 1.0;
-            play(Sfx::WaterDrop);
+            // Every sprite rescued sounds one pentatonic step higher than the last.
+            play(Sfx::Droplet(self.displayed_count.saturating_sub(1) as u8));
         }
         // Keep count monotonic if sprites were rescued silently without flying orbs (e.g. direct state set)
         if self.flying.is_empty() && self.displayed_count < actual_rescued {
@@ -187,8 +202,19 @@ pub enum PromptKey {
 #[derive(Clone, Copy, Debug)]
 pub struct InteractivePrompt {
     pub key: PromptKey,
+    pub act: Act,
     pub world_pos: [f32; 3],
     pub alpha: f32,
+}
+
+/// Something that answers to A.
+#[derive(Clone, Copy, Debug)]
+pub struct Usable {
+    /// Where its prompt floats
+    pub pos: [f32; 3],
+    pub act: Act,
+    /// Hero is close enough to use it now.
+    pub near: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -234,6 +260,8 @@ pub struct Story {
     cam_vel: [f32; 3],
     cam_zoom: f32,
     cam_zoom_vel: f32,
+    /// Jump straight to the camera goal on the next frame.
+    cam_snap: bool,
     lead: [f32; 2],
     lead_vel: [f32; 2],
     post_cs_relax: f32,
@@ -272,12 +300,14 @@ impl Story {
             cam_vel: [0.0; 3],
             cam_zoom: 0.12,
             cam_zoom_vel: 0.0,
+            cam_snap: false,
             lead: [0.0, 0.0],
             lead_vel: [0.0, 0.0],
             post_cs_relax: 0.0,
             ambient_level: 0.85,
             prompt: InteractivePrompt {
                 key: PromptKey::A,
+                act: Act::Light,
                 world_pos: [RING_CENTER.0, hy + 1.2, RING_CENTER.1],
                 alpha: 0.0,
             },
@@ -389,6 +419,7 @@ impl Story {
         save.ch1_lantern_mask = mask;
         save.ch1_last_lantern = self.last_lantern.unwrap_or(0);
         save.ch1_cleared = self.chapter_cleared;
+        save.set_world("v2_layout", LAYOUT);
         save.set_world("v2_opening", if self.opening_done { "1" } else { "0" });
         save.set_world("v2_hero_pos", format!("{:.3},{:.3},{:.3}", hero.x, hero.floor() + hero.height, hero.z));
         save.set_world("v2_unlocked_forms", hero.unlocked_forms.to_string());
@@ -446,7 +477,12 @@ impl Story {
                 h.unlocked_forms = h.unlocked_forms.max(2);
                 h.hud_brush_span = h.unlocked_forms as f32;
             }
-            if let Some(raw) = save.get_world("v2_hero_pos") {
+            if save.get_world("v2_layout") != Some(LAYOUT) {
+                // Saved on an older map: that spot may lie outside today's lanes.
+                if self.opening_done {
+                    self.respawn_at_checkpoint(h);
+                }
+            } else if let Some(raw) = save.get_world("v2_hero_pos") {
                 let parts: Vec<f32> = raw.split(',').filter_map(|p| p.parse().ok()).collect();
                 if parts.len() == 3 {
                     h.teleport_to_xyz(parts[0], parts[1] + 0.25, parts[2]);
@@ -598,7 +634,8 @@ impl Story {
                     self.opening_done = true;
                 }
                 self.cutscene = None;
-                self.post_cs_relax = 1.0;
+                self.cam_snap = cs.kind.is_hard_cut();
+                self.post_cs_relax = if self.cam_snap { 0.0 } else { 1.0 };
             } else {
                 self.cutscene = Some(cs);
             }
@@ -607,11 +644,13 @@ impl Story {
         // Step world encounters (15 distinct sprites, 3 wings + hub + north waterfall, critters, mushrooms, rafts, boulder, water mother!)
         let wind = env.wind(hero.x, hero.z);
         let ev = self.encounters.step(dt, hero, wind, play);
+        self.encounters.stir(dt, hero, env);
 
         // Launch screen top-right flying water-droplet light orb whenever a sprite is rescued!
         if let Some((idx, world_pos)) = ev.sprite_rescued {
             let gold = self.encounters.sprites[idx].bonus_crown;
             self.hud_droplet.launch(world_pos, gold);
+            env.tread.shock(world_pos[0], world_pos[2], 0.5, 2.4, 0.8);
         }
         self.hud_droplet.step(dt, self.encounters.rescued_count(), play);
 
@@ -640,14 +679,16 @@ impl Story {
                     golden_shift: [0.0, 0.0],
                     chime_played: false,
                 });
-            } else if ev.west_bramble_just_smashed {
+            } else if ev.west_boulder_nearing {
+                // Cut ahead of the boulder: it drops off the ledge into view and smashes the bramble.
                 let (bx, bz) = ws.west_bramble_pos;
+                self.cam_snap = true;
                 self.cutscene = Some(Cutscene {
                     kind: CutsceneKind::PuzzleFocus(2),
                     age: 0.0,
-                    duration: 1.5,
-                    focus: [bx, terrain(bx, bz) + 1.0, bz],
-                    zoom: 0.22,
+                    duration: 3.4,
+                    focus: [bx - 3.6, terrain(bx - 3.6, bz) + 1.0, bz],
+                    zoom: 0.0,
                     golden_shift: [0.0, 0.0],
                     chime_played: false,
                 });
@@ -735,13 +776,19 @@ impl Story {
         // Update 5 Stone Lantern proximity & smooth hearth glow
         let sole = hero.floor() + hero.height;
         // Clear parchment map fog continuously wherever Hero explores in the valley!
-        if self.reveal_map_world(hero.x, sole, hero.z, 0.115) {
+        // Reaching a lookout at the end of a side lane sweeps the mist off a much wider stretch.
+        let on_lookout = ws.lookouts.iter().any(|&(x, z)| (hero.x - x).hypot(hero.z - z) < LOOKOUT_REACH);
+        let sight = if on_lookout { 0.21 } else { 0.115 };
+        if self.reveal_map_world(hero.x, sole, hero.z, sight) {
             self.pending_lantern_save = true;
         }
         self.near_lit_lantern = None;
         self.near_unlit_lantern = None;
         for (i, l) in ws.lanterns.iter().enumerate() {
             let target_glow = if self.lanterns_lit[i] { 1.0 } else { 0.0 };
+            if target_glow > 0.0 && self.lantern_glow[i] == 0.0 {
+                env.tread.shock(l.x, l.z, 0.7, 4.0, 1.0);
+            }
             self.lantern_glow[i] += (target_glow - self.lantern_glow[i]) * (1.0 - (-4.5 * dt).exp());
             let d = (hero.x - l.x).hypot(hero.z - l.z);
             let dy = (sole - l.y).abs();
@@ -769,11 +816,43 @@ impl Story {
         }
     }
 
+    /// Everything that answers to A and has not been used up, in the order A picks from.
+    pub fn usables(&self) -> Vec<Usable> {
+        let ws = world_spec();
+        let enc = &self.encounters;
+        let mut out = Vec::with_capacity(12);
+        for (i, l) in ws.lanterns.iter().enumerate() {
+            if !self.lanterns_lit[i] {
+                out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::Light, near: self.near_unlit_lantern == Some(i) });
+            }
+        }
+        if self.lit_count() >= 2 {
+            for (i, l) in ws.lanterns.iter().enumerate().filter(|&(i, _)| self.lanterns_lit[i]) {
+                out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::OpenMap, near: self.near_lit_lantern == Some(i) });
+            }
+        }
+        for (i, &(x, y, z)) in ws.east_shortcut_logs.iter().enumerate() {
+            if !enc.east_log_kicked[i] {
+                out.push(Usable { pos: [x, y + 1.4, z], act: Act::KickLog, near: enc.near_kick_log == Some(i) });
+            }
+        }
+        for (used, near, (x, z), up, act) in [
+            (enc.west_wedge_flipped, enc.near_west_wedge, ws.west_wedge_pos, 1.5, Act::TipLever),
+            (enc.west_wheel_debris_cleared, enc.near_west_debris, ws.west_wheel_debris_pos, 1.35, Act::ClearTwigs),
+            (enc.west_sluice_opened, enc.near_west_sluice, ws.west_sluice_pos, 1.45, Act::LiftSluice),
+            (enc.nw_sluice_opened, enc.near_nw_sluice, ws.nw_sluice_pos, 1.45, Act::LiftSluice),
+        ] {
+            if !used {
+                out.push(Usable { pos: [x, terrain(x, z) + up, z], act, near });
+            }
+        }
+        out
+    }
+
     fn update_prompt_and_fades(&mut self, dt: f32, hero: &Hero) {
         let damp = |cur: &mut f32, target: f32, speed: f32| {
             *cur += (target - *cur) * (1.0 - (-speed * dt).exp());
         };
-        let ws = world_spec();
         for i in 0..LANTERN_COUNT {
             let is_near = self.near_lit_lantern == Some(i) || self.near_unlit_lantern == Some(i);
             damp(&mut self.vfx_fades.lantern_near[i], if is_near { 1.0 } else { 0.0 }, 6.0);
@@ -782,38 +861,12 @@ impl Story {
         }
         damp(&mut self.vfx_fades.wayfinding, self.guide_pulse, 3.0);
 
-        // Flat black-circle white-letter `A` prompt ONLY on true press-A interactables (Stone Lanterns, Log Shortcuts, Seesaw Wedge)!
-        let mut target_pos: Option<[f32; 3]> = None;
-        if !self.is_input_locked() {
-            if let Some(idx) = self.near_unlit_lantern {
-                let l = ws.lanterns[idx];
-                target_pos = Some([l.x, l.y + 1.85, l.z]);
-            } else if let Some(idx) = self.near_lit_lantern {
-                if self.lit_count() >= 2 {
-                    let l = ws.lanterns[idx];
-                    target_pos = Some([l.x, l.y + 1.85, l.z]);
-                }
-            } else if let Some(li) = self.encounters.near_kick_log {
-                let (lx, ly, lz) = ws.east_shortcut_logs[li];
-                target_pos = Some([lx, ly + 1.4, lz]);
-            } else if self.encounters.near_west_wedge {
-                let (wx, wz) = ws.west_wedge_pos;
-                target_pos = Some([wx, terrain(wx, wz) + 1.5, wz]);
-            } else if self.encounters.near_west_debris {
-                let (dx, dz) = ws.west_wheel_debris_pos;
-                target_pos = Some([dx, terrain(dx, dz) + 1.35, dz]);
-            } else if self.encounters.near_west_sluice {
-                let (sx, sz) = ws.west_sluice_pos;
-                target_pos = Some([sx, terrain(sx, sz) + 1.45, sz]);
-            } else if self.encounters.near_nw_sluice {
-                let (sx, sz) = ws.nw_sluice_pos;
-                target_pos = Some([sx, terrain(sx, sz) + 1.45, sz]);
-            }
-        }
-
-        if let Some(pos) = target_pos {
+        // A paper slip above what Hero can use right here
+        let target = if self.is_input_locked() { None } else { self.usables().into_iter().find(|u| u.near) };
+        if let Some(Usable { pos, act, .. }) = target {
             let snap = self.prompt.alpha < 0.05;
             self.prompt.key = PromptKey::A;
+            self.prompt.act = act;
             if snap {
                 self.prompt.world_pos = pos;
             } else {
@@ -845,7 +898,7 @@ impl Story {
         ];
 
         let (goal_target, goal_zoom, omega_pos, omega_zoom) = if let Some(cs) = self.cutscene {
-            let tail = smooth(cs.duration - 1.0, cs.duration, cs.age);
+            let tail = if cs.kind.is_hard_cut() { 0.0 } else { smooth(cs.duration - 1.0, cs.duration, cs.age) };
             let cs_goal = [
                 cs.focus[0] + cs.golden_shift[0],
                 cs.focus[1],
@@ -864,6 +917,10 @@ impl Story {
             (follow_target, hero.zoom, 3.0 - 1.1 * relax, 2.1 - 0.65 * relax)
         };
 
+        if std::mem::take(&mut self.cam_snap) {
+            (self.cam_target, self.cam_vel) = (goal_target, [0.0; 3]);
+            (self.cam_zoom, self.cam_zoom_vel) = (goal_zoom, 0.0);
+        }
         for k in 0..3 {
             smooth_damp(&mut self.cam_target[k], &mut self.cam_vel[k], goal_target[k], omega_pos, dt);
         }
@@ -891,6 +948,20 @@ fn _goal_ref() -> usize {
 #[cfg(test)]
 mod fog_tests {
     use super::*;
+    use crate::world_spec::SPRITE_TOTAL;
+
+    #[test]
+    fn each_rescued_droplet_lands_one_note_higher() {
+        let mut hud = HudDropletState::new();
+        let mut heard = Vec::new();
+        for rescued in 1..=SPRITE_TOTAL {
+            hud.launch([0.0; 3], false);
+            for _ in 0..60 {
+                hud.step(1. / 60., rescued, &mut |s| heard.push(s));
+            }
+        }
+        assert_eq!(heard, (0..SPRITE_TOTAL as u8).map(Sfx::Droplet).collect::<Vec<_>>());
+    }
 
     #[test]
     fn map_fog_starts_shrouded_outside_hub_reveals_on_exploration_and_persists() {

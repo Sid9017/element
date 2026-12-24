@@ -3,11 +3,14 @@
 //! WPE surface material queries (`PackedSnow` / `GlazeIce` / `Stone` / `MeadowSoil` / `WoodBark`),
 //! and 5 strategic Stone Lantern checkpoints.
 use super::world_spec::{
-    world_spec, SurfaceKind, LANTERN_COUNT as SPEC_LANTERN_COUNT, WORLD_MAX_X as SPEC_MAX_X,
+    valley_paths::PATHS, world_spec, SurfaceKind, TrailKind, LANTERN_COUNT as SPEC_LANTERN_COUNT, WORLD_MAX_X as SPEC_MAX_X,
     WORLD_MAX_Z as SPEC_MAX_Z, WORLD_MIN_X as SPEC_MIN_X, WORLD_MIN_Z as SPEC_MIN_Z,
 };
 use std::f32::consts::TAU;
-use std::sync::OnceLock;
+use std::sync::{
+    atomic::{AtomicU32, Ordering::Relaxed},
+    OnceLock,
+};
 
 pub const WATER_LEVEL: f32 = 0.08;        // Central Sanctuary Pool
 pub const CREEK_WATER_LEVEL: f32 = -0.35; // West Creek Gorge lower stream
@@ -73,8 +76,13 @@ pub fn water_level_at(x: f32, z: f32) -> Option<f32> {
 }
 
 pub fn water_tier_at(x: f32, z: f32) -> u8 {
+    water_tier_over(x, z, || terrain(x, z))
+}
+
+/// The same where the height of the ground is known.
+pub fn water_tier_over(x: f32, z: f32, ground: impl FnOnce() -> f32) -> u8 {
     match world_spec().water_at(x, z) {
-        Some((tier, wl, _)) if terrain(x, z) < wl - 0.02 => tier,
+        Some((tier, wl, _)) if ground() < wl - 0.02 => tier,
         _ => 0,
     }
 }
@@ -184,6 +192,28 @@ impl Stone {
     }
 }
 
+/// Centre lines of every hand-placed lane of `kind`, in plan order (the main lane comes first).
+fn lanes_of(kind: TrailKind) -> Vec<&'static [(f32, f32, f32)]> {
+    PATHS.iter().filter(|p| p.kind == kind).map(|p| p.nodes).collect()
+}
+
+/// Points every `step` metres along a lane, up to `reach` metres in.
+fn along(nodes: &[(f32, f32, f32)], step: f32, reach: f32) -> Vec<(f32, f32)> {
+    let mut out = Vec::new();
+    let (mut next, mut walked) = (step * 0.5, 0.0);
+    for pair in nodes.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        while next <= walked + len && next <= reach {
+            let u = (next - walked) / len;
+            out.push((a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u));
+            next += step;
+        }
+        walked += len;
+    }
+    out
+}
+
 pub struct Scene {
     pub gate: Placement,
     pub lamps: [Placement; LANTERN_COUNT],
@@ -216,33 +246,35 @@ impl Scene {
             let top = ws.elevation(sx, sz) + 0.07;
             stones.push(Stone::new(&mut rng, pose, top, [0.85, 0.52], 0.22, true));
         }
-        // 2. North staircase flagstones climbing from Sanctuary Pool up through Water-Curtain Gate
-        for i in 0..22 {
-            let sz = -10.5 - i as f32 * 1.45;
-            let sx = path_center(sz * 0.25);
+        // 2. North staircase flagstones winding from the Sanctuary Pool up through the Water-Curtain Gate
+        let stairs = lanes_of(TrailKind::NorthFinale);
+        for (sx, sz) in stairs.iter().take(2).flat_map(|lane| along(lane, 1.45, 40.0)) {
             let pose = Placement::scatter(&mut rng, sx, sz, -0.14..0.14);
             let top = ws.elevation(sx, sz) + 0.08;
             stones.push(Stone::new(&mut rng, pose, top, [0.95, 0.56], 0.22, true));
         }
-        // 3. West Creek stepping stones linking Hub bank -> South Reed Island -> West Root Bank
+        // 3. West Creek stepping stones: a hop along the south shore, clear of the raft lane in midstream
         let creek_stones: &[(f32, f32)] = &[
-            (-47.0, 18.0), (-51.5, 20.0), (-56.0, 23.5), (-59.5, 28.0), (-62.5, 32.5),
-            (-65.0, 22.0), (-70.0, 23.0), (-75.5, 24.5), (-81.0, 26.5),
+            (-48.6, 23.2), (-53.2, 24.0), (-57.8, 25.2), (-61.8, 26.4),
+            (-69.0, 28.0), (-73.8, 29.2), (-78.6, 30.4), (-83.4, 31.4), (-87.4, 30.6),
         ];
         for &(sx, sz) in creek_stones {
             let pose = Placement::scatter(&mut rng, sx, sz, 0.0..TAU);
             let top = CREEK_WATER_LEVEL + 0.14;
             stones.push(Stone::new(&mut rng, pose, top, [1.05, 0.88], 0.95, false));
         }
-        // 4. Hub trailhead directional flagstones pointing East (Mountain), West (Creek), NW (Silvergrass)
-        for &(sx, sz) in &[
-            (11.0, 5.2), (16.0, 4.6), (22.0, 3.4), (28.0, 1.8),
-            (-12.0, 6.4), (-19.0, 8.8), (-27.0, 11.5), (-35.0, 14.0),
-            (-11.0, -7.0), (-18.0, -16.0), (-26.0, -26.0), (-34.0, -37.0),
-        ] {
-            let pose = Placement::scatter(&mut rng, sx, sz, -0.4..0.4);
-            let top = ws.elevation(sx, sz) + 0.07;
-            stones.push(Stone::new(&mut rng, pose, top, [0.76, 0.48], 0.18, true));
+        // 4. A few flat stones sunk into the first stretch of the East (mountain), West (creek) and NW (silvergrass) lanes
+        let trailheads = [TrailKind::MainPath, TrailKind::WestCreekBank, TrailKind::NwSilvergrass];
+        for (sx, sz) in trailheads.into_iter().flat_map(|kind| along(lanes_of(kind)[0], 2.2, 30.0)) {
+            let (aside, turn) = (rng.range(0.15, 0.75), rng.next() * TAU);
+            if rng.next() < 0.45 {
+                continue;
+            }
+            let (sx, sz) = (sx + aside * turn.cos(), sz + aside * turn.sin());
+            let pose = Placement::scatter(&mut rng, sx, sz, 0.0..TAU);
+            let size = rng.range(0.30, 0.54);
+            let top = ws.elevation(sx, sz) + 0.05;
+            stones.push(Stone::new(&mut rng, pose, top, [size, size * 0.72], 0.18, true));
         }
 
         Self { gate, lamps, stones }
@@ -291,6 +323,40 @@ pub fn terrain(x: f32, z: f32) -> f32 {
     world_spec().elevation(x, z)
 }
 
+/// Spacing of the points `ground_point` knows, in metres.
+pub const POINT_STEP: f32 = 0.5;
+
+/// Height of the ground at the point `(i, j)` of a lattice over the whole valley. Each is worked out once, by
+/// whoever asks for it first: usually the threads that shape the ground ahead of Hero.
+pub fn ground_point(i: i32, j: i32) -> f32 {
+    const WIDE: usize = ((WORLD_MAX_X - WORLD_MIN_X) / POINT_STEP) as usize + 1;
+    const DEEP: usize = ((WORLD_MAX_Z - WORLD_MIN_Z) / POINT_STEP) as usize + 1;
+    static POINTS: OnceLock<Vec<AtomicU32>> = OnceLock::new();
+    let points = POINTS.get_or_init(|| (0..WIDE * DEEP).map(|_| AtomicU32::new(f32::NAN.to_bits())).collect());
+    let height = || terrain(i as f32 * POINT_STEP, j as f32 * POINT_STEP);
+    let (col, row) = (i - (WORLD_MIN_X / POINT_STEP) as i32, j - (WORLD_MIN_Z / POINT_STEP) as i32);
+    if col < 0 || row < 0 || col >= WIDE as i32 || row >= DEEP as i32 {
+        return height();
+    }
+    let point = &points[row as usize * WIDE + col as usize];
+    let known = f32::from_bits(point.load(Relaxed));
+    if !known.is_nan() {
+        return known;
+    }
+    let y = height();
+    point.store(y.to_bits(), Relaxed);
+    y
+}
+
+/// The ground between the points of that lattice: quick, and right to a hand's breadth except on a sheer face.
+pub fn rough_terrain(x: f32, z: f32) -> f32 {
+    let (u, v) = (x / POINT_STEP, z / POINT_STEP);
+    let (i, j) = (u.floor(), v.floor());
+    let (a, b) = (u - i, v - j);
+    let row = |j: i32| ground_point(i as i32, j) * (1.0 - a) + ground_point(i as i32 + 1, j) * a;
+    row(j as i32) * (1.0 - b) + row(j as i32 + 1) * b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +372,20 @@ mod tests {
             assert!((u - post).abs() < 0.0001 && v.abs() < 0.0001);
         }
         assert_eq!(map.lamps.len(), LANTERN_COUNT);
+    }
+
+    #[test]
+    fn the_lattice_follows_the_ground() {
+        let (mut far, mut spots) = (0, 0);
+        for k in 0..4000 {
+            let (x, z) = ((k as f32 * 7.31).rem_euclid(556.0) - 278.0, (k as f32 * 3.77).rem_euclid(516.0) - 258.0);
+            let (i, j) = ((x / POINT_STEP).round() as i32, (z / POINT_STEP).round() as i32);
+            let exact = terrain(i as f32 * POINT_STEP, j as f32 * POINT_STEP);
+            assert_eq!((ground_point(i, j), ground_point(i, j)), (exact, exact), "Asked twice, answered alike");
+            far += ((rough_terrain(x, z) - terrain(x, z)).abs() > 0.12) as usize;
+            spots += 1;
+        }
+        assert!(far * 50 < spots, "{far} of {spots} spots are off by more than a hand's breadth");
     }
 
     #[test]

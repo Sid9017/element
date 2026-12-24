@@ -7,6 +7,15 @@ uniform vec4 timeFlow; // time, speed, flow, mode
 uniform vec4 camPos;
 out vec4 finalColor;
 
+#ifdef LITE
+uniform sampler2D uNoise; // random values, one per whole number
+
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return textureLod(uNoise, (i + f + 0.5) / 256.0, 0.0).r;
+}
+#else
 float hash(vec2 p) {
     vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
     q += dot(q, q.yzx + 33.33);
@@ -19,6 +28,7 @@ float noise(vec2 p) {
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
                mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+#endif
 
 void main() {
     float t = timeFlow.x * timeFlow.y;

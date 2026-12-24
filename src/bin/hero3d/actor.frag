@@ -178,22 +178,24 @@ void main() {
     waterLand += vec3(.38,.68,.82)*band(.54,rim)+.71*shine;
     waterLand += .24*band(.7,sin(d.x*11.+t*4.+d.z*7.)*sin(d.y*14.+t))*smoothstep(.15,.65,-d.y);
 
-    // Merged in water: seamless skirt melting into the 3-layer creek, rising into a clearly
-    // readable, cute translucent cerulean-aqua head dome with wet crown shine!
     float above = worldPos.y - waterMerge.y;
-    vec3 creekBase = matchCreek(worldPos.xz, t, waterMerge.z, V, L);
-    float domeGrad = smoothstep(0.020, 0.155, above);
-    // Gentle deeper sapphire-teal shade on the curved cheek + luminous sea-glass highlight on top crown
-    // so the emerging head silhouette reads effortlessly while the skirt remains 100% seamless!
-    vec3 crownDark = mix(creekBase * vec3(0.56, 0.78, 0.96), vec3(0.05, 0.44, 0.76), 0.48);
-    vec3 crownLit = mix(creekBase * vec3(0.95, 1.08, 1.12), vec3(0.18, 0.84, 0.95), 0.55);
-    vec3 crown = mix(crownDark, crownLit, smoothstep(-0.12, 0.82, ndl));
-    crown += vec3(0.48, 0.92, 0.98) * rim * 0.56 * smoothstep(0.055, 0.17, above);
-    crown += 0.95 * shine * smoothstep(0.040, 0.13, above);
-    vec3 waterMerged = mix(creekBase, crown, domeGrad);
-    waterMerged = applyCanopy(waterMerged, worldPos.xz, t);
-
-    vec3 water = mix(waterLand, waterMerged, m);
+    vec3 water = waterLand;
+    if (m > 0.0) {
+        // Merged in water: seamless skirt melting into the 3-layer creek, rising into a clearly
+        // readable, cute translucent cerulean-aqua head dome with wet crown shine!
+        vec3 creekBase = matchCreek(worldPos.xz, t, waterMerge.z, V, L);
+        float domeGrad = smoothstep(0.020, 0.155, above);
+        // Gentle deeper sapphire-teal shade on the curved cheek + luminous sea-glass highlight on top crown
+        // so the emerging head silhouette reads effortlessly while the skirt remains 100% seamless!
+        vec3 crownDark = mix(creekBase * vec3(0.56, 0.78, 0.96), vec3(0.05, 0.44, 0.76), 0.48);
+        vec3 crownLit = mix(creekBase * vec3(0.95, 1.08, 1.12), vec3(0.18, 0.84, 0.95), 0.55);
+        vec3 crown = mix(crownDark, crownLit, smoothstep(-0.12, 0.82, ndl));
+        crown += vec3(0.48, 0.92, 0.98) * rim * 0.56 * smoothstep(0.055, 0.17, above);
+        crown += 0.95 * shine * smoothstep(0.040, 0.13, above);
+        vec3 waterMerged = mix(creekBase, crown, domeGrad);
+        waterMerged = applyCanopy(waterMerged, worldPos.xz, t);
+        water = mix(waterLand, waterMerged, m);
+    }
 
     vec3 wind = mix(vec3(.29,.74,.74),vec3(.84,.96,.89),smoothstep(-.4,.8,ndl));
     wind += vec3(.065,.05,.04)*band(.44,ndl)+rim*.2;

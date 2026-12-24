@@ -16,19 +16,20 @@ To export the film on a desktop with OpenGL and FFmpeg, run `./scripts/render-sp
 
 Run `./scripts/dev.sh run` (or `./scripts/dev.sh hero3d`) for the interactive 3D valley. Pass `-- --all-forms` to unlock all five forms immediately for free-form morph testing, `-- --bgm assets/audio/ch1/<track>.ogg` (or `ELEMENT_BGM=...`) to audition any seamless Chapter 1 BGM candidate, or `-- --tour` for a short automatic demonstration. Input returns control to you at any time.
 
-The oblique 3/4 perspective camera follows the hero along a **160m × 110m winding single-spine canyon with 6 side branches**, 8 active-touch Stone Lanterns (close-up ignition cutscene, atomic checkpoint save, and zero-text ink-vein fast travel), 34 unique encounters including 9 Jump-Bump natural enemies, and player-originating wayfinding breeze wisps. Chapter 1 stays in pure Origin Ink form throughout (Water awakens at the start of Chapter 2). A spring-deformed 3D shader blends matte black Origin ink, translucent Water, floating Wind cloud (gentle descent, Space to ascend, altitude-scaled stamina countdown ring), Fire flame, and a 14-facet physically rolling polygonal Earth boulder, with multi-stage straining (`> <`), transition, and revert animations plus 3D elemental particles. [Scene interactions and simulation notes](src/bin/hero3d/PHYSICS.md) describe how the wind, wave surface, moisture and heat interact.
+The oblique 3/4 perspective camera follows the hero through a **560m × 520m valley of narrow winding lanes**: open meadow all around, but only the trodden lanes can be walked, and they fork, loop back, end in lookouts and drop over one-way ledges. A 36-layer mountain rises in the east. There are 5 active-touch Stone Lanterns (close-up ignition cutscene, atomic checkpoint save, and zero-text ink-vein fast travel), 15 water sprites to rescue, Jump-Bump natural enemies, and player-originating wayfinding breeze wisps. One closed carpet of long grass covers the meadow, sways with the wind and parts around whoever walks through it. Trees and slopes that would hide the hero turn translucent. A row of key caps at the bottom right shows what the buttons can do at this moment, without words and for the device used last. Chapter 1 stays in pure Origin Ink form throughout (Water awakens at the start of Chapter 2). A spring-deformed 3D shader blends matte black Origin ink, translucent Water, floating Wind cloud (gentle descent, Space to ascend, altitude-scaled stamina countdown ring), Fire flame, and a 14-facet physically rolling polygonal Earth boulder, with multi-stage straining (`> <`), transition, and revert animations plus 3D elemental particles. [Scene interactions and simulation notes](src/bin/hero3d/PHYSICS.md) describe how the wind, wave surface, moisture and heat interact.
 
 | Desktop | Gizlet control | Action |
 | --- | --- | --- |
-| WASD or arrow keys | D-pad / left stick | Move across the valley / pick lit lantern in fast-travel |
-| Space | A | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form, or confirm fast-travel |
-| J | B | Return to Origin black ink / open or close lantern fast-travel |
+| WASD or arrow keys | D-pad / left stick | Move across the valley / pick a lit lantern on the map |
+| Space, Enter or K | A | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form; next to them light a Stone Lantern, open the map at a lit one, tip levers and kick logs; travel to the lantern picked on the map |
+| J or Backspace | B | Return to Origin black ink / close the map |
 | I | X | Toggle close-up camera |
-| K | Y | Summon wayfinding breeze wisp / open fast-travel near a lit lantern |
 | Q / E | L1 / R1 | Cycle unlocked forms in either direction |
 | P / O | Start / Select | Pause or resume / respawn at latest Stone Lantern checkpoint |
 
-Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a deterministic still, set `ELEMENT_CAPTURE` to a PNG path, optionally `HERO_SHOT` to a staged shot, and `HERO_FRAME` to the desired 60 Hz tick. A literal `{frame}` in the path exports a numbered sequence at 30 fps through that tick.
+Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a deterministic still, set `ELEMENT_CAPTURE` to a PNG path, optionally `HERO_SHOT` to a staged shot (the names are listed in `src/bin/hero3d/main.rs`; `at:x,z` or `at:x,z,y` puts the hero anywhere), and `HERO_FRAME` to the desired 60 Hz tick. A literal `{frame}` in the path exports a numbered sequence at 30 fps through that tick. `HERO_KEYS=handheld` or `controller` shows the prompts of that device in the still.
+
+On Gizlet OS the valley is drawn in a light tier made for the Mali-G31 of the R36S family. It lowers the sharpness of the 3D picture, or goes down to an even 30 fps, when frames come late. `ELEMENT_QUALITY=lite` shows this tier on a desktop. It writes its frame rate to the console every ten seconds in lines that begin with `pace:`; Gizlet OS lists them under Wi-Fi Access → Logs.
 
 ## Development
 
@@ -46,8 +47,9 @@ Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a determin
 
 ## Key Files
 
-- `src/bin/hero3d/` — 3D Elements engine: movement simulation (`sim.rs`), multi-stage morph transitions & 3D FX (`morph.rs`), deformable character & shaders (`actor.rs`, `actor.vert`, `actor.frag`), winding canyon & props (`scene.rs`, `garden.rs`, `shrine.rs`, `water_fx.rs`), 34-encounter & Jump-Bump system (`encounters.rs`), Chapter 1 story & Stone Lantern fast travel (`story.rs`), 2D field physics (`physics.rs`), dry-brush & Wind stamina HUD (`hud.rs`), and story film (`cinema/`)
+- `src/bin/hero3d/` — 3D Elements engine: movement simulation (`sim.rs`), multi-stage morph transitions & 3D FX (`morph.rs`), deformable character & shaders (`actor.rs`, `actor.vert`, `actor.frag`), world map and walkable lanes (`world_spec.rs`, `valley_paths.rs`), terrain & props (`scene.rs`, `garden.rs`, `shrine.rs`, `gouache.rs`, `glb.rs`, `water_fx.rs`), the meadow (`meadow.rs`) and how its grass gives way (`tread.rs`), what stands beside the lanes (`verges.rs`, `verge_shapes.rs`), the see-through opening shared by all world shaders (`veil.glsl`), the light tier for handhelds (`quality.rs`, `lite.rs`, `pace.rs`), encounters & Jump-Bump system (`encounters.rs`) with the rolling boulder (`boulder.rs`) and the hide-and-seek wisp (`wisp.rs`), whole-chapter play-through tests (`play_tests.rs`), Chapter 1 story & Stone Lantern fast travel (`story.rs`), 2D field physics (`physics.rs`), dry-brush & Wind stamina HUD (`hud.rs`), wordless button prompts (`prompts.rs`), and story film (`cinema/`)
 - `src/sound.rs` — Procedural 44.1 kHz stereo synthesized audio feedback, valley ambience, and optional seamless `.ogg` BGM streaming (`--bgm` / `ELEMENT_BGM`)
+- `scripts/assets.py` — Picks what goes into a package: textures, HUD pictures and props, with the props' colours at half size
 - `src/save.rs` — Atomic checkpoint persistence for lit Stone Lanterns, collected pebbles, and chapter completion
 - `src/input.rs` — `gizlet-device-input` integration
 - `assets/audio/ch1/` & `tools/audio/` — 8 pure-acoustic (zero-strings, zero-winds) seamless-loop Chapter 1 BGM `.ogg` candidates, track catalog, Lyria 4 generation script, and 6 s spectral-matched loop processor

@@ -7,20 +7,28 @@
 //!   3. Opaque + transparent world color pass (`rt_scene`: terrain, grass, 28 Tripo GLBs, hero, story, water)
 //!   4. Fullscreen Matte Gouache post-process (warm-slate micro-outline + storybook vignette + gentle ACES)
 use super::{
+    assets,
+    boulder::{lever_heading, BOULDER_FLAT, BOULDER_RADIUS},
+    encounters::kick_log_heading,
+    flat,
     garden::Garden,
-    scene::{terrain, LANTERN_COUNT},
-    sim::Hero,
+    glb,
+    gpu::{Frustum, Material, Mesh, Triangles},
+    jobs, quality,
+    scene::{rough_terrain, terrain, LANTERN_COUNT},
+    sim::{Hero, SCALE},
     story::Story,
-    world_spec::world_spec,
+    world_spec::{world_spec, HIGHEST_GROUND, MOUNTAIN_AXIS},
     wpe::{
         ch1_layout, PropKind, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, PROP_COUNT,
     },
 };
 use raylib_sys::{self as rl, Camera3D, Matrix, Vector3 as V};
-use std::ffi::{CStr, CString};
-use std::path::{Path, PathBuf};
+use std::ffi::CStr;
 
 pub const SHADOW_SIZE: i32 = 2048;
+/// The same for one chunk of ground in the light tier.
+const CHUNK_SHADOW_SIZE: i32 = 1024;
 const SHADOW_EXTENT: f32 = 18.0;
 const SHADOW_DIST: f32 = 42.0;
 const SHADOW_NEAR: f32 = 1.0;
@@ -30,14 +38,6 @@ pub const SUN_DIR_RAW: [f32; 3] = [-0.56, 0.74, -0.37];
 
 pub fn sun_dir() -> V {
     V::new(SUN_DIR_RAW[0], SUN_DIR_RAW[1], SUN_DIR_RAW[2]).normalize()
-}
-
-fn glsl_header() -> &'static str {
-    if cfg!(any(feature = "gizlet-os", target_os = "emscripten")) {
-        "#version 300 es\nprecision highp float;\n"
-    } else {
-        "#version 330\n"
-    }
 }
 
 const SHADOW_VS: &str = r#"
@@ -67,14 +67,19 @@ void main() {
 }
 "#;
 
+/// The see-through opening before Hero, shared by every world shader.
+const VEIL: &str = include_str!("veil.glsl");
+
 const GBUF_VS: &str = r#"
 in vec3 vertexPosition;
 in vec3 vertexNormal;
+in vec4 vertexColor;
 uniform mat4 mvp;
 uniform mat4 matModel;
 out vec3 vWorldPos;
 out vec3 vNormal;
 out float vLinDepth;
+out float vFoot;
 void main() {
     vec4 wp = matModel * vec4(vertexPosition, 1.0);
     vWorldPos = wp.xyz;
@@ -82,6 +87,7 @@ void main() {
     vNormal = (dot(n, n) > 0.0001) ? normalize(n) : vec3(0.0, 1.0, 0.0);
     vec4 cp = mvp * vec4(vertexPosition, 1.0);
     vLinDepth = clamp((cp.w - 1.5) / 50.0, 0.0, 1.0);
+    vFoot = vertexPosition.y - (1.0 - vertexColor.a) * 16.0; // as in `grove.vert`
     gl_Position = cp;
 }
 "#;
@@ -90,8 +96,14 @@ const GBUF_FS: &str = r#"
 in vec3 vWorldPos;
 in vec3 vNormal;
 in float vLinDepth;
+in float vFoot;
+uniform vec4 uCamPos;
 out vec4 finalColor;
 void main() {
+    float foot = (uVeilPass.z > -999.0) ? uVeilPass.z : vFoot;
+    if (veilCuts(veilAt(vWorldPos, foot, uCamPos.xyz).x)) {
+        discard; // the ink outlines what lies behind the veil, not the veil
+    }
     vec3 n = normalize(vNormal) * 0.5 + 0.5;
     finalColor = vec4(n, vLinDepth);
 }
@@ -127,8 +139,8 @@ in vec3 vLocalPos;
 in vec2 vUv;
 in vec4 vLightSpace;
 
-uniform sampler2D uAlbedoTex; // slot 0: Per-asset Cycles Gouache Bake (RGB=delighted albedo, A=Cycles AO)
-uniform sampler2D uShadow;    // slot 1: 2048x2048 Directional Shadow Map
+uniform sampler2D texture0;   // slot 0: Per-asset Cycles Gouache Bake (RGB=delighted albedo, A=Cycles AO)
+uniform WHOLE sampler2D uShadow; // slot 1: 2048x2048 Directional Shadow Map
 
 uniform vec4 uCamPos;         // xyz = cam pos, w = time
 uniform vec4 uSunDir;         // xyz = normalized toward sun
@@ -137,8 +149,6 @@ uniform vec4 uLantern1;       // xyz = 2nd nearest lit lantern hearth pos, w = g
 uniform vec4 uBaseCol;        // rgb = material tint, a = extra moss amount (0..1)
 uniform vec4 uMossCol;        // rgb = extra moss tint
 uniform vec4 uParams;         // x = matClass (0=stone, 1=wood, 2=foliage/flora), y = hasGouacheTex, z = viewCenterX, w = viewCenterZ
-uniform vec4 uHeroCutout;     // xyz = heroCenter, w = strength (0..1)
-uniform vec4 uHeroFeet;       // x = heroFeetY, y = mode (0=off, 1=opaque cutout, 2=translucent veil)
 
 out vec4 finalColor;
 
@@ -184,30 +194,17 @@ float sampleShadow(vec3 N, vec3 L) {
 }
 
 void main() {
-    float lens = 0.0;
-    if (uHeroFeet.y > 0.5 && uHeroCutout.w > 0.004) {
-        vec3 toHero = uHeroCutout.xyz - uCamPos.xyz;
-        float heroDist = length(toHero);
-        vec3 rayDir = toHero / max(heroDist, 0.001);
-        vec3 toFrag = vWorldPos - uCamPos.xyz;
-        float along = dot(toFrag, rayDir);
-        float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
-        float aboveBase = smoothstep(uHeroFeet.x - 0.02, uHeroFeet.x + 0.42, vWorldPos.y);
-        vec3 camRight = normalize(cross(rayDir, vec3(0.0, 1.0, 0.0)));
-        vec3 camUp = cross(camRight, rayDir);
-        vec3 perpVec = toFrag - rayDir * along;
-        float dx = dot(perpVec, camRight);
-        float dy = dot(perpVec, camUp);
-        float ellip = length(vec2(dx / 2.35, (dy - 0.55) / 1.85));
-        float radial = 1.0 - smoothstep(0.52, 1.0, ellip);
-        float aboveHeroFeetScreen = smoothstep(-0.42, -0.05, dy);
-        lens = radial * aboveHeroFeetScreen * inFront * aboveBase * uHeroCutout.w;
-    }
-    if (uHeroFeet.y > 0.5 && uHeroFeet.y < 1.5 && lens > 0.004) {
+    vec3 veil = veilAt(vWorldPos, uVeilPass.z, uCamPos.xyz);
+    // The GPU picks a texture's mip level from 2x2 pixel blocks. A block that has lost a pixel picks a wrong,
+    // nearly black one, so pixels on the rim of the opening stay until every texture has been read.
+    float rim = 2.0 * fwidth(veil.x);
+    bool cut = veilCuts(veil.x);
+    if (cut && (veilDepthOnly() || abs(veil.x - 0.004) >= rim)) {
         discard;
     }
-    if (uHeroFeet.y > 1.5 && lens <= 0.004) {
-        discard;
+    if (veilDepthOnly() || (veilPaints() && veil.y > 0.995)) {
+        finalColor = veilPaint(vec3(0.0), veil); // nothing or pure mist to paint
+        return;
     }
     int matClass = int(uParams.x + 0.5);
     bool hasGouache = uParams.y > 0.5;
@@ -219,7 +216,7 @@ void main() {
     float mossAmt = uBaseCol.a;
 
     if (hasGouache) {
-        vec4 gTex = texture(uAlbedoTex, vUv);
+        vec4 gTex = texture(texture0, vUv);
         albedo = gTex.rgb * uBaseCol.rgb;
         if (matClass == 0) {
             float instVar = vnoise(vWorldPos.xz * 0.65 + vec2(vWorldPos.y * 0.4));
@@ -281,8 +278,70 @@ void main() {
     float haze = smoothstep(58.0, 230.0, distFromTarget) * 0.40;
     vec3 mistCol = mix(vec3(0.70, 0.87, 0.86), vec3(0.80, 0.90, 0.96), smoothstep(45.0, 100.0, vWorldPos.y));
     color = mix(color, mistCol, haze);
-    float outAlpha = (uHeroFeet.y > 1.5) ? mix(1.0, 0.24, lens) : 1.0;
-    finalColor = vec4(color, outAlpha);
+    if (cut) {
+        discard;
+    }
+    finalColor = veilPaint(color, veil);
+}
+"#;
+
+/// The light tier lights props per vertex and paints them with one look at their texture.
+const PROP_LITE_VS: &str = r#"
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec3 vertexNormal;
+uniform mat4 mvp;
+uniform mat4 matModel;
+uniform vec4 uBaseCol; // rgb = tint
+uniform vec4 uParams;  // x = 0 stone, 1 wood, 2 leaves
+out vec2 at;
+out vec3 color;
+out vec3 glow;
+out vec2 nook;         // light in the deepest nook, and how much more there is outside
+
+float hearth(vec3 at, vec4 lantern) {
+    float away = distance(at, lantern.xyz);
+    return exp(-away * 5.8) * smoothstep(0.46, 0.06, away) * lantern.w;
+}
+
+void main() {
+    vec3 world = (matModel * vec4(vertexPosition, 1.0)).xyz;
+    at = vertexTexCoord;
+    vec3 n = normalize(mat3(matModel) * vertexNormal);
+    if (uParams.x > 1.5) {
+        n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.58));
+        nook = vec2(0.84, 0.20);
+    } else if (uParams.x > 0.5) {
+        nook = vec2(0.64, 0.36);
+    } else {
+        nook = vec2(0.66, 0.34) * mix(0.86, 1.0, smoothstep(0.0, 0.20, vertexPosition.y));
+    }
+    float facing = dot(n, SUN_DIR);
+    vec3 gain = 1.0 + lanternAt(world, uLantern0) + lanternAt(world, uLantern1);
+    gain += vec3(1.55, 0.84, 0.20) * (hearth(world, uLantern0) + hearth(world, uLantern1));
+    glow = vec3(0.0);
+    haze(world, gain, glow);
+    color = uBaseCol.rgb * daylight(uParams.x > 1.5 ? facing + 0.06 : facing) * gain;
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+#ifdef CUT
+    cut(world, uVeilPass.z);
+#endif
+}
+"#;
+
+const PROP_LITE_FS: &str = r#"
+in vec2 at;
+in HALF vec3 color;
+in HALF vec3 glow;
+in HALF vec2 nook;
+uniform sampler2D texture0; // rgb = paint, a = how open the spot is
+out HALF vec4 finalColor;
+void main() {
+    HALF vec4 paint = texture(texture0, at);
+    finalColor = vec4(paint.rgb * color * (nook.x + nook.y * paint.a) + glow, 1.0);
+#ifdef CUT
+    finalColor.rgb = mix(finalColor.rgb, MIST, opening());
+#endif
 }
 "#;
 
@@ -305,7 +364,8 @@ out vec4 finalColor;
 
 void main() {
     vec2 texel = 1.0 / uScreenSize.xy;
-    vec3 col = texture(uSceneColor, vUv).rgb;
+    vec4 scene = texture(uSceneColor, vUv);
+    vec3 col = scene.rgb;
 
     // Style 01 Target Gouache Storybook: ultra-delicate warm-slate micro-silhouette
     float edgeRad = 0.85 * max(1.0, uScreenSize.z);
@@ -321,6 +381,7 @@ void main() {
     vec3 nD = gD.rgb * 2.0 - 1.0;
     float nEdge = smoothstep(0.58, 1.18, length(nL - nR) + length(nU - nD));
     float line = clamp(dEdge * 0.26 + nEdge * 0.08, 0.0, 0.42);
+    line *= scene.a; // outlines fade behind the veil: it leaves only what it lets through
     col = mix(col, vec3(0.22, 0.26, 0.28), line);
 
     // Gentle storybook vignette + subtle ACES filmic rolloff
@@ -330,6 +391,17 @@ void main() {
     vec3 b = col * (2.43 * col + 0.59) + 0.14;
     col = mix(col, clamp(a / b, 0.0, 1.0), 0.28);
     finalColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"#;
+
+/// Shows the light tier's picture, which may be smaller than the screen. The tone curve is that of `POST_FS`.
+const POST_LITE_FS: &str = r#"
+in vec2 vUv;
+uniform sampler2D uSceneColor;
+out HALF vec4 finalColor;
+void main() {
+    HALF vec3 c = texture(uSceneColor, vUv).rgb;
+    finalColor = vec4(c * (1.187 - 0.2495 * c), 1.0);
 }
 "#;
 
@@ -375,7 +447,9 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
 ];
 
 struct LoadedProp {
-    model: rl::Model,
+    mesh: Mesh,
+    /// Middle and radius of the ball around it.
+    ball: (V, f32),
     rgba_tex: Option<rl::Texture2D>,
     mat_class: f32,
     casts_shadow: bool,
@@ -391,49 +465,19 @@ pub struct PropInstance {
     cull_radius: f32,
 }
 
-fn compile_shader(vs_body: &str, fs_body: &str) -> rl::Shader {
-    let header = glsl_header();
-    let vs = CString::new(format!("{header}{vs_body}")).unwrap();
-    let fs = CString::new(format!("{header}{fs_body}")).unwrap();
-    unsafe {
-        let sh = rl::LoadShaderFromMemory(vs.as_ptr(), fs.as_ptr());
-        assert!(sh.id != rl::rlGetShaderIdDefault() && sh.id > 0, "Gouache shader failed to compile");
-        sh
+impl PropInstance {
+    /// Whether `sight` holds any of it, made from `asset`.
+    fn is_seen(&self, asset: &LoadedProp, sight: &Frustum) -> bool {
+        let (at, radius) = self.ball(asset);
+        sight.holds_ball(at, radius)
     }
-}
 
-fn set_vec4(sh: rl::Shader, name: &CStr, v: [f32; 4]) {
-    unsafe {
-        let loc = rl::GetShaderLocation(sh, name.as_ptr());
-        if loc >= 0 {
-            rl::SetShaderValue(sh, loc, v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
-        }
-    }
-}
-
-fn set_mat(sh: rl::Shader, name: &CStr, m: Matrix) {
-    unsafe {
-        let loc = rl::GetShaderLocation(sh, name.as_ptr());
-        if loc >= 0 {
-            rl::SetShaderValueMatrix(sh, loc, m);
-        }
-    }
-}
-
-fn bind_tex_slot(sh: rl::Shader, name: &CStr, slot: i32, tex_id: u32) {
-    unsafe {
-        let loc = rl::GetShaderLocation(sh, name.as_ptr());
-        if loc >= 0 {
-            rl::rlActiveTextureSlot(slot);
-            rl::rlEnableTexture(tex_id);
-            rl::SetShaderValue(
-                sh,
-                loc,
-                (&slot as *const i32).cast(),
-                rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32,
-            );
-            rl::rlActiveTextureSlot(0);
-        }
+    /// Middle and radius of a ball around it.
+    fn ball(&self, asset: &LoadedProp) -> (V, f32) {
+        let (m, (at, radius)) = (&self.xform, asset.ball);
+        let (x, y, z) = (V::new(m.m0, m.m1, m.m2), V::new(m.m4, m.m5, m.m6), V::new(m.m8, m.m9, m.m10));
+        let grown = x.length().max(y.length()).max(z.length());
+        (x * at.x + y * at.y + z * at.z + V::new(m.m12, m.m13, m.m14), radius * grown)
     }
 }
 
@@ -446,104 +490,123 @@ fn build_transform(pos: V, rot_rad: V, scale: V) -> Matrix {
     }
 }
 
-fn build_screen_quad() -> rl::Mesh {
-    let mut verts: [f32; 18] = [
-        -1.0, -1.0, 0.0,  1.0, -1.0, 0.0,  1.0,  1.0, 0.0,
-        -1.0, -1.0, 0.0,  1.0,  1.0, 0.0, -1.0,  1.0, 0.0,
-    ];
-    let mut uvs: [f32; 12] = [
-        0.0, 0.0,  1.0, 0.0,  1.0, 1.0,
-        0.0, 0.0,  1.0, 1.0,  0.0, 1.0,
-    ];
-    let mut mesh = rl::Mesh {
-        vertexCount: 6,
-        triangleCount: 2,
-        vertices: verts.as_mut_ptr(),
-        texcoords: uvs.as_mut_ptr(),
-        ..Default::default()
+/// Two triangles over the whole picture.
+fn build_screen_quad() -> Mesh {
+    let mut quad = Triangles::default();
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        quad.vertex(V::new(x, y, 0.0), rl::Color::WHITE, [x * 0.5 + 0.5, y * 0.5 + 0.5]);
+    }
+    quad.upload()
+}
+
+/// Pixels of a baked prop texture, ready to upload.
+struct BakedPixels {
+    w: usize,
+    h: usize,
+    rgba: Vec<u8>,
+}
+
+fn read_baked_pixels(name: &str) -> Option<BakedPixels> {
+    let mut picture = assets::picture(name)?;
+    let image = &mut picture.0;
+    let mut baked = unsafe {
+        rl::ImageFormat(image, rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32);
+        let (w, h) = (image.width as usize, image.height as usize);
+        BakedPixels { w, h, rgba: std::slice::from_raw_parts(image.data as *const u8, w * h * 4).to_vec() }
     };
-    unsafe { rl::UploadMesh(&mut mesh, false) };
-    mesh.vertices = std::ptr::null_mut();
-    mesh.texcoords = std::ptr::null_mut();
-    mesh
+    bleed_islands(&mut baked);
+    Some(baked)
 }
 
-fn find_props_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "emscripten") {
-        return None;
+/// Spread the baked colours into the empty black space around the UV islands. Slivers of the mesh
+/// that missed the bake and the small mip levels would otherwise show up black.
+fn bleed_islands(tex: &mut BakedPixels) {
+    /// Sum of the baked texels under a cell: r, g, b, a, count.
+    type Cell = [u32; 5];
+    let empty = |p: &[u8]| p == [0, 0, 0, 0];
+    let (mut w, mut h) = (tex.w.div_ceil(2), tex.h.div_ceil(2));
+    let mut level: Vec<Cell> = vec![[0; 5]; w * h];
+    for (i, p) in tex.rgba.chunks_exact(4).enumerate().filter(|(_, p)| !empty(p)) {
+        let cell = &mut level[(i / tex.w / 2) * w + i % tex.w / 2];
+        for k in 0..4 {
+            cell[k] += p[k] as u32;
+        }
+        cell[4] += 1;
     }
-    let rel = Path::new("assets/scene/props");
-    if rel.join("28_resonant_stone_key.glb").is_file() {
-        return Some(rel.to_path_buf());
+    let mut levels = vec![(w, level)];
+    while w > 1 || h > 1 {
+        let (fine_w, fine) = levels.last().unwrap();
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let mut coarse: Vec<Cell> = vec![[0; 5]; cw * ch];
+        for (i, cell) in fine.iter().enumerate() {
+            let into = &mut coarse[(i / fine_w / 2) * cw + i % fine_w / 2];
+            for k in 0..5 {
+                into[k] += cell[k];
+            }
+        }
+        (w, h) = (cw, ch);
+        levels.push((cw, coarse));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [dir.join("assets/scene/props"), dir.join("../assets/scene/props")] {
-                if candidate.join("28_resonant_stone_key.glb").is_file() {
-                    return Some(candidate);
-                }
+    for (i, p) in tex.rgba.chunks_exact_mut(4).enumerate().filter(|(_, p)| empty(p)) {
+        let (x, y) = (i % tex.w, i / tex.w);
+        // The finest cell around this texel that holds any baked colour
+        let near = levels.iter().enumerate().map(|(n, (lw, cells))| cells[(y >> (n + 1)) * lw + (x >> (n + 1))]);
+        if let Some(c) = near.into_iter().find(|c| c[4] > 0) {
+            for k in 0..4 {
+                p[k] = (c[k] / c[4]) as u8;
             }
         }
     }
-    let manifest_props = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/scene/props");
-    if manifest_props.join("28_resonant_stone_key.glb").is_file() {
-        return Some(manifest_props);
-    }
-    None
 }
 
+/// `None` unless every prop came along.
 fn load_tripo_assets() -> Option<Vec<LoadedProp>> {
-    let dir = find_props_dir()?;
-    let mut out = Vec::with_capacity(PROP_COUNT);
-    for spec in &PROP_SPECS {
-        let glb_path = dir.join(spec.glb);
-        if !glb_path.is_file() {
-            for loaded in out {
-                unload_loaded_prop(loaded);
-            }
-            return None;
-        }
-        let c_glb = CString::new(glb_path.to_string_lossy().as_bytes()).ok()?;
-        let model = unsafe { rl::LoadModel(c_glb.as_ptr()) };
-        if model.meshCount <= 0 {
-            for loaded in out {
-                unload_loaded_prop(loaded);
-            }
-            return None;
-        }
-        let rgba_path = dir.join(spec.rgba);
-        let rgba_tex = if rgba_path.is_file() {
-            CString::new(rgba_path.to_string_lossy().as_bytes()).ok().and_then(|c_tex| unsafe {
-                let mut tex = rl::LoadTexture(c_tex.as_ptr());
-                if tex.id > 0 {
-                    rl::GenTextureMipmaps(&mut tex);
-                    rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_TRILINEAR as i32);
-                    rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
-                    Some(tex)
-                } else {
-                    None
-                }
-            })
-        } else {
-            None
-        };
-        out.push(LoadedProp {
-            model,
-            rgba_tex,
+    // Decoding takes most of the loading time.
+    let read = jobs::all(PROP_COUNT, |i| {
+        let file = std::fs::read(assets::find(&format!("scene/props/{}", PROP_SPECS[i].glb))?).ok()?;
+        Some((glb::read(&file)?, read_baked_pixels(&format!("scene/props/{}", PROP_SPECS[i].rgba))))
+    });
+    let read: Vec<_> = read.into_iter().collect::<Option<_>>()?;
+    let loaded = PROP_SPECS.iter().zip(read).map(|(spec, (shape, baked))| {
+        let mesh = shape.upload();
+        let (low, high) = mesh.bounds;
+        let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
+        LoadedProp {
+            mesh,
+            ball: ((low + high) * 0.5, (high - low).length() * 0.5),
+            rgba_tex: baked.and_then(upload_baked_pixels),
             mat_class: spec.mat_class,
             casts_shadow: spec.casts_shadow,
             writes_gbuf: spec.writes_gbuf,
-        });
-    }
-    Some(out)
+        }
+    });
+    Some(loaded.collect())
 }
 
-fn unload_loaded_prop(p: LoadedProp) {
+fn upload_baked_pixels(mut pixels: BakedPixels) -> Option<rl::Texture2D> {
     unsafe {
-        if let Some(tex) = p.rgba_tex {
-            rl::UnloadTexture(tex);
+        let mut tex = rl::LoadTextureFromImage(rl::Image {
+            data: pixels.rgba.as_mut_ptr().cast(),
+            width: pixels.w as i32,
+            height: pixels.h as i32,
+            mipmaps: 1,
+            format: rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32,
+        });
+        if tex.id == 0 {
+            return None;
         }
-        rl::UnloadModel(p.model);
+        rl::GenTextureMipmaps(&mut tex);
+        rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_TRILINEAR as i32);
+        rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+        Some(tex)
+    }
+}
+
+impl Drop for LoadedProp {
+    fn drop(&mut self) {
+        if let Some(tex) = self.rgba_tex {
+            unsafe { rl::UnloadTexture(tex) };
+        }
     }
 }
 
@@ -617,16 +680,6 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
 
     // West Gorge Seesaw Wedge (`26_seesaw_log_wedge.glb`) & Live Spinning Waterwheel Mill (`27_wooden_waterwheel_mill.glb`)
     let ws = world_spec();
-    let (wx, wz) = ws.west_wedge_pos;
-    let tilt = if enc.west_wedge_flipped { 0.24 } else { -0.24 };
-    push(
-        PropKind::SeesawLog,
-        V::new(wx, terrain(wx, wz) - 0.08, wz),
-        V::new(0.0, 0.12, tilt),
-        V::new(1.15, 1.15, 1.15),
-        [1.0, 1.0, 1.0],
-        3.5,
-    );
     let (mx, mz) = ws.west_waterwheel_pos;
     push(
         PropKind::Waterwheel,
@@ -637,34 +690,258 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         4.5,
     );
 
-    // West Gorge Rolling Counterweight Boulder (`12_rolling_counterweight_stone`)
+    // Shortcut logs of the east mountain: each rests on its wedge at the edge until it is kicked over
+    for (i, &(x, _, z)) in ws.east_shortcut_logs.iter().enumerate() {
+        if !enc.east_log_kicked[i] {
+            let (hx, hz) = kick_log_heading(i);
+            push(
+                PropKind::SeesawLog,
+                V::new(x, terrain(x, z) - 0.08, z),
+                V::new(0.0, (-hz).atan2(hx), 0.0),
+                V::new(0.96, 0.96, 0.96),
+                [1.0, 1.0, 1.0],
+                3.0,
+            );
+        }
+    }
+
+    // The lever log lies with one end under the downhill foot of the boulder it holds.
+    let (wx, wz) = ws.west_wedge_pos;
+    let (fx, fz) = lever_heading();
+    let foot = V::new(wx, terrain(wx, wz) - 0.10, wz);
+    out.push(PropInstance {
+        kind: PropKind::SeesawLog,
+        pos: foot,
+        xform: unsafe {
+            let turn = rl::MatrixMultiply(rl::MatrixRotateZ(enc.west_wedge_tilt), rl::MatrixRotateY((-fz).atan2(fx)));
+            let sized = rl::MatrixMultiply(rl::MatrixScale(1.15, 1.15, 1.15), turn);
+            rl::MatrixMultiply(sized, rl::MatrixTranslate(foot.x, foot.y, foot.z))
+        },
+        tint: [1.0, 1.0, 1.0],
+        moss: 0.0,
+        cull_radius: 3.5,
+    });
+
+    // West Gorge Boulder (`12_rolling_counterweight_stone`): tumbles about its own centre along its heading
     let wb = &enc.west_boulder;
-    let sc = (wb.radius * 2.0 / 0.96).clamp(1.2, 2.4);
-    push(
-        PropKind::RollingBoulder,
-        V::new(wb.x, wb.y - wb.radius * 0.35, wb.z),
-        V::new(wb.x * 0.35, wb.z * 0.25, 0.0),
-        V::new(sc, sc, sc),
-        [1.0, 1.0, 1.0],
-        3.2,
-    );
+    let size = BOULDER_RADIUS * 2.0 / 0.96;
+    let middle = -BOULDER_FLAT / size;
+    let centre = V::new(wb.x, wb.y, wb.z);
+    out.push(PropInstance {
+        kind: PropKind::RollingBoulder,
+        pos: centre,
+        xform: unsafe {
+            let turn = rl::MatrixMultiply(rl::MatrixRotateZ(-wb.roll), rl::MatrixRotateY((-wb.heading.1).atan2(wb.heading.0)));
+            let sized = rl::MatrixMultiply(rl::MatrixTranslate(0.0, middle, 0.0), rl::MatrixScale(size, size, size));
+            rl::MatrixMultiply(rl::MatrixMultiply(sized, turn), rl::MatrixTranslate(centre.x, centre.y, centre.z))
+        },
+        tint: [1.0, 1.0, 1.0],
+        moss: 0.0,
+        cull_radius: 3.2,
+    });
+}
+
+const HERO_RADIUS: f32 = 0.81 * SCALE;
+
+/// How far the foreground that hides Hero has turned translucent.
+#[derive(Clone, Copy, Default)]
+pub struct Veil {
+    /// The opening around Hero, `0..1`.
+    pub strength: f32,
+    /// Behind the east mountain it widens to the lane before and after Hero, `0..1`.
+    pub wide: f32,
+    /// Height of the ground Hero walks on; a hop does not move it.
+    pub ground: f32,
+}
+
+/// The small opening of `veil.glsl` in metres around Hero's centre: half width, how far its middle lies above, half height.
+const OPENING: [f32; 3] = [2.6, 0.55, 2.05];
+
+impl Veil {
+    /// The foot height of a mesh whose vertices carry their own.
+    const OWN_FOOT: f32 = -1000.0;
+
+    pub fn is_open(&self) -> bool {
+        self.strength > 0.004
+    }
+
+    /// Eases towards `target` by the share `step`.
+    pub fn follow(&mut self, target: Self, step: f32) {
+        for (now, target) in [(&mut self.strength, target.strength), (&mut self.wide, target.wide)] {
+            *now += (target - *now) * step;
+            if *now < 0.002 && target == 0.0 {
+                *now = 0.0;
+            }
+        }
+        // From one mountain layer to the next it glides, across the map it jumps.
+        let rise = target.ground - self.ground;
+        self.ground += if rise.abs() < 6.0 { rise * step } else { rise };
+    }
+
+    /// The centre the opening is measured from.
+    fn centre(hero: &Hero) -> V {
+        V::new(hero.x, hero.floor() + hero.height + 0.36, hero.z)
+    }
+
+    /// The part of a `width` x `height` picture that holds the small opening of `veil.glsl`, as
+    /// `[left, bottom, width, height]` counted from the lower left corner. Behind the mountain it is the whole picture.
+    fn window(&self, hero: &Hero, cam: Camera3D, width: i32, height: i32) -> Option<[i32; 4]> {
+        if self.wide > 0.0 {
+            return None;
+        }
+        let centre = Self::centre(hero);
+        let sight = (centre - cam.position).normalize();
+        let right = sight.cross(V::new(0.0, 1.0, 0.0)).normalize();
+        let up = right.cross(sight);
+        let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for (x, y) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let corner = centre + right * (x * OPENING[0]) + up * (OPENING[1] + y * OPENING[2]);
+            let at = unsafe { rl::GetWorldToScreenEx(corner, cam, width, height) };
+            for (i, v) in [at.x, height as f32 - at.y].into_iter().enumerate() {
+                low[i] = low[i].min(v);
+                high[i] = high[i].max(v);
+            }
+        }
+        let [x, y] = low.map(|v| v.floor() as i32 - 2);
+        let [right, top] = high.map(|v| v.ceil() as i32 + 2);
+        Some([x, y, right - x, top - y])
+    }
+
+    /// Where the opening lies this frame, in a picture of `width` x `height`.
+    pub fn opening(&self, hero: &Hero, cam: Camera3D, width: i32, height: i32) -> Opening {
+        let centre = Self::centre(hero);
+        let to_hero = centre - cam.position;
+        let distance = to_hero.length();
+        let sight = to_hero * (1.0 / distance);
+        let right = sight.cross(V::new(0.0, 1.0, 0.0)).normalize();
+        let at = unsafe { rl::GetWorldToScreenEx(centre, cam, width, height) };
+        // Metres at Hero's distance that one pixel is wide
+        let forward = (cam.target - cam.position).normalize();
+        let pixel = 2.0 * (cam.fovy.to_radians() * 0.5).tan() * to_hero.dot(forward) / height as f32;
+        Opening {
+            open: self.is_open(),
+            wide: self.wide > 0.0,
+            ground: self.ground,
+            eye: cam.position,
+            sight,
+            right,
+            up: right.cross(sight),
+            distance,
+            window: [pixel, pixel, -at.x * pixel, -(height as f32 - at.y) * pixel],
+        }
+    }
+
+    /// What `veil.glsl` asks for: `pass` 1 is the solid scene, 2 the translucent veil over it, 3 the veil's depth alone.
+    pub fn uniforms(&self, hero: &Hero, pass: f32) -> [(&'static CStr, [f32; 4]); 3] {
+        let (x, z) = MOUNTAIN_AXIS;
+        let centre = Self::centre(hero);
+        [
+            (c"uVeilHero", [centre.x, centre.y, centre.z, self.strength]),
+            (c"uVeilSlope", [self.wide, x, z, (hero.x - x).hypot(hero.z - z)]),
+            self.pass(hero, pass, Self::OWN_FOOT),
+        ]
+    }
+
+    /// The same for one prop that stands at the height `foot`.
+    fn pass(&self, hero: &Hero, pass: f32, foot: f32) -> (&'static CStr, [f32; 4]) {
+        (c"uVeilPass", [self.ground, if self.is_open() { pass } else { 0.0 }, foot, hero.time])
+    }
+}
+
+/// The opening before Hero as the light tier cuts it: only what may hide him needs the shader that can.
+#[derive(Clone, Copy, Default)]
+pub struct Opening {
+    open: bool,
+    /// Behind the mountain it spans the whole picture.
+    wide: bool,
+    ground: f32,
+    eye: V,
+    sight: V,
+    right: V,
+    up: V,
+    distance: f32,
+    /// `uVeilWindow` of `lite_frag.glsl`.
+    window: [f32; 4],
+}
+
+impl Opening {
+    pub fn is_wide(&self) -> bool {
+        self.open && self.wide
+    }
+
+    /// What `lite_frag.glsl` asks for on top of `Veil::uniforms`.
+    pub fn uniforms(&self) -> [(&'static CStr, [f32; 4]); 3] {
+        let ([x, y, z], [u, v, w]) = [self.right, self.up].map(|d| [d.x, d.y, d.z]).into();
+        [(c"uVeilWindow", self.window), (c"uVeilRight", [x, y, z, self.distance]), (c"uVeilUp", [u, v, w, 0.0])]
+    }
+
+    /// Whether it may cut anything of the box between `low` and `high`.
+    pub fn touches(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        if !self.open || high[1] < self.ground + 0.12 {
+            return false;
+        }
+        let middle = V::new(low[0] + high[0], low[1] + high[1], low[2] + high[2]) * 0.5 - self.eye;
+        let half = V::new(high[0] - low[0], high[1] - low[1], high[2] - low[2]) * 0.5;
+        let span = |axis: V| (middle.dot(axis), half.x * axis.x.abs() + half.y * axis.y.abs() + half.z * axis.z.abs());
+        let (along, deep) = span(self.sight);
+        if along - deep > self.distance - 0.2 {
+            return false; // all of it behind Hero
+        }
+        // The opening narrows towards the camera.
+        let share = ((along + deep) / self.distance).clamp(0.0, 1.0);
+        let ((x, wide), (y, tall)) = (span(self.right), span(self.up));
+        let [reach, middle, half] = OPENING;
+        self.wide || (x.abs() - wide < reach * share && y - tall < (middle + half) * share && y + tall > (middle - half).min(0.0) * share)
+    }
+}
+
+/// Whether a prop at `pos` stands on the sight line `to_hero` from the camera.
+pub fn prop_hides_hero(kind: PropKind, pos: V, scale: V, cull_radius: f32, hero_feet: f32, cam_pos: V, to_hero: V) -> bool {
+    // Tree crowns are far wider than the ball used for the rest: `(height of the middle, radius, half height)`.
+    let crown = match kind {
+        PropKind::CanopyTree => Some((2.85, 2.55, 2.05)),
+        PropKind::CliffTree => Some((1.70, 1.90, 1.75)),
+        _ => None,
+    };
+    if let Some((middle, radius, half)) = crown {
+        // Hero is a ball, not a point: half of it behind the leaves is hidden enough.
+        let grown = |reach: f32, by: f32| reach * by + HERO_RADIUS;
+        let squash = |v: V| V::new(v.x / grown(radius, scale.x), v.y / grown(half, scale.y), v.z / grown(radius, scale.z));
+        let from = squash(cam_pos - pos - V::new(0.0, middle * scale.y, 0.0));
+        let ray = squash(to_hero);
+        let nearest = (-from.dot(ray) / ray.dot(ray)).clamp(0.0, 1.0);
+        return (from + ray * nearest).length() < 1.0;
+    }
+    // Approximate prop centre slightly above its base
+    let centre = V::new(pos.x, pos.y + cull_radius * 0.45, pos.z);
+    if cull_radius < 1.4 || centre.y < hero_feet + 0.35 {
+        return false;
+    }
+    let hero_dist = to_hero.length();
+    let ray_dir = to_hero * (1.0 / hero_dist);
+    let to_prop = centre - cam_pos;
+    let along = to_prop.dot(ray_dir);
+    let aside = (to_prop - ray_dir * along).length();
+    along > 0.6 && along < hero_dist - 0.35 && aside < (cull_radius * 0.55).clamp(0.95, 2.05)
 }
 
 pub struct GouachePipeline {
-    sh_shadow: rl::Shader,
-    sh_prop: rl::Shader,
-    sh_post: rl::Shader,
-    mat_shadow: rl::Material,
-    mat_gbuf: rl::Material,
-    mat_prop: rl::Material,
-    mat_post: rl::Material,
+    shadow: Material,
+    /// The light tier does without ink outlines.
+    gbuf: Option<Material>,
+    /// In the light tier, a second one cuts an opening before Hero.
+    prop: Vec<Material>,
+    post: Material,
     rt_shadow: rl::RenderTexture2D,
-    rt_gbuf: rl::RenderTexture2D,
+    rt_gbuf: Option<rl::RenderTexture2D>,
     rt_scene: rl::RenderTexture2D,
+    /// Side of the picture as a share of the screen's: the light tier may paint fewer pixels than there are.
+    pub scale: f32,
+    /// Where the view of Hero is cut free in the picture at work.
+    pub opening: Opening,
     rt_w: i32,
     rt_h: i32,
-    quad: rl::Mesh,
-    white_tex: u32,
+    quad: Mesh,
     props: Option<Vec<LoadedProp>>,
     instances: Vec<PropInstance>,
     dynamic_instances: Vec<PropInstance>,
@@ -675,56 +952,37 @@ pub struct GouachePipeline {
 
 impl GouachePipeline {
     pub fn new() -> Self {
-        let sh_shadow = compile_shader(SHADOW_VS, SHADOW_FS);
-        let sh_gbuf = compile_shader(GBUF_VS, GBUF_FS);
-        let sh_prop = compile_shader(PROP_VS, PROP_FS);
-        let sh_post = compile_shader(POST_VS, POST_FS);
-
-        let mut mat_shadow = unsafe { rl::LoadMaterialDefault() };
-        mat_shadow.shader = sh_shadow;
-        let mut mat_gbuf = unsafe { rl::LoadMaterialDefault() };
-        mat_gbuf.shader = sh_gbuf;
-        let mut mat_prop = unsafe { rl::LoadMaterialDefault() };
-        mat_prop.shader = sh_prop;
-        let mut mat_post = unsafe { rl::LoadMaterialDefault() };
-        mat_post.shader = sh_post;
-
-        let rt_shadow = unsafe { rl::LoadRenderTexture(SHADOW_SIZE, SHADOW_SIZE) };
+        let lite = quality::lite();
+        let shadow_size = if lite { CHUNK_SHADOW_SIZE } else { SHADOW_SIZE };
+        let rt_shadow = unsafe { rl::LoadRenderTexture(shadow_size, shadow_size) };
         unsafe {
             rl::SetTextureFilter(rt_shadow.texture, rl::TextureFilter::TEXTURE_FILTER_POINT as i32);
             rl::SetTextureWrap(rt_shadow.texture, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
         }
-
         let (rw, rh) = unsafe { (rl::GetRenderWidth().max(1), rl::GetRenderHeight().max(1)) };
-        let rt_gbuf = load_screen_rt(rw, rh);
-        let rt_scene = load_screen_rt(rw, rh);
-
-        let quad = build_screen_quad();
-        let white_tex = unsafe { rl::rlGetTextureIdDefault() };
         let props = load_tripo_assets();
-        let instances = if props.is_some() {
-            build_ch1_instances()
+        let prop = if lite {
+            let vertex = format!("{}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
+            let fragment = format!("{}{PROP_LITE_FS}", include_str!("lite_frag.glsl"));
+            ["", "#define CUT\n"].map(|cut| Material::with(cut, &vertex, &fragment)).into()
         } else {
-            Vec::new()
+            vec![Material::new(PROP_VS, &format!("{VEIL}{PROP_FS}"))]
         };
-
         Self {
-            sh_shadow,
-            sh_prop,
-            sh_post,
-            mat_shadow,
-            mat_gbuf,
-            mat_prop,
-            mat_post,
+            shadow: Material::new(SHADOW_VS, SHADOW_FS),
+            gbuf: (!lite).then(|| Material::new(GBUF_VS, &format!("{VEIL}{GBUF_FS}"))),
+            prop,
+            post: Material::new(POST_VS, if lite { POST_LITE_FS } else { POST_FS }),
             rt_shadow,
-            rt_gbuf,
-            rt_scene,
+            rt_gbuf: (!lite).then(|| load_screen_rt(rw, rh)),
+            rt_scene: load_screen_rt(rw, rh),
+            scale: 1.0,
+            opening: Opening::default(),
             rt_w: rw,
             rt_h: rh,
-            quad,
-            white_tex,
+            quad: build_screen_quad(),
+            instances: if props.is_some() { build_ch1_instances() } else { Vec::new() },
             props,
-            instances,
             dynamic_instances: Vec::with_capacity(24),
             light_vp: Matrix::identity(),
             lantern0: [0.0; 4],
@@ -741,13 +999,16 @@ impl GouachePipeline {
     }
 
     pub fn ensure_targets(&mut self) {
-        let (rw, rh) = unsafe { (rl::GetRenderWidth().max(1), rl::GetRenderHeight().max(1)) };
+        let side = |screen: i32| ((screen as f32 * self.scale).round() as i32).max(1);
+        let (rw, rh) = unsafe { (side(rl::GetRenderWidth()), side(rl::GetRenderHeight())) };
         if rw != self.rt_w || rh != self.rt_h {
             unsafe {
-                rl::UnloadRenderTexture(self.rt_gbuf);
+                if let Some(gbuf) = self.rt_gbuf {
+                    rl::UnloadRenderTexture(gbuf);
+                }
                 rl::UnloadRenderTexture(self.rt_scene);
             }
-            self.rt_gbuf = load_screen_rt(rw, rh);
+            self.rt_gbuf = self.rt_gbuf.map(|_| load_screen_rt(rw, rh));
             self.rt_scene = load_screen_rt(rw, rh);
             self.rt_w = rw;
             self.rt_h = rh;
@@ -786,25 +1047,39 @@ impl GouachePipeline {
         self.lantern1 = best[1].1;
     }
 
+    /// Every prop that stands within `reach` metres of `(x, z)` and that `sight` holds.
+    fn props_near(&self, (x, z): (f32, f32), reach: f32, sight: Frustum) -> impl Iterator<Item = (&PropInstance, &LoadedProp)> {
+        let assets = self.props.as_deref().unwrap_or_default();
+        self.instances.iter().chain(&self.dynamic_instances).filter_map(move |ins| {
+            let far = reach + ins.cull_radius;
+            let asset = assets.get(ins.kind as usize)?;
+            ((ins.pos.x - x).powi(2) + (ins.pos.z - z).powi(2) <= far * far && ins.is_seen(asset, &sight)).then_some((ins, asset))
+        })
+    }
+
     /// PASS 1: 2048x2048 directional shadow map from procedural props + visible static & dynamic Tripo GLBs.
-    pub fn render_shadow_pass(&self, focus: V, garden_props: rl::Mesh) {
+    pub fn render_shadow_pass(&self, focus: V, garden: &Garden) {
+        self.cast_shadows(self.light_vp, (focus.x, focus.z), SHADOW_EXTENT, false, |shadow, sight| {
+            garden.draw_props_with(shadow, sight, focus, SHADOW_EXTENT);
+        });
+    }
+
+    /// Draws what the sun sees through `light_vp`: `others`, and the Tripo props within `reach` metres of
+    /// `middle`, on demand only those that `stay` where they are.
+    pub fn cast_shadows(&self, light_vp: Matrix, middle: (f32, f32), reach: f32, stay: bool, others: impl FnOnce(&Material, &Frustum)) {
+        let sight = Frustum::of(&light_vp);
         unsafe {
             rl::BeginTextureMode(self.rt_shadow);
             rl::ClearBackground(rl::Color::WHITE);
             rl::rlEnableDepthTest();
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
-            rl::rlEnableShader(self.sh_shadow.id);
-            set_mat(self.sh_shadow, c"lightVP", self.light_vp);
-
-            rl::DrawMesh(garden_props, self.mat_shadow, Matrix::identity());
-
-            if let Some(props) = &self.props {
-                for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
-                    let asset = &props[ins.kind as usize];
-                    if asset.casts_shadow && (ins.pos.x - focus.x).hypot(ins.pos.z - focus.z) <= SHADOW_EXTENT + ins.cull_radius {
-                        draw_model_meshes(&asset.model, self.mat_shadow, ins.xform);
-                    }
+            self.shadow.set_mat(c"lightVP", light_vp);
+            others(&self.shadow, &sight);
+            for (ins, asset) in self.props_near(middle, reach, sight) {
+                let moves = matches!(ins.kind, PropKind::VineRaft | PropKind::SeesawLog | PropKind::RollingBoulder);
+                if asset.casts_shadow && !(stay && moves) {
+                    self.shadow.draw_at(&asset.mesh, ins.xform, 0);
                 }
             }
             rl::rlDrawRenderBatchActive();
@@ -813,38 +1088,34 @@ impl GouachePipeline {
         }
     }
 
-    /// Returns 1.0 when foreground canyon terrain or a large Tripo prop blocks the camera-to-Hero sightline.
-    pub fn hero_occlusion_target(&self, hero: &Hero, cam_pos: V) -> f32 {
-        let hero_feet = hero.floor() + hero.height;
+    /// Opens up when foreground canyon terrain or a large Tripo prop blocks the camera-to-Hero sightline.
+    pub fn hero_occlusion_target(&self, hero: &Hero, cam_pos: V) -> Veil {
+        let ground = hero.floor();
+        let hero_feet = ground + hero.height;
         let hero_center = V::new(hero.x, hero_feet + 0.36, hero.z);
         if terrain_occludes_hero(hero_center, cam_pos) {
-            return 1.0;
+            let on_mountain = (hero.x - MOUNTAIN_AXIS.0).hypot(hero.z - MOUNTAIN_AXIS.1) < 125.0;
+            return Veil { strength: 1.0, wide: if on_mountain { 1.0 } else { 0.0 }, ground };
         }
         let to_hero = hero_center - cam_pos;
         let hero_dist = to_hero.length();
         if hero_dist < 1.0 {
-            return 0.0;
+            return Veil { ground, ..Default::default() };
         }
-        let ray_dir = to_hero * (1.0 / hero_dist);
-        for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
-            if ins.cull_radius < 1.4 {
-                continue;
+        let (middle, half) = (hero_center - to_hero * 0.5, hero_dist * 0.5);
+        let mut props = self.instances.iter().chain(&self.dynamic_instances);
+        let hidden = props.any(|ins| {
+            // Nothing farther off than this can stand in the way, however wide its crown.
+            let far = half + 4.0 + ins.cull_radius;
+            if (ins.pos.x - middle.x).powi(2) + (ins.pos.z - middle.z).powi(2) > far * far {
+                return false;
             }
-            // Approximate prop center slightly above its base
-            let prop_c = V::new(ins.pos.x, ins.pos.y + ins.cull_radius * 0.45, ins.pos.z);
-            if prop_c.y < hero_feet + 0.35 {
-                continue;
-            }
-            let to_prop = prop_c - cam_pos;
-            let along = to_prop.dot(ray_dir);
-            if along > 0.6 && along < hero_dist - 0.35 {
-                let perp = (to_prop - ray_dir * along).length();
-                if perp < (ins.cull_radius * 0.55).clamp(0.95, 2.05) {
-                    return 1.0;
-                }
-            }
-        }
-        0.0
+            let m = &ins.xform;
+            let length = |x: f32, y: f32, z: f32| V::new(x, y, z).length();
+            let scale = V::new(length(m.m0, m.m1, m.m2), length(m.m4, m.m5, m.m6), length(m.m8, m.m9, m.m10));
+            prop_hides_hero(ins.kind, ins.pos, scale, ins.cull_radius, hero_feet, cam_pos, to_hero)
+        });
+        Veil { strength: if hidden { 1.0 } else { 0.0 }, wide: 0.0, ground }
     }
 
     /// PASS 2: Screen-space G-Buffer (world normal + linear depth) for delicate gouache micro-silhouettes.
@@ -852,32 +1123,30 @@ impl GouachePipeline {
         &self,
         cam: Camera3D,
         hero: &Hero,
-        cutout_strength: f32,
+        veil: Veil,
         garden: &Garden,
     ) {
         let focus = cam.target;
-        let hero_feet = hero.floor() + hero.height;
-        let hero_center_y = hero_feet + 0.36;
+        let (Some(gbuf), Some(target)) = (&self.gbuf, self.rt_gbuf) else { return };
         unsafe {
-            rl::BeginTextureMode(self.rt_gbuf);
+            rl::BeginTextureMode(target);
             rl::ClearBackground(rl::Color::new(128, 255, 128, 255));
             rl::rlSetClipPlanes(1.0, 620.0);
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
-            rl::rlEnableShader(self.mat_gbuf.shader.id);
-            set_vec4(self.mat_gbuf.shader, c"uCamPos", [cam.position.x, cam.position.y, cam.position.z, 0.0]);
-            set_vec4(self.mat_gbuf.shader, c"uHeroCutout", [hero.x, hero_center_y, hero.z, cutout_strength]);
-            set_vec4(self.mat_gbuf.shader, c"uHeroFeet", [hero_feet, 1.0, 0.0, 0.0]);
-
-            garden.draw_ground_for_gbuf(self.mat_gbuf, focus);
-            rl::DrawMesh(garden.props_mesh(), self.mat_gbuf, Matrix::identity());
-            if let Some(props) = &self.props {
-                for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
-                    let asset = &props[ins.kind as usize];
-                    if asset.writes_gbuf && (ins.pos.x - focus.x).hypot(ins.pos.z - focus.z) <= 44.0 + ins.cull_radius {
-                        draw_model_meshes(&asset.model, self.mat_gbuf, ins.xform);
-                    }
+            let sight = Frustum::current();
+            gbuf.set(c"uCamPos", [cam.position.x, cam.position.y, cam.position.z, 0.0]);
+            for (name, value) in veil.uniforms(hero, 1.0) {
+                gbuf.set(name, value);
+            }
+            garden.draw_ground_for_gbuf(gbuf, &sight, focus);
+            garden.draw_props_with(gbuf, &sight, focus, SHADOW_EXTENT);
+            for (ins, asset) in self.props_near((focus.x, focus.z), 44.0, sight) {
+                if asset.writes_gbuf {
+                    let (name, value) = veil.pass(hero, 1.0, ins.pos.y);
+                    gbuf.set(name, value);
+                    gbuf.draw_at(&asset.mesh, ins.xform, 0);
                 }
             }
             rl::rlDrawRenderBatchActive();
@@ -887,105 +1156,118 @@ impl GouachePipeline {
         }
     }
 
-    pub fn begin_scene_pass(&self, cam: Camera3D) {
+    pub fn begin_scene_pass(&mut self, cam: Camera3D, hero: &Hero, veil: Veil) {
+        self.opening = veil.opening(hero, cam, self.rt_w, self.rt_h);
+        // Sky, or the mist of `veil.glsl` where the opening looks into the mountain and finds nothing there.
+        let [r, g, b] = [(152., 226.), (206., 232.), (212., 227.)].map(|(sky, mist)| sky + (mist - sky) * veil.wide);
         unsafe {
             rl::BeginTextureMode(self.rt_scene);
-            rl::ClearBackground(rl::Color::new(152, 206, 212, 255));
+            rl::ClearBackground(rl::Color::new(r as u8, g as u8, b as u8, 255));
             rl::rlSetClipPlanes(1.0, 620.0);
             rl::BeginMode3D(cam);
             rl::rlDisableBackfaceCulling();
         }
+        flat::look_from(cam.position);
     }
 
     /// Draws all visible static & dynamic Tripo hero GLB props with Style 01 Matte Gouache shading.
     pub fn draw_tripo_props(
-        &mut self,
+        &self,
         cam_pos: V,
         cam_target: V,
         hero: &Hero,
-        cutout_strength: f32,
+        veil: Veil,
         time: f32,
     ) {
-        let mode = if cutout_strength > 0.004 { 1.0 } else { 0.0 };
-        self.draw_tripo_pass(cam_pos, cam_target, hero, cutout_strength, mode, time);
+        self.draw_tripo_pass(cam_pos, cam_target, hero, veil, 1.0, time);
     }
 
     /// Pass 3b: Draws ONLY the locally cut-out foreground Tripo prop veil smoothly translucent over the Hero.
     pub fn draw_tripo_cutout_overlay(
-        &mut self,
+        &self,
         cam_pos: V,
         cam_target: V,
         hero: &Hero,
-        cutout_strength: f32,
+        veil: Veil,
+        pass: f32,
         time: f32,
     ) {
-        if cutout_strength <= 0.004 {
+        if !veil.is_open() {
             return;
         }
+        self.draw_tripo_pass(cam_pos, cam_target, hero, veil, pass, time);
+    }
+
+    /// Runs `draw` twice for the translucent veil before Hero: once for its depth alone, once for its
+    /// colour. Only the nearest layer is blended, so the veil meets its opaque surroundings without a seam.
+    pub fn draw_veil(&mut self, hero: &Hero, cam: Camera3D, veil: Veil, mut draw: impl FnMut(&mut Self, f32)) {
+        let window = veil.window(hero, cam, self.rt_scene.texture.width, self.rt_scene.texture.height);
         unsafe {
             rl::rlDrawRenderBatchActive();
-            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            if let Some([x, y, width, height]) = window {
+                rl::rlEnableScissorTest();
+                rl::rlScissor(x, y, width, height);
+            }
+            rl::rlColorMask(false, false, false, false);
+            draw(self, 3.0);
+            rl::rlDrawRenderBatchActive();
+            rl::rlColorMask(true, true, true, true);
+            // The usual blend, except that the picture's alpha keeps the share of the scene still seen through it.
+            let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
+            rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);
+            rl::BeginBlendMode(rl::BlendMode::BLEND_CUSTOM_SEPARATE as i32);
             rl::rlDisableDepthMask();
-        }
-        self.draw_tripo_pass(cam_pos, cam_target, hero, cutout_strength, 2.0, time);
-        unsafe {
+            draw(self, 2.0);
             rl::rlDrawRenderBatchActive();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();
+            rl::rlDisableScissorTest();
         }
     }
 
     fn draw_tripo_pass(
-        &mut self,
+        &self,
         cam_pos: V,
         cam_target: V,
         hero: &Hero,
-        cutout_strength: f32,
+        veil: Veil,
         pass_mode: f32,
         time: f32,
     ) {
-        let Some(props) = &self.props else {
-            return;
-        };
         let sun = sun_dir();
-        let shadow_id = self.rt_shadow.texture.id;
-        let white_tex = self.white_tex;
-        let hero_feet = hero.floor() + hero.height;
-        let hero_center_y = hero_feet + 0.36;
-        let max_dist = if pass_mode > 1.5 { 14.0 } else { 56.0 };
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::rlEnableShader(self.sh_prop.id);
-            set_mat(self.sh_prop, c"lightVP", self.light_vp);
-            set_vec4(self.sh_prop, c"uCamPos", [cam_pos.x, cam_pos.y, cam_pos.z, time]);
-            set_vec4(self.sh_prop, c"uSunDir", [sun.x, sun.y, sun.z, 0.0]);
-            set_vec4(self.sh_prop, c"uLantern0", self.lantern0);
-            set_vec4(self.sh_prop, c"uLantern1", self.lantern1);
-            set_vec4(self.sh_prop, c"uHeroCutout", [hero.x, hero_center_y, hero.z, cutout_strength]);
-            set_vec4(self.sh_prop, c"uHeroFeet", [hero_feet, pass_mode, 0.0, 0.0]);
-            bind_tex_slot(self.sh_prop, c"uShadow", 1, shadow_id);
-
-            for ins in self.instances.iter().chain(self.dynamic_instances.iter()) {
-                let ref_x = if pass_mode > 1.5 { hero.x } else { cam_target.x };
-                let ref_z = if pass_mode > 1.5 { hero.z } else { cam_target.z };
-                if (ins.pos.x - ref_x).hypot(ins.pos.z - ref_z) > max_dist + ins.cull_radius {
-                    continue;
-                }
-                let asset = &props[ins.kind as usize];
-                let (tex_id, has_gouache) = match asset.rgba_tex {
-                    Some(t) => (t.id, 1.0),
-                    None => (white_tex, 0.0),
-                };
-                set_vec4(self.sh_prop, c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], ins.moss]);
-                set_vec4(self.sh_prop, c"uMossCol", [0.46, 0.72, 0.24, 0.0]);
-                set_vec4(self.sh_prop, c"uParams", [asset.mat_class, has_gouache, cam_target.x, cam_target.z]);
-                bind_tex_slot(self.sh_prop, c"uAlbedoTex", 0, tex_id);
-                (*self.mat_prop.maps).texture.id = tex_id;
-                draw_model_meshes(&asset.model, self.mat_prop, ins.xform);
+        let (middle, reach) = if pass_mode > 1.5 { ((hero.x, hero.z), 14.0) } else { ((cam_target.x, cam_target.z), 56.0) };
+        unsafe { rl::rlDrawRenderBatchActive() };
+        for prop in &self.prop {
+            prop.set_mat(c"lightVP", self.light_vp);
+            prop.set(c"uCamPos", [cam_pos.x, cam_pos.y, cam_pos.z, time]);
+            prop.set(c"uSunDir", [sun.x, sun.y, sun.z, 0.0]);
+            prop.set(c"uLantern0", self.lantern0);
+            prop.set(c"uLantern1", self.lantern1);
+            prop.set(c"uMossCol", [0.46, 0.72, 0.24, 0.0]);
+            // The light tier's names for the same
+            prop.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.0]);
+            prop.set(c"player", [hero.x, hero.z, hero.height, time]);
+            prop.set(c"view", [cam_target.x, cam_target.z, 0.0, 0.0]);
+            for (name, value) in veil.uniforms(hero, pass_mode).into_iter().chain(self.opening.uniforms()) {
+                prop.set(name, value);
             }
-            (*self.mat_prop.maps).texture.id = white_tex;
-            rl::rlDrawRenderBatchActive();
+            prop.bind_texture_slot(c"uShadow", 1, self.rt_shadow.texture.id);
         }
+        let blank = unsafe { rl::rlGetTextureIdDefault() };
+        for (ins, asset) in self.props_near(middle, reach, Frustum::current()) {
+            let cut = self.prop.len() > 1 && {
+                let (at, radius) = ins.ball(asset);
+                self.opening.touches([at.x - radius, at.y - radius, at.z - radius], [at.x + radius, at.y + radius, at.z + radius])
+            };
+            let prop = &self.prop[cut as usize];
+            let (name, value) = veil.pass(hero, pass_mode, ins.pos.y);
+            prop.set(name, value);
+            prop.set(c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], ins.moss]);
+            let paint = asset.rgba_tex.map(|t| t.id);
+            prop.set(c"uParams", [asset.mat_class, paint.is_some() as u8 as f32, cam_target.x, cam_target.z]);
+            prop.draw_at(&asset.mesh, ins.xform, paint.unwrap_or(blank));
+        }
+        unsafe { rl::rlDrawRenderBatchActive() };
     }
 
     pub fn end_scene_pass(&self) {
@@ -998,23 +1280,17 @@ impl GouachePipeline {
     }
 
     /// PASS 4: Composite `rt_scene` onto the main window with delicate G-Buffer ink outline + gouache grading.
-    pub fn present_post_pass(&mut self, dpi_scale: f32) {
-        let white_tex = self.white_tex;
+    pub fn present_post_pass(&self, dpi_scale: f32) {
         unsafe {
             rl::rlDisableDepthTest();
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
-            rl::rlEnableShader(self.sh_post.id);
-            set_vec4(
-                self.sh_post,
-                c"uScreenSize",
-                [self.rt_w as f32, self.rt_h as f32, dpi_scale, 0.0],
-            );
-            bind_tex_slot(self.sh_post, c"uSceneColor", 0, self.rt_scene.texture.id);
-            bind_tex_slot(self.sh_post, c"uNormalDepth", 1, self.rt_gbuf.texture.id);
-            (*self.mat_post.maps).texture.id = self.rt_scene.texture.id;
-            rl::DrawMesh(self.quad, self.mat_post, Matrix::identity());
-            (*self.mat_post.maps).texture.id = white_tex;
+            self.post.set(c"uScreenSize", [self.rt_w as f32, self.rt_h as f32, dpi_scale, 0.0]);
+            self.post.bind_texture_slot(c"uSceneColor", 2, self.rt_scene.texture.id);
+            if let Some(gbuf) = self.rt_gbuf {
+                self.post.bind_texture_slot(c"uNormalDepth", 1, gbuf.texture.id);
+            }
+            self.post.draw(&self.quad);
             rl::rlDrawRenderBatchActive();
             rl::rlEnableColorBlend();
             rl::rlEnableDepthTest();
@@ -1025,21 +1301,11 @@ impl GouachePipeline {
 impl Drop for GouachePipeline {
     fn drop(&mut self) {
         unsafe {
-            (*self.mat_prop.maps).texture.id = self.white_tex;
-            (*self.mat_post.maps).texture.id = self.white_tex;
-            rl::UnloadMaterial(self.mat_shadow);
-            rl::UnloadMaterial(self.mat_gbuf);
-            rl::UnloadMaterial(self.mat_prop);
-            rl::UnloadMaterial(self.mat_post);
             rl::UnloadRenderTexture(self.rt_shadow);
-            rl::UnloadRenderTexture(self.rt_gbuf);
-            rl::UnloadRenderTexture(self.rt_scene);
-            rl::UnloadMesh(self.quad);
-        }
-        if let Some(props) = self.props.take() {
-            for p in props {
-                unload_loaded_prop(p);
+            if let Some(gbuf) = self.rt_gbuf {
+                rl::UnloadRenderTexture(gbuf);
             }
+            rl::UnloadRenderTexture(self.rt_scene);
         }
     }
 }
@@ -1050,14 +1316,6 @@ fn load_screen_rt(w: i32, h: i32) -> rl::RenderTexture2D {
         rl::SetTextureFilter(rt.texture, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
         rl::SetTextureWrap(rt.texture, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
         rt
-    }
-}
-
-fn draw_model_meshes(model: &rl::Model, mat: rl::Material, transform: Matrix) {
-    unsafe {
-        for i in 0..model.meshCount as usize {
-            rl::DrawMesh(*model.meshes.add(i), mat, transform);
-        }
     }
 }
 
@@ -1097,17 +1355,21 @@ pub fn terrain_occludes_hero(hero_center: V, cam_pos: V) -> bool {
     let dir = to_cam * (1.0 / dist);
     let side = V::new(-dir.z, 0.0, dir.x);
     let side = if side.length() > 1e-4 { side.normalize() } else { V::new(1.0, 0.0, 0.0) };
-    let max_s = dist.min(18.0);
-    for step in 1..=22 {
-        let s = 0.55 + (step as f32 / 22.0) * (max_s - 0.55);
+    let hides = |s: f32, slack: f32| {
         let p = hero_center + dir * s;
-        for lat in [-0.42_f32, 0.0, 0.42] {
-            let sx = p.x + side.x * lat;
-            let sz = p.z + side.z * lat;
-            if terrain(sx, sz) > p.y - 0.52 {
-                return true;
-            }
+        [-0.42_f32, 0.0, 0.42].iter().any(|lat| rough_terrain(p.x + side.x * lat, p.z + side.z * lat) > p.y - slack)
+    };
+    let near = dist.min(18.0);
+    if (1..=22).any(|step| hides(0.55 + (step as f32 / 22.0) * (near - 0.55), 0.52)) {
+        return true;
+    }
+    // A higher shoulder of the mountain can stand in the way much closer to the camera.
+    let mut s = near + 1.4;
+    while s < dist - 1.0 && hero_center.y + dir.y * s < HIGHEST_GROUND {
+        if hides(s, 0.0) {
+            return true;
         }
+        s += 1.4;
     }
     false
 }
@@ -1116,6 +1378,20 @@ pub fn terrain_occludes_hero(hero_center: V, cam_pos: V) -> bool {
 mod tests {
     use super::*;
     use crate::scene::RING_CENTER;
+
+    #[test]
+    fn empty_texture_space_takes_the_colour_of_the_nearest_island() {
+        let (w, h) = (16, 12);
+        let mut tex = BakedPixels { w, h, rgba: vec![0; w * h * 4] };
+        let at = |x: usize, y: usize| (y * w + x) * 4;
+        tex.rgba[at(1, 1)..at(1, 1) + 4].copy_from_slice(&[40, 90, 50, 200]);
+        tex.rgba[at(14, 10)..at(14, 10) + 4].copy_from_slice(&[120, 80, 60, 180]);
+        bleed_islands(&mut tex);
+        assert_eq!(tex.rgba[at(1, 1)..at(1, 1) + 4], [40, 90, 50, 200], "Baked texels stay as they are");
+        assert_eq!(tex.rgba[at(3, 2)..at(3, 2) + 4], [40, 90, 50, 200]);
+        assert_eq!(tex.rgba[at(13, 9)..at(13, 9) + 4], [120, 80, 60, 180]);
+        assert!(tex.rgba.chunks_exact(4).all(|p| p[..3] != [0, 0, 0]), "No black space may remain");
+    }
 
     #[test]
     fn foreground_terrain_occlusion_triggers_behind_south_cliff_and_stays_clear_in_open_ring() {
@@ -1138,5 +1414,80 @@ mod tests {
             terrain_occludes_hero(cliff_hero, cliff_cam),
             "Foreground mountain cliff blocking Hero must trigger local translucent cutout"
         );
+    }
+
+    #[test]
+    fn wherever_the_mountain_hides_hero_the_view_opens() {
+        let ws = world_spec();
+        let around_summit = (0..=100).flat_map(|i| (0..=100).map(move |j| (i as f32 * 0.8 - 40.0, j as f32 * 0.8 - 40.0)));
+        let highest = around_summit.map(|(dx, dz)| terrain(MOUNTAIN_AXIS.0 + dx, MOUNTAIN_AXIS.1 + dz)).fold(0.0, f32::max);
+        assert!(highest < HIGHEST_GROUND, "The summit rises to {highest}");
+        let mut hidden = 0;
+        for t in ws.trails.iter().filter(|t| t.walkable && t.mountain_layer > 0) {
+            for i in 0..t.length_2d().ceil() as usize {
+                let f = i as f32 / t.length_2d();
+                let (x, z) = (t.ax + (t.bx - t.ax) * f, t.az + (t.bz - t.az) * f);
+                let hero = V::new(x, terrain(x, z) + 0.36, z);
+                let (cam, _) = crate::camera([x, hero.y, z], 0.0, 1.6);
+                let to_cam = cam.position - hero;
+                let steps = (to_cam.length() / 0.5) as usize;
+                let behind = (2..steps).any(|k| {
+                    let p = hero + to_cam * (k as f32 / steps as f32);
+                    terrain(p.x, p.z) > p.y + 0.6
+                });
+                hidden += behind as usize;
+                assert!(!behind || terrain_occludes_hero(hero, cam.position), "Hero is lost behind the mountain at ({x:.1}, {z:.1})");
+            }
+        }
+        assert!(hidden > 200, "The far side of the mountain is steep: {hidden} m of lane lie hidden");
+    }
+
+    #[test]
+    fn the_small_opening_is_drawn_whole_and_the_wide_one_everywhere() {
+        let [half_width, middle, half_height] = OPENING;
+        assert!(VEIL.contains(&format!("vec2(dx / {half_width}, (dy - {middle}) / {half_height})")), "`veil.glsl` cuts another opening");
+        let (width, height) = (1152, 720);
+        let small = Veil { strength: 1.0, wide: 0.0, ground: 0.0 };
+        for (x, z) in [(0.0, 0.0), (4.5, 2.0), (-4.5, -2.0), (0.0, 3.0)] {
+            // The camera looks at one spot while Hero runs ahead of it or lags behind.
+            let mut hero = Hero::new();
+            hero.teleport_to(0.0, 0.0);
+            let centre = Veil::centre(&hero);
+            let (cam, _) = crate::camera([centre.x - x, centre.y, centre.z - z], 0.0, width as f32 / height as f32);
+            let [left, bottom, w, h] = small.window(&hero, cam, width, height).expect("The small opening has a window");
+            assert!(w * h < width * height * 2 / 5, "Only a small part of the picture is drawn again: {w} x {h}");
+            let sight = (centre - cam.position).normalize();
+            let right = sight.cross(V::new(0.0, 1.0, 0.0)).normalize();
+            let up = right.cross(sight);
+            for turn in 0..32 {
+                let (sin, cos) = (turn as f32 / 32.0 * std::f32::consts::TAU).sin_cos();
+                let rim = centre + right * (cos * half_width) + up * (middle + sin * half_height);
+                // Nearer surfaces on the same line of sight share the rim.
+                for share in [1.0, 0.6] {
+                    let at = unsafe { rl::GetWorldToScreenEx(cam.position + (rim - cam.position) * share, cam, width, height) };
+                    let (x, y) = (at.x, height as f32 - at.y);
+                    let inside = x >= left as f32 && x <= (left + w) as f32 && y >= bottom as f32 && y <= (bottom + h) as f32;
+                    assert!(inside, "({x}, {y}) lies outside {left}, {bottom}, {w} x {h}");
+                }
+            }
+        }
+        let wide = Veil { wide: 0.5, ..small };
+        let (cam, _) = crate::camera([0.0; 3], 0.0, 1.6);
+        assert_eq!(wide.window(&Hero::new(), cam, width, height), None, "Behind the mountain the whole picture changes");
+    }
+
+    #[test]
+    fn the_veil_glides_between_layers_and_jumps_across_the_map() {
+        let shut = Veil { ground: 10.0, ..Default::default() };
+        let open = Veil { strength: 1.0, wide: 1.0, ground: 13.2 };
+        let mut veil = shut;
+        veil.follow(open, 0.25);
+        assert!((veil.strength - 0.25).abs() < 1e-4 && (veil.wide - 0.25).abs() < 1e-4);
+        assert!((veil.ground - 10.8).abs() < 1e-3, "One layer up it glides: {}", veil.ground);
+        for _ in 0..60 {
+            veil.follow(Veil { ground: 90.0, ..Default::default() }, 0.25);
+        }
+        assert_eq!((veil.strength, veil.wide, veil.is_open()), (0.0, 0.0, false), "It shuts completely");
+        assert_eq!(veil.ground, 90.0);
     }
 }

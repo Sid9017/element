@@ -10,15 +10,17 @@ in vec3 wave;
 in vec3 growth;
 in vec3 surfNormal;
 in float propAux;
+in float foot;
 in vec4 vLightSpace;
 
-uniform sampler2D uShadow;
+uniform WHOLE sampler2D uShadow;
 uniform sampler2D uTexMeadow;
 uniform sampler2D uTexCliff;
-uniform sampler2D uTexAlpine;
 uniform sampler2D uTexSnowIce;
 uniform sampler2D uTexWood;
 uniform sampler2D uTexStone;
+uniform sampler2D uCarpet; // the blades of the meadow as the camera sees them on level ground: height, lightness
+uniform sampler2D uPlots;  // its patches: tone, tallness, raggedness, flowers
 uniform vec4 player;
 uniform vec4 forms;
 uniform vec4 grid;
@@ -28,7 +30,6 @@ uniform vec4 camPos;
 uniform vec4 waterFlow;
 uniform vec4 uLantern0;
 uniform vec4 uLantern1;
-uniform vec4 uCutout;
 out vec4 finalColor;
 
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
@@ -51,6 +52,15 @@ vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 N, float scale) {
     return tx * w.x + ty * w.y + tz * w.z;
 }
 
+#ifdef LITE
+uniform sampler2D uNoise; // random values, one per whole number
+
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return texture(uNoise, (i + f + 0.5) / 256.0).r;
+}
+#else
 float hash(vec2 p) {
     vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
@@ -63,6 +73,7 @@ float noise(vec2 p) {
     return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x),
                mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
 }
+#endif
 
 float fbm(vec2 p) {
     return noise(p) * 0.62 + noise(p * 2.13 + vec2(3.1, 1.7)) * 0.28 + noise(p * 4.27 - vec2(1.4, 2.9)) * 0.10;
@@ -80,7 +91,7 @@ float sampleShadow(vec3 N, vec3 L) {
     }
     float ndl = max(dot(N, L), 0.0);
     float bias = max(0.0026 * (1.0 - ndl), 0.00095);
-    vec2 texel = vec2(1.55 / 2048.0);
+    vec2 texel = 1.55 / vec2(textureSize(uShadow, 0));
     const vec2 offs[9] = vec2[9](
         vec2( 0.00,  0.00),
         vec2(-0.85, -0.45), vec2( 0.85, -0.45),
@@ -105,26 +116,25 @@ float sampleShadowWater() {
     return (proj.z - 0.0022 <= unpackDepth(texture(uShadow, proj.xy))) ? 1.0 : 0.0;
 }
 
-vec3 computeLanternGlow(vec3 pos, bool isBlade, float tipFactor, float t) {
+vec3 computeLanternGlow(vec3 pos, float t) {
     if (uLantern0.w <= 0.01 && uLantern1.w <= 0.01) {
         return vec3(0.0);
     }
     vec3 glow = vec3(0.0);
     float flicker = 0.92 + 0.08 * sin(t * 5.2 + pos.x * 0.9);
-    float bladeBoost = isBlade ? mix(0.85, 2.35, smoothstep(0.15, 0.90, tipFactor)) : 1.0;
-    float reach = isBlade ? 5.2 : 4.4;
+    float reach = 4.4;
     if (uLantern0.w > 0.01) {
         float d0 = length(pos - uLantern0.xyz);
         if (d0 < reach) {
-            float g0 = exp(-d0 * (isBlade ? 0.65 : 0.88)) * (1.0 - smoothstep(0.1, reach, d0)) * uLantern0.w;
-            glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * bladeBoost * flicker);
+            float g0 = exp(-d0 * 0.88) * (1.0 - smoothstep(0.1, reach, d0)) * uLantern0.w;
+            glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * flicker);
         }
     }
     if (uLantern1.w > 0.01) {
         float d1 = length(pos - uLantern1.xyz);
         if (d1 < reach) {
-            float g1 = exp(-d1 * (isBlade ? 0.65 : 0.88)) * (1.0 - smoothstep(0.1, reach, d1)) * uLantern1.w;
-            glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * bladeBoost * flicker);
+            float g1 = exp(-d1 * 0.88) * (1.0 - smoothstep(0.1, reach, d1)) * uLantern1.w;
+            glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * flicker);
         }
     }
     return glow;
@@ -164,6 +174,9 @@ vec3 creek(vec2 p, float t, float depth) {
 
     float wob = (n1 - 0.5) * 0.055 + wave.z * 0.28;
     float edgeD = depth + wob;
+    if (edgeD < 0.0) {
+        discard; // past the shoreline
+    }
     float edgeFw = clamp(fwidth(edgeD) * 1.3, 0.010, 0.036);
     float shoreRibbon = 1.0 - smoothstep(0.014, 0.052 + edgeFw, abs(edgeD - 0.065));
     float brokenWave = smoothstep(0.38, 0.68, n2);
@@ -213,16 +226,23 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
     // High-altitude snow dusting automatically caps stone & pine props above +82m!
     float snowCap = smoothstep(80.0, 92.0, pos.y) * smoothstep(0.45, 0.82, N.y);
 
+    if (matId < -0.45) {
+        float grain = 0.90 + 0.20 * noise(pos.xz * 9.0 + pos.y * 7.0);
+        return baseCol * grain * (lightCol * mix(0.66, 1.0, clamp(aux, 0.0, 1.0)) + lanternGlow);
+    }
+
+    // Moss settles on whatever lies open to the sky, in patches, up to the snow.
+    float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
+    float mossMask = smoothstep(0.62, 0.90, N.y + (mossNoise - 0.50) * 0.42)
+                   * smoothstep(0.36, 0.78, mossNoise)
+                   * (1.0 - smoothstep(65.0, 84.0, pos.y));
+    vec3 moss = sampleDualPlanar(uTexMeadow, pos.xz * 0.22) * vec3(0.72, 0.76, 0.62);
+
     if (matId > -0.225) {
         vec3 stoneTex = sampleTriplanar(uTexStone, pos, N, 0.24);
         vec3 snowTex = sampleTriplanar(uTexSnowIce, pos, N, 0.18);
         vec3 stone = mix(stoneTex, stoneTex * baseCol * 1.42, 0.38);
-        float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
-        float mossMask = smoothstep(0.62, 0.90, N.y + (mossNoise - 0.50) * 0.42)
-                       * smoothstep(0.36, 0.78, mossNoise)
-                       * (1.0 - smoothstep(65.0, 84.0, pos.y));
-        vec3 meadowTex = sampleDualPlanar(uTexMeadow, pos.xz * 0.22);
-        stone = mix(stone, meadowTex * vec3(0.95, 1.04, 0.85), mossMask * 0.62);
+        stone = mix(stone, moss, mossMask * 0.62);
         stone = mix(stone, snowTex, snowCap * 0.94);
         float ao = mix(0.68, 1.0, clamp(aux, 0.0, 1.0));
         return stone * lightCol * ao + stone * lanternGlow;
@@ -232,6 +252,7 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
         vec3 woodTex = sampleTriplanar(uTexWood, pos, N, 0.22);
         vec3 snowTex = sampleTriplanar(uTexSnowIce, pos, N, 0.18);
         vec3 bark = mix(woodTex, woodTex * baseCol * 1.55, 0.34);
+        bark = mix(bark, moss, mossMask * 0.70);
         bark = mix(bark, snowTex, snowCap * 0.88);
         float ao = mix(0.62, 1.0, clamp(aux, 0.0, 1.0));
         return bark * lightCol * ao + bark * lanternGlow;
@@ -254,53 +275,106 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
     return col * crownAO + col * lanternGlow;
 }
 
-float foregroundLens(vec3 pos) {
-    if (uCutout.x < 0.5 || uCutout.w <= 0.004 || stream > 0.0) {
-        return 0.0;
-    }
-    vec3 heroCenter = vec3(player.x, uCutout.y, player.y);
-    vec3 toHero = heroCenter - camPos.xyz;
-    float heroDist = length(toHero);
-    vec3 rayDir = toHero / max(heroDist, 0.001);
-    vec3 toFrag = pos - camPos.xyz;
-    float along = dot(toFrag, rayDir);
-    float inFront = (1.0 - smoothstep(heroDist - 0.90, heroDist - 0.20, along)) * smoothstep(0.5, 1.8, along);
-    if (inFront <= 0.001) {
-        return 0.0;
-    }
-    float aboveBase = smoothstep(uCutout.z - 0.02, uCutout.z + 0.42, pos.y);
-    if (aboveBase <= 0.001) {
-        return 0.0;
-    }
-    vec3 camRight = normalize(cross(rayDir, vec3(0.0, 1.0, 0.0)));
-    vec3 camUp = cross(camRight, rayDir);
-    vec3 perpVec = toFrag - rayDir * along;
-    float dx = dot(perpVec, camRight);
-    float dy = dot(perpVec, camUp);
-    float ellip = length(vec2(dx / 2.35, (dy - 0.55) / 1.85));
-    float radial = 1.0 - smoothstep(0.52, 1.0, ellip);
-    float aboveHeroFeetScreen = smoothstep(-0.42, -0.05, dy);
-    return radial * aboveHeroFeetScreen * inFront * aboveBase * uCutout.w;
+// Sun and sky on level ground, slopes and cliffs.
+vec3 groundLight(vec3 N, float sunVis) {
+    float ndl = dot(N, SUN_DIR);
+    float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
+    float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
+    float alpineCool = smoothstep(72.0, 96.0, world.y);
+    vec3 shadowTint = mix(vec3(0.54, 0.66, 0.69), vec3(0.72, 0.82, 0.93), alpineCool);
+    vec3 gLight = mix(shadowTint, mix(vec3(1.01, 0.99, 0.91), vec3(1.00, 1.02, 1.05), alpineCool), lit);
+    return mix(gLight, vec3(1.06, 1.06, 1.02), topSun * 0.16);
 }
 
+// The colour of the ground, from bottom to top: the painted blades of the meadow, trodden earth on the lanes,
+// mossy strata on every slope and cliff, snow and glacial ice high up. `kind`: 0 meadow, 0.5 earth or snow, 1 rock.
+vec3 groundPaint(vec3 N, out float kind) {
+    vec2 p = world.xz;
+    // A cliff is often one row of tall triangles whose corners all lie on level ground: there the paint
+    // follows the slope of the triangle itself, or turf and earth would smear down its face.
+    vec3 face = normalize(cross(dFdx(world), dFdy(world)));
+    face = (face.y < 0.0) ? -face : face;
+    float sheer = smoothstep(0.70, 0.46, face.y);
+    float slopeY = mix(N.y, min(N.y, face.y), sheer);
+    vec3 paintN = normalize(mix(N, face, sheer));
+#ifdef BAKE
+    // The strokes of the brush are added when the painting is shown: here everything has its mean colour.
+    vec3 cliffTex = textureLod(uTexCliff, vec2(0.5), 20.0).rgb;
+    vec3 snowTex = textureLod(uTexSnowIce, vec2(0.5), 20.0).rgb;
+#else
+    vec3 cliffTex  = sampleTriplanar(uTexCliff, world, paintN, 0.14);
+    vec3 snowTex   = sampleTriplanar(uTexSnowIce, world, paintN, 0.11);
+#endif
+
+#ifdef BAKE
+    vec3 groundPig = meadowPatch(pigment, texture(uPlots, p / PLOTS).r);
+#else
+    // Each blade in the paint has the tone of the spot it roots in, like the real ones above it.
+    vec2 blade = texture(uCarpet, p / CARPET).rg;
+    vec4 plot = texture(uPlots, (p + CAMERA_SIDE * (blade.x * CARPET_HEIGHT * 1.34)) / PLOTS);
+    vec3 groundPig = meadowPatch(pigment, plot.r) * mix(0.88, 1.05, blade.x) * (0.95 + 0.09 * blade.y);
+#endif
+
+    // Trails: warm packed earth, pale and calm where feet go, darker and damp along the ragged rim of turf.
+    float worn = propAux + (texture(uPlots, p / PLOTS).b - 0.5) * 0.46 + (noise(p * 5.3 + 7.1) - 0.5) * 0.20;
+    float earthMask = smoothstep(0.38, 0.52, worn) * step(0.01, propAux) * (1.0 - smoothstep(66.0, 82.0, world.y));
+    earthMask *= smoothstep(0.52, 0.72, slopeY);
+    float grain = noise(p * 2.3) * 0.5 + noise(p * 6.1) * 0.3 + noise(p * 17.0) * 0.2;
+#ifdef BAKE
+    float brush = dot(textureLod(uTexMeadow, vec2(0.5), 20.0).rgb, vec3(0.333));
+#else
+    float brush = dot(sampleDualPlanar(uTexMeadow, p * 0.13), vec3(0.333));
+#endif
+    vec3 earth = mix(vec3(0.68, 0.52, 0.34), vec3(0.83, 0.67, 0.46), smoothstep(0.22, 0.74, grain)) * (0.80 + 0.44 * brush);
+    earth *= mix(vec3(0.64, 0.58, 0.52), vec3(1.0), smoothstep(0.44, 0.82, worn));
+    groundPig = mix(groundPig, earth, earthMask * 0.96);
+
+    // Triplanar hand-painted mossy cliff strata on EVERY slope & cliff wall (eliminates flat bare slopes!)
+    float strataNoise = noise(p * 0.35 + vec2(world.y * 0.25, -world.y * 0.18));
+    float cliffMask = smoothstep(0.82, 0.70, slopeY + (strataNoise - 0.5) * 0.08) * (1.0 - earthMask * 0.7);
+    vec3 rockTinted = mix(cliffTex, cliffTex * vec3(0.82, 0.89, 0.98), smoothstep(56.0, 88.0, world.y) * 0.52);
+    groundPig = mix(groundPig, rockTinted, cliffMask);
+
+    // High-altitude hand-painted snow blanket & pale-cyan glacial ice veins
+    float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
+    float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
+                   * smoothstep(0.42, 0.78, slopeY + (snowNoise - 0.45) * 0.25);
+    float iceVein = smoothstep(93.0, 102.0, world.y) * smoothstep(0.62, 0.86, sin(p.x * 0.22 + p.y * 0.19) * 0.5 + 0.5);
+    groundPig = mix(groundPig, snowTex, snowMask);
+    groundPig = mix(groundPig, mix(snowTex, vec3(0.74, 0.92, 0.99), 0.38), iceVein * 0.55);
+
+    kind = mix(max(earthMask * 0.5, cliffMask), 0.5, max(snowMask, iceVein));
+    return groundPig;
+}
+
+#ifdef BAKE
 void main() {
-    float lens = foregroundLens(world);
-    if (uCutout.x > 0.5 && uCutout.x < 1.5 && lens > 0.004) {
+    vec3 N = normalize(surfNormal);
+    float kind;
+    vec3 paint = groundPaint(N, kind);
+    finalColor = vec4(paint * groundLight(N, sampleShadow(N, SUN_DIR)), kind);
+}
+#else
+void main() {
+    vec3 veil = (stream > 0.0) ? vec3(0.0) : veilAt(world, foot, camPos.xyz);
+    // The GPU picks a texture's mip level from 2x2 pixel blocks. A block that has lost a pixel picks a wrong
+    // one, so pixels on the rim of the opening stay until every texture has been read.
+    float rim = 2.0 * fwidth(veil.x);
+    bool cut = veilCuts(veil.x);
+    if (cut && (veilDepthOnly() || abs(veil.x - 0.004) >= rim)) {
         discard;
     }
-    if (uCutout.x > 1.5 && lens <= 0.004) {
-        discard;
+    if (veilDepthOnly() || (veilPaints() && veil.y > 0.995)) {
+        finalColor = veilPaint(vec3(0.0), veil); // nothing or pure mist to paint
+        return;
     }
     vec2 p = world.xz;
     float t = player.w;
     vec3 color = pigment;
-    bool isProp = stream < -0.12 && stream > -0.48;
+    bool isProp = stream < -0.12;
     bool isIce = stream < -0.025 && stream > -0.08;
-    bool isBlade = stream < -0.5;
-    bool isFlower = stream < -1.25 && stream > -1.75;
-    bool isPampas = stream < -1.75;
-    vec3 N = isBlade ? vec3(0.0, 1.0, 0.0) : normalize(surfNormal);
-    vec3 lanternGlow = computeLanternGlow(world, isBlade, propAux, t);
+    vec3 N = normalize(surfNormal);
+    vec3 lanternGlow = computeLanternGlow(world, t);
 
     if (stream > 0.) {
         color = creek(p, t, stream - 1.);
@@ -308,42 +382,10 @@ void main() {
         float shadow = sampleShadow(N, SUN_DIR);
         color = shadeGouacheProp(pigment, stream, propAux, N, world, t, shadow, lanternGlow);
     } else {
-        float shadow = isBlade ? sampleShadowWater() : sampleShadow(N, SUN_DIR);
-        vec2 q = p + vec2(.08 * sin(t * .28 + p.y * 0.42), .05 * cos(t * .36 + p.x * 0.42));
-        float dapple = smoothstep(.62, .94, noise(q * .32)) * .34 * (1.0 - smoothstep(56.0, 82.0, world.y));
-        float sunVis = shadow * (1.0 - dapple * 0.52);
+        float sunVis = sampleShadow(N, SUN_DIR);
+        vec3 gLight = groundLight(N, sunVis);
 
-        float waveCrest = isBlade ? wave.x : (sin(dot(p, vec2(-0.19, -0.14)) - t * 0.14) * 0.5 + 0.5);
-        float bandMid = smoothstep(0.45, 0.85, waveCrest);
-        float bandBright = smoothstep(0.68, 0.96, waveCrest);
-
-        float ndl = dot(N, SUN_DIR);
-        float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
-        float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
-        float alpineCool = smoothstep(72.0, 96.0, world.y);
-        vec3 shadowTint = isPampas
-            ? vec3(0.54, 0.64, 0.62)
-            : mix(vec3(0.46, 0.63, 0.74), vec3(0.72, 0.82, 0.93), alpineCool);
-        vec3 gLight = mix(shadowTint, mix(vec3(1.01, 0.99, 0.91), vec3(1.00, 1.02, 1.05), alpineCool), lit);
-        gLight = mix(gLight, vec3(1.06, 1.06, 1.02), topSun * 0.16);
-
-        if (isPampas) {
-            float plume = smoothstep(0.48, 0.72, propAux);
-            vec3 baseLit = pigment * gLight * 0.95;
-            vec3 backlitGold = vec3(0.98, 0.94, 0.80) * plume * (0.03 + 0.05 * bandMid) * sunVis;
-            color = baseLit + backlitGold + pigment * lanternGlow;
-        } else if (isFlower) {
-            color = pigment * gLight + pigment * lanternGlow;
-        } else if (isBlade) {
-            float tipMask = smoothstep(0.22, 0.90, propAux);
-            float rootAO = mix(0.92, 1.02, propAux);
-            vec3 baseEmerald = pigment * gLight * rootAO;
-            vec3 celMidCol = mix(baseEmerald, vec3(0.46, 0.78, 0.32), 0.28);
-            vec3 celCrestCol = mix(baseEmerald, vec3(0.58, 0.84, 0.38), 0.30);
-            vec3 windLit = mix(baseEmerald, celMidCol, bandMid * tipMask * sunVis * 0.28);
-            windLit = mix(windLit, celCrestCol, bandBright * tipMask * sunVis * 0.20);
-            color = windLit + pigment * lanternGlow;
-        } else if (isIce) {
+        if (isIce) {
             // WPE GlazeIce: hand-painted matte-gouache glacial ice strokes + crisp translucent rim!
             vec3 V = normalize(camPos.xyz - world);
             float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
@@ -351,42 +393,9 @@ void main() {
             vec3 iceCol = mix(iceTex * vec3(0.84, 0.98, 1.04), vec3(0.72, 0.92, 0.99), 0.26);
             color = iceCol * gLight + vec3(0.24, 0.36, 0.42) * fresnel * sunVis + iceCol * lanternGlow;
         } else {
-            // Full Hand-Painted Matte-Gouache Triplanar Terrain:
-            //   - Flat valley/forest -> hand-painted meadow turf (`uTexMeadow`)
-            //   - Alpine Gold Ridge (56..86m) & NW Silvergrass -> hand-painted golden highland turf (`uTexAlpine`)
-            //   - EVERY sloped hillside & cliff bank (N.y < 0.90) -> full triplanar layered mossy cliff strata (`uTexCliff`)!
-            //   - High-altitude snow/ice (>= 80m) -> hand-painted snowdrifts & glacial ice (`uTexSnowIce`)!
-            vec3 meadowTex = sampleDualPlanar(uTexMeadow, p * 0.13);
-            vec3 alpineTex = sampleDualPlanar(uTexAlpine, p * 0.13);
-            vec3 cliffTex  = sampleTriplanar(uTexCliff, world, N, 0.14);
-            vec3 snowTex   = sampleTriplanar(uTexSnowIce, world, N, 0.11);
-
-            float nwGold = smoothstep(-18.0, -48.0, world.x) * smoothstep(-36.0, -68.0, world.z) * (1.0 - smoothstep(26.0, 38.0, world.y));
-            float alpineBand = max(smoothstep(48.0, 62.0, world.y), nwGold * 0.62);
-            float mistCool = smoothstep(22.0, 34.0, world.y) * (1.0 - smoothstep(50.0, 62.0, world.y));
-            vec3 flatTex = mix(meadowTex, alpineTex, alpineBand);
-            flatTex = mix(flatTex, flatTex * vec3(0.78, 0.92, 0.88), mistCool * 0.45);
-            // Gently harmonize painted texture with biome & dirt-path vertex color while preserving full brushstroke detail!
-            vec3 groundPig = mix(flatTex, flatTex * (pigment * 1.48 + vec3(0.18)), 0.36);
-
-            // Triplanar hand-painted mossy cliff strata on EVERY slope & cliff wall (eliminates flat bare slopes!)
-            float strataNoise = noise(p * 0.35 + vec2(world.y * 0.25, -world.y * 0.18));
-            float cliffMask = smoothstep(0.92, 0.68, N.y + (strataNoise - 0.5) * 0.08);
-            vec3 rockTinted = mix(cliffTex, cliffTex * vec3(0.82, 0.89, 0.98), smoothstep(56.0, 88.0, world.y) * 0.52);
-            groundPig = mix(groundPig, rockTinted, cliffMask);
-
-            // High-altitude hand-painted snow blanket & pale-cyan glacial ice veins
-            float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
-            float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
-                           * smoothstep(0.42, 0.78, N.y + (snowNoise - 0.45) * 0.25);
-            float iceVein = smoothstep(93.0, 102.0, world.y) * smoothstep(0.62, 0.86, sin(p.x * 0.22 + p.y * 0.19) * 0.5 + 0.5);
-            groundPig = mix(groundPig, snowTex, snowMask);
-            groundPig = mix(groundPig, mix(snowTex, vec3(0.74, 0.92, 0.99), 0.38), iceVein * 0.55);
-
-            vec3 baseGround = groundPig * gLight;
-            float flatGrass = smoothstep(0.84, 0.96, N.y) * (1.0 - snowMask) * (1.0 - smoothstep(50.0, 68.0, world.y));
-            vec3 subtleWave = mix(baseGround, baseGround * vec3(1.06, 1.12, 0.96), bandMid * flatGrass * sunVis * 0.22);
-            color = subtleWave + groundPig * lanternGlow;
+            float kind;
+            vec3 groundPig = groundPaint(N, kind);
+            color = groundPig * gLight + groundPig * lanternGlow;
         }
     }
 
@@ -396,8 +405,7 @@ void main() {
         }
         if (growth.x > 0.005 || growth.y > 0.005) {
             float ash = noise(p * 3.8) * .75 + noise(p * 8.5) * .25;
-            float fibre = isBlade ? .50 + .6 * pigment.g : 1.0;
-            color = mix(color, (vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash) * fibre, smoothstep(.0, .91, growth.x));
+            color = mix(color, vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash, smoothstep(.0, .91, growth.x));
             float ember = smoothstep(.40, .98, growth.y) * (.22 + .78 * ash);
             ember += smoothstep(.12, .6, growth.y) * smoothstep(.56, .84, ash) * growth.x;
             color += vec3(1., .20, .025) * ember;
@@ -411,6 +419,7 @@ void main() {
     vec2 offset = delta - vec2(.41, .24) * (r + h);
     float hShadow = 1. - smoothstep(.57, 1.18 + h * .3, length(offset * vec2(.88, 1.)) / r);
     float occlude = max(contact * .82, hShadow * .58 / (1. + .65 * h)) * (1. - smoothstep(.35, .7, world.y - grid.w - h));
+    occlude *= 1. - smoothstep(.9, 1.8, grid.w - world.y); // nothing of it on what lies deep below a bridge
     if (stream > 0.) {
         occlude *= (1.0 - mergeInfo.x * 0.97);
     }
@@ -425,6 +434,9 @@ void main() {
     float haze = smoothstep(58.0, 230.0, distFromTarget) * 0.40;
     vec3 mistCol = mix(vec3(0.70, 0.87, 0.86), vec3(0.80, 0.90, 0.96), smoothstep(45.0, 100.0, world.y));
     color = mix(color, mistCol, haze);
-    float outAlpha = (uCutout.x > 1.5) ? mix(1.0, 0.24, lens) : 1.0;
-    finalColor = vec4(color, outAlpha);
+    if (cut) {
+        discard;
+    }
+    finalColor = veilPaint(color, veil);
 }
+#endif

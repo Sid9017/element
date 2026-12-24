@@ -16,6 +16,7 @@
 //!     Emits A's exit FX + smooth convex cross-fade into B with B's arrival burst (never snaps).
 
 use super::{
+    flat,
     garden::rgb,
     scene::{scene, WATER_LEVEL},
     sim::{Form, SCALE},
@@ -780,9 +781,7 @@ impl MorphFx {
                     let fade = (1. - ((u - 0.55) / 0.45).clamp(0., 1.)).powf(1.25);
                     let r = p.r0 + (p.r1 - p.r0) * u;
                     let col = rgb(0x4dd6f8).alpha(fade * 0.88);
-                    unsafe {
-                        rl::DrawSphereEx(V::new(p.x, p.y, p.z), r, 8, 10, col);
-                    }
+                    flat::ball(V::new(p.x, p.y, p.z), r, col);
                 }
                 _ => {}
             }
@@ -806,28 +805,22 @@ impl MorphFx {
                     let fade = (1. - smoothstep(u)).powf(1.15);
                     let r = p.r0 + (p.r1 - p.r0) * smoothstep(u);
                     // Velvety 2-layer popcorn puff sphere
-                    unsafe {
-                        rl::DrawSphereEx(pos, r, 10, 12, rgb(0xdaf5ec).alpha(fade * 0.45));
-                        rl::DrawSphereEx(pos, r * 0.68, 10, 12, rgb(0xf6fffd).alpha(fade * 0.72));
-                    }
+                    flat::ball(pos, r, rgb(0xdaf5ec).alpha(fade * 0.45));
+                    flat::ball(pos, r * 0.68, rgb(0xf6fffd).alpha(fade * 0.72));
                 }
                 MorphParticleKind::Smoke => {
                     let fade_in = (u / 0.14).min(1.);
                     let fade_out = (1. - u).powf(1.45);
                     let fade = fade_in * fade_out;
                     let r = p.r0 + (p.r1 - p.r0) * (1. - (1. - u).powi(2));
-                    unsafe {
-                        rl::DrawSphereEx(pos, r, 10, 12, rgb(0x6b717c).alpha(fade * 0.36));
-                        rl::DrawSphereEx(pos, r * 0.65, 10, 12, rgb(0x888f9c).alpha(fade * 0.54));
-                    }
+                    flat::ball(pos, r, rgb(0x6b717c).alpha(fade * 0.36));
+                    flat::ball(pos, r * 0.65, rgb(0x888f9c).alpha(fade * 0.54));
                 }
                 MorphParticleKind::Dust => {
                     let fade = (1. - smoothstep(u)).powf(1.25);
                     let r = p.r0 + (p.r1 - p.r0) * smoothstep(u);
-                    unsafe {
-                        rl::DrawSphereEx(pos, r, 10, 12, rgb(0xc9b8a4).alpha(fade * 0.44));
-                        rl::DrawSphereEx(pos, r * 0.62, 10, 12, rgb(0xe4d6c4).alpha(fade * 0.54));
-                    }
+                    flat::ball(pos, r, rgb(0xc9b8a4).alpha(fade * 0.44));
+                    flat::ball(pos, r * 0.62, rgb(0xe4d6c4).alpha(fade * 0.54));
                 }
                 _ => {}
             }

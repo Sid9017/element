@@ -3,20 +3,23 @@
 //! - Frameless screen top-right hand-painted watercolor water-droplet counter (`x/15`, hidden at 0,
 //!   zero background box, zero `DrawText`, hand-brushed calligraphy digits & glowing watercolor orbs)
 //! - Hand-painted organic storybook cloud speech bubbles (`💧`) above nearby unbloomed Burr-Buds
-//! - Hand-painted sumi-ink stone seals for `A`/`B` interactive prompts and Pause overlay
+//! - Key prompts (`prompts.rs`): a row of paper key caps at the bottom right and a paper slip above
+//!   whatever Hero can use, each key with a pictogram of what it does
+//! - Hand-painted sumi-ink stone seal while paused
 //! - Hand-painted deckled parchment botanical valley map for Stone Lantern fast travel
 use super::{
+    assets::Pictures,
     garden::rgb,
     scene::LANTERN_COUNT,
     sim::{Form, Hero, FORMS, SCALE},
-    story::{InteractivePrompt, PromptKey, Story, MAP_FOG_H, MAP_FOG_LEN, MAP_FOG_W, MAP_LANTERN_UV},
+    prompts::Prompts,
+    story::{InteractivePrompt, Story, MAP_FOG_H, MAP_FOG_LEN, MAP_FOG_W, MAP_LANTERN_UV},
     world_spec::{SPRITE_GOAL, SPRITE_TOTAL},
 };
 use raylib_sys::{self as rl, Camera3D, Color, Matrix, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 use std::ffi::{CStr, CString};
-use std::path::PathBuf;
 
 const MAP_FOG_VS: &str = r#"
 in vec3 vertexPosition;
@@ -75,53 +78,6 @@ void main() {
     finalColor = vec4(finalRgb, mapCol.a);
 }
 "#;
-
-fn find_ui_asset(rel: &str) -> Option<PathBuf> {
-    let p = PathBuf::from(rel);
-    if p.exists() {
-        return Some(p);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        for anc in exe.ancestors().take(5) {
-            let cand = anc.join(rel);
-            if cand.exists() {
-                return Some(cand);
-            }
-        }
-    }
-    None
-}
-
-fn load_ui_tex_wrap(rel: &str, repeat: bool) -> Texture2D {
-    if let Some(path) = find_ui_asset(rel) {
-        if let Ok(cpath) = CString::new(path.to_string_lossy().as_ref()) {
-            unsafe {
-                let tex = rl::LoadTexture(cpath.as_ptr());
-                if tex.id > 0 {
-                    rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
-                    let wrap = if repeat {
-                        rl::TextureWrap::TEXTURE_WRAP_REPEAT
-                    } else {
-                        rl::TextureWrap::TEXTURE_WRAP_CLAMP
-                    };
-                    rl::SetTextureWrap(tex, wrap as i32);
-                    return tex;
-                }
-            }
-        }
-    }
-    Texture2D {
-        id: 0,
-        width: 0,
-        height: 0,
-        mipmaps: 0,
-        format: 0,
-    }
-}
-
-fn load_ui_tex(rel: &str) -> Texture2D {
-    load_ui_tex_wrap(rel, false)
-}
 
 fn compile_map_fog_shader() -> rl::Shader {
     let header = if cfg!(any(feature = "gizlet-os", target_os = "emscripten")) {
@@ -206,8 +162,7 @@ pub struct HudAssets {
     pub lantern_unlit: Texture2D,
     pub lantern_hub: Texture2D,
     pub cursor_ring: Texture2D,
-    pub prompt_a: Texture2D,
-    pub prompt_b: Texture2D,
+    pub keys: Texture2D,
     pub pause_seal: Texture2D,
     pub jump_bead: Texture2D,
     pub digits: [Texture2D; 10],
@@ -217,32 +172,53 @@ pub struct HudAssets {
 
 impl HudAssets {
     pub fn load() -> Self {
-        let digits = std::array::from_fn(|d| load_ui_tex(&format!("assets/ui/digit_{d}.png")));
+        const DIGITS: [&str; 10] = [
+            "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
+            "ui/digit_5.png", "ui/digit_6.png", "ui/digit_7.png", "ui/digit_8.png", "ui/digit_9.png",
+        ];
+        const PICTURES: [&str; 15] = [
+            "ui/ch1_fast_travel_map.png",
+            "ui/map_fog_clouds.png",
+            "ui/hud_droplet.png",
+            "ui/hud_droplet_gold.png",
+            "ui/hud_droplet_empty.png",
+            "ui/bud_speech_bubble.png",
+            "ui/map_lantern_lit.png",
+            "ui/map_lantern_unlit.png",
+            "ui/map_lantern_hub.png",
+            "ui/map_cursor_ring.png",
+            "ui/hud_keys.png",
+            "ui/hud_pause_seal.png",
+            "ui/hud_jump_bead.png",
+            "ui/digit_slash.png",
+            "ui/hud_flying_orb.png",
+        ];
+        let mut art = Pictures::read(&[&DIGITS[..], &PICTURES].concat());
+        let digits = DIGITS.map(|name| art.texture(name, false, false));
         let sh_fog = compile_map_fog_shader();
         let mut mat_map_fog = unsafe { rl::LoadMaterialDefault() };
         mat_map_fog.shader = sh_fog;
         Self {
-            map_scroll: load_ui_tex("assets/ui/ch1_fast_travel_map.png"),
-            fog_clouds: load_ui_tex_wrap("assets/ui/map_fog_clouds.png", true),
+            map_scroll: art.texture("ui/ch1_fast_travel_map.png", false, false),
+            fog_clouds: art.texture("ui/map_fog_clouds.png", true, false),
             fog_mask: create_fog_mask_texture(),
             mat_map_fog,
             map_quad: build_unit_quad(),
             uploaded_fog_version: Cell::new(0),
-            droplet: load_ui_tex("assets/ui/hud_droplet.png"),
-            droplet_gold: load_ui_tex("assets/ui/hud_droplet_gold.png"),
-            droplet_empty: load_ui_tex("assets/ui/hud_droplet_empty.png"),
-            bud_bubble: load_ui_tex("assets/ui/bud_speech_bubble.png"),
-            lantern_lit: load_ui_tex("assets/ui/map_lantern_lit.png"),
-            lantern_unlit: load_ui_tex("assets/ui/map_lantern_unlit.png"),
-            lantern_hub: load_ui_tex("assets/ui/map_lantern_hub.png"),
-            cursor_ring: load_ui_tex("assets/ui/map_cursor_ring.png"),
-            prompt_a: load_ui_tex("assets/ui/hud_prompt_a.png"),
-            prompt_b: load_ui_tex("assets/ui/hud_prompt_b.png"),
-            pause_seal: load_ui_tex("assets/ui/hud_pause_seal.png"),
-            jump_bead: load_ui_tex("assets/ui/hud_jump_bead.png"),
+            droplet: art.texture("ui/hud_droplet.png", false, false),
+            droplet_gold: art.texture("ui/hud_droplet_gold.png", false, false),
+            droplet_empty: art.texture("ui/hud_droplet_empty.png", false, false),
+            bud_bubble: art.texture("ui/bud_speech_bubble.png", false, false),
+            lantern_lit: art.texture("ui/map_lantern_lit.png", false, false),
+            lantern_unlit: art.texture("ui/map_lantern_unlit.png", false, false),
+            lantern_hub: art.texture("ui/map_lantern_hub.png", false, false),
+            cursor_ring: art.texture("ui/map_cursor_ring.png", false, false),
+            keys: art.texture("ui/hud_keys.png", false, true),
+            pause_seal: art.texture("ui/hud_pause_seal.png", false, false),
+            jump_bead: art.texture("ui/hud_jump_bead.png", false, false),
             digits,
-            digit_slash: load_ui_tex("assets/ui/digit_slash.png"),
-            flying_orb: load_ui_tex("assets/ui/hud_flying_orb.png"),
+            digit_slash: art.texture("ui/digit_slash.png", false, false),
+            flying_orb: art.texture("ui/hud_flying_orb.png", false, false),
         }
     }
 }
@@ -270,8 +246,7 @@ impl Drop for HudAssets {
         unload(self.lantern_unlit);
         unload(self.lantern_hub);
         unload(self.cursor_ring);
-        unload(self.prompt_a);
-        unload(self.prompt_b);
+        unload(self.keys);
         unload(self.pause_seal);
         unload(self.jump_bead);
         for d in self.digits {
@@ -418,7 +393,12 @@ fn unlock_pop(u: f32) -> f32 {
     }
 }
 
-pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+/// Key prompts grow a little on the few lines of a handheld, so that their letters stay readable.
+fn prompt_size(lines: f32) -> f32 {
+    (900.0 / lines).clamp(1.0, 1.22)
+}
+
+pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
     // Let the illustrated botanical parchment map own the full viewport cleanly while open!
     if story.fast_travel_open {
         return;
@@ -512,9 +492,10 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, cam: Camera3D, w: f3
     }
     draw_bud_droplet_bubbles(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
     if story.prompt.alpha > 0.01 {
-        draw_interact_prompt(story.prompt, assets, cam, w / scale, h / scale, dpi_scale / scale);
+        draw_interact_prompt(story.prompt, assets, prompts, prompt_size(h), cam, w / scale, h / scale, dpi_scale / scale);
     }
     draw_top_right_droplet_hud(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
+    prompts.draw_row(assets.keys, w / scale, h / scale, prompt_size(h));
     unsafe {
         rl::EndMode2D();
     }
@@ -741,10 +722,12 @@ fn draw_bud_droplet_bubbles(
     }
 }
 
-/// Hand-painted sumi-ink stone seal (`A` / `B`) smoothly fading above interactive objects.
+/// The paper slip with the key and what it does, fading in above something Hero can use.
 fn draw_interact_prompt(
     prompt: InteractivePrompt,
     assets: &HudAssets,
+    prompts: &Prompts,
+    size: f32,
     cam: Camera3D,
     vw: f32,
     vh: f32,
@@ -757,17 +740,9 @@ fn draw_interact_prompt(
     }
     let anchor = V::new(prompt.world_pos[0], prompt.world_pos[1], prompt.world_pos[2]);
     let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
-    let s = 0.88 + 0.12 * a;
-    let sz = 44.0 * s;
-    let cx = (screen.x * to_hud).clamp(sz * 0.6 + 12.0, vw - sz * 0.6 - 12.0);
-    let cy = (screen.y * to_hud + (1.0 - a) * 6.0).clamp(sz * 0.6 + 12.0, vh - sz * 0.6 - 12.0);
-    let c = P::new(cx, cy);
-    let tex = match prompt.key {
-        PromptKey::A => assets.prompt_a,
-        PromptKey::B => assets.prompt_b,
-    };
-    draw_tex_centered(tex, c + P::new(1.5, 2.2), sz, sz, 0.0, Color::new(8, 12, 18, (a * 88.0) as u8));
-    draw_tex_centered(tex, c, sz, sz, 0.0, Color::new(255, 255, 255, (a * 255.0) as u8));
+    let cx = (screen.x * to_hud).clamp(70.0, vw - 70.0);
+    let cy = (screen.y * to_hud + (1.0 - a) * 6.0).clamp(40.0, vh - 40.0);
+    prompts.draw_slip(assets.keys, prompt.act, P::new(cx, cy), (0.88 + 0.12 * a) * size, a);
 }
 
 fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
@@ -831,7 +806,7 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
 /// Hand-painted illustrated matte-gouache parchment map for Stone Lantern fast travel!
 /// Zero geometric boxes/lines/dots: real botanical scroll illustration + hand-painted lantern badges,
 /// rotating gold calligraphy selection halo, and 15 miniature hand-painted water droplets along the bottom!
-pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h: f32) {
+pub fn draw_fast_travel(story: &Story, assets: &HudAssets, prompts: &Prompts, time: f32, w: f32, h: f32) {
     if !story.fast_travel_open {
         return;
     }
@@ -1004,6 +979,7 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, time: f32, w: f32, h:
         draw_tex_centered(tex, p + P::new(1.0, 1.5), sz, sz, 0.0, Color::new(24, 28, 32, 65));
         draw_tex_centered(tex, p, sz, sz, 0.0, tint);
     }
+    prompts.draw_row(assets.keys, sw, sh_v, prompt_size(h));
 
     unsafe {
         rl::EndMode2D();
