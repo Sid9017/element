@@ -62,8 +62,8 @@ actions = { zh-CN = "在山谷草地与浅溪中移动" }
 
 [[controls]]
 button = "a"
-action = "Jump, double jump, Jump-Bump enemies, ascend in Wind form, or confirm fast-travel"
-actions = { zh-CN = "跳跃 / 二段跳 / 跳顶自然敌人 / 风态上升 / 确认石灯传送" }
+action = "Jump, double jump, light lanterns, work levers, confirm"
+actions = { zh-CN = "跳跃 / 二段跳 / 跳顶敌人 / 点亮石灯 / 撬动机关 / 打开地图 / 确认" }
 
 [[controls]]
 button = "b"
@@ -74,11 +74,6 @@ actions = { zh-CN = "退回原初黑质形态 / 关闭石灯传送" }
 button = "x"
 action = "Toggle close-up camera"
 actions = { zh-CN = "切换近景视角" }
-
-[[controls]]
-button = "y"
-action = "Summon wayfinding breeze or open Stone Lantern fast-travel"
-actions = { zh-CN = "呼唤引路风丝 / 开启石灯传送" }
 
 [[controls]]
 button = "l"

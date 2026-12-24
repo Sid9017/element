@@ -40,4 +40,5 @@ binary=element
 [ "$target" != x86_64-pc-windows-msvc ] || binary=element.exe
 cp "target/$target/release/$binary" "$out/bin/$binary"
 cp LICENSE "$out/licenses/element-MIT.txt"
+"$python" scripts/assets.py "$out"
 "$python" scripts/pack.py "$out" "$target"
