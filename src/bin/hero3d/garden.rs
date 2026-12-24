@@ -506,6 +506,14 @@ impl Garden {
         }
         needed.sort_unstable_by_key(|t| t.0);
 
+        if !jobs::THREADS && self.chunks.is_empty() {
+            // Without other cores each chunk holds up the picture, so all that is near gets ready before the first one.
+            let drafts = jobs::all(needed.len(), |k| draft_chunk(needed[k].1, needed[k].2, unlocked_mask));
+            for (&(_, kx, kz), draft) in needed.iter().zip(drafts) {
+                self.chunks.insert((kx, kz), draft.upload(self.frame_tick));
+            }
+        }
+
         let mut urgent = Vec::new();
         for (_, kx, kz) in needed {
             let key = (kx, kz);

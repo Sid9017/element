@@ -8,7 +8,7 @@ Open [一碗春水 · the interactive valley atlas](docs/spring.html) locally to
 
 ### 一碗春水 · story film
 
-Run `./scripts/dev.sh run -- --film` to play all 22 shots in sequence. The 100-second film runs independently of the interactive playground. Space or P pauses and resumes. O restarts. A silent machine can still play the picture. The [early animatic](docs/animatic.html) remains a reference for the original shot plan.
+Run `./scripts/dev.sh run -- --film` to play all 22 shots in sequence. The 100-second film runs independently of the interactive playground. Space or P pauses and resumes. O restarts. A silent machine can still play the picture. The browser build leaves the film out. The [early animatic](docs/animatic.html) remains a reference for the original shot plan.
 
 To export the film on a desktop with OpenGL and FFmpeg, run `./scripts/render-spring.sh` with an optional output directory. It exports a stereo score and a 1920 × 816 H.264 film at 24 fps. For individual stills, use `./scripts/dev.sh run -- --film --stills DIRECTORY 14.7 69.5 77.5` with an existing directory and timestamps in seconds.
 
@@ -31,6 +31,8 @@ Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a determin
 
 On Gizlet OS the valley is drawn in a light tier made for the Mali-G31 of the R36S family. It lowers the sharpness of the 3D picture, or goes down to an even 30 fps, when frames come late. `ELEMENT_QUALITY=lite` shows this tier on a desktop. It writes its frame rate to the console every ten seconds in lines that begin with `pace:`; Gizlet OS lists them under Wi-Fi Access → Logs.
 
+In a browser the game needs WebGL 2. Phones, tablets and computers with a slow graphics chip get the light tier there, all others the full one: the page tries the chip while it loads. `?quality=lite` or `?quality=full` behind the address of the page picks a tier. In both tiers the picture gets less sharp, or goes down to 30 fps, when frames come late, and the console of the browser shows the `pace:` lines.
+
 ## Development
 
 ```bash
@@ -41,15 +43,16 @@ On Gizlet OS the valley is drawn in a light tier made for the Mali-G31 of the R3
 ./scripts/dev.sh build                      # Release build
 ./scripts/dev.sh package                    # Package for Gizlet OS
 ./scripts/dev.sh package aarch64-apple-darwin  # Package for macOS Apple Silicon
-./scripts/dev.sh web                        # Build dist/web/ for gizlet.io
+./scripts/dev.sh web                        # Build dist/web/ for gizlet.io (needs Emscripten 7.0.1 and cwebp)
 ./scripts/dev.sh shots                      # Regenerate store/ captures
 ```
 
 ## Key Files
 
-- `src/bin/hero3d/` — 3D Elements engine: movement simulation (`sim.rs`), multi-stage morph transitions & 3D FX (`morph.rs`), deformable character & shaders (`actor.rs`, `actor.vert`, `actor.frag`), world map and walkable lanes (`world_spec.rs`, `valley_paths.rs`), terrain & props (`scene.rs`, `garden.rs`, `shrine.rs`, `gouache.rs`, `glb.rs`, `water_fx.rs`), the meadow (`meadow.rs`) and how its grass gives way (`tread.rs`), what stands beside the lanes (`verges.rs`, `verge_shapes.rs`), the see-through opening shared by all world shaders (`veil.glsl`), the camera that draws back behind the east mountain (`view.rs`) and the mist that fills the cut there (`mist.rs`), the light tier for handhelds (`quality.rs`, `lite.rs`, `pace.rs`), encounters & Jump-Bump system (`encounters.rs`) with the rolling boulder (`boulder.rs`) and the hide-and-seek wisp (`wisp.rs`), whole-chapter play-through tests (`play_tests.rs`), Chapter 1 story & Stone Lantern fast travel (`story.rs`), 2D field physics (`physics.rs`), dry-brush & Wind stamina HUD (`hud.rs`), wordless button prompts (`prompts.rs`), and story film (`cinema/`)
+- `src/bin/hero3d/` — 3D Elements engine: movement simulation (`sim.rs`), multi-stage morph transitions & 3D FX (`morph.rs`), deformable character & shaders (`actor.rs`, `actor.vert`, `actor.frag`), world map and walkable lanes (`world_spec.rs`, `valley_paths.rs`), terrain & props (`scene.rs`, `garden.rs`, `shrine.rs`, `gouache.rs`, `glb.rs`, `water_fx.rs`), the meadow (`meadow.rs`) and how its grass gives way (`tread.rs`), what stands beside the lanes (`verges.rs`, `verge_shapes.rs`), the see-through opening shared by all world shaders (`veil.glsl`), the camera that draws back behind the east mountain (`view.rs`) and the mist that fills the cut there (`mist.rs`), the light tier for handhelds and slow browsers (`quality.rs`, `lite.rs`, `pace.rs`), encounters & Jump-Bump system (`encounters.rs`) with the rolling boulder (`boulder.rs`) and the hide-and-seek wisp (`wisp.rs`), whole-chapter play-through tests (`play_tests.rs`), Chapter 1 story & Stone Lantern fast travel (`story.rs`), 2D field physics (`physics.rs`), dry-brush & Wind stamina HUD (`hud.rs`), wordless button prompts (`prompts.rs`), what the web page does for the game (`page.rs`), and story film (`cinema/`)
 - `src/sound.rs` — Procedural 44.1 kHz stereo synthesized audio feedback, valley ambience, and optional seamless `.ogg` BGM streaming (`--bgm` / `ELEMENT_BGM`)
-- `scripts/assets.py` — Picks what goes into a package: textures, HUD pictures and props, with the props' colours at half size
+- `scripts/assets.py` — Picks what goes into a package: textures, HUD pictures and props, with the props' colours at half size. For the web package (`--web`) the pictures become WebP, and everything goes into one file, `assets.data`
+- `web/` — The page around the browser build: `player.js` downloads the program and `assets.data` and fills a drop of water to show how far it is, `library.js` has what `page.rs` and `save.rs` call, and `handheld.js` & `handheld.css` draw a handheld with touch controls around the picture
 - `src/save.rs` — Atomic checkpoint persistence for lit Stone Lanterns, collected pebbles, and chapter completion
 - `src/input.rs` — `gizlet-device-input` integration
 - `assets/audio/ch1/` & `tools/audio/` — 8 pure-acoustic (zero-strings, zero-winds) seamless-loop Chapter 1 BGM `.ogg` candidates, track catalog, Lyria 4 generation script, and 6 s spectral-matched loop processor
