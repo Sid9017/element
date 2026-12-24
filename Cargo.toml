@@ -22,6 +22,13 @@ gizlet-os = ["raylib-sys/nobuild", "gizlet-device-input/evdev"]
 raylib-sys = "6.0"
 gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.4.2", features = ["raylib"] }
 
+# Reads the pictures of the web package, which are WebP.
+[target.'cfg(target_os = "emscripten")'.dependencies]
+image-webp = "0.2"
+
+[dev-dependencies]
+image-webp = "0.2"
+
 [profile.release]
 lto = "thin"
 strip = true

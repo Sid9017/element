@@ -6,7 +6,23 @@
 <link rel="stylesheet" href="./handheld.css">
 <main class="handheld">
   <section class="bezel" aria-label="Game screen">
-    <div class="screen"><canvas id="canvas" width="1024" height="576" tabindex="0" aria-label="Elements"></canvas><p id="status" role="status">Loading…</p></div>
+    <div class="screen">
+      <canvas id="canvas" width="1024" height="576" tabindex="0" aria-label="Elements"></canvas>
+      <div id="loading" role="progressbar" aria-label="Loading" data-bytes="DOWNLOADS">
+        <svg viewBox="0 0 96 120" aria-hidden="true">
+          <clipPath id="drop"><path d="M48 6C44 22 12 50 12 78a36 36 0 0 0 72 0C84 50 52 22 48 6Z"/></clipPath>
+          <g clip-path="url(#drop)">
+            <path class="empty" d="M0 0H96V120H0Z"/>
+            <g class="level"><path class="water" d="M-96 0q24-7 48 0t48 0 48 0 48 0V120H-96Z"/></g>
+          </g>
+          <path class="edge" d="M48 6C44 22 12 50 12 78a36 36 0 0 0 72 0C84 50 52 22 48 6Z"/>
+          <path class="shine" d="M27 66C23 74 23 85 29 93"/>
+        </svg>
+      </div>
+      <button id="retry" type="button" aria-label="Try again" hidden>
+        <svg viewBox="0 0 96 96" aria-hidden="true"><path d="M74 34A32 32 0 1 0 80 48M76 14V36H54"/></svg>
+      </button>
+    </div>
   </section>
   <div class="grip left" role="group" aria-label="Left game controls">
     <button class="shoulder" data-button="l">L</button>

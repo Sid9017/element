@@ -7,6 +7,9 @@ pub fn lite() -> bool {
     *LITE.get_or_init(|| match std::env::var("ELEMENT_QUALITY").as_deref() {
         Ok("lite") => true,
         Ok("full") => false,
+        #[cfg(target_os = "emscripten")]
+        _ => super::page::lite(),
+        #[cfg(not(target_os = "emscripten"))]
         _ => cfg!(feature = "gizlet-os"),
     })
 }

@@ -138,6 +138,7 @@ impl Triangles {
         &self.roots
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn flat(&mut self, points: &[Vector3], color: Color) {
         for &p in points {
             self.vertex(p, color, [0., 0.]);
@@ -295,6 +296,7 @@ impl Material {
     }
 
     /// Material map 2 holds the painted scenery, owned by the film material.
+    #[cfg(not(target_os = "emscripten"))]
     pub fn with_horizon(self, png: &[u8]) -> Self {
         unsafe {
             let image = rl::LoadImageFromMemory(c".png".as_ptr(), png.as_ptr(), png.len() as i32);
@@ -365,6 +367,7 @@ impl Material {
 
     // Render targets are borrowed for one draw. The material still owns
     // only the original albedo texture when it is dropped.
+    #[cfg(not(target_os = "emscripten"))]
     pub fn sample(&mut self, mesh: &Mesh, texture: rl::Texture2D) {
         unsafe {
             let map = self.raw.maps;
@@ -375,6 +378,7 @@ impl Material {
         }
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn with_reflections(&mut self, mesh: &Mesh, shadow: rl::Texture2D, reflection: rl::Texture2D) {
         unsafe {
             let map = self.raw.maps.add(1);

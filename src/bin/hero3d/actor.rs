@@ -32,6 +32,7 @@ impl Actor {
         }
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn film(&self, pose: &super::cinema::Ink, cam: &super::cinema::Camera, shadow: bool, t: f32) {
         let p = pose.base;
         let view = cam.position - cam.target;
