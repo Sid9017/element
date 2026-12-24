@@ -1,13 +1,282 @@
-//! Dynamic dry-brush ink HUD: starts short with only Origin Black, smoothly extends
-//! its brush stroke and blooms each newly unlocked element icon (no red tassel, zero text).
+//! Hand-Painted Matte-Gouache Storybook HUD & Illustrated Fast-Travel Valley Map:
+//! - Dynamic dry-brush ink element bar + hand-painted golden jump beads
+//! - Frameless screen top-right hand-painted watercolor water-droplet counter (`x/15`, hidden at 0,
+//!   zero background box, zero `DrawText`, hand-brushed calligraphy digits & glowing watercolor orbs)
+//! - Hand-painted organic storybook cloud speech bubbles (`💧`) above nearby unbloomed Burr-Buds
+//! - Key prompts (`prompts.rs`): a row of paper key caps at the bottom right and a paper slip above
+//!   whatever Hero can use, each key with a pictogram of what it does
+//! - Hand-painted sumi-ink stone seal while paused
+//! - Hand-painted deckled parchment botanical valley map for Stone Lantern fast travel
 use super::{
+    assets::Pictures,
     garden::rgb,
-    scene::{LANTERN_COUNT, LANTERN_POS},
+    scene::LANTERN_COUNT,
     sim::{Form, Hero, FORMS, SCALE},
-    story::Story,
+    prompts::Prompts,
+    story::{InteractivePrompt, Story, MAP_FOG_H, MAP_FOG_LEN, MAP_FOG_W, MAP_LANTERN_UV},
+    world_spec::{SPRITE_GOAL, SPRITE_TOTAL},
 };
-use raylib_sys::{self as rl, Camera3D, Color, Vector2 as P, Vector3 as V};
-use std::f32::consts::TAU;
+use raylib_sys::{self as rl, Camera3D, Color, Matrix, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
+use std::cell::Cell;
+use std::f32::consts::{PI, TAU};
+use std::ffi::{CStr, CString};
+
+const MAP_FOG_VS: &str = r#"
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+uniform vec4 uRect; // x0, y0 (left, top NDC), x1, y1 (right, bottom NDC)
+out vec2 vUv;
+void main() {
+    vUv = vertexTexCoord;
+    float nx = mix(uRect.x, uRect.z, vertexPosition.x);
+    float ny = mix(uRect.y, uRect.w, vertexPosition.y);
+    gl_Position = vec4(nx, ny, 0.0, 1.0);
+}
+"#;
+
+const MAP_FOG_FS: &str = r#"
+in vec2 vUv;
+uniform sampler2D uMapTex;    // slot 0: Illustrated deckled parchment map (RGBA)
+uniform sampler2D uFogClouds; // slot 1: Seamless hand-painted swirling parchment mist clouds (RGB)
+uniform sampler2D uFogMask;   // slot 2: Live 32x18 exploration visibility mask (R: 0=fog, 1=revealed)
+uniform vec4 uTime;           // x = elapsed seconds
+out vec4 finalColor;
+
+void main() {
+    vec4 mapCol = texture(uMapTex, vUv);
+    if (mapCol.a <= 0.01) {
+        discard;
+    }
+
+    // Two gentle parallax-drifting layers of hand-painted antique parchment mist clouds!
+    float t = uTime.x;
+    vec2 uv1 = vUv * vec2(2.45, 1.48) + vec2(t * 0.0085, -t * 0.0032);
+    vec2 uv2 = vUv * vec2(3.75, 2.30) - vec2(t * 0.0055,  t * 0.0024) + vec2(0.41, 0.63);
+    vec3 cloudA = texture(uFogClouds, uv1).rgb;
+    vec3 cloudB = texture(uFogClouds, uv2).rgb;
+    vec3 cloudCol = mix(cloudA, cloudB, 0.28);
+
+    // Organic cloud-billow edge perturbation so fog parts along curling hand-drawn cloud contours (zero geometric circles!)
+    float puff = smoothstep(0.60, 0.90, dot(cloudA, vec3(0.30, 0.50, 0.20)));
+    float puff2 = smoothstep(0.55, 0.88, dot(cloudB, vec3(0.30, 0.50, 0.20)));
+    float cloudNoise = puff * 0.68 + puff2 * 0.32;
+
+    float rawVis = texture(uFogMask, vUv).r;
+    // Keep the outer deckled parchment paper frame (~4.5% rim) naturally blended into warm aged paper
+    vec2 edgeDist = min(vUv, 1.0 - vUv);
+    float innerMap = smoothstep(0.025, 0.068, min(edgeDist.x * 1.45, edgeDist.y));
+
+    float organicVis = smoothstep(0.20, 0.82, rawVis + (cloudNoise - 0.50) * 0.34);
+    float fogAmt = (1.0 - organicVis) * innerMap;
+
+    // Soft warm sunlit clearing rim where mist parts over newly discovered lands
+    float rim = smoothstep(0.06, 0.44, fogAmt) * (1.0 - smoothstep(0.44, 0.92, fogAmt));
+    vec3 mistEdge = vec3(0.97, 0.93, 0.82) * rim * 0.18;
+    vec3 veiledCloud = cloudCol * vec3(0.95, 0.94, 0.90);
+    vec3 finalRgb = mix(mapCol.rgb, veiledCloud, fogAmt * 0.97) + mistEdge;
+
+    finalColor = vec4(finalRgb, mapCol.a);
+}
+"#;
+
+fn compile_map_fog_shader() -> rl::Shader {
+    let header = if cfg!(any(feature = "gizlet-os", target_os = "emscripten")) {
+        "#version 300 es\nprecision highp float;\n"
+    } else {
+        "#version 330\n"
+    };
+    let vs = CString::new(format!("{header}{MAP_FOG_VS}")).unwrap();
+    let fs = CString::new(format!("{header}{MAP_FOG_FS}")).unwrap();
+    unsafe { rl::LoadShaderFromMemory(vs.as_ptr(), fs.as_ptr()) }
+}
+
+fn build_unit_quad() -> rl::Mesh {
+    let mut verts: [f32; 18] = [
+        0.0, 0.0, 0.0,  1.0, 0.0, 0.0,  1.0, 1.0, 0.0,
+        0.0, 0.0, 0.0,  1.0, 1.0, 0.0,  0.0, 1.0, 0.0,
+    ];
+    let mut uvs: [f32; 12] = [
+        0.0, 0.0,  1.0, 0.0,  1.0, 1.0,
+        0.0, 0.0,  1.0, 1.0,  0.0, 1.0,
+    ];
+    let mut mesh = rl::Mesh {
+        vertexCount: 6,
+        triangleCount: 2,
+        vertices: verts.as_mut_ptr(),
+        texcoords: uvs.as_mut_ptr(),
+        ..Default::default()
+    };
+    unsafe { rl::UploadMesh(&mut mesh, false) };
+    mesh.vertices = std::ptr::null_mut();
+    mesh.texcoords = std::ptr::null_mut();
+    mesh
+}
+
+fn bind_hud_tex_slot(sh: rl::Shader, name: &CStr, slot: i32, tex_id: u32) {
+    unsafe {
+        let loc = rl::GetShaderLocation(sh, name.as_ptr());
+        if loc >= 0 {
+            rl::rlActiveTextureSlot(slot);
+            rl::rlEnableTexture(tex_id);
+            rl::SetShaderValue(
+                sh,
+                loc,
+                (&slot as *const i32).cast(),
+                rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32,
+            );
+            rl::rlActiveTextureSlot(0);
+        }
+    }
+}
+
+fn create_fog_mask_texture() -> Texture2D {
+    let mut zeros = vec![0u8; MAP_FOG_LEN * 4];
+    unsafe {
+        let tex = rl::LoadTextureFromImage(rl::Image {
+            width: MAP_FOG_W as i32,
+            height: MAP_FOG_H as i32,
+            mipmaps: 1,
+            data: zeros.as_mut_ptr().cast(),
+            format: rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32,
+        });
+        if tex.id > 0 {
+            rl::SetTextureFilter(tex, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+            rl::SetTextureWrap(tex, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+        }
+        tex
+    }
+}
+
+pub struct HudAssets {
+    pub map_scroll: Texture2D,
+    pub fog_clouds: Texture2D,
+    pub fog_mask: Texture2D,
+    pub mat_map_fog: rl::Material,
+    pub map_quad: rl::Mesh,
+    uploaded_fog_version: Cell<u64>,
+    pub droplet: Texture2D,
+    pub droplet_gold: Texture2D,
+    pub droplet_empty: Texture2D,
+    pub bud_bubble: Texture2D,
+    pub lantern_lit: Texture2D,
+    pub lantern_unlit: Texture2D,
+    pub lantern_hub: Texture2D,
+    pub cursor_ring: Texture2D,
+    pub keys: Texture2D,
+    pub pause_seal: Texture2D,
+    pub jump_bead: Texture2D,
+    pub digits: [Texture2D; 10],
+    pub digit_slash: Texture2D,
+    pub flying_orb: Texture2D,
+}
+
+impl HudAssets {
+    pub fn load() -> Self {
+        const DIGITS: [&str; 10] = [
+            "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
+            "ui/digit_5.png", "ui/digit_6.png", "ui/digit_7.png", "ui/digit_8.png", "ui/digit_9.png",
+        ];
+        const PICTURES: [&str; 15] = [
+            "ui/ch1_fast_travel_map.png",
+            "ui/map_fog_clouds.png",
+            "ui/hud_droplet.png",
+            "ui/hud_droplet_gold.png",
+            "ui/hud_droplet_empty.png",
+            "ui/bud_speech_bubble.png",
+            "ui/map_lantern_lit.png",
+            "ui/map_lantern_unlit.png",
+            "ui/map_lantern_hub.png",
+            "ui/map_cursor_ring.png",
+            "ui/hud_keys.png",
+            "ui/hud_pause_seal.png",
+            "ui/hud_jump_bead.png",
+            "ui/digit_slash.png",
+            "ui/hud_flying_orb.png",
+        ];
+        let mut art = Pictures::read(&[&DIGITS[..], &PICTURES].concat());
+        let digits = DIGITS.map(|name| art.texture(name, false, false));
+        let sh_fog = compile_map_fog_shader();
+        let mut mat_map_fog = unsafe { rl::LoadMaterialDefault() };
+        mat_map_fog.shader = sh_fog;
+        Self {
+            map_scroll: art.texture("ui/ch1_fast_travel_map.png", false, false),
+            fog_clouds: art.texture("ui/map_fog_clouds.png", true, false),
+            fog_mask: create_fog_mask_texture(),
+            mat_map_fog,
+            map_quad: build_unit_quad(),
+            uploaded_fog_version: Cell::new(0),
+            droplet: art.texture("ui/hud_droplet.png", false, false),
+            droplet_gold: art.texture("ui/hud_droplet_gold.png", false, false),
+            droplet_empty: art.texture("ui/hud_droplet_empty.png", false, false),
+            bud_bubble: art.texture("ui/bud_speech_bubble.png", false, false),
+            lantern_lit: art.texture("ui/map_lantern_lit.png", false, false),
+            lantern_unlit: art.texture("ui/map_lantern_unlit.png", false, false),
+            lantern_hub: art.texture("ui/map_lantern_hub.png", false, false),
+            cursor_ring: art.texture("ui/map_cursor_ring.png", false, false),
+            keys: art.texture("ui/hud_keys.png", false, true),
+            pause_seal: art.texture("ui/hud_pause_seal.png", false, false),
+            jump_bead: art.texture("ui/hud_jump_bead.png", false, false),
+            digits,
+            digit_slash: art.texture("ui/digit_slash.png", false, false),
+            flying_orb: art.texture("ui/hud_flying_orb.png", false, false),
+        }
+    }
+}
+
+impl Drop for HudAssets {
+    fn drop(&mut self) {
+        let unload = |t: Texture2D| {
+            if t.id > 0 {
+                unsafe { rl::UnloadTexture(t) };
+            }
+        };
+        unload(self.map_scroll);
+        unload(self.fog_clouds);
+        unload(self.fog_mask);
+        unsafe {
+            (*self.mat_map_fog.maps).texture.id = rl::rlGetTextureIdDefault();
+            rl::UnloadMaterial(self.mat_map_fog);
+            rl::UnloadMesh(self.map_quad);
+        }
+        unload(self.droplet);
+        unload(self.droplet_gold);
+        unload(self.droplet_empty);
+        unload(self.bud_bubble);
+        unload(self.lantern_lit);
+        unload(self.lantern_unlit);
+        unload(self.lantern_hub);
+        unload(self.cursor_ring);
+        unload(self.keys);
+        unload(self.pause_seal);
+        unload(self.jump_bead);
+        for d in self.digits {
+            unload(d);
+        }
+        unload(self.digit_slash);
+        unload(self.flying_orb);
+    }
+}
+
+fn draw_tex_centered(tex: Texture2D, center: P, w: f32, h: f32, rot_deg: f32, tint: Color) {
+    if tex.id == 0 || w <= 0.2 || h <= 0.2 || tint.a == 0 {
+        return;
+    }
+    let src = Rectangle {
+        x: 0.0,
+        y: 0.0,
+        width: tex.width as f32,
+        height: tex.height as f32,
+    };
+    let dst = Rectangle {
+        x: center.x,
+        y: center.y,
+        width: w,
+        height: h,
+    };
+    unsafe {
+        rl::DrawTexturePro(tex, src, dst, P::new(w * 0.5, h * 0.5), rot_deg, tint);
+    }
+}
 
 fn circle(center: P, radius: f32, c: Color) {
     unsafe {
@@ -31,6 +300,7 @@ fn diamond(p: P, r: f32, c: Color) {
     tri(p - x, p - y, p + x, c);
     tri(p - x, p + y, p + x, c);
 }
+
 fn glyph(p: P, size: f32, form: Form, c: Color) {
     if size < 0.5 {
         return;
@@ -99,7 +369,6 @@ fn brush(span: f32) {
         let alpha = if y.abs() < 22. { 0.91 } else { 0.4 + jitter * 0.18 };
         line(a, b, 1.45, ink.alpha(alpha));
     }
-    // Crisp feathered dry-brush bristle tips on the extending right edge!
     for i in 0..13 {
         let t = i as f32;
         let y = 34. + t * 3.31;
@@ -124,7 +393,16 @@ fn unlock_pop(u: f32) -> f32 {
     }
 }
 
-pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+/// Key prompts grow a little on the few lines of a handheld, so that their letters stay readable.
+fn prompt_size(lines: f32) -> f32 {
+    (900.0 / lines).clamp(1.0, 1.22)
+}
+
+pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+    // Let the illustrated botanical parchment map own the full viewport cleanly while open!
+    if story.fast_travel_open {
+        return;
+    }
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let gold = rgb(0xffdc93);
     let ivory = rgb(0xfffae4);
@@ -138,20 +416,25 @@ pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
     let span = hero.hud_brush_span.clamp(1.0, 5.0);
     brush(span);
 
-    // Two jump charges on a fine gold cord below the dry-brush ink stroke (zero red tassel).
+    // Two hand-painted golden diamond jump beads strung on a fine dry-brush cord below the ink stroke.
     let cord_end = (104. + (span - 1.0) * 14.).min(138.);
     line(P::new(34., 96.), P::new(cord_end, 96.), 2., ink);
     line(P::new(34., 96.), P::new(cord_end, 96.), 1., gold);
     for i in 0..2 {
-        let p = P::new(56. + i as f32 * 20., 96.);
-        diamond(p, 9., ink);
-        diamond(p, 6.2, gold);
-        diamond(p, 4.5, if hero.jumps > i { ivory } else { ink });
+        let p = P::new(56. + i as f32 * 22., 96.);
+        let charged = hero.jumps > i;
+        let tint = if charged {
+            Color::WHITE
+        } else {
+            Color::new(52, 66, 80, 185)
+        };
+        draw_tex_centered(assets.jump_bead, p + P::new(1.0, 1.5), 18.0, 22.0, 0.0, Color::new(10, 18, 28, 95));
+        draw_tex_centered(assets.jump_bead, p, 18.0, 22.0, 0.0, tint);
     }
-    diamond(P::new(cord_end + 1., 96.), 2.5, gold);
+    diamond(P::new(cord_end + 1., 96.), 2.2, gold);
 
     let unlocked = hero.unlocked_forms.clamp(1, 5);
-    let unlock_t = hero.hud_unlock_timer; // 0 = idle, 0.001..0.75 = active reveal animation
+    let unlock_t = hero.hud_unlock_timer;
     let colors = [ivory, rgb(0x79deff), rgb(0x98ebc7), rgb(0xff7756), rgb(0xf4bc6d)];
 
     for (i, form) in FORMS.into_iter().enumerate().take(unlocked) {
@@ -163,7 +446,6 @@ pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
         };
         let p = P::new(54. + i as f32 * 49., 55.);
 
-        // Separator gold diamond fades in smoothly as the brush extends past it.
         if i > 0 {
             let sep_a = if is_newest {
                 ((unlock_t - 0.10) / 0.22).clamp(0., 1.)
@@ -175,59 +457,292 @@ pub fn draw(hero: &Hero, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
             }
         }
 
-        // Golden unlock bloom ripple & soft ivory flash on the newly revealed skill!
         if is_newest && reveal_u > 0. && reveal_u < 1. {
-            let rip_r = 10. + reveal_u * 29.;
-            let rip_a = (1. - reveal_u) * 0.85;
-            unsafe {
-                rl::DrawRing(p, rip_r - 2.4, rip_r, 0., 360., 48, gold.alpha(rip_a));
-            }
-            if reveal_u < 0.45 {
-                let flash_a = (1. - reveal_u / 0.45) * 0.55;
-                circle(p, 18. * (0.6 + reveal_u), ivory.alpha(flash_a));
-            }
+            let rip_s = 32. + reveal_u * 48.;
+            let rip_a = ((1. - reveal_u) * 215.0) as u8;
+            draw_tex_centered(assets.cursor_ring, p, rip_s, rip_s, reveal_u * 45.0, Color::new(255, 226, 156, rip_a));
         }
 
         let active = hero.form == form;
         if active {
             let radius = 28.5 + hero.turn * 4.;
             circle(p, radius + 2., ink);
-            let edge = |t: f32| {
-                let (s, c) = (TAU * t - 0.85).sin_cos();
-                p + P::new(c, s) * (radius + 0.52 * (TAU * t * 5.).sin())
-            };
-            for j in 0..97 {
-                let t = j as f32 / 100.;
-                line(edge(t), edge(t + 0.01), 0.76 + 3.6 * (1. - t), gold);
-            }
-            unsafe {
-                rl::DrawRing(p, 22.2, 23., 0., 360., 64, ivory.alpha(0.6));
-            }
-            diamond(p - P::new(0., radius), 3.5, ivory);
+            draw_tex_centered(assets.cursor_ring, p, radius * 2.18, radius * 2.18, hero.time * 8.0, Color::WHITE);
+            diamond(p - P::new(0., radius), 3.2, ivory);
         }
 
         let pop = if is_newest { unlock_pop(reveal_u) } else { 1.0 };
         let base_sz = if active { 16.5 } else { 12.8 };
-        glyph(p, base_sz * pop, form, colors[i].alpha(reveal_u.min(1.)));
+        if form == Form::Water && assets.droplet.id > 0 {
+            let ds = base_sz * 2.25 * pop;
+            draw_tex_centered(assets.droplet, p, ds, ds, 0.0, Color::new(255, 255, 255, (reveal_u.min(1.) * 255.0) as u8));
+        } else {
+            glyph(p, base_sz * pop, form, colors[i].alpha(reveal_u.min(1.)));
+        }
     }
 
     if hero.paused {
         let center = P::new(w / (2. * scale), h / (2. * scale));
-        circle(center, 43., ink.alpha(0.88));
-        unsafe {
-            rl::DrawRing(center, 39., 41., 0., 360., 72, gold);
-        }
-        for x in [-8., 8.] {
-            line(center + P::new(x, -14.), center + P::new(x, 14.), 7., ivory);
-        }
+        draw_tex_centered(assets.pause_seal, center + P::new(2.0, 4.0), 96.0, 96.0, 0.0, Color::new(10, 16, 24, 95));
+        draw_tex_centered(assets.pause_seal, center, 96.0, 96.0, 0.0, Color::WHITE);
     }
-    // BotW-inspired flat frameless circular Wind stamina countdown ring floating beside the 3D hero!
+
     if hero.wind_ring_alpha > 0.01 {
         draw_wind_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
     }
+    draw_bud_droplet_bubbles(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
+    if story.prompt.alpha > 0.01 {
+        draw_interact_prompt(story.prompt, assets, prompts, prompt_size(h), cam, w / scale, h / scale, dpi_scale / scale);
+    }
+    draw_top_right_droplet_hud(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
+    prompts.draw_row(assets.keys, w / scale, h / scale, prompt_size(h));
     unsafe {
         rl::EndMode2D();
     }
+}
+
+/// Draw hand-brushed storybook calligraphy numeral string (`"0".."15"`, `"/15"`) with soft ink drop-shadow.
+fn draw_brush_digits(
+    assets: &HudAssets,
+    mut pos_x: f32,
+    center_y: f32,
+    text: &str,
+    height: f32,
+    tint: Color,
+    shadow_alpha: f32,
+) -> f32 {
+    let start_x = pos_x;
+    let sh_col = Color::new(10, 18, 28, (shadow_alpha * 150.0) as u8);
+    let sh_off = P::new(1.8, 2.2);
+    for ch in text.chars() {
+        let (tex, w_ratio, adv_ratio) = match ch {
+            '0'..='9' => {
+                let d = (ch as u8 - b'0') as usize;
+                let (wr, ar) = if d == 1 { (0.60, 0.50) } else { (0.76, 0.64) };
+                (assets.digits[d], wr, ar)
+            }
+            '/' => (assets.digit_slash, 0.56, 0.44),
+            _ => continue,
+        };
+        let gw = height * w_ratio;
+        let adv = height * adv_ratio;
+        let c = P::new(pos_x + adv * 0.5, center_y);
+        draw_tex_centered(tex, c + sh_off, gw, height, 0.0, sh_col);
+        draw_tex_centered(tex, c, gw, height, 0.0, tint);
+        pos_x += adv;
+    }
+    pos_x - start_x
+}
+
+/// Screen top-right frameless hand-painted matte-gouache water-droplet counter (`💧 x/15`, hidden at 0,
+/// zero background box, zero geometric piecing) + hand-painted flying watercolor spirit light orbs!
+fn draw_top_right_droplet_hud(
+    hero: &Hero,
+    story: &Story,
+    assets: &HudAssets,
+    cam: Camera3D,
+    vw: f32,
+    vh: f32,
+    to_hud: f32,
+) {
+    let hd = &story.hud_droplet;
+    if hd.visible_alpha <= 0.004 && hd.flying.is_empty() {
+        return;
+    }
+
+    let icon_pos = P::new(vw - 128.0, 50.0);
+    let a = hd.visible_alpha.clamp(0.0, 1.0);
+    let smooth_a = a * a * (3.0 - 2.0 * a);
+    let count = hd.displayed_count.min(SPRITE_TOTAL);
+    let goal_met = count >= SPRITE_GOAL;
+    let all_found = count >= SPRITE_TOTAL;
+
+    // 1. Hand-painted glowing watercolor water-spirit orbs arcing along quadratic Bézier curves to `icon_pos`
+    for orb in &hd.flying {
+        let start_s = unsafe {
+            rl::GetWorldToScreen(
+                V::new(orb.start_world[0], orb.start_world[1] + 0.55, orb.start_world[2]),
+                cam,
+            )
+        };
+        let p0 = P::new(
+            (start_s.x * to_hud).clamp(24.0, vw - 24.0),
+            (start_s.y * to_hud).clamp(24.0, vh - 24.0),
+        );
+        let p2 = icon_pos;
+        let mid = (p0 + p2) * 0.5;
+        let p1 = P::new(
+            (mid.x - 54.0).clamp(32.0, vw - 32.0),
+            (mid.y - 108.0).clamp(18.0, vh - 32.0),
+        );
+        let bez = |t: f32| -> P {
+            let u = t.clamp(0.0, 1.0);
+            let e = if u < 0.5 {
+                2.0 * u * u
+            } else {
+                1.0 - (-2.0 * u + 2.0).powi(2) * 0.5
+            };
+            let inv = 1.0 - e;
+            p0 * (inv * inv) + p1 * (2.0 * inv * e) + p2 * (e * e)
+        };
+        let tint_base = if orb.gold_crown { rgb(0xffe89a) } else { Color::WHITE };
+        for k in (1..=4).rev() {
+            let kt = orb.t - k as f32 * 0.045;
+            if kt > 0.0 && kt < 1.0 {
+                let kp = bez(kt);
+                let ka = (1.0 - k as f32 * 0.21).max(0.14)
+                    * (1.0 - (orb.t - 0.86).max(0.0) * 4.5).clamp(0.0, 1.0);
+                let sz = 28.0 - k as f32 * 4.2;
+                draw_tex_centered(
+                    assets.flying_orb,
+                    kp,
+                    sz,
+                    sz,
+                    (hero.time * 120.0 + k as f32 * 28.0) % 360.0,
+                    Color::new(tint_base.r, tint_base.g, tint_base.b, (ka * 215.0) as u8),
+                );
+            }
+        }
+        let cur = bez(orb.t);
+        let next = bez((orb.t + 0.02).min(1.0));
+        let rot = (next.y - cur.y).atan2(next.x - cur.x).to_degrees() + 90.0;
+        draw_tex_centered(assets.flying_orb, cur, 44.0, 44.0, rot, tint_base);
+    }
+
+    if smooth_a <= 0.005 {
+        return;
+    }
+
+    // 2. Hand-painted brush water-ripple ring expanding cleanly on every droplet impact
+    if hd.ripple_age < 0.99 {
+        let sz = 36.0 + hd.ripple_age * 54.0;
+        let ra = ((1.0 - hd.ripple_age).powi(2) * smooth_a * 220.0) as u8;
+        let rc = if all_found {
+            Color::new(255, 224, 130, ra)
+        } else {
+            Color::new(118, 240, 255, ra)
+        };
+        draw_tex_centered(assets.cursor_ring, icon_pos, sz, sz, hd.ripple_age * 55.0, rc);
+    }
+
+    // 3. Hand-painted matte-gouache water-droplet sprite with organic squash-and-stretch bounce
+    let b = hd.icon_bounce;
+    let osc = (b * PI * 2.2).sin() * b;
+    let sx = 1.0 + 0.24 * osc;
+    let sy = 1.0 - 0.16 * osc + 0.14 * b;
+    let drop_tex = if all_found { assets.droplet_gold } else { assets.droplet };
+    let base_w = if all_found { 44.0 } else { 40.0 };
+    let base_h = if all_found { 44.0 } else { 40.0 };
+    let sh_a = (smooth_a * 110.0) as u8;
+    draw_tex_centered(
+        drop_tex,
+        icon_pos + P::new(1.8, 2.6),
+        base_w * sx,
+        base_h * sy,
+        0.0,
+        Color::new(10, 20, 30, sh_a),
+    );
+    draw_tex_centered(
+        drop_tex,
+        icon_pos,
+        base_w * sx,
+        base_h * sy,
+        0.0,
+        Color::new(255, 255, 255, (smooth_a * 255.0) as u8),
+    );
+
+    // 4. Hand-brushed storybook calligraphy digits `x/15` (completely frameless, zero background box!)
+    let num_bump = hd.num_bump;
+    let num_h = 30.0 * (1.0 + num_bump * 0.20);
+    let num_cy = icon_pos.y + 1.0 - num_bump * 4.5;
+    let num_str = count.to_string();
+    let num_col = if all_found {
+        rgb(0xffe79c).alpha(smooth_a)
+    } else if goal_met || num_bump > 0.15 {
+        rgb(0x9cf5ff).alpha(smooth_a)
+    } else {
+        Color::new(255, 251, 238, (smooth_a * 255.0) as u8)
+    };
+    let mut cur_x = icon_pos.x + 21.0;
+    let adv_num = draw_brush_digits(assets, cur_x, num_cy, &num_str, num_h, num_col, smooth_a);
+    cur_x += adv_num + 1.0;
+
+    let denom_str = format!("/{}", SPRITE_TOTAL);
+    let denom_col = Color::new(236, 246, 252, (smooth_a * 220.0) as u8);
+    draw_brush_digits(assets, cur_x, icon_pos.y + 2.5, &denom_str, 24.0, denom_col, smooth_a * 0.88);
+}
+
+/// Hand-painted organic storybook cloud speech bubble with watercolor water droplet (`💧`)
+/// hovering smoothly above nearby unbloomed Burr-Buds!
+fn draw_bud_droplet_bubbles(
+    hero: &Hero,
+    story: &Story,
+    assets: &HudAssets,
+    cam: Camera3D,
+    vw: f32,
+    vh: f32,
+    to_hud: f32,
+) {
+    for (i, bud) in story.encounters.burr_buds.iter().enumerate().take(2) {
+        if story.encounters.bud_bloomed[i] {
+            continue;
+        }
+        let raw = story.encounters.bud_near_hero[i].clamp(0.0, 1.0);
+        if raw <= 0.01 {
+            continue;
+        }
+        let a = raw * raw * (3.0 - 2.0 * raw);
+        let anchor = V::new(bud.x, bud.y + 1.08, bud.z);
+        let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
+        let bob = (hero.time * 3.6 + i as f32 * 1.4).sin() * 2.8;
+        let pulse = 1.0 + 0.03 * (hero.time * 4.5 + i as f32).sin();
+        let s = (0.84 + 0.16 * a) * pulse;
+        let bw = 64.0 * s;
+        let bh = 55.0 * s;
+        let cx = (screen.x * to_hud).clamp(bw * 0.55 + 10.0, vw - bw * 0.55 - 10.0);
+        let cy = (screen.y * to_hud - 28.0 * s + bob + (1.0 - a) * 8.0)
+            .clamp(bh * 0.55 + 10.0, vh - bh - 14.0);
+        let c = P::new(cx, cy);
+        draw_tex_centered(
+            assets.bud_bubble,
+            c + P::new(1.5, 2.6),
+            bw,
+            bh,
+            0.0,
+            Color::new(12, 22, 30, (a * 82.0) as u8),
+        );
+        draw_tex_centered(
+            assets.bud_bubble,
+            c,
+            bw,
+            bh,
+            0.0,
+            Color::new(255, 255, 255, (a * 255.0) as u8),
+        );
+    }
+}
+
+/// The paper slip with the key and what it does, fading in above something Hero can use.
+fn draw_interact_prompt(
+    prompt: InteractivePrompt,
+    assets: &HudAssets,
+    prompts: &Prompts,
+    size: f32,
+    cam: Camera3D,
+    vw: f32,
+    vh: f32,
+    to_hud: f32,
+) {
+    let raw = prompt.alpha.clamp(0.0, 1.0);
+    let a = raw * raw * (3.0 - 2.0 * raw);
+    if a < 0.005 {
+        return;
+    }
+    let anchor = V::new(prompt.world_pos[0], prompt.world_pos[1], prompt.world_pos[2]);
+    let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
+    let cx = (screen.x * to_hud).clamp(70.0, vw - 70.0);
+    let cy = (screen.y * to_hud + (1.0 - a) * 6.0).clamp(40.0, vh - 40.0);
+    prompts.draw_slip(assets.keys, prompt.act, P::new(cx, cy), (0.88 + 0.12 * a) * size, a);
 }
 
 fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
@@ -252,7 +767,6 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
     let low = frac < 0.28;
 
     unsafe {
-        // 1. Pure flat translucent backing track (zero borders, zero bevels)
         rl::DrawRing(
             center,
             r_inner,
@@ -262,7 +776,6 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
             48,
             Color::new(14, 20, 28, (alpha * 78.) as u8),
         );
-        // 2. Lagging drain slice showing active countdown decay
         if tail > frac + 0.004 && frac > 0.005 {
             let a0 = -90. + frac * 360.;
             let a1 = -90. + tail * 360.;
@@ -273,7 +786,6 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
             };
             rl::DrawRing(center, r_inner, r_outer, a0, a1, 32, drain_col);
         }
-        // 3. Solid flat active arc: matte charcoal-black -> pulsing vivid red below 28%
         if frac > 0.004 {
             let active_col = if low {
                 let pulse = 0.5 + 0.5 * (hero.time * 11.).sin();
@@ -291,95 +803,183 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
     }
 }
 
-/// Zero-text ink-vein Stone Lantern Fast-Travel Map overlay (drawn only while player interacts with a lit lantern).
-pub fn draw_fast_travel(story: &Story, w: f32, h: f32) {
+/// Hand-painted illustrated matte-gouache parchment map for Stone Lantern fast travel!
+/// Zero geometric boxes/lines/dots: real botanical scroll illustration + hand-painted lantern badges,
+/// rotating gold calligraphy selection halo, and 15 miniature hand-painted water droplets along the bottom!
+pub fn draw_fast_travel(story: &Story, assets: &HudAssets, prompts: &Prompts, time: f32, w: f32, h: f32) {
     if !story.fast_travel_open {
         return;
     }
     let scale = (h / 720.).min(w / 765.).max(0.46);
-    let ink = rgb(0x14202c);
-    let gold = rgb(0xffdc93);
-    let amber = rgb(0xf5b942);
-    let ivory = rgb(0xfffae4);
-    let dim = rgb(0x55646c);
     let sw = w / scale;
-    let sh = h / scale;
+    let sh_v = h / scale;
     let cx = sw * 0.5;
-    let cy = sh * 0.5;
-    let map_w = 520.0_f32;
-    let map_h = 340.0_f32;
+    let cy = sh_v * 0.5;
+
+    // Fit 16:9 deckled parchment scroll generously inside viewport with breathing room
+    let max_w = sw * 0.88;
+    let max_h = sh_v * 0.84;
+    let aspect = 16.0 / 9.0;
+    let (map_w, map_h) = if max_w / max_h > aspect {
+        (max_h * aspect, max_h)
+    } else {
+        (max_w, max_w / aspect)
+    };
+    let map_left = cx - map_w * 0.5;
+    let map_top = cy - map_h * 0.5 - 8.0;
 
     unsafe {
         rl::BeginMode2D(rl::Camera2D {
             zoom: scale,
             ..Default::default()
         });
-        rl::DrawRectangle(0, 0, sw as i32 + 2, sh as i32 + 2, ink.alpha(0.68));
-        rl::DrawRectangleRounded(
-            rl::Rectangle {
-                x: cx - map_w * 0.5 - 26.,
-                y: cy - map_h * 0.5 - 26.,
-                width: map_w + 52.,
-                height: map_h + 52.,
-            },
-            0.08,
-            12,
-            ink.alpha(0.92),
-        );
+        rl::DrawRectangle(0, 0, sw as i32 + 2, sh_v as i32 + 2, Color::new(14, 24, 34, 152));
     }
 
-    // Project 8 winding lantern world coordinates cleanly onto the zero-text ink vein card!
-    let to_pt = |(lx, lz): (f32, f32)| -> P {
-        let u = (lx + 50.0) / 110.0;
-        let v = (lz + 60.0) / 110.0;
-        P::new(
-            cx - map_w * 0.45 + u.clamp(0.0, 1.0) * map_w * 0.90,
-            cy - map_h * 0.42 + v.clamp(0.0, 1.0) * map_h * 0.84,
-        )
-    };
-
-    for i in 0..LANTERN_COUNT - 1 {
-        let a = to_pt(LANTERN_POS[i]);
-        let b = to_pt(LANTERN_POS[i + 1]);
-        let col = if story.lanterns_lit[i] && story.lanterns_lit[i + 1] {
-            gold.alpha(0.75)
-        } else {
-            dim.alpha(0.45)
-        };
-        line(a, b, 3.2, col);
+    // 1. Hand-painted botanical parchment scroll map veiled with live drifting hand-painted Fog of War!
+    let map_center = P::new(cx, map_top + map_h * 0.5);
+    draw_tex_centered(
+        assets.map_scroll,
+        map_center + P::new(4.0, 8.0),
+        map_w,
+        map_h,
+        0.0,
+        Color::new(12, 18, 26, 115),
+    );
+    // Sync GPU exploration fog mask (`RGBA`) only when exploration changes
+    if assets.fog_mask.id > 0 && assets.uploaded_fog_version.get() != story.map_fog_version {
+        let mut rgba = [0u8; MAP_FOG_LEN * 4];
+        for (i, &v) in story.map_fog.iter().enumerate() {
+            let k = i * 4;
+            rgba[k] = v;
+            rgba[k + 1] = v;
+            rgba[k + 2] = v;
+            rgba[k + 3] = 255;
+        }
+        unsafe {
+            rl::UpdateTexture(assets.fog_mask, rgba.as_ptr().cast());
+        }
+        assets.uploaded_fog_version.set(story.map_fog_version);
+    }
+    let sh = assets.mat_map_fog.shader;
+    let use_fog_shader = sh.id > 0
+        && assets.fog_clouds.id > 0
+        && assets.fog_mask.id > 0
+        && assets.map_scroll.id > 0
+        && sh.id != unsafe { rl::rlGetShaderIdDefault() };
+    if use_fog_shader {
+        // Compute exact NDC screen rect `[left, top, right, bottom]` matching virtual `(map_left, map_top, map_w, map_h)`!
+        let ndc_x0 = (map_left / sw) * 2.0 - 1.0;
+        let ndc_x1 = ((map_left + map_w) / sw) * 2.0 - 1.0;
+        let ndc_y0 = 1.0 - (map_top / sh_v) * 2.0;
+        let ndc_y1 = 1.0 - ((map_top + map_h) / sh_v) * 2.0;
+        let rect_v = [ndc_x0, ndc_y0, ndc_x1, ndc_y1];
+        let time_v = [time, 0.0_f32, 0.0, 0.0];
+        unsafe {
+            rl::rlDrawRenderBatchActive();
+            rl::rlDisableDepthTest();
+            rl::rlDisableBackfaceCulling();
+            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            rl::rlEnableShader(sh.id);
+            let loc_rect = rl::GetShaderLocation(sh, c"uRect".as_ptr());
+            if loc_rect >= 0 {
+                rl::SetShaderValue(sh, loc_rect, rect_v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
+            }
+            let loc_time = rl::GetShaderLocation(sh, c"uTime".as_ptr());
+            if loc_time >= 0 {
+                rl::SetShaderValue(sh, loc_time, time_v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
+            }
+            bind_hud_tex_slot(sh, c"uMapTex", 0, assets.map_scroll.id);
+            bind_hud_tex_slot(sh, c"uFogClouds", 1, assets.fog_clouds.id);
+            bind_hud_tex_slot(sh, c"uFogMask", 2, assets.fog_mask.id);
+            (*assets.mat_map_fog.maps).texture.id = assets.map_scroll.id;
+            rl::DrawMesh(assets.map_quad, assets.mat_map_fog, Matrix::identity());
+            (*assets.mat_map_fog.maps).texture.id = rl::rlGetTextureIdDefault();
+            rl::rlDrawRenderBatchActive();
+            rl::EndBlendMode();
+        }
+    } else {
+        draw_tex_centered(assets.map_scroll, map_center, map_w, map_h, 0.0, Color::WHITE);
     }
 
+    // 2. All 5 Stone Lantern waypoints positioned right on their illustrated landmarks on the parchment!
+    //    Unlit lanterns buried in unexplored fog stay hidden under the mist until discovered!
     for i in 0..LANTERN_COUNT {
-        let p = to_pt(LANTERN_POS[i]);
+        let (u, v) = MAP_LANTERN_UV[i];
+        let p = P::new(map_left + u * map_w, map_top + v * map_h);
         let lit = story.lanterns_lit[i];
+        let vis = story.map_visibility_at_uv(u, v);
+        if !lit && vis < 0.34 {
+            continue;
+        }
         let selected = story.fast_travel_cursor == i;
         let current = story.near_lit_lantern == Some(i);
+
+        // Rotating hand-painted brush-gold calligraphy ring around selected teleport destination
         if selected {
-            unsafe {
-                rl::DrawRing(p, 17.5, 20.5, 0., 360., 36, ivory);
-                rl::DrawRing(p, 22.0, 24.0, 0., 360., 36, gold.alpha(0.75));
-            }
+            let pulse = 1.0 + 0.05 * (time * 3.8).sin();
+            draw_tex_centered(
+                assets.cursor_ring,
+                p,
+                74.0 * pulse,
+                74.0 * pulse,
+                (time * 24.0) % 360.0,
+                Color::WHITE,
+            );
         }
-        if lit {
-            circle(p, 13.5, amber.alpha(0.32));
-            circle(p, 9.5, gold);
-            if current {
-                diamond(p, 4.5, ink);
-            }
+        // Subtle aqua brush halo marking player's current Stone Lantern
+        if current && !selected {
+            draw_tex_centered(
+                assets.cursor_ring,
+                p,
+                56.0,
+                56.0,
+                (-time * 14.0) % 360.0,
+                Color::new(112, 232, 250, 210),
+            );
+        }
+
+        let lantern_tex = if !lit {
+            assets.lantern_unlit
+        } else if i == 0 {
+            assets.lantern_hub
         } else {
-            circle(p, 7.5, ink);
-            unsafe {
-                rl::DrawRing(p, 6.0, 8.2, 0., 360., 24, dim);
-            }
-        }
+            assets.lantern_lit
+        };
+        let sz = if selected { 54.0 } else if lit { 46.0 } else { 38.0 };
+        let alpha_f = if lit { 1.0 } else { ((vis - 0.30) / 0.45).clamp(0.0, 0.85) };
+        let tint = if lit {
+            Color::WHITE
+        } else {
+            Color::new(230, 232, 236, (alpha_f * 255.0) as u8)
+        };
+        draw_tex_centered(lantern_tex, p + P::new(1.5, 3.0), sz, sz, 0.0, Color::new(18, 22, 26, (alpha_f * 95.0) as u8));
+        draw_tex_centered(lantern_tex, p, sz, sz, 0.0, tint);
     }
 
-    // 3 tiny blossom diamonds at bottom-center showing collected River-Etched Pebbles (zero text!)
-    for i in 0..3 {
-        let p = P::new(cx + (i as f32 - 1.0) * 26.0, cy + map_h * 0.5 + 4.0);
-        let found = story.encounters.pebbles_found[i];
-        diamond(p, 7.0, if found { ivory } else { dim.alpha(0.45) });
+    // 3. 15 Hand-painted miniature water droplets along the bottom parchment margin (ZERO raw dots!)
+    let ribbon_y = map_top + map_h - 26.0;
+    let step_x = (map_w * 0.56) / (SPRITE_TOTAL as f32);
+    let start_x = cx - ((SPRITE_TOTAL as f32 - 1.0) * 0.5) * step_x;
+    for (i, sp) in story.encounters.sprites.iter().enumerate() {
+        let p = P::new(start_x + i as f32 * step_x, ribbon_y);
+        let (tex, tint, sz) = if sp.delivered {
+            if sp.bonus_crown {
+                (assets.droplet_gold, Color::WHITE, 26.0)
+            } else {
+                (assets.droplet, Color::WHITE, 23.0)
+            }
+        } else if sp.rescued {
+            (assets.droplet, rgb(0xfff1a8), 23.0)
+        } else if sp.bonus_crown {
+            (assets.droplet_empty, rgb(0xffe09c).alpha(0.88), 22.0)
+        } else {
+            (assets.droplet_empty, Color::new(255, 255, 255, 195), 21.0)
+        };
+        draw_tex_centered(tex, p + P::new(1.0, 1.5), sz, sz, 0.0, Color::new(24, 28, 32, 65));
+        draw_tex_centered(tex, p, sz, sz, 0.0, tint);
     }
+    prompts.draw_row(assets.keys, sw, sh_v, prompt_size(h));
 
     unsafe {
         rl::EndMode2D();

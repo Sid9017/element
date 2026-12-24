@@ -1,38 +1,167 @@
-//! Chapter 1 ("原石静环 · 初醒"): 160m × 110m winding single-spine adventure & 34-encounter state machine.
-//! - Pure Origin Black from start to finish (Water form awakens in Chapter 2 after clearing Ch.1).
-//! - 8 active-touch Stone Lanterns: slow critically-damped close-up ignition cutscene, atomic checkpoint save,
-//!   and zero-text ink-vein fast travel between any lit lanterns.
-//! - Player-originating dynamic wayfinding wisps (never spawned off-screen!).
+//! Chapter 1 ("水灵之谷") Story, Camera Rig, 5 Strategic Stone Lanterns (A-button ignite & hub teleport),
+//! Water Spirit Mother Awakening Cutscene, and Smooth Fading Key Prompts & VFX Weights.
 use super::{
-    encounters::{
-        draw_resonant_torus, draw_wedge_mesh, lerp2, CarriedProp, Encounters, BEETLE_START, BRAMBLE_GATE_POS,
-        BRITTLE_POD_POS, CHAIN1_START, CHIME_POS, CRAB_HOME, DEW_START_POS, DUAL_PAD_DEW, DUAL_PAD_HERO, FISSURE_POS,
-        FLAT_STONE_PICK, FLAT_STONE_SLOT, LEECH_POS, PEBBLE_POS, PUFFSHROOM_POS, RAM_HOME, RIDGE_STONE_START,
-        SEESAW_FAR, SEESAW_NEAR, SEESAW_PIVOT, SPORE_PUFF_POS, VINE_POS, WEIGHT_STONE_START,
-    },
-    garden::{rgb, tint},
+    encounters::Encounters,
     input::ActionInput,
     physics::Environment,
+    prompts::Act,
     save::Save,
     scene::{
-        scene, smooth, terrain, LANTERN_COUNT, LANTERN_POS, RELIEF_ALCOVE_POS, RESONANCE_PILLAR_POS, RING_CENTER,
-        ROOT_HOLLOW_POS, SW_COVE_CENTER, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, Z4_WATER_LEVEL,
+        lantern_positions, smooth, terrain, LANTERN_COUNT, RING_CENTER, SANCTUARY_POOL, UPPER_POOL_X, UPPER_POOL_Z,
     },
-    sim::{Hero, SCALE},
+    sim::Hero,
     sound::Sfx,
+    world_spec::{world_spec, SPRITE_GOAL},
 };
-use raylib_sys::{self as rl, Color, Vector3 as V};
-use std::f32::consts::{PI, TAU};
+use raylib_sys::Vector3 as V;
+
+/// Resolution of the persistent parchment map exploration mask (`32 × 18` smooth `u8` reveal field:
+/// `0` = unexplored mist, `255` = crystal-clear explored).
+pub const MAP_FOG_W: usize = 32;
+pub const MAP_FOG_H: usize = 18;
+pub const MAP_FOG_LEN: usize = MAP_FOG_W * MAP_FOG_H;
+/// How close to the end of a dead-end lane counts as standing on its lookout.
+const LOOKOUT_REACH: f32 = 2.6;
+
+/// Exact normalized `(u, v)` landmark anchors on `assets/ui/ch1_fast_travel_map.png` for all 5 Stone Lanterns:
+///   0 = Hub Sanctuary Pool, 1 = East Mid-Mountain Camp, 2 = East Snow Summit,
+///   3 = West Root Citadel / Creek Source, 4 = NW Silvergrass High Ruins
+pub const MAP_LANTERN_UV: [(f32, f32); LANTERN_COUNT] = [
+    (0.435, 0.695),
+    (0.742, 0.448),
+    (0.806, 0.215),
+    (0.175, 0.562),
+    (0.172, 0.268),
+];
+
+/// Map any 3D world position `(x, y, z)` continuously onto the illustrated parchment valley scroll UV (`0..1`).
+pub fn world_to_map_uv(x: f32, y: f32, z: f32) -> (f32, f32) {
+    if x > 24.0 {
+        let alt = (y / 116.0).clamp(0.0, 1.0);
+        let u = (0.61 + alt * 0.19 + ((x - 150.0) / 150.0).clamp(-0.07, 0.07)).clamp(0.54, 0.90);
+        let v = (0.71 - alt * 0.50 + (z / 170.0).clamp(-0.05, 0.06)).clamp(0.16, 0.78);
+        (u, v)
+    } else if x < -16.0 && z < -32.0 {
+        let t_nw = (((-x - 16.0) / 140.0) * 0.45 + ((-z - 32.0) / 185.0) * 0.55).clamp(0.0, 1.0);
+        let u = (0.43 - t_nw * 0.26).clamp(0.12, 0.46);
+        let v = (0.56 - t_nw * 0.30).clamp(0.20, 0.60);
+        (u, v)
+    } else if x < -16.0 {
+        let t_w = ((-x - 16.0) / 195.0).clamp(0.0, 1.0);
+        let u = (0.43 - t_w * 0.26).clamp(0.12, 0.46);
+        let v = (0.68 + (z - 10.0) * 0.0022 - t_w * 0.11).clamp(0.46, 0.82);
+        (u, v)
+    } else {
+        let u = (0.48 + x * 0.0042).clamp(0.36, 0.60);
+        let v = (0.68 + z * 0.0066).clamp(0.24, 0.80);
+        (u, v)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CutsceneKind {
     Wake,
     IgniteLantern(usize),
-    FissureBlocked,
-    ResonanceOpen,
-    BossCleared,
-    ReliefUnveiled,
-    FinaleOverlook,
+    PuzzleFocus(u8),
+    WaterMotherAwakens,
+    FinaleCleared,
+}
+
+impl CutsceneKind {
+    /// The boulder smashes the bramble 60 m away from Hero: the camera cuts there and back instead of
+    /// sweeping across the valley.
+    fn is_hard_cut(self) -> bool {
+        self == Self::PuzzleFocus(2)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FlyingDroplet {
+    pub start_world: [f32; 3],
+    pub t: f32,
+    pub duration: f32,
+    pub gold_crown: bool,
+}
+
+/// Version of the Chapter 1 lane layout. Positions saved under another version are not used.
+pub const LAYOUT: &str = "2";
+
+#[derive(Clone, Debug)]
+pub struct HudDropletState {
+    pub displayed_count: usize,
+    pub visible_alpha: f32,
+    pub icon_bounce: f32,
+    pub ripple_age: f32,
+    pub num_bump: f32,
+    pub flying: Vec<FlyingDroplet>,
+}
+
+impl HudDropletState {
+    pub fn new() -> Self {
+        Self {
+            displayed_count: 0,
+            visible_alpha: 0.0,
+            icon_bounce: 0.0,
+            ripple_age: 1.0,
+            num_bump: 0.0,
+            flying: Vec::new(),
+        }
+    }
+
+    pub fn launch(&mut self, start_world: [f32; 3], gold_crown: bool) {
+        self.flying.push(FlyingDroplet {
+            start_world,
+            t: 0.0,
+            duration: 0.72,
+            gold_crown,
+        });
+    }
+
+    pub fn sync_count(&mut self, count: usize) {
+        self.displayed_count = count;
+        self.visible_alpha = if count > 0 { 1.0 } else { 0.0 };
+        self.icon_bounce = 0.0;
+        self.ripple_age = 1.0;
+        self.num_bump = 0.0;
+        self.flying.clear();
+    }
+
+    pub fn step(&mut self, dt: f32, actual_rescued: usize, play: &mut impl FnMut(Sfx)) {
+        let mut arrived = 0usize;
+        self.flying.retain_mut(|orb| {
+            orb.t += dt / orb.duration.max(0.05);
+            if orb.t >= 1.0 {
+                arrived += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if arrived > 0 {
+            self.displayed_count = (self.displayed_count + arrived).min(actual_rescued);
+            self.visible_alpha = 1.0;
+            self.icon_bounce = 1.0;
+            self.ripple_age = 0.0;
+            self.num_bump = 1.0;
+            // Every sprite rescued sounds one pentatonic step higher than the last.
+            play(Sfx::Droplet(self.displayed_count.saturating_sub(1) as u8));
+        }
+        // Keep count monotonic if sprites were rescued silently without flying orbs (e.g. direct state set)
+        if self.flying.is_empty() && self.displayed_count < actual_rescued {
+            self.displayed_count = actual_rescued;
+        }
+        let should_show = self.displayed_count > 0 || self.flying.iter().any(|f| f.t >= 0.25);
+        let target_a = if should_show { 1.0 } else { 0.0 };
+        self.visible_alpha += (target_a - self.visible_alpha) * (1.0 - (-7.0 * dt).exp());
+        if self.visible_alpha < 0.002 && target_a == 0.0 {
+            self.visible_alpha = 0.0;
+        }
+        self.icon_bounce = (self.icon_bounce - dt * 2.8).max(0.0);
+        self.num_bump = (self.num_bump - dt * 3.1).max(0.0);
+        if self.ripple_age < 1.0 {
+            self.ripple_age = (self.ripple_age + dt * 1.85).min(1.0);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,50 +192,94 @@ fn smooth_damp(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32) {
     *v = det_v * det_inv;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKey {
+    A,
+    #[allow(dead_code)]
+    B,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct InteractivePrompt {
+    pub key: PromptKey,
+    pub act: Act,
+    pub world_pos: [f32; 3],
+    pub alpha: f32,
+}
+
+/// Something that answers to A.
+#[derive(Clone, Copy, Debug)]
+pub struct Usable {
+    /// Where its prompt floats
+    pub pos: [f32; 3],
+    pub act: Act,
+    /// Hero is close enough to use it now.
+    pub near: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VfxFades {
+    pub lantern_near: [f32; LANTERN_COUNT],
+    pub lantern_beacon: [f32; LANTERN_COUNT],
+    pub wayfinding: f32,
+}
+
+impl Default for VfxFades {
+    fn default() -> Self {
+        let mut beacon = [0.0; LANTERN_COUNT];
+        beacon[0] = 1.0;
+        Self {
+            lantern_near: [0.0; LANTERN_COUNT],
+            lantern_beacon: beacon,
+            wayfinding: 0.0,
+        }
+    }
+}
+
 pub struct Story {
     pub encounters: Encounters,
     pub cutscene: Option<Cutscene>,
     pub opening_done: bool,
     pub chapter_cleared: bool,
 
-    // 8 Touch-Ignited Stone Lanterns (checkpoint + zero-text fast travel!)
+    // 5 Strategic Stone Lanterns (0 = Hub Mother Anchor, 1 = East Mid-Camp, 2 = East Snow Summit, 3 = West Source, 4 = NW Arch)
     pub lanterns_lit: [bool; LANTERN_COUNT],
     pub lantern_glow: [f32; LANTERN_COUNT],
     pub last_lantern: Option<usize>,
     pub near_lit_lantern: Option<usize>,
+    pub near_unlit_lantern: Option<usize>,
+    pending_lantern_save: bool,
     pub fast_travel_open: bool,
     pub fast_travel_cursor: usize,
     nav_cd: f32,
 
-    // Wayfinding idle pulse (auto-boosts when player pauses 4s or presses call key)
     pub idle_time: f32,
     pub guide_pulse: f32,
 
-    // Critically-damped cinematic camera rig
     cam_target: [f32; 3],
     cam_vel: [f32; 3],
     cam_zoom: f32,
     cam_zoom_vel: f32,
+    /// Jump straight to the camera goal on the next frame.
+    cam_snap: bool,
     lead: [f32; 2],
     lead_vel: [f32; 2],
     post_cs_relax: f32,
 
-    // Dewling companion live state
-    pub dew_x: f32,
-    pub dew_z: f32,
-    pub dew_y: f32,
-    pub dew_hop: f32,
-    pub dew_leaf_perk: f32,
-    pub dew_yaw: f32,
-    dew_timer: f32,
-
     pub ambient_level: f32,
+    pub prompt: InteractivePrompt,
+    pub vfx_fades: VfxFades,
+    pub hud_droplet: HudDropletState,
+    /// Persistent exploration reveal mask (`0` = shrouded in fog, `255` = fully revealed) for the parchment map.
+    pub map_fog: [u8; MAP_FOG_LEN],
+    pub map_fog_version: u64,
+    save_cd: f32,
 }
 
 impl Story {
     pub fn new() -> Self {
-        let ring_y = terrain(RING_CENTER.0, RING_CENTER.1);
-        let init_focus = [RING_CENTER.0 + 0.35, ring_y + 0.16, RING_CENTER.1 - 0.22];
+        let hy = terrain(RING_CENTER.0, RING_CENTER.1);
+        let init_focus = [SANCTUARY_POOL.0, hy + 0.8, SANCTUARY_POOL.1 + 2.5];
         let mut s = Self {
             encounters: Encounters::new(),
             cutscene: None,
@@ -116,144 +289,240 @@ impl Story {
             lantern_glow: [0.0; LANTERN_COUNT],
             last_lantern: None,
             near_lit_lantern: None,
+            near_unlit_lantern: None,
+            pending_lantern_save: false,
             fast_travel_open: false,
             fast_travel_cursor: 0,
             nav_cd: 0.0,
             idle_time: 0.0,
             guide_pulse: 0.0,
             cam_target: init_focus,
-            cam_vel: [0.; 3],
-            cam_zoom: 0.94,
-            cam_zoom_vel: 0.,
-            lead: [-0.48, -0.34],
-            lead_vel: [0.; 2],
-            post_cs_relax: 0.,
-            dew_x: DEW_START_POS.0,
-            dew_z: DEW_START_POS.1,
-            dew_y: terrain(DEW_START_POS.0, DEW_START_POS.1),
-            dew_hop: 0.,
-            dew_leaf_perk: 0.,
-            dew_yaw: -1.8,
-            dew_timer: 0.,
-            ambient_level: 0.,
+            cam_vel: [0.0; 3],
+            cam_zoom: 0.12,
+            cam_zoom_vel: 0.0,
+            cam_snap: false,
+            lead: [0.0, 0.0],
+            lead_vel: [0.0, 0.0],
+            post_cs_relax: 0.0,
+            ambient_level: 0.85,
+            prompt: InteractivePrompt {
+                key: PromptKey::A,
+                act: Act::Light,
+                world_pos: [RING_CENTER.0, hy + 1.2, RING_CENTER.1],
+                alpha: 0.0,
+            },
+            vfx_fades: VfxFades::default(),
+            hud_droplet: HudDropletState::new(),
+            map_fog: [0u8; MAP_FOG_LEN],
+            map_fog_version: 1,
+            save_cd: 1.5,
         };
+        // Pre-reveal ONLY the immediate Central Sanctuary Hub clearing at start; all 3 wings & North Waterfall start veiled in mist!
+        s.reveal_map_uv(0.475, 0.675, 0.145);
+        // Short 3.2s opening framing the sleeping Water Spirit Mother in the Sanctuary Pool!
         s.cutscene = Some(Cutscene {
             kind: CutsceneKind::Wake,
-            age: 0.,
-            duration: 4.5,
-            focus: [RING_CENTER.0, ring_y + 0.16, RING_CENTER.1],
-            zoom: 0.94,
-            golden_shift: [0.35, -0.22],
+            age: 0.0,
+            duration: 3.2,
+            focus: [SANCTUARY_POOL.0, 0.85, SANCTUARY_POOL.1 + 1.5],
+            zoom: 0.10,
+            golden_shift: [0.0, 0.0],
             chime_played: false,
         });
         s
     }
 
-    pub fn restore_from_save(&mut self, save: &Save) {
-        for i in 0..LANTERN_COUNT {
-            if (save.ch1_lantern_mask & (1 << i)) != 0 {
-                self.lanterns_lit[i] = true;
-                self.lantern_glow[i] = 1.0;
-            }
-        }
-        if save.ch1_lantern_mask != 0 {
-            self.last_lantern = Some(save.ch1_last_lantern.min(LANTERN_COUNT - 1));
-        }
-        self.encounters.restore_pebbles(save.ch1_pebbles);
-        self.chapter_cleared = save.ch1_cleared;
-    }
-
-    pub fn lantern_mask(&self) -> u8 {
-        let mut m = 0u8;
-        for i in 0..LANTERN_COUNT {
-            if self.lanterns_lit[i] {
-                m |= 1 << i;
-            }
-        }
-        m
-    }
-
-    pub fn lit_count(&self) -> usize {
-        self.lanterns_lit.iter().filter(|&&v| v).count()
-    }
-
     pub fn skip_opening(&mut self, hero: &Hero) {
-        self.cutscene = None;
         self.opening_done = true;
-        self.ambient_level = 0.78;
-        self.cam_target = [hero.camera[0] - 0.48, hero.camera[1] + 0.34, hero.camera[2] - 0.34];
-        self.cam_vel = [0.; 3];
+        self.cutscene = None;
+        let fy = hero.floor() + hero.height;
+        self.cam_target = [hero.x, fy + 0.34, hero.z];
+        self.cam_vel = [0.0; 3];
         self.cam_zoom = hero.zoom;
-        self.cam_zoom_vel = 0.;
-    }
-
-    fn start_cutscene(&mut self, kind: CutsceneKind, duration: f32, focus: [f32; 3], zoom: f32, golden_shift: [f32; 2]) {
-        self.cutscene = Some(Cutscene {
-            kind,
-            age: 0.,
-            duration,
-            focus,
-            zoom,
-            golden_shift,
-            chime_played: false,
-        });
+        self.cam_zoom_vel = 0.0;
     }
 
     pub fn is_input_locked(&self) -> bool {
-        if self.fast_travel_open {
-            return true;
-        }
-        if let Some(cs) = self.cutscene {
-            match cs.kind {
-                CutsceneKind::Wake => cs.age < 1.6,
-                CutsceneKind::IgniteLantern(_) => cs.age < 1.15,
-                CutsceneKind::FissureBlocked => cs.age < 0.9,
-                CutsceneKind::FinaleOverlook => cs.age < 2.2,
-                _ => cs.age < cs.duration * 0.45,
+        self.fast_travel_open || self.cutscene.is_some()
+    }
+
+    pub fn lit_count(&self) -> usize {
+        self.lanterns_lit.iter().filter(|&&b| b).count()
+    }
+
+    /// Smoothly clear map fog around normalized parchment UV `(cu, cv)` within aspect-corrected radius `rad`.
+    /// Returns `true` if any cell visibility increased (marks GPU fog mask dirty).
+    pub fn reveal_map_uv(&mut self, cu: f32, cv: f32, rad: f32) -> bool {
+        let aspect = MAP_FOG_W as f32 / MAP_FOG_H as f32; // ~1.78 (16:9 parchment)
+        let inner = rad * 0.56;
+        let outer = rad.max(0.02);
+        let mut changed = false;
+        for gy in 0..MAP_FOG_H {
+            let v = (gy as f32 + 0.5) / MAP_FOG_H as f32;
+            let dv = v - cv;
+            for gx in 0..MAP_FOG_W {
+                let u = (gx as f32 + 0.5) / MAP_FOG_W as f32;
+                let du = (u - cu) * aspect * 0.56;
+                let dist = du.hypot(dv);
+                if dist < outer {
+                    let vis = if dist <= inner {
+                        1.0
+                    } else {
+                        let t = ((dist - inner) / (outer - inner)).clamp(0.0, 1.0);
+                        1.0 - t * t * (3.0 - 2.0 * t)
+                    };
+                    let val = (vis * 255.0).round() as u8;
+                    let idx = gy * MAP_FOG_W + gx;
+                    if val > self.map_fog[idx] {
+                        self.map_fog[idx] = val;
+                        changed = true;
+                    }
+                }
             }
-        } else {
-            false
+        }
+        if changed {
+            self.map_fog_version = self.map_fog_version.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Clear map fog around a 3D world position `(x, y, z)`.
+    pub fn reveal_map_world(&mut self, x: f32, y: f32, z: f32, rad: f32) -> bool {
+        let (u, v) = world_to_map_uv(x, y, z);
+        self.reveal_map_uv(u, v, rad)
+    }
+
+    /// Query smoothed exploration visibility (`0.0` = unexplored mist, `1.0` = clearly revealed) at parchment UV `(u, v)`.
+    pub fn map_visibility_at_uv(&self, u: f32, v: f32) -> f32 {
+        let gx = ((u.clamp(0.0, 0.999) * MAP_FOG_W as f32) as usize).min(MAP_FOG_W - 1);
+        let gy = ((v.clamp(0.0, 0.999) * MAP_FOG_H as f32) as usize).min(MAP_FOG_H - 1);
+        self.map_fog[gy * MAP_FOG_W + gx] as f32 / 255.0
+    }
+
+    #[allow(dead_code)]
+    pub fn dynamic_floor(&self, x: f32, z: f32) -> Option<f32> {
+        let hint = terrain(x, z) + 2.0;
+        self.encounters.dynamic_floor(x, z, hint)
+    }
+
+    pub fn dynamic_floor_for_hero(&self, hero: &Hero) -> Option<f32> {
+        self.encounters.dynamic_floor(hero.x, hero.z, hero.floor() + hero.height)
+    }
+
+    pub fn write_to_save(&self, hero: &Hero, save: &mut Save) {
+        let mut mask = 0u8;
+        for (i, &lit) in self.lanterns_lit.iter().enumerate() {
+            if lit {
+                mask |= 1 << i;
+            }
+        }
+        save.ch1_lantern_mask = mask;
+        save.ch1_last_lantern = self.last_lantern.unwrap_or(0);
+        save.ch1_cleared = self.chapter_cleared;
+        save.set_world("v2_layout", LAYOUT);
+        save.set_world("v2_opening", if self.opening_done { "1" } else { "0" });
+        save.set_world("v2_hero_pos", format!("{:.3},{:.3},{:.3}", hero.x, hero.floor() + hero.height, hero.z));
+        save.set_world("v2_unlocked_forms", hero.unlocked_forms.to_string());
+        // Pack 32x18 fog exploration grid into compact 4-bit-per-cell hex string (`576` hex chars)
+        let mut fog_hex = String::with_capacity(MAP_FOG_LEN);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for &v in &self.map_fog {
+            fog_hex.push(HEX[(v >> 4) as usize] as char);
+        }
+        save.set_world("v2_map_fog", fog_hex);
+        self.encounters.write_to_save(save);
+    }
+
+    pub fn restore_from_save(&mut self, save: &Save, hero: Option<&mut Hero>) {
+        self.encounters.restore_from_save(save);
+        self.hud_droplet.sync_count(self.encounters.rescued_count());
+        let mask = save.ch1_lantern_mask;
+        for i in 0..LANTERN_COUNT {
+            if (mask & (1 << i)) != 0 {
+                self.lanterns_lit[i] = true;
+                self.lantern_glow[i] = 1.0;
+                let (lu, lv) = MAP_LANTERN_UV[i];
+                self.reveal_map_uv(lu, lv, 0.185);
+            }
+        }
+        if let Some(hex) = save.get_world("v2_map_fog") {
+            let bytes = hex.as_bytes();
+            if bytes.len() == MAP_FOG_LEN {
+                for (i, &ch) in bytes.iter().enumerate() {
+                    let nib = match ch {
+                        b'0'..=b'9' => ch - b'0',
+                        b'a'..=b'f' => ch - b'a' + 10,
+                        b'A'..=b'F' => ch - b'A' + 10,
+                        _ => 0,
+                    };
+                    self.map_fog[i] = self.map_fog[i].max(nib * 17);
+                }
+                self.map_fog_version = self.map_fog_version.wrapping_add(1);
+            }
+        }
+        if mask != 0 {
+            self.last_lantern = Some(save.ch1_last_lantern.min(LANTERN_COUNT - 1));
+        }
+        self.chapter_cleared = save.ch1_cleared;
+        if save.get_world("v2_opening") == Some("1") || mask != 0 {
+            self.opening_done = true;
+            self.cutscene = None;
+        }
+        if let Some(h) = hero {
+            h.unlocked_platforms = self.encounters.unlocked_platforms;
+            if let Some(uf) = save.get_world("v2_unlocked_forms").and_then(|s| s.parse::<usize>().ok()) {
+                h.unlocked_forms = uf.clamp(1, 5);
+                h.hud_brush_span = h.unlocked_forms as f32;
+            } else if self.encounters.water_mother_awakened {
+                h.unlocked_forms = h.unlocked_forms.max(2);
+                h.hud_brush_span = h.unlocked_forms as f32;
+            }
+            if save.get_world("v2_layout") != Some(LAYOUT) {
+                // Saved on an older map: that spot may lie outside today's lanes.
+                if self.opening_done {
+                    self.respawn_at_checkpoint(h);
+                }
+            } else if let Some(raw) = save.get_world("v2_hero_pos") {
+                let parts: Vec<f32> = raw.split(',').filter_map(|p| p.parse().ok()).collect();
+                if parts.len() == 3 {
+                    h.teleport_to_xyz(parts[0], parts[1] + 0.25, parts[2]);
+                    self.skip_opening(h);
+                }
+            }
         }
     }
 
-    pub fn dynamic_floor(&self, x: f32, z: f32) -> Option<f32> {
-        self.encounters.dynamic_floor(x, z)
-    }
-
-    /// Respawn hero cleanly at the most recently ignited Stone Lantern (or Ring if none lit yet).
     pub fn respawn_at_checkpoint(&mut self, hero: &mut Hero) {
-        let (x, z) = if let Some(idx) = self.last_lantern {
-            let (lx, lz) = LANTERN_POS[idx];
-            (lx + 1.1, lz + 0.9)
+        let ws = world_spec();
+        if let Some(idx) = self.last_lantern {
+            let l = ws.lanterns[idx];
+            hero.teleport_to_xyz(l.x + 1.2, l.y + 0.5, l.z + 1.2);
         } else {
-            RING_CENTER
-        };
-        hero.teleport_to(x, z);
-        self.cam_target = [x - 0.48, hero.floor() + 0.34, z - 0.34];
-        self.cam_vel = [0.; 3];
+            hero.teleport_to(RING_CENTER.0, RING_CENTER.1);
+        }
+        self.skip_opening(hero);
     }
 
-    /// Handle Stone Lantern zero-text fast-travel modal & manual wayfinding call.
+    /// Handle A-button lantern ignition, hub/lantern fast travel, and shortcut log kicks.
     pub fn handle_ui_input(
         &mut self,
         dt: f32,
-        input: ActionInput,
+        raw: ActionInput,
         hero: &mut Hero,
         play: &mut impl FnMut(Sfx),
     ) -> bool {
         self.nav_cd = (self.nav_cd - dt).max(0.0);
+        let ws = world_spec();
 
         if self.fast_travel_open {
-            if input.fuse_pressed || input.pause_pressed {
+            if raw.pause_pressed || raw.fuse_pressed {
                 self.fast_travel_open = false;
-                play(Sfx::SwitchClick);
                 return true;
             }
-            if self.nav_cd <= 0.0 && input.move_x.abs() > 0.45 {
-                let dir: isize = if input.move_x > 0.0 { 1 } else { -1 };
+            if self.nav_cd <= 0.0 && raw.move_x.abs() > 0.45 {
+                let dir: isize = if raw.move_x > 0.0 { 1 } else { -1 };
                 for step in 1..=LANTERN_COUNT {
-                    let cand = (self.fast_travel_cursor as isize + dir * step as isize)
-                        .rem_euclid(LANTERN_COUNT as isize) as usize;
+                    let cand = (self.fast_travel_cursor as isize + dir * step as isize).rem_euclid(LANTERN_COUNT as isize) as usize;
                     if self.lanterns_lit[cand] {
                         self.fast_travel_cursor = cand;
                         self.nav_cd = 0.22;
@@ -262,131 +531,72 @@ impl Story {
                     }
                 }
             }
-            if input.jump_pressed && self.lanterns_lit[self.fast_travel_cursor] {
-                let idx = self.fast_travel_cursor;
-                let (lx, lz) = LANTERN_POS[idx];
-                hero.teleport_to(lx + 1.1, lz + 0.9);
-                self.last_lantern = Some(idx);
-                self.fast_travel_open = false;
-                self.cam_target = [hero.x - 0.48, hero.floor() + 0.34, hero.z - 0.34];
-                self.cam_vel = [0.; 3];
-                play(Sfx::WindWhoosh);
-                play(Sfx::LearnChord);
+            if raw.jump_pressed {
+                let target = self.fast_travel_cursor;
+                if self.lanterns_lit[target] {
+                    let l = ws.lanterns[target];
+                    let tx = l.x + 1.2;
+                    let tz = l.z + 1.2;
+                    hero.teleport_to_xyz(tx, l.y + 0.6, tz);
+                    self.encounters.warp_following_sprites_to(tx, hero.floor(), tz);
+                    self.last_lantern = Some(target);
+                    self.fast_travel_open = false;
+                    self.post_cs_relax = 1.0;
+                    play(Sfx::StandingStone);
+                }
             }
             return true;
         }
 
-        // Open zero-text Stone Lantern Fast-Travel Map when standing near any lit lantern (with >= 1 lit)!
-        if let Some(idx) = self.near_lit_lantern {
-            if (input.fuse_pressed || input.cycle_shape_pressed) && self.lit_count() >= 1 && self.cutscene.is_none() {
-                self.fast_travel_open = true;
-                self.fast_travel_cursor = idx;
-                play(Sfx::SwitchClick);
+        if self.cutscene.is_some() {
+            return true;
+        }
+
+        if raw.jump_pressed {
+            // 1. Ignite nearby unlit Stone Lantern via A!
+            if let Some(idx) = self.near_unlit_lantern {
+                self.lanterns_lit[idx] = true;
+                self.last_lantern = Some(idx);
+                self.near_unlit_lantern = None;
+                self.near_lit_lantern = Some(idx);
+                self.pending_lantern_save = true;
+                // Igniting a Stone Lantern sweeps away a wide canopy of mist around that landmark on the map!
+                let (lu, lv) = MAP_LANTERN_UV[idx];
+                self.reveal_map_uv(lu, lv, 0.185);
+                let l = ws.lanterns[idx];
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::IgniteLantern(idx),
+                    age: 0.0,
+                    duration: 1.9,
+                    focus: [l.x, l.y + 1.0, l.z],
+                    zoom: 0.36,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+                play(Sfx::FireIgnite);
+                return true;
+            }
+            // 2. At any lit Stone Lantern with >= 2 lit lanterns -> open fast travel (defaults to Hub Foot Mother Lantern #0 when on a peak!)
+            if let Some(idx) = self.near_lit_lantern {
+                if self.lit_count() >= 2 {
+                    self.fast_travel_open = true;
+                    // Smart default cursor: if on a wing summit/end lantern, highlight Hub Mother Lantern #0 immediately!
+                    self.fast_travel_cursor = if idx != 0 && self.lanterns_lit[0] {
+                        0
+                    } else {
+                        (0..LANTERN_COUNT).find(|&i| i != idx && self.lanterns_lit[i]).unwrap_or(idx)
+                    };
+                    play(Sfx::SwitchClick);
+                    return true;
+                }
+            }
+            // 3. Kick mountain log shortcuts or flip West seesaw wedge via A!
+            if self.encounters.try_interact_a(play) {
+                self.pending_lantern_save = true;
                 return true;
             }
         }
-
-        // Calling a wayfinding breeze pulse manually with Y (`cycle_shape_pressed`) away from a lantern!
-        if input.cycle_shape_pressed && self.near_lit_lantern.is_none() {
-            self.guide_pulse = 1.0;
-            play(Sfx::StandingStone);
-        }
         false
-    }
-
-    /// Compute the player's true next missing objective coordinate (always drives player-origin wisps!).
-    pub fn current_objective_pos(&self) -> (f32, f32) {
-        let e = &self.encounters;
-        if !self.lanterns_lit[0] {
-            if !e.pod_fly.active {
-                return BRITTLE_POD_POS;
-            }
-            if !e.ridge_pushed {
-                return RIDGE_STONE_START;
-            }
-            return LANTERN_POS[0];
-        }
-        if !self.lanterns_lit[1] {
-            if !e.weight_on_pad {
-                return WEIGHT_STONE_START;
-            }
-            if !e.beetle_wall_broken {
-                return BEETLE_START;
-            }
-            if e.latch_bridge_down < 0.5 {
-                return SPORE_PUFF_POS;
-            }
-            return LANTERN_POS[1];
-        }
-        if !self.lanterns_lit[2] {
-            if !e.flat_stone_placed {
-                return if e.carried == CarriedProp::FlatStone { FLAT_STONE_SLOT } else { FLAT_STONE_PICK };
-            }
-            if !e.chain1_pushed {
-                return CHAIN1_START;
-            }
-            if !e.leech_fly.active {
-                return LEECH_POS;
-            }
-            if !e.puff_fly.active {
-                return PUFFSHROOM_POS;
-            }
-            return LANTERN_POS[2];
-        }
-        if !self.lanterns_lit[3] {
-            if !e.wedge_locked {
-                return match e.carried {
-                    CarriedProp::HardwoodWedge => SEESAW_PIVOT,
-                    _ => if !e.vine_fly.active { VINE_POS } else { ROOT_HOLLOW_POS },
-                };
-            }
-            if !e.cobbles_cleared[0] || !e.cobbles_cleared[1] {
-                return SEESAW_FAR;
-            }
-            if !e.dew_revived {
-                return SEESAW_NEAR;
-            }
-            return LANTERN_POS[3];
-        }
-        if !self.lanterns_lit[4] {
-            if !e.chime_solved {
-                return CHIME_POS[0];
-            }
-            if !e.dual_solved {
-                return DUAL_PAD_HERO;
-            }
-            if !e.ram_fly.active {
-                return RAM_HOME;
-            }
-            return LANTERN_POS[4];
-        }
-        if !self.lanterns_lit[5] {
-            if !e.fissure_tried {
-                return FISSURE_POS;
-            }
-            if !e.resonance_unlocked {
-                return match e.carried {
-                    CarriedProp::ResonantStone => LANTERN_POS[5],
-                    _ => if e.crab_hits < 2 { CRAB_HOME } else { SW_COVE_CENTER },
-                };
-            }
-            return LANTERN_POS[5];
-        }
-        if !self.lanterns_lit[6] {
-            if !e.resonance_unlocked {
-                return if e.carried == CarriedProp::ResonantStone { RESONANCE_PILLAR_POS } else { SW_COVE_CENTER };
-            }
-            if !e.boss_cleared {
-                return BRAMBLE_GATE_POS;
-            }
-            return LANTERN_POS[6];
-        }
-        LANTERN_POS[7]
-    }
-
-    /// Index of the next unlit Stone Lantern along the single-spine route.
-    pub fn next_unlit_lantern(&self) -> Option<usize> {
-        self.lanterns_lit.iter().position(|&lit| !lit)
     }
 
     pub fn step(
@@ -398,226 +608,278 @@ impl Story {
         save: Option<&mut Save>,
         play: &mut impl FnMut(Sfx),
     ) {
-        if hero.paused {
-            return;
-        }
-        // Strictly enforce Chapter 1 rule: pure Origin Black only (Water awakens in Chapter 2!).
-        hero.unlocked_forms = 1;
-        hero.form = super::sim::Form::Ink;
-
-        self.dew_timer += dt;
-        self.guide_pulse = (self.guide_pulse - dt * 0.45).max(0.0);
-        if any_move || hero.vx.hypot(hero.vz) > 0.35 {
+        if any_move {
             self.idle_time = 0.0;
-        } else if self.opening_done && self.cutscene.is_none() && !self.fast_travel_open {
+        } else {
             self.idle_time += dt;
-            if self.idle_time > 3.8 {
-                self.guide_pulse = self.guide_pulse.max(0.85);
-            }
+        }
+        self.guide_pulse = (self.guide_pulse - dt * 0.55).max(0.0);
+        if self.idle_time > 4.0 {
+            self.guide_pulse = 0.75;
         }
 
-        // Smooth lantern glow ramp for lit lanterns
-        for i in 0..LANTERN_COUNT {
-            let goal = if self.lanterns_lit[i] { 1.0 } else { 0.0 };
-            self.lantern_glow[i] += (goal - self.lantern_glow[i]) * (1. - (-3.6 * dt).exp());
-        }
-
-        // Valley wakes from stillness once opening completes or Lantern #1 ignites
-        env.set_breeze_enabled(self.opening_done);
-        env.water_flow = 0.06; // Chapter 1 valley water stays stagnant until Ch.2!
-        let target_amb = if self.opening_done { 0.78 } else { 0.0 };
-        self.ambient_level += (target_amb - self.ambient_level) * (1. - (-1.4 * dt).exp());
-
-        // Advance active critically-damped close-up cutscene
+        // Advance active cutscene
         if let Some(mut cs) = self.cutscene {
             cs.age += dt;
-            if !cs.chime_played {
-                match cs.kind {
-                    CutsceneKind::Wake if cs.age >= 0.55 => {
-                        cs.chime_played = true;
-                        play(Sfx::CliffDrop);
-                    }
-                    CutsceneKind::IgniteLantern(_) if cs.age >= 0.42 => {
-                        cs.chime_played = true;
-                        play(Sfx::FireIgnite);
-                        play(Sfx::LearnChord);
-                    }
-                    CutsceneKind::FinaleOverlook if cs.age >= 1.4 => {
-                        cs.chime_played = true;
-                        play(Sfx::CliffDrop);
-                        play(Sfx::StageClear);
-                    }
-                    _ => {}
+            if !cs.chime_played && cs.age > 0.35 {
+                cs.chime_played = true;
+                if cs.kind == CutsceneKind::WaterMotherAwakens {
+                    play(Sfx::LearnChord);
+                } else if cs.kind == CutsceneKind::FinaleCleared {
+                    play(Sfx::StageClear);
                 }
             }
-            let done = cs.age >= cs.duration || (any_move && !self.is_input_locked() && cs.age > 1.7);
-            if done {
+            if cs.age >= cs.duration {
                 if cs.kind == CutsceneKind::Wake {
                     self.opening_done = true;
                 }
-                self.post_cs_relax = 1.0;
                 self.cutscene = None;
+                self.cam_snap = cs.kind.is_hard_cut();
+                self.post_cs_relax = if self.cam_snap { 0.0 } else { 1.0 };
             } else {
                 self.cutscene = Some(cs);
             }
         }
 
-        // === ACTIVE-TOUCH STONE LANTERN IGNITION (8 Lanterns, Close-Up Cutscene + Checkpoint Save!) ===
-        let mut newly_lit: Option<usize> = None;
+        // Step world encounters (15 distinct sprites, 3 wings + hub + north waterfall, critters, mushrooms, rafts, boulder, water mother!)
+        let wind = env.wind(hero.x, hero.z);
+        let ev = self.encounters.step(dt, hero, wind, play);
+        self.encounters.stir(dt, hero, env);
+
+        // Launch screen top-right flying water-droplet light orb whenever a sprite is rescued!
+        if let Some((idx, world_pos)) = ev.sprite_rescued {
+            let gold = self.encounters.sprites[idx].bonus_crown;
+            self.hud_droplet.launch(world_pos, gold);
+            env.tread.shock(world_pos[0], world_pos[2], 0.5, 2.4, 0.8);
+        }
+        self.hud_droplet.step(dt, self.encounters.rescued_count(), play);
+
+        let ws = world_spec();
+        if ev.water_mother_just_awakened {
+            self.pending_lantern_save = true;
+            env.water_flow = 0.85;
+            self.cutscene = Some(Cutscene {
+                kind: CutsceneKind::WaterMotherAwakens,
+                age: 0.0,
+                duration: 3.0,
+                focus: [SANCTUARY_POOL.0, 1.4, SANCTUARY_POOL.1],
+                zoom: 0.25,
+                golden_shift: [0.0, 0.0],
+                chime_played: false,
+            });
+        } else if self.cutscene.is_none() {
+            // 1.5s gentle causal focus cutscenes (exact fixed gameplay pitch, mild zoom only!)
+            if let Some((_, pos)) = ev.bud_just_bloomed {
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(1),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [pos[0], pos[1] + 0.75, pos[2]],
+                    zoom: 0.28,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.west_boulder_nearing {
+                // Cut ahead of the boulder: it drops off the ledge into view and smashes the bramble.
+                let (bx, bz) = ws.west_bramble_pos;
+                self.cam_snap = true;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(2),
+                    age: 0.0,
+                    duration: 3.4,
+                    focus: [bx - 3.6, terrain(bx - 3.6, bz) + 1.0, bz],
+                    zoom: 0.0,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.west_waterwheel_just_activated {
+                let (wx, wz) = ws.west_waterwheel_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(3),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [wx, terrain(wx, wz) + 1.4, wz],
+                    zoom: 0.22,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.nw_cage_just_smashed {
+                let (cx, cz) = ws.nw_cage_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(4),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [cx, terrain(cx, cz) + 1.0, cz],
+                    zoom: 0.24,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.nw_music_just_solved {
+                let (mx, mz) = ws.nw_music_center;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(5),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [mx, terrain(mx, mz) + 1.2, mz],
+                    zoom: 0.22,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            } else if ev.nw_basin_just_filled {
+                let (bx, bz) = ws.nw_dry_basin_pos;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::PuzzleFocus(6),
+                    age: 0.0,
+                    duration: 1.5,
+                    focus: [bx, terrain(bx, bz) + 0.9, bz],
+                    zoom: 0.24,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            }
+        }
+        if ev.sprite_rescued.is_some()
+            || ev.sprite_delivered_batch > 0
+            || ev.bud_just_bloomed.is_some()
+            || ev.west_bramble_just_smashed
+            || ev.west_waterwheel_just_activated
+            || ev.west_rings_just_completed
+            || ev.nw_wall_just_smashed
+            || ev.nw_cage_just_smashed
+            || ev.nw_basin_just_filled
+            || ev.nw_music_just_solved
+            || ev.east_slalom_just_completed
+            || ev.shortcut_unlocked
+        {
+            self.pending_lantern_save = true;
+        }
+
+        // Check North Upper Cliff Spring Pool entry (Water Morph finale exit -> Chapter 1 Cleared!)
+        if !self.chapter_cleared
+            && self.encounters.water_mother_awakened
+            && (hero.x - UPPER_POOL_X).hypot(hero.z - UPPER_POOL_Z) < 6.2
+            && hero.floor() > 13.0
+        {
+            self.chapter_cleared = true;
+            self.pending_lantern_save = true;
+            self.cutscene = Some(Cutscene {
+                kind: CutsceneKind::FinaleCleared,
+                age: 0.0,
+                duration: 3.2,
+                focus: [UPPER_POOL_X, 16.0, UPPER_POOL_Z],
+                zoom: 0.18,
+                golden_shift: [0.0, 0.0],
+                chime_played: false,
+            });
+        }
+
+        // Update 5 Stone Lantern proximity & smooth hearth glow
+        let sole = hero.floor() + hero.height;
+        // Clear parchment map fog continuously wherever Hero explores in the valley!
+        // Reaching a lookout at the end of a side lane sweeps the mist off a much wider stretch.
+        let on_lookout = ws.lookouts.iter().any(|&(x, z)| (hero.x - x).hypot(hero.z - z) < LOOKOUT_REACH);
+        let sight = if on_lookout { 0.21 } else { 0.115 };
+        if self.reveal_map_world(hero.x, sole, hero.z, sight) {
+            self.pending_lantern_save = true;
+        }
         self.near_lit_lantern = None;
-        for (idx, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
-            let d = (hero.x - lx).hypot(hero.z - lz);
-            if self.lanterns_lit[idx] {
-                if d < 2.2 {
-                    self.near_lit_lantern = Some(idx);
-                    self.last_lantern = Some(idx);
-                }
-            } else if d < 1.45 {
-                self.lanterns_lit[idx] = true;
-                self.last_lantern = Some(idx);
-                self.near_lit_lantern = Some(idx);
-                self.opening_done = true;
-                newly_lit = Some(idx);
-                let ly = terrain(lx, lz);
-                if idx == LANTERN_COUNT - 1 {
-                    // #34 Finale Overlook Lantern #8: ignite close-up -> glide gaze toward Zone 8 Cliff Spring!
-                    self.chapter_cleared = true;
-                    self.start_cutscene(
-                        CutsceneKind::FinaleOverlook,
-                        5.2,
-                        [(lx + UPPER_POOL_X) * 0.5, UPPER_WATER_LEVEL, (lz + UPPER_POOL_Z) * 0.5],
-                        0.76,
-                        [0.45, -0.18],
-                    );
+        self.near_unlit_lantern = None;
+        for (i, l) in ws.lanterns.iter().enumerate() {
+            let target_glow = if self.lanterns_lit[i] { 1.0 } else { 0.0 };
+            if target_glow > 0.0 && self.lantern_glow[i] == 0.0 {
+                env.tread.shock(l.x, l.z, 0.7, 4.0, 1.0);
+            }
+            self.lantern_glow[i] += (target_glow - self.lantern_glow[i]) * (1.0 - (-4.5 * dt).exp());
+            let d = (hero.x - l.x).hypot(hero.z - l.z);
+            let dy = (sole - l.y).abs();
+            if d < 2.25 && dy < 2.2 {
+                if self.lanterns_lit[i] {
+                    self.near_lit_lantern = Some(i);
                 } else {
-                    // 2.8s critically-damped close-up ignition cutscene centered on the stone lantern hearth!
-                    self.start_cutscene(
-                        CutsceneKind::IgniteLantern(idx),
-                        2.8,
-                        [lx, ly + 1.04, lz],
-                        0.88,
-                        [0.22, -0.14],
-                    );
+                    self.near_unlit_lantern = Some(i);
                 }
-                break;
             }
         }
 
-        // Step all 34 encounters & 9 Jump-Bump natural enemies
-        let dew_pos = (self.dew_x, self.dew_z);
-        self.encounters.step(dt, hero.time, hero, env, dew_pos, play);
-
-        // Trigger story cutscenes for key narrative milestones
-        if self.cutscene.is_none() {
-            if self.encounters.fissure_just_triggered {
-                self.start_cutscene(
-                    CutsceneKind::FissureBlocked,
-                    3.0,
-                    [FISSURE_POS.0, terrain(FISSURE_POS.0, FISSURE_POS.1) + 0.4, FISSURE_POS.1],
-                    0.82,
-                    [0.20, -0.12],
-                );
-            } else if self.encounters.resonance_just_opened {
-                self.start_cutscene(
-                    CutsceneKind::ResonanceOpen,
-                    3.8,
-                    [RESONANCE_PILLAR_POS.0, terrain(RESONANCE_PILLAR_POS.0, RESONANCE_PILLAR_POS.1) + 0.6, RESONANCE_PILLAR_POS.1],
-                    0.76,
-                    [0.32, -0.16],
-                );
-            } else if self.encounters.boss_just_cleared {
-                self.start_cutscene(
-                    CutsceneKind::BossCleared,
-                    3.4,
-                    [BRAMBLE_GATE_POS.0, terrain(BRAMBLE_GATE_POS.0, BRAMBLE_GATE_POS.1) + 0.8, BRAMBLE_GATE_POS.1],
-                    0.74,
-                    [0.30, -0.14],
-                );
-            } else if self.encounters.alcove_just_opened {
-                self.start_cutscene(
-                    CutsceneKind::ReliefUnveiled,
-                    3.8,
-                    [RELIEF_ALCOVE_POS.0, terrain(RELIEF_ALCOVE_POS.0, RELIEF_ALCOVE_POS.1) + 0.6, RELIEF_ALCOVE_POS.1],
-                    0.80,
-                    [0.22, -0.14],
-                );
-            }
-        }
-
-        // Persist atomic checkpoint save whenever a Stone Lantern is ignited!
-        if let (Some(idx), Some(sv)) = (newly_lit, save) {
-            sv.record_ch1_checkpoint(
-                self.lantern_mask(),
-                idx,
-                self.encounters.pebbles_mask(),
-                self.chapter_cleared,
-            );
-        }
-
-        self.update_dewling(dt, hero);
+        self.update_prompt_and_fades(dt, hero);
         self.update_camera_rig(dt, hero);
+
+        // Periodic / event-triggered atomic save
+        self.save_cd = (self.save_cd - dt).max(0.0);
+        if let Some(save_ref) = save {
+            if self.pending_lantern_save && self.save_cd <= 0.0 {
+                self.write_to_save(hero, save_ref);
+                save_ref.store();
+                self.pending_lantern_save = false;
+                self.save_cd = 1.0;
+            }
+        }
     }
 
-    fn update_dewling(&mut self, dt: f32, hero: &Hero) {
-        let e = &self.encounters;
-        let leaf_goal = if e.dew_revived {
-            1.0
-        } else if e.flat_stone_placed {
-            0.35
-        } else {
-            0.0
-        };
-        self.dew_leaf_perk += (leaf_goal - self.dew_leaf_perk) * (1. - (-6.0 * dt).exp());
-
-        let (tx, tz) = if !e.flat_stone_placed {
-            DEW_START_POS
-        } else if !e.chain2_splashed {
-            (-14.8, 15.2)
-        } else if !e.dew_revived {
-            if e.seesaw_progress > 0.02 {
-                lerp2(SEESAW_NEAR, SEESAW_FAR, e.seesaw_progress)
-            } else {
-                (SEESAW_NEAR.0 - 1.2, SEESAW_NEAR.1 + 0.8)
+    /// Everything that answers to A and has not been used up, in the order A picks from.
+    pub fn usables(&self) -> Vec<Usable> {
+        let ws = world_spec();
+        let enc = &self.encounters;
+        let mut out = Vec::with_capacity(12);
+        for (i, l) in ws.lanterns.iter().enumerate() {
+            if !self.lanterns_lit[i] {
+                out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::Light, near: self.near_unlit_lantern == Some(i) });
             }
-        } else if !e.dual_solved && (hero.x - DUAL_PAD_HERO.0).hypot(hero.z - DUAL_PAD_HERO.1) < 11.0 {
-            DUAL_PAD_DEW
-        } else if !e.fissure_tried {
-            (FISSURE_POS.0 + 1.8, FISSURE_POS.1 + 1.2)
-        } else if !e.resonance_unlocked {
-            (RESONANCE_PILLAR_POS.0 - 1.4, RESONANCE_PILLAR_POS.1 + 1.4)
-        } else if !e.boss_cleared {
-            (BRAMBLE_GATE_POS.0 - 3.6, BRAMBLE_GATE_POS.1 + 1.8)
-        } else {
-            (LANTERN_POS[7].0 - 1.4, LANTERN_POS[7].1 + 0.8)
-        };
-
-        let dx = tx - self.dew_x;
-        let dz = tz - self.dew_z;
-        let dist = dx.hypot(dz);
-        // Dewling waits near the edge of the player's view instead of running 20m offscreen!
-        let hero_dist = (hero.x - self.dew_x).hypot(hero.z - self.dew_z);
-        let allow_move = dist < 3.0 || hero_dist < 8.5 || e.seesaw_progress > 0.02;
-        let move_speed = if e.dew_revived { 3.2 } else { 2.2 };
-        if dist > 0.08 && allow_move {
-            let step = (move_speed * dt).min(dist);
-            self.dew_x += dx / dist * step;
-            self.dew_z += dz / dist * step;
-            self.dew_yaw = dz.atan2(dx);
-            self.dew_hop = (self.dew_timer * 10.5).sin().abs() * 0.12;
-        } else {
-            self.dew_yaw = (hero.z - self.dew_z).atan2(hero.x - self.dew_x);
-            let cyc = (self.dew_timer % 2.0) / 2.0;
-            self.dew_hop = if cyc < 0.28 { (cyc / 0.28 * PI).sin() * 0.16 } else { 0.0 };
         }
-        let base_y = scene().floor(self.dew_x, self.dew_z);
-        let log_y = if !e.dew_revived && e.seesaw_progress > 0.02 {
-            let half = (SEESAW_FAR.0 - SEESAW_NEAR.0).hypot(SEESAW_FAR.1 - SEESAW_NEAR.1) * 0.52;
-            let along = (e.seesaw_progress - 0.5) * 2.0 * half;
-            Z4_WATER_LEVEL + 0.22 - along * e.seesaw_angle + 0.20
-        } else {
-            base_y
+        if self.lit_count() >= 2 {
+            for (i, l) in ws.lanterns.iter().enumerate().filter(|&(i, _)| self.lanterns_lit[i]) {
+                out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::OpenMap, near: self.near_lit_lantern == Some(i) });
+            }
+        }
+        for (i, &(x, y, z)) in ws.east_shortcut_logs.iter().enumerate() {
+            if !enc.east_log_kicked[i] {
+                out.push(Usable { pos: [x, y + 1.4, z], act: Act::KickLog, near: enc.near_kick_log == Some(i) });
+            }
+        }
+        for (used, near, (x, z), up, act) in [
+            (enc.west_wedge_flipped, enc.near_west_wedge, ws.west_wedge_pos, 1.5, Act::TipLever),
+            (enc.west_wheel_debris_cleared, enc.near_west_debris, ws.west_wheel_debris_pos, 1.35, Act::ClearTwigs),
+            (enc.west_sluice_opened, enc.near_west_sluice, ws.west_sluice_pos, 1.45, Act::LiftSluice),
+            (enc.nw_sluice_opened, enc.near_nw_sluice, ws.nw_sluice_pos, 1.45, Act::LiftSluice),
+        ] {
+            if !used {
+                out.push(Usable { pos: [x, terrain(x, z) + up, z], act, near });
+            }
+        }
+        out
+    }
+
+    fn update_prompt_and_fades(&mut self, dt: f32, hero: &Hero) {
+        let damp = |cur: &mut f32, target: f32, speed: f32| {
+            *cur += (target - *cur) * (1.0 - (-speed * dt).exp());
         };
-        self.dew_y = log_y + self.dew_hop;
+        for i in 0..LANTERN_COUNT {
+            let is_near = self.near_lit_lantern == Some(i) || self.near_unlit_lantern == Some(i);
+            damp(&mut self.vfx_fades.lantern_near[i], if is_near { 1.0 } else { 0.0 }, 6.0);
+            let want_beacon = !self.lanterns_lit[i];
+            damp(&mut self.vfx_fades.lantern_beacon[i], if want_beacon { 1.0 } else { 0.0 }, 3.5);
+        }
+        damp(&mut self.vfx_fades.wayfinding, self.guide_pulse, 3.0);
+
+        // A paper slip above what Hero can use right here
+        let target = if self.is_input_locked() { None } else { self.usables().into_iter().find(|u| u.near) };
+        if let Some(Usable { pos, act, .. }) = target {
+            let snap = self.prompt.alpha < 0.05;
+            self.prompt.key = PromptKey::A;
+            self.prompt.act = act;
+            if snap {
+                self.prompt.world_pos = pos;
+            } else {
+                let k = 1.0 - (-12.0 * dt).exp();
+                for j in 0..3 {
+                    self.prompt.world_pos[j] += (pos[j] - self.prompt.world_pos[j]) * k;
+                }
+            }
+            damp(&mut self.prompt.alpha, 1.0, 7.5);
+        } else {
+            damp(&mut self.prompt.alpha, 0.0, 6.5);
+        }
+        let _ = hero;
     }
 
     fn update_camera_rig(&mut self, dt: f32, hero: &Hero) {
@@ -631,12 +893,12 @@ impl Story {
 
         let follow_target = [
             hero.camera[0] + self.lead[0],
-            hero.camera[1] + 0.34,
+            hero.camera[1] + 0.36,
             hero.camera[2] + self.lead[1],
         ];
 
         let (goal_target, goal_zoom, omega_pos, omega_zoom) = if let Some(cs) = self.cutscene {
-            let tail = smooth(cs.duration - 1.15, cs.duration, cs.age);
+            let tail = if cs.kind.is_hard_cut() { 0.0 } else { smooth(cs.duration - 1.0, cs.duration, cs.age) };
             let cs_goal = [
                 cs.focus[0] + cs.golden_shift[0],
                 cs.focus[1],
@@ -648,15 +910,17 @@ impl Story {
                 cs_goal[2] + (follow_target[2] - cs_goal[2]) * tail,
             ];
             let zoom = cs.zoom + (hero.zoom - cs.zoom) * tail;
-            (blended, zoom, 1.65, 1.45)
+            (blended, zoom, 1.85, 1.55)
         } else {
-            self.post_cs_relax = (self.post_cs_relax - dt * 0.45).max(0.);
+            self.post_cs_relax = (self.post_cs_relax - dt * 0.55).max(0.);
             let relax = smooth(0., 1., self.post_cs_relax);
-            let op = 2.65 - 1.00 * relax;
-            let oz = 2.05 - 0.65 * relax;
-            (follow_target, hero.zoom, op, oz)
+            (follow_target, hero.zoom, 3.0 - 1.1 * relax, 2.1 - 0.65 * relax)
         };
 
+        if std::mem::take(&mut self.cam_snap) {
+            (self.cam_target, self.cam_vel) = (goal_target, [0.0; 3]);
+            (self.cam_zoom, self.cam_zoom_vel) = (goal_zoom, 0.0);
+        }
         for k in 0..3 {
             smooth_damp(&mut self.cam_target[k], &mut self.cam_vel[k], goal_target[k], omega_pos, dt);
         }
@@ -670,202 +934,69 @@ impl Story {
         }
     }
 
-    pub fn draw(&self, hero: &Hero, use_tripo_props: bool) {
-        let t = hero.time;
-        self.encounters.draw(t, use_tripo_props);
-        draw_dewling(self.dew_x, self.dew_y, self.dew_z, self.dew_yaw, self.dew_leaf_perk, self.dew_timer);
-        draw_carried_prop(self.encounters.carried, hero, use_tripo_props);
-
-        // Alpha-blended Stone Lantern ignition flames, waiting smoke, prop auras & player-origin wayfinding wisps!
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
-            rl::rlDisableDepthMask();
-        }
-        self.draw_lantern_fx_and_wayfinding(hero, t);
-        unsafe {
-            rl::rlDrawRenderBatchActive();
-            rl::rlEnableDepthMask();
-            rl::EndBlendMode();
-        }
-    }
-
-    fn draw_lantern_fx_and_wayfinding(&self, hero: &Hero, t: f32) {
-        let next_unlit = self.next_unlit_lantern();
-
-        // 1. Stone Lantern dynamic lighting: ONLY lit lanterns glow warm gold; ONLY the next target unlit lantern
-        //    emits a gentle cool-white rising beacon wisp so the player always spots the active threshold!
-        for (idx, &(lx, lz)) in LANTERN_POS.iter().enumerate() {
-            let ly = terrain(lx, lz);
-            let glow = self.lantern_glow[idx];
-            if glow > 0.02 {
-                let firebox_y = if idx % 2 == 0 { 1.13 } else { 1.02 };
-                let core = V::new(lx, ly + firebox_y, lz);
-                let pulse = (0.90 + 0.12 * (t * 2.8 + idx as f32).sin()) * glow;
-                unsafe {
-                    rl::DrawSphereEx(core, 0.16 * pulse, 10, 10, Color::new(255, 236, 156, (235. * glow) as u8));
-                    rl::DrawSphereEx(core, 0.36 * pulse, 10, 10, Color::new(255, 200, 96, (95. * glow) as u8));
-                    rl::DrawSphereEx(core, 0.65 * pulse, 10, 10, Color::new(255, 186, 78, (35. * glow) as u8));
-                }
-                // Ground checkpoint / fast-travel halo when hero stands close
-                if self.near_lit_lantern == Some(idx) {
-                    draw_ground_ring(V::new(lx, ly + 0.06, lz), 1.35, Color::new(255, 218, 118, 175), t);
-                }
-            } else if next_unlit == Some(idx) {
-                // Waiting cool-silver beacon smoke curling upward above the next unlit lantern!
-                for k in 0..3 {
-                    let u = (t * 0.45 + k as f32 * 0.33).fract();
-                    let sway = (u * TAU + t * 1.4).sin() * 0.14;
-                    let p = V::new(lx + sway, ly + 1.45 + u * 2.2, lz - sway * 0.6);
-                    let a = (smooth(0.0, 0.2, u) * (1.0 - smooth(0.65, 1.0, u)) * 180.0) as u8;
-                    draw_spirit_wisp(p, 0.075, Color::new(210, 242, 248, a), t + k as f32);
-                }
-            }
-        }
-
-        // 2. Matching target-socket resonance halos when Hero carries a prop!
-        match self.encounters.carried {
-            CarriedProp::FlatStone => {
-                draw_ground_ring(V::new(FLAT_STONE_SLOT.0, terrain(FLAT_STONE_SLOT.0, FLAT_STONE_SLOT.1) + 0.08, FLAT_STONE_SLOT.1), 0.95, Color::new(255, 240, 175, 170), t);
-            }
-            CarriedProp::HardwoodWedge => {
-                draw_ground_ring(V::new(SEESAW_PIVOT.0, Z4_WATER_LEVEL + 0.16, SEESAW_PIVOT.1), 1.05, Color::new(255, 214, 118, 185), t);
-            }
-            CarriedProp::ResonantStone => {
-                let (px, pz) = RESONANCE_PILLAR_POS;
-                draw_ground_ring(V::new(px, terrain(px, pz) + 0.12, pz), 1.15, Color::new(158, 246, 245, 195), t);
-            }
-            CarriedProp::None => {}
-        }
-
-        // 3. Subtle silver halos on uncollected Hidden-A Pebbles
-        for (i, &(px, pz)) in PEBBLE_POS.iter().enumerate() {
-            if !self.encounters.pebbles_found[i] {
-                draw_ground_ring(V::new(px, terrain(px, pz) + 0.06, pz), 0.58, Color::new(225, 248, 240, 130), t + i as f32);
-            }
-        }
-
-        // 4. PLAYER-ORIGINATING Dynamic Wayfinding Breeze Wisps (NEVER spawned off-screen!):
-        //    Always originates near Hero and drifts 4.5m toward the true next missing objective!
-        if self.opening_done && !self.chapter_cleared {
-            let (gx, gz) = self.current_objective_pos();
-            let dx = gx - hero.x;
-            let dz = gz - hero.z;
-            let dist = dx.hypot(dz);
-            if dist > 2.2 {
-                let (nx, nz) = (dx / dist, dz / dist);
-                let reach = dist.min(5.8);
-                let boost = 0.58 + 0.42 * self.guide_pulse;
-                let col = if self.encounters.carried == CarriedProp::ResonantStone || self.encounters.fissure_tried {
-                    Color::new(168, 246, 252, (220. * boost) as u8)
-                } else {
-                    Color::new(255, 234, 152, (220. * boost) as u8)
-                };
-                for k in 0..3 {
-                    let u = (t * 0.42 + k as f32 * 0.33).fract();
-                    let d_along = 0.8 + smooth(0.0, 1.0, u) * reach;
-                    let sway = (t * 2.8 + u * 5.0 + k as f32).sin() * 0.24;
-                    let wx = hero.x + nx * d_along - nz * sway;
-                    let wz = hero.z + nz * d_along + nx * sway;
-                    let wy = terrain(wx, wz) + 0.68 + (u * PI).sin() * 0.35;
-                    let fade = smooth(0.0, 0.16, u) * (1.0 - smooth(0.75, 1.0, u));
-                    let c = Color::new(col.r, col.g, col.b, (col.a as f32 * fade) as u8);
-                    draw_spirit_wisp(V::new(wx, wy, wz), 0.082 * (0.75 + 0.35 * boost), c, t + k as f32);
-                }
-            }
-        }
+    pub fn draw(&self, hero: &Hero, focus: V, use_tripo_props: bool) {
+        self.encounters.draw(hero.time, focus, use_tripo_props);
     }
 }
 
-fn draw_spirit_wisp(pos: V, r: f32, col: Color, t: f32) {
-    if col.a < 5 {
-        return;
-    }
-    let pulse = 0.90 + 0.14 * (t * 4.5).sin();
-    let core_c = Color::new(255, 255, 246, col.a);
-    let halo_c = Color::new(col.r, col.g, col.b, (col.a as f32 * 0.38) as u8);
-    unsafe {
-        rl::DrawSphereEx(pos, r * pulse, 8, 8, core_c);
-        rl::DrawSphereEx(pos, r * 2.2 * pulse, 8, 8, halo_c);
-    }
+#[allow(dead_code)]
+fn _goal_ref() -> usize {
+    let _ = lantern_positions();
+    SPRITE_GOAL
 }
 
-fn draw_ground_ring(center: V, radius: f32, col: Color, t: f32) {
-    const SEGS: usize = 20;
-    let pulse = 0.94 + 0.08 * (t * 2.8).sin();
-    let r0 = radius * 0.72 * pulse;
-    let r1 = radius * pulse;
-    for i in 0..SEGS {
-        let a0 = i as f32 * TAU / SEGS as f32;
-        let a1 = (i + 1) as f32 * TAU / SEGS as f32;
-        let p00 = center + V::new(a0.cos() * r0, 0., a0.sin() * r0);
-        let p01 = center + V::new(a1.cos() * r0, 0., a1.sin() * r0);
-        let p10 = center + V::new(a0.cos() * r1, 0., a0.sin() * r1);
-        let p11 = center + V::new(a1.cos() * r1, 0., a1.sin() * r1);
-        unsafe {
-            rl::DrawTriangle3D(p00, p10, p11, col);
-            rl::DrawTriangle3D(p00, p11, p01, col);
-        }
-    }
-}
+#[cfg(test)]
+mod fog_tests {
+    use super::*;
+    use crate::world_spec::SPRITE_TOTAL;
 
-fn draw_carried_prop(carried: CarriedProp, hero: &Hero, use_tripo_props: bool) {
-    if carried == CarriedProp::None {
-        return;
-    }
-    let y_head = hero.floor() + hero.height + SCALE * (1.38 + hero.lift * 0.50);
-    let pos = V::new(hero.x, y_head, hero.z);
-    match carried {
-        CarriedProp::FlatStone => unsafe {
-            rl::DrawCube(pos + V::new(0., 0.04, 0.), 0.42, 0.14, 0.36, rgb(0xd4cab0));
-        },
-        CarriedProp::HardwoodWedge => draw_wedge_mesh(pos + V::new(0., 0.05, 0.), 0.95),
-        CarriedProp::ResonantStone => {
-            if !use_tripo_props {
-                draw_resonant_torus(pos + V::new(0., 0.08, 0.));
+    #[test]
+    fn each_rescued_droplet_lands_one_note_higher() {
+        let mut hud = HudDropletState::new();
+        let mut heard = Vec::new();
+        for rescued in 1..=SPRITE_TOTAL {
+            hud.launch([0.0; 3], false);
+            for _ in 0..60 {
+                hud.step(1. / 60., rescued, &mut |s| heard.push(s));
             }
         }
-        CarriedProp::None => {}
+        assert_eq!(heard, (0..SPRITE_TOTAL as u8).map(Sfx::Droplet).collect::<Vec<_>>());
     }
-}
 
-fn draw_dewling(x: f32, y: f32, z: f32, yaw: f32, leaf_perk: f32, t: f32) {
-    let center = V::new(x, y + 0.28, z);
-    let cam_facing = (13.5_f32).atan2(4.4);
-    let diff = (cam_facing - yaw + PI).rem_euclid(TAU) - PI;
-    let face_yaw = yaw + diff * 0.42;
-    let (s, c) = face_yaw.sin_cos();
-    let fwd = V::new(c, 0., s);
-    let right = V::new(-s, 0., c);
+    #[test]
+    fn map_fog_starts_shrouded_outside_hub_reveals_on_exploration_and_persists() {
+        let mut hero = Hero::new();
+        let mut story = Story::new();
+        story.skip_opening(&hero);
 
-    let body_col = rgb(0x63a64c).lerp(rgb(0x6ec254), leaf_perk);
-    let belly_col = rgb(0xb8e094);
-    let foot_col = rgb(0x4a7d3c);
-    let leaf_col = rgb(0x90a85c).lerp(rgb(0x46c83e), leaf_perk);
+        // 1. On fresh start, Hub Sanctuary Pool is revealed while East Summit, West Source & NW Ruins are shrouded in fog!
+        let (hu, hv) = MAP_LANTERN_UV[0];
+        let (eu, ev) = MAP_LANTERN_UV[2];
+        let (wu, wv) = MAP_LANTERN_UV[3];
+        let (nu, nv) = MAP_LANTERN_UV[4];
+        assert!(story.map_visibility_at_uv(hu, hv) > 0.75, "Hub clearing must start revealed");
+        assert!(story.map_visibility_at_uv(eu, ev) < 0.05, "East Snow Summit must start veiled in fog");
+        assert!(story.map_visibility_at_uv(wu, wv) < 0.05, "West Creek Source must start veiled in fog");
+        assert!(story.map_visibility_at_uv(nu, nv) < 0.05, "NW Silvergrass Ruins must start veiled in fog");
 
-    unsafe {
-        rl::DrawCylinder(V::new(x, y + 0.024, z), 0.24, 0.24, 0.01, 12, Color::new(28, 54, 48, 88));
-        let stride = (t * 9.0).sin() * 0.035;
-        rl::DrawSphereEx(center + right * 0.10 + fwd * stride - V::new(0., 0.19, 0.), 0.078, 7, 7, foot_col);
-        rl::DrawSphereEx(center - right * 0.10 - fwd * stride - V::new(0., 0.19, 0.), 0.078, 7, 7, foot_col);
-        rl::DrawSphereEx(center, 0.25, 12, 12, body_col);
-        rl::DrawSphereEx(center + fwd * 0.07 - V::new(0., 0.02, 0.), 0.20, 10, 10, belly_col);
-        let blink: f32 = if (t % 3.4) > 3.28 { 0.25 } else { 1.0 };
-        for side in [-0.082_f32, 0.082] {
-            let eye = center + fwd * 0.228 + right * side + V::new(0., 0.045, 0.);
-            rl::DrawSphereEx(eye - fwd * 0.015, 0.052 * blink.max(0.45), 8, 8, rgb(0x1b2622));
-            rl::DrawSphereEx(eye, 0.038 * blink.max(0.4), 8, 8, rgb(0xfffef4));
-        }
-        let stem_base = center + V::new(0., 0.22, 0.);
-        let droop = (1.0 - leaf_perk) * 0.28;
-        let sway = (t * 4.2).sin() * (0.025 + 0.04 * leaf_perk);
-        let stem_tip = stem_base + V::new(0., 0.16 + 0.13 * leaf_perk, 0.) + right * (droop * 0.48 + sway);
-        rl::DrawCylinderEx(stem_base, stem_tip, 0.026, 0.016, 6, foot_col);
-        let leaf_dir = (V::new(0., 0.15 + 0.24 * leaf_perk, 0.) + right * (droop + 0.09 + sway)).normalize();
-        let leaf_side = fwd * 0.115;
-        let tip = stem_tip + leaf_dir * (0.23 + 0.08 * leaf_perk);
-        let mid = stem_tip + leaf_dir * 0.12;
-        rl::DrawTriangle3D(stem_tip, mid + leaf_side, tip, leaf_col);
-        rl::DrawTriangle3D(stem_tip, tip, mid - leaf_side, tint(leaf_col, 0.88));
+        // 2. Walking into West Creek reveals the West creek region on the parchment map while keeping NW & East foggy!
+        let mut env = Environment::new();
+        hero.teleport_to(-155.0, 12.0);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        let (w_walk_u, w_walk_v) = world_to_map_uv(-155.0, hero.floor(), 12.0);
+        assert!(story.map_visibility_at_uv(w_walk_u, w_walk_v) > 0.85, "Explored West trail must clear fog");
+        assert!(story.map_visibility_at_uv(eu, ev) < 0.05, "Unvisited East Summit must remain veiled");
+
+        // 3. Save round-trip persists exact explored fog mask cleanly!
+        let mut save = Save::default();
+        story.write_to_save(&hero, &mut save);
+        let serialized = save.serialize_for_test();
+        let mut reloaded = Save::default();
+        reloaded.deserialize_for_test(&serialized);
+
+        let mut story2 = Story::new();
+        story2.restore_from_save(&reloaded, None);
+        assert!(story2.map_visibility_at_uv(w_walk_u, w_walk_v) > 0.85, "Explored fog clearing must persist in Save");
+        assert!(story2.map_visibility_at_uv(eu, ev) < 0.05, "Unexplored fog must remain shrouded after reload");
     }
 }

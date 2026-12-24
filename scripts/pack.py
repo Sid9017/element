@@ -14,6 +14,10 @@ app = Path(sys.argv[1])
 target = sys.argv[2]
 spec = tomllib.loads(Path("gizlet.toml").read_text(encoding="utf-8"))
 (package,) = (item for item in spec["packages"] if item["target"] == target)
+for control in spec.get("controls", []):
+    for action in (control["action"], *control.get("actions", {}).values()):
+        if not 0 < len(action) <= 60:
+            sys.exit(f"gizlet.toml: the Store refuses an action of {len(action)} characters, 60 at most: {action}")
 
 manifest = {"schema": 1}
 for key in ("id", "name", "names", "version", "description", "descriptions", "runtime", "color"):

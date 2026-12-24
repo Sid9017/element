@@ -1,6 +1,8 @@
-use super::garden::rgb;
 use super::{
+    flat,
+    garden::rgb,
     gpu::{Material, Mesh, Triangles},
+    quality,
     scene::{scene, water_tier_at, WATER_LEVEL},
     sim::{Hero, SCALE},
 };
@@ -14,18 +16,16 @@ pub struct Actor {
 
 impl Actor {
     pub fn new() -> Self {
+        let (sides, rings) = if quality::lite() { (40, 24) } else { (96, 60) };
         let mut surface = Triangles::default();
-        let point = |i: usize, j: usize| {
-            let (x, z) = (TAU * (i % 96) as f32 / 96.).sin_cos();
-            let (y, r) = (PI * (j as f32 / 60. - 0.5)).sin_cos();
-            V::new(x * r, y, z * r)
-        };
-        for i in 0..96 {
-            for j in 0..60 {
-                let (a, b, c, d) = (point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1));
-                surface.flat(&[a, b, c, a, c, d], Color::WHITE);
+        for j in 0..=rings {
+            for i in 0..=sides {
+                let (x, z) = (TAU * (i % sides) as f32 / sides as f32).sin_cos();
+                let (y, r) = (PI * (j as f32 / rings as f32 - 0.5)).sin_cos();
+                surface.vertex(V::new(x * r, y, z * r), Color::WHITE, [0.; 2]);
             }
         }
+        surface.knit(sides + 1, |_, _| true);
         Self {
             shell: surface.upload(),
             skin: Material::new(include_str!("actor.vert"), include_str!("actor.frag")),
@@ -122,9 +122,7 @@ impl Actor {
             let p = V::new(d.x, d.y, d.z);
             let r = d.remaining * 0.52 * SCALE;
             let color = if d.water { rgb(0x50d9fc) } else { rgb(0x121323) };
-            unsafe {
-                rl::DrawSphereEx(p, r, 8, 12, color);
-            }
+            flat::ball(p, r, color);
         }
         hero.morph.draw(cam_pos);
         if hero.weights[1] > 0.005 {

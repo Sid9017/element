@@ -32,9 +32,27 @@ pub enum Sfx {
     StandingStone,
     SquishBoing,
     CliffDrop,
+    /// Water-bell giggle of the hide-and-seek wisp.
+    Giggle,
+    /// One of the five moss chime pads, `0..5`: gong, shang, jue, zhi, yu on D.
+    PadTone(u8),
+    /// The rescued droplet landing in the corner, `0..15`: one pentatonic step up each time.
+    Droplet(u8),
 }
 
-const ALL: [Sfx; 23] = [
+/// D major pentatonic, the scale of every tuned effect.
+const PENTATONIC: [f32; 5] = [293.66, 329.63, 369.99, 440.00, 493.88];
+
+/// Pitch of a tuned effect in Hz.
+fn pitch(s: Sfx) -> Option<f32> {
+    match s {
+        Sfx::PadTone(n) => Some(PENTATONIC[n as usize % 5] * 2.0),
+        Sfx::Droplet(n) => Some(PENTATONIC[n as usize % 5] * (1 << (n / 5).min(2)) as f32),
+        _ => None,
+    }
+}
+
+const ALL: [Sfx; 44] = [
     Sfx::Jump,
     Sfx::DoubleJump,
     Sfx::Land,
@@ -58,7 +76,33 @@ const ALL: [Sfx; 23] = [
     Sfx::StandingStone,
     Sfx::SquishBoing,
     Sfx::CliffDrop,
+    Sfx::Giggle,
+    Sfx::PadTone(0),
+    Sfx::PadTone(1),
+    Sfx::PadTone(2),
+    Sfx::PadTone(3),
+    Sfx::PadTone(4),
+    Sfx::Droplet(0),
+    Sfx::Droplet(1),
+    Sfx::Droplet(2),
+    Sfx::Droplet(3),
+    Sfx::Droplet(4),
+    Sfx::Droplet(5),
+    Sfx::Droplet(6),
+    Sfx::Droplet(7),
+    Sfx::Droplet(8),
+    Sfx::Droplet(9),
+    Sfx::Droplet(10),
+    Sfx::Droplet(11),
+    Sfx::Droplet(12),
+    Sfx::Droplet(13),
+    Sfx::Droplet(14),
 ];
+
+/// Place of an effect in `ALL`, and in the loaded sounds.
+fn slot(s: Sfx) -> Option<usize> {
+    ALL.iter().position(|&x| x == s)
+}
 
 const RATE: u32 = 44_100;
 const SR: f32 = 44_100.0;
@@ -72,29 +116,36 @@ pub struct Sounds {
     pub muted: bool,
 }
 
+/// Everything that sounds in the valley, ready to load.
+pub struct Score {
+    effects: Vec<Vec<i16>>,
+    breeze: Vec<i16>,
+    ambient: Vec<i16>,
+}
+
+pub fn compose() -> Score {
+    let long: [fn() -> Vec<i16>; 2] = [ambient_samples, breeze_samples];
+    let mut all = crate::jobs::all(long.len() + ALL.len(), |k| match long.get(k) {
+        Some(make) => make(),
+        None => samples(ALL[k - long.len()]),
+    });
+    let effects = all.split_off(long.len());
+    let [ambient, breeze] = all.try_into().expect("two long pieces");
+    Score { effects, breeze, ambient }
+}
+
 impl Sounds {
-    pub fn new(muted: bool) -> Self {
-        Self {
-            sounds: ALL.iter().map(|&s| load_stereo_wave(&samples(s))).collect(),
+    /// Loads the sound effects, the valley breeze and an optional seamless `.ogg` BGM stream.
+    /// Falls back cleanly to the procedural ambient bed when no external BGM file is loaded.
+    pub fn new(score: Score, bgm_path: Option<&str>) -> Self {
+        let mut s = Self {
+            sounds: score.effects.iter().map(|pcm| load_stereo_wave(pcm)).collect(),
             ambient: None,
-            breeze: None,
+            breeze: Some(load_stereo_wave(&score.breeze)),
             bgm: None,
             ambient_vol: 0.0,
-            muted,
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn with_ambience(muted: bool) -> Self {
-        Self::with_ambience_and_bgm(muted, None)
-    }
-
-    /// Initialize sound effects, valley breeze, and an optional seamless `.ogg` BGM stream.
-    /// Falls back cleanly to the procedural ambient bed when no external BGM file is loaded.
-    #[allow(dead_code)]
-    pub fn with_ambience_and_bgm(muted: bool, bgm_path: Option<&str>) -> Self {
-        let mut s = Self::new(muted);
-        s.breeze = Some(load_stereo_wave(&breeze_samples()));
+            muted: false,
+        };
         if let Some(path) = bgm_path.filter(|p| std::path::Path::new(p).is_file()) {
             if let Ok(cpath) = std::ffi::CString::new(path) {
                 let mut music = unsafe { ffi::LoadMusicStream(cpath.as_ptr()) };
@@ -105,7 +156,7 @@ impl Sounds {
             }
         }
         if s.bgm.is_none() {
-            s.ambient = Some(load_stereo_wave(&ambient_samples()));
+            s.ambient = Some(load_stereo_wave(&score.ambient));
         }
         s
     }
@@ -114,7 +165,7 @@ impl Sounds {
         if self.muted {
             return;
         }
-        if let Some(&snd) = self.sounds.get(s as usize) {
+        if let Some(&snd) = slot(s).and_then(|i| self.sounds.get(i)) {
             unsafe { ffi::PlaySound(snd) };
         }
     }
@@ -566,7 +617,7 @@ pub(crate) fn ambient_samples() -> Vec<i16> {
             out.r[i] = raw.r[i];
         }
     }
-    out.finish(0.24)
+    out.finish(0.30)
 }
 
 pub(crate) fn breeze_samples() -> Vec<i16> {
@@ -626,26 +677,16 @@ pub(crate) fn breeze_samples() -> Vec<i16> {
         buf.r[i] = (air_r + leaf_r) * (0.45 + 0.75 * gr);
     }
 
-    // Gossamer meadow harp cascade drifting right-to-left with the blossom petals!
-    let harp = [
-        (1.30, 293.66, 0.58, 0.24),
-        (1.72, 440.00, 0.36, 0.26),
-        (2.10, 659.25, 0.16, 0.26),
-        (2.50, 739.99, -0.06, 0.28),
-        (2.94, 880.00, -0.28, 0.25),
-        (3.42, 1174.66, -0.52, 0.22),
-    ];
-    for &(ts, f, pan, amp) in &harp {
-        add_harp_pluck(&mut buf, ts, f, 0.9974, amp, pan, &mut rng);
-    }
-    buf.apply_valley_reverb(0.42, 0.66, 0.44);
-    buf.finish(0.56)
+    // Pure natural sweeping valley wind & tall-grass rustle (no musical BGM/harp overlay).
+    buf.apply_valley_reverb(0.38, 0.62, 0.48);
+    buf.finish(0.54)
 }
 
 // ---------- Approved Style A (Jump/Land) + Style B (Pure Tactile Nature Foley) ----------
 
 pub(crate) fn samples(s: Sfx) -> Vec<i16> {
-    let mut rng = Rng::new(0xE1E3_4711 ^ ((s as u64).wrapping_mul(0x9E37_79B9)));
+    let seed = slot(s).unwrap_or(ALL.len()) as u64;
+    let mut rng = Rng::new(0xE1E3_4711 ^ seed.wrapping_mul(0x9E37_79B9));
     match s {
         // Style A: Organic Kalimba & Soft Gel Jump
         Sfx::Jump => {
@@ -836,6 +877,38 @@ pub(crate) fn samples(s: Sfx) -> Vec<i16> {
             buf.apply_valley_reverb(0.42, 0.68, 0.52);
             buf.finish(0.84)
         }
+        // Wisp giggle: a quick run of water bells that tumbles up and trails off
+        Sfx::Giggle => {
+            let mut buf = StereoBuf::new(0.95);
+            let run = [(0.0, 7), (0.085, 9), (0.165, 8), (0.25, 10), (0.345, 9), (0.45, 11)];
+            for (i, &(ts, n)) in run.iter().enumerate() {
+                let f = PENTATONIC[n % 5] * (1 << (n / 5)) as f32;
+                let (loud, pan) = (1.0 - i as f32 * 0.11, if i % 2 == 0 { -0.22 } else { 0.22 });
+                add_bubble(&mut buf, ts, f * 0.5, 0.9, 24.0, 0.30 * loud, pan);
+                add_modal(&mut buf, ts + 0.012, f, &[(1.0, 0.8, 13.0), (2.76, 0.2, 26.0)], 0.34 * loud, -pan, &mut rng);
+            }
+            buf.apply_valley_reverb(0.26, 0.48, 0.48);
+            buf.finish(0.70)
+        }
+        // Moss chime pads: a struck stone bar with a soft water ring around it
+        Sfx::PadTone(_) => {
+            let f = pitch(s).unwrap_or(PENTATONIC[0]);
+            let mut buf = StereoBuf::new(1.35);
+            add_modal(&mut buf, 0.0, f, &[(1.0, 1.0, 4.4), (2.0, 0.16, 7.5), (2.76, 0.20, 13.0), (5.4, 0.07, 30.0)], 0.62, 0.0, &mut rng);
+            add_modal(&mut buf, 0.0, f * 0.5, &[(1.0, 0.28, 8.0)], 0.40, 0.0, &mut rng);
+            add_bubble(&mut buf, 0.03, f * 0.75, 0.25, 26.0, 0.12, 0.2);
+            buf.apply_valley_reverb(0.34, 0.58, 0.46);
+            buf.finish(0.82)
+        }
+        // Rescued droplet landing in the corner: a plip and a clear bell on its own note
+        Sfx::Droplet(_) => {
+            let f = pitch(s).unwrap_or(PENTATONIC[0]);
+            let mut buf = StereoBuf::new(1.0);
+            add_bubble(&mut buf, 0.0, f * 0.5, 0.8, 22.0, 0.26, -0.08);
+            add_modal(&mut buf, 0.02, f, &[(1.0, 1.0, 5.6), (2.0, 0.22, 9.0), (3.0, 0.07, 15.0)], 0.56, 0.06, &mut rng);
+            buf.apply_valley_reverb(0.32, 0.56, 0.46);
+            buf.finish(0.80)
+        }
         // Remaining shared elemental & UI cues upgraded to warm 44.1 kHz Stereo natural synthesis
         Sfx::SwitchElem => {
             let mut buf = StereoBuf::new(0.28);
@@ -971,5 +1044,32 @@ mod tests {
             let peak = pcm.iter().map(|x| x.unsigned_abs()).max().unwrap();
             assert!(peak > 3000, "{name} peak too quiet: {peak}");
         }
+    }
+
+    /// Strength of one frequency in a stretch of a stereo sample (Goertzel).
+    fn strength(pcm: &[i16], hz: f32) -> f32 {
+        let from = (0.06 * SR) as usize;
+        let mono: Vec<f32> = pcm.chunks_exact(2).skip(from).take((0.40 * SR) as usize).map(|c| c[0] as f32 + c[1] as f32).collect();
+        let c = 2.0 * (TAU * hz / SR).cos();
+        let (mut a, mut b) = (0.0_f32, 0.0_f32);
+        for (i, &x) in mono.iter().enumerate() {
+            let window = (PI * i as f32 / mono.len() as f32).sin();
+            (a, b) = (x * window + c * a - b, a);
+        }
+        (a * a + b * b - c * a * b).max(0.0).sqrt()
+    }
+
+    #[test]
+    fn chime_pads_and_rescue_notes_sound_the_pentatonic_scale_in_order() {
+        let scale: Vec<f32> = (0..20).map(|n| PENTATONIC[n % 5] * (1 << (n / 5)) as f32).collect();
+        let heard = |s: Sfx| {
+            let pcm = samples(s);
+            (0..15).max_by(|&a, &b| strength(&pcm, scale[a]).total_cmp(&strength(&pcm, scale[b]))).unwrap()
+        };
+        let pads: Vec<usize> = (0..5).map(|n| heard(Sfx::PadTone(n))).collect();
+        assert_eq!(pads, [5, 6, 7, 8, 9], "five pads, five different notes, low to high");
+        let notes: Vec<usize> = (0..15).map(|n| heard(Sfx::Droplet(n))).collect();
+        assert_eq!(notes, (0..15).collect::<Vec<_>>(), "each rescue sounds one step higher");
+        assert!(ALL.iter().all(|&s| slot(s).is_some_and(|i| ALL[i] == s)));
     }
 }

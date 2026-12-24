@@ -1,5 +1,6 @@
 //! Atomic save file in `GIZLET_SAVE_DIR/progress.txt` (or browser storage on Emscripten).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const FILE: &str = "progress.txt";
@@ -21,6 +22,8 @@ pub struct Save {
     pub ch1_last_lantern: usize,
     pub ch1_pebbles: u8,
     pub ch1_cleared: bool,
+    /// Full WPE interactive world state (all buds/bodies, puzzles, switches, boulders, hero pos).
+    pub world_state: BTreeMap<String, String>,
 }
 
 impl Default for Save {
@@ -35,6 +38,7 @@ impl Default for Save {
             ch1_last_lantern: 0,
             ch1_pebbles: 0,
             ch1_cleared: false,
+            world_state: BTreeMap::new(),
         }
     }
 }
@@ -102,8 +106,36 @@ impl Save {
         self.store();
     }
 
+    #[allow(dead_code)]
+    pub fn set_world(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        self.world_state.insert(key.into(), value.into());
+    }
+
+    #[allow(dead_code)]
+    pub fn get_world(&self, key: &str) -> Option<&str> {
+        self.world_state.get(key).map(|s| s.as_str())
+    }
+
+    #[cfg(test)]
+    pub fn serialize_for_test(&self) -> String {
+        self.render()
+    }
+
+    #[cfg(test)]
+    pub fn deserialize_for_test(&mut self, text: &str) {
+        self.parse(text);
+    }
+
     fn parse(&mut self, text: &str) {
         for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("w ") {
+                if let Some((k, v)) = rest.split_once(' ') {
+                    if !k.is_empty() {
+                        self.world_state.insert(k.to_string(), v.to_string());
+                    }
+                }
+                continue;
+            }
             let parts: Vec<&str> = line.split_whitespace().collect();
             match parts.as_slice() {
                 ["unlocked_stage", n] => self.unlocked_stage = n.parse::<usize>().unwrap_or(0).min(5),
@@ -142,6 +174,9 @@ impl Save {
             self.ch1_pebbles,
             if self.ch1_cleared { 1 } else { 0 }
         ));
+        for (k, v) in &self.world_state {
+            out.push_str(&format!("w {k} {v}\n"));
+        }
         out
     }
 

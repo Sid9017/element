@@ -1,8 +1,8 @@
-// Studio Matte Gouache Storybook World Shader (Style 01):
-// 1. ZERO specular reflection on all solid environment surfaces (terrain, grass, stone, bark, moss)
+// Studio Matte Gouache Storybook World Shader (Style 01 + 4-Band Alpine Biome & Snow/Ice):
+// 1. ZERO specular on matte earth/grass/stone/snow; subtle cool crystalline sheen ONLY on WPE GlazeIce
 // 2. Real 2048x2048 directional PCF soft shadows (`uShadow`) + warm sunlit planes + cool cerulean shadows
-// 3. Silky anime curved light-pool water (ZERO Voronoi crack webs, crisp hand-drawn white shoreline foam)
-// 4. Warm local hearth bounce light from the 2 closest ignited Stone Lanterns (`uLantern0`, `uLantern1`)
+// 3. Silky anime curved light-pool water + hand-drawn white shoreline foam
+// 4. Automatic altitude snow blanket (`snowMask`) & Glaze Ice highlights above +82m!
 in vec3 world;
 in vec3 pigment;
 in float stream;
@@ -10,22 +10,57 @@ in vec3 wave;
 in vec3 growth;
 in vec3 surfNormal;
 in float propAux;
+in float foot;
 in vec4 vLightSpace;
 
-uniform sampler2D uShadow;   // slot 1: 2048x2048 directional shadow map
+uniform WHOLE sampler2D uShadow;
+uniform sampler2D uTexMeadow;
+uniform sampler2D uTexCliff;
+uniform sampler2D uTexSnowIce;
+uniform sampler2D uTexWood;
+uniform sampler2D uTexStone;
+uniform sampler2D uCarpet; // the blades of the meadow as the camera sees them on level ground: height, lightness
+uniform sampler2D uPlots;  // its patches: tone, tallness, raggedness, flowers
 uniform vec4 player;
 uniform vec4 forms;
 uniform vec4 grid;
 uniform vec4 view;
-uniform vec4 mergeInfo;      // water_merge, vx, vz, radius
+uniform vec4 mergeInfo;
 uniform vec4 camPos;
-uniform vec4 waterFlow;      // x: river flow (0.06 stagnant Ch.1 -> 1.0 full flow), y: breeze
-uniform vec4 uLantern0;      // xyz = nearest lit lantern hearth pos, w = glow
-uniform vec4 uLantern1;      // xyz = 2nd nearest lit lantern hearth pos, w = glow
+uniform vec4 waterFlow;
+uniform vec4 uLantern0;
+uniform vec4 uLantern1;
 out vec4 finalColor;
 
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
 
+// Dual-scale anti-tiling planar sampler so hand-painted gouache brushstrokes never repeat visibly!
+vec3 sampleDualPlanar(sampler2D tex, vec2 uv) {
+    vec3 a = texture(tex, uv).rgb;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    vec3 b = texture(tex, rot * uv * 0.47 + vec2(0.37, 0.71)).rgb;
+    return mix(a, b, 0.34);
+}
+
+// Crisp triplanar hand-painted matte-gouache sampler (zero UV stretching on steep slopes & cliff walls!)
+vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 N, float scale) {
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 0.0001);
+    vec3 tx = texture(tex, pos.zy * scale).rgb;
+    vec3 ty = sampleDualPlanar(tex, pos.xz * scale);
+    vec3 tz = texture(tex, pos.xy * scale).rgb;
+    return tx * w.x + ty * w.y + tz * w.z;
+}
+
+#ifdef LITE
+uniform sampler2D uNoise; // random values, one per whole number
+
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return texture(uNoise, (i + f + 0.5) / 256.0).r;
+}
+#else
 float hash(vec2 p) {
     vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
@@ -38,6 +73,7 @@ float noise(vec2 p) {
     return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x),
                mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
 }
+#endif
 
 float fbm(vec2 p) {
     return noise(p) * 0.62 + noise(p * 2.13 + vec2(3.1, 1.7)) * 0.28 + noise(p * 4.27 - vec2(1.4, 2.9)) * 0.10;
@@ -55,7 +91,7 @@ float sampleShadow(vec3 N, vec3 L) {
     }
     float ndl = max(dot(N, L), 0.0);
     float bias = max(0.0026 * (1.0 - ndl), 0.00095);
-    vec2 texel = vec2(1.55 / 2048.0);
+    vec2 texel = 1.55 / vec2(textureSize(uShadow, 0));
     const vec2 offs[9] = vec2[9](
         vec2( 0.00,  0.00),
         vec2(-0.85, -0.45), vec2( 0.85, -0.45),
@@ -80,34 +116,41 @@ float sampleShadowWater() {
     return (proj.z - 0.0022 <= unpackDepth(texture(uShadow, proj.xy))) ? 1.0 : 0.0;
 }
 
-vec3 computeLanternGlow(vec3 pos) {
+vec3 computeLanternGlow(vec3 pos, float t) {
+    if (uLantern0.w <= 0.01 && uLantern1.w <= 0.01) {
+        return vec3(0.0);
+    }
     vec3 glow = vec3(0.0);
+    float flicker = 0.92 + 0.08 * sin(t * 5.2 + pos.x * 0.9);
+    float reach = 4.4;
     if (uLantern0.w > 0.01) {
         float d0 = length(pos - uLantern0.xyz);
-        float g0 = exp(-d0 * 0.95) * smoothstep(3.8, 0.1, d0) * uLantern0.w;
-        glow += vec3(1.00, 0.60, 0.18) * (g0 * 0.44);
+        if (d0 < reach) {
+            float g0 = exp(-d0 * 0.88) * (1.0 - smoothstep(0.1, reach, d0)) * uLantern0.w;
+            glow += vec3(1.00, 0.66, 0.18) * (g0 * 0.62 * flicker);
+        }
     }
     if (uLantern1.w > 0.01) {
         float d1 = length(pos - uLantern1.xyz);
-        float g1 = exp(-d1 * 0.95) * smoothstep(3.8, 0.1, d1) * uLantern1.w;
-        glow += vec3(1.00, 0.60, 0.18) * (g1 * 0.38);
+        if (d1 < reach) {
+            float g1 = exp(-d1 * 0.88) * (1.0 - smoothstep(0.1, reach, d1)) * uLantern1.w;
+            glow += vec3(1.00, 0.66, 0.18) * (g1 * 0.54 * flicker);
+        }
     }
     return glow;
 }
 
-// Painterly Anime / Matte Gouache Water: silky curved light-pools, razor-smooth white shoreline meniscus, ZERO Voronoi webs!
 vec3 creek(vec2 p, float t, float depth) {
-    float isUpper = step(1.1, world.y);
-    float isDewBasin = step(0.18, world.y) * (1.0 - isUpper) * (1.0 - step(0.85, world.y));
-    float riverFlow = mix(clamp(waterFlow.x, 0.05, 1.0), 0.65, isUpper);
-    riverFlow = mix(riverFlow, 0.28, isDewBasin);
+    float isUpper = step(8.0, world.y);
+    float isSanctuary = step(-0.10, world.y) * (1.0 - step(0.40, world.y));
+    float riverFlow = mix(clamp(waterFlow.x, 0.12, 1.0), 0.72, isUpper);
+    riverFlow = mix(riverFlow, 0.35, isSanctuary);
     float sunVis = sampleShadowWater();
 
     float n1 = noise(p * 1.85 + vec2(t * 0.22, -t * 0.16));
     float n2 = noise(p * 3.45 - vec2(t * 0.25, t * 0.20));
     vec2 refractP = p + vec2(n1 - 0.5, n2 - 0.5) * 0.14;
 
-    // Bright turquoise gouache water palette matching `tools/scene/preview` Style 01
     vec3 shallowCol = vec3(0.32, 0.85, 0.88);
     vec3 deepCol    = vec3(0.08, 0.52, 0.74);
     vec3 foamCol    = vec3(0.96, 0.99, 1.00);
@@ -115,16 +158,12 @@ vec3 creek(vec2 p, float t, float depth) {
     float depthFac = 1.0 - exp(-depth * 0.95);
     vec3 waterBody = mix(shallowCol, deepCol, smoothstep(0.04, 0.86, depthFac));
 
-    // Soft underwater pebble bed peeking through shallow turquoise water
     float bedN = noise(refractP * 2.2) * 0.65 + noise(refractP * 4.8) * 0.35;
     vec3 bedCol = mix(vec3(0.26, 0.68, 0.74), vec3(0.48, 0.84, 0.80), bedN);
     float bedVis = exp(-depth * 1.10);
     vec3 col = mix(waterBody, mix(bedCol, waterBody, 0.44), clamp(bedVis, 0.20, 0.82));
+    col = mix(col, mix(vec3(0.38, 0.90, 0.94), vec3(0.68, 0.96, 0.99), 1.0 - smoothstep(0.0, 0.55, depth)), isSanctuary * 0.52);
 
-    // Luminous morning-dew clarity inside the Stone Still Ring central basin
-    col = mix(col, mix(vec3(0.38, 0.88, 0.92), vec3(0.62, 0.95, 0.96), 1.0 - smoothstep(0.0, 0.45, depth)), isDewBasin * 0.55);
-
-    // Silky curved anime water light-pools (ZERO Voronoi cracks, ZERO harsh pixel glitter!)
     float poolA = noise(vec2(p.x * 1.15 + n1 * 0.55, p.y * 2.35 - t * 0.12 * (0.4 + riverFlow)));
     float poolB = noise(vec2(p.x * 2.05 - n2 * 0.40, p.y * 3.85 + t * 0.08 * (0.4 + riverFlow)));
     float causticBand = smoothstep(0.56, 0.82, poolA * 0.62 + poolB * 0.38);
@@ -133,16 +172,17 @@ vec3 creek(vec2 p, float t, float depth) {
     col += vec3(0.45, 0.62, 0.62) * brightGlint * mix(0.18, 0.88, sunVis) * 0.24;
     col *= mix(0.76, 1.0, sunVis);
 
-    // Clean hand-drawn thin white shoreline meniscus + inner gentle ripple
     float wob = (n1 - 0.5) * 0.055 + wave.z * 0.28;
     float edgeD = depth + wob;
+    if (edgeD < 0.0) {
+        discard; // past the shoreline
+    }
     float edgeFw = clamp(fwidth(edgeD) * 1.3, 0.010, 0.036);
     float shoreRibbon = 1.0 - smoothstep(0.014, 0.052 + edgeFw, abs(edgeD - 0.065));
     float brokenWave = smoothstep(0.38, 0.68, n2);
     float innerRipple = (1.0 - smoothstep(0.012, 0.045, abs(edgeD - 0.22))) * 0.42 * brokenWave;
     float foam = clamp(shoreRibbon * 0.92 + innerRipple, 0.0, 1.0);
 
-    // Concentric ripples around hero in water + swimming V-wake
     float m = mergeInfo.x;
     if (m > 0.001) {
         vec2 delta = p - player.xy;
@@ -163,76 +203,178 @@ vec3 creek(vec2 p, float t, float depth) {
             foam += vWake * m * clamp((spd - 0.22) * 0.26, 0.0, 0.58);
         }
     }
-
     return mix(col, foamCol, clamp(foam, 0.0, 1.0));
 }
 
-// Style 01 Matte Gouache Shader for procedural props (flagstones, standing monoliths, ferns, foliage canopies)
 vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, float t, float shadow, vec3 lanternGlow) {
     vec3 L = SUN_DIR;
     vec3 V = normalize(camPos.xyz - pos);
     float ndl = dot(N, L);
     float ndv = clamp(dot(N, V), 0.0, 1.0);
 
-    // 1. Emissive lantern firebox core (warm glowing amber hearth)
     if (matId < -0.225 && matId > -0.275) {
         float pulse = 0.90 + 0.10 * sin(t * 2.8 + pos.x * 1.3 + pos.z * 0.9);
         vec3 core = mix(vec3(1.00, 0.52, 0.10), vec3(1.00, 0.94, 0.64), smoothstep(0.15, 0.85, ndv));
         return core * (1.14 * pulse);
     }
 
-    // Style 01 Matte Gouache light ramp (EXACT match with Tripo PROP_FS!)
     float lit = smoothstep(-0.14, 0.30, ndl) * shadow;
     float topSun = smoothstep(0.48, 0.84, ndl) * shadow;
     vec3 lightCol = mix(vec3(0.42, 0.58, 0.72), vec3(1.02, 0.99, 0.91), lit);
     lightCol = mix(lightCol, vec3(1.12, 1.08, 0.95), topSun * 0.28);
 
-    // 2. Matte Gouache Sculpted Stone & Velvet Moss (-0.20) — ZERO specular rim!
+    // High-altitude snow dusting automatically caps stone & pine props above +82m!
+    float snowCap = smoothstep(80.0, 92.0, pos.y) * smoothstep(0.45, 0.82, N.y);
+
+    if (matId < -0.45) {
+        float grain = 0.90 + 0.20 * noise(pos.xz * 9.0 + pos.y * 7.0);
+        return baseCol * grain * (lightCol * mix(0.66, 1.0, clamp(aux, 0.0, 1.0)) + lanternGlow);
+    }
+
+    // Moss settles on whatever lies open to the sky, in patches, up to the snow.
+    float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
+    float mossMask = smoothstep(0.62, 0.90, N.y + (mossNoise - 0.50) * 0.42)
+                   * smoothstep(0.36, 0.78, mossNoise)
+                   * (1.0 - smoothstep(65.0, 84.0, pos.y));
+    vec3 moss = sampleDualPlanar(uTexMeadow, pos.xz * 0.22) * vec3(0.72, 0.76, 0.62);
+
     if (matId > -0.225) {
-        float grain = fbm(pos.xz * 1.8 + vec2(pos.y * 1.1, -pos.y * 0.9));
-        vec3 stone = baseCol * mix(0.90, 1.09, grain);
-        float mossNoise = fbm(pos.xz * 1.65 + vec2(4.2, -2.7));
-        float mossMask = smoothstep(0.56, 0.88, N.y + (mossNoise - 0.50) * 0.48) * smoothstep(0.32, 0.78, mossNoise);
-        vec3 mossCol = mix(vec3(0.36, 0.60, 0.22), vec3(0.54, 0.76, 0.28), grain);
-        stone = mix(stone, mossCol, mossMask * 0.78);
+        vec3 stoneTex = sampleTriplanar(uTexStone, pos, N, 0.24);
+        vec3 snowTex = sampleTriplanar(uTexSnowIce, pos, N, 0.18);
+        vec3 stone = mix(stoneTex, stoneTex * baseCol * 1.42, 0.38);
+        stone = mix(stone, moss, mossMask * 0.62);
+        stone = mix(stone, snowTex, snowCap * 0.94);
         float ao = mix(0.68, 1.0, clamp(aux, 0.0, 1.0));
         return stone * lightCol * ao + stone * lanternGlow;
     }
 
-    // 3. Matte Gouache Gnarled Bark & Mossy Roots (-0.30) — ZERO specular rim!
     if (matId > -0.35) {
-        float angleCoord = pos.x * 2.1 + pos.z * 1.9;
-        float furrow = fbm(vec2(angleCoord * 2.4, pos.y * 1.25));
-        vec3 bark = mix(baseCol * vec3(0.70, 0.64, 0.60), baseCol * vec3(1.14, 1.08, 0.96), smoothstep(0.28, 0.74, furrow));
-        float mossPatch = fbm(pos.xz * 1.85 + pos.y * 0.7);
-        float mossMask = smoothstep(0.42, 0.84, N.y + (mossPatch - 0.48) * 0.42) * smoothstep(0.34, 0.74, mossPatch);
-        vec3 mossCol = mix(vec3(0.34, 0.58, 0.22), vec3(0.52, 0.74, 0.28), lit);
-        bark = mix(bark, mossCol, mossMask * 0.76);
-        float ao = mix(0.60, 1.0, clamp(aux, 0.0, 1.0));
+        vec3 woodTex = sampleTriplanar(uTexWood, pos, N, 0.22);
+        vec3 snowTex = sampleTriplanar(uTexSnowIce, pos, N, 0.18);
+        vec3 bark = mix(woodTex, woodTex * baseCol * 1.55, 0.34);
+        bark = mix(bark, moss, mossMask * 0.70);
+        bark = mix(bark, snowTex, snowCap * 0.88);
+        float ao = mix(0.62, 1.0, clamp(aux, 0.0, 1.0));
         return bark * lightCol * ao + bark * lanternGlow;
     }
 
-    // 4. Matte Velvet Leaf-Cluster Canopy & Understory Ferns (-0.40)
+    vec3 brushTex = sampleTriplanar(uTexMeadow, pos, N, 0.36);
+    vec3 snowBrush = sampleTriplanar(uTexSnowIce, pos, N, 0.24);
     float leafDapple = fbm(pos.xz * 2.1 + vec2(pos.y * 1.6, -pos.y * 1.3));
-    vec3 deepCanopy = baseCol * vec3(0.46, 0.66, 0.64);
-    vec3 midCanopy = baseCol * mix(vec3(0.92, 0.98, 0.82), vec3(1.08, 1.10, 0.84), leafDapple);
-    vec3 sunLeaf = mix(baseCol * vec3(1.16, 1.20, 0.78), vec3(0.76, 0.90, 0.36), 0.35);
+    vec3 paintedBase = mix(baseCol, brushTex * (baseCol * 1.65 + vec3(0.14)), 0.56);
+    vec3 deepCanopy = paintedBase * vec3(0.46, 0.66, 0.68);
+    vec3 midCanopy = paintedBase * mix(vec3(0.92, 0.98, 0.84), vec3(1.10, 1.12, 0.88), leafDapple);
+    vec3 sunLeaf = mix(paintedBase * vec3(1.16, 1.20, 0.82), vec3(0.76, 0.90, 0.38), 0.30);
     float cLit = smoothstep(-0.20, 0.34, ndl + (leafDapple - 0.5) * 0.20) * mix(0.45, 1.0, shadow);
     float cTop = smoothstep(0.36, 0.80, ndl + N.y * 0.22) * shadow;
     vec3 col = mix(deepCanopy, midCanopy, cLit);
-    col = mix(col, sunLeaf, cTop * 0.52);
+    col = mix(col, sunLeaf, cTop * 0.44);
+    float leafSnow = smoothstep(82.0, 96.0, pos.y) * smoothstep(0.56, 0.88, N.y);
+    col = mix(col, snowBrush, leafSnow * 0.72);
     float crownAO = mix(0.74, 1.02, clamp(aux, 0.0, 1.0));
     return col * crownAO + col * lanternGlow;
 }
 
+// Sun and sky on level ground, slopes and cliffs.
+vec3 groundLight(vec3 N, float sunVis) {
+    float ndl = dot(N, SUN_DIR);
+    float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
+    float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
+    float alpineCool = smoothstep(72.0, 96.0, world.y);
+    vec3 shadowTint = mix(vec3(0.54, 0.66, 0.69), vec3(0.72, 0.82, 0.93), alpineCool);
+    vec3 gLight = mix(shadowTint, mix(vec3(1.01, 0.99, 0.91), vec3(1.00, 1.02, 1.05), alpineCool), lit);
+    return mix(gLight, vec3(1.06, 1.06, 1.02), topSun * 0.16);
+}
+
+// The colour of the ground, from bottom to top: the painted blades of the meadow, trodden earth on the lanes,
+// mossy strata on every slope and cliff, snow and glacial ice high up. `kind`: 0 meadow, 0.5 earth or snow, 1 rock.
+vec3 groundPaint(vec3 N, out float kind) {
+    vec2 p = world.xz;
+    // A cliff is often one row of tall triangles whose corners all lie on level ground: there the paint
+    // follows the slope of the triangle itself, or turf and earth would smear down its face.
+    vec3 face = normalize(cross(dFdx(world), dFdy(world)));
+    face = (face.y < 0.0) ? -face : face;
+    float sheer = smoothstep(0.70, 0.46, face.y);
+    float slopeY = mix(N.y, min(N.y, face.y), sheer);
+    vec3 paintN = normalize(mix(N, face, sheer));
+#ifdef BAKE
+    // The strokes of the brush are added when the painting is shown: here everything has its mean colour.
+    vec3 cliffTex = textureLod(uTexCliff, vec2(0.5), 20.0).rgb;
+    vec3 snowTex = textureLod(uTexSnowIce, vec2(0.5), 20.0).rgb;
+#else
+    vec3 cliffTex  = sampleTriplanar(uTexCliff, world, paintN, 0.14);
+    vec3 snowTex   = sampleTriplanar(uTexSnowIce, world, paintN, 0.11);
+#endif
+
+#ifdef BAKE
+    vec3 groundPig = meadowPatch(pigment, texture(uPlots, p / PLOTS).r);
+#else
+    // Each blade in the paint has the tone of the spot it roots in, like the real ones above it.
+    vec2 blade = texture(uCarpet, p / CARPET).rg;
+    vec4 plot = texture(uPlots, (p + CAMERA_SIDE * (blade.x * CARPET_HEIGHT * 1.34)) / PLOTS);
+    vec3 groundPig = meadowPatch(pigment, plot.r) * mix(0.88, 1.05, blade.x) * (0.95 + 0.09 * blade.y);
+#endif
+
+    // Trails: warm packed earth, pale and calm where feet go, darker and damp along the ragged rim of turf.
+    float worn = propAux + (texture(uPlots, p / PLOTS).b - 0.5) * 0.46 + (noise(p * 5.3 + 7.1) - 0.5) * 0.20;
+    float earthMask = smoothstep(0.38, 0.52, worn) * step(0.01, propAux) * (1.0 - smoothstep(66.0, 82.0, world.y));
+    earthMask *= smoothstep(0.52, 0.72, slopeY);
+    float grain = noise(p * 2.3) * 0.5 + noise(p * 6.1) * 0.3 + noise(p * 17.0) * 0.2;
+#ifdef BAKE
+    float brush = dot(textureLod(uTexMeadow, vec2(0.5), 20.0).rgb, vec3(0.333));
+#else
+    float brush = dot(sampleDualPlanar(uTexMeadow, p * 0.13), vec3(0.333));
+#endif
+    vec3 earth = mix(vec3(0.68, 0.52, 0.34), vec3(0.83, 0.67, 0.46), smoothstep(0.22, 0.74, grain)) * (0.80 + 0.44 * brush);
+    earth *= mix(vec3(0.64, 0.58, 0.52), vec3(1.0), smoothstep(0.44, 0.82, worn));
+    groundPig = mix(groundPig, earth, earthMask * 0.96);
+
+    // Triplanar hand-painted mossy cliff strata on EVERY slope & cliff wall (eliminates flat bare slopes!)
+    float strataNoise = noise(p * 0.35 + vec2(world.y * 0.25, -world.y * 0.18));
+    float cliffMask = smoothstep(0.82, 0.70, slopeY + (strataNoise - 0.5) * 0.08) * (1.0 - earthMask * 0.7);
+    vec3 rockTinted = mix(cliffTex, cliffTex * vec3(0.82, 0.89, 0.98), smoothstep(56.0, 88.0, world.y) * 0.52);
+    groundPig = mix(groundPig, rockTinted, cliffMask);
+
+    // High-altitude hand-painted snow blanket & pale-cyan glacial ice veins
+    float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
+    float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
+                   * smoothstep(0.42, 0.78, slopeY + (snowNoise - 0.45) * 0.25);
+    float iceVein = smoothstep(93.0, 102.0, world.y) * smoothstep(0.62, 0.86, sin(p.x * 0.22 + p.y * 0.19) * 0.5 + 0.5);
+    groundPig = mix(groundPig, snowTex, snowMask);
+    groundPig = mix(groundPig, mix(snowTex, vec3(0.74, 0.92, 0.99), 0.38), iceVein * 0.55);
+
+    kind = mix(max(earthMask * 0.5, cliffMask), 0.5, max(snowMask, iceVein));
+    return groundPig;
+}
+
+#ifdef BAKE
 void main() {
+    vec3 N = normalize(surfNormal);
+    float kind;
+    vec3 paint = groundPaint(N, kind);
+    finalColor = vec4(paint * groundLight(N, sampleShadow(N, SUN_DIR)), kind);
+}
+#else
+void main() {
+    vec3 veil = (stream > 0.0) ? vec3(0.0) : veilAt(world, foot, camPos.xyz);
+    // The GPU picks a texture's mip level from 2x2 pixel blocks. A block that has lost a pixel picks a wrong
+    // one, so pixels on the rim of the opening stay until every texture has been read.
+    float rim = 2.0 * fwidth(veil.x);
+    bool cut = veilCuts(veil.x);
+    if (cut && (veilDepthOnly() || abs(veil.x - 0.004) >= rim)) {
+        discard;
+    }
+    if (veilDepthOnly() || (veilPaints() && veil.y > 0.995)) {
+        finalColor = veilPaint(vec3(0.0), veil); // nothing or pure mist to paint
+        return;
+    }
     vec2 p = world.xz;
     float t = player.w;
     vec3 color = pigment;
-    bool isProp = stream < -0.12 && stream > -0.48;
-    bool isBlade = stream < -0.5;
-    vec3 N = isBlade ? vec3(0.0, 1.0, 0.0) : normalize(surfNormal);
-    vec3 lanternGlow = computeLanternGlow(world);
+    bool isProp = stream < -0.12;
+    bool isIce = stream < -0.025 && stream > -0.08;
+    vec3 N = normalize(surfNormal);
+    vec3 lanternGlow = computeLanternGlow(world, t);
 
     if (stream > 0.) {
         color = creek(p, t, stream - 1.);
@@ -240,34 +382,36 @@ void main() {
         float shadow = sampleShadow(N, SUN_DIR);
         color = shadeGouacheProp(pigment, stream, propAux, N, world, t, shadow, lanternGlow);
     } else {
-        // Terrain meadow, cliffs & velvet grass blades -> unified Style 01 Matte Gouache lighting + 2048 PCF shadows!
-        float shadow = sampleShadow(N, SUN_DIR);
-        // Gentle drifting storybook tree-canopy dappled shade across the meadow
-        vec2 q = p + vec2(.08 * sin(t * .28 + p.y * 0.42), .05 * cos(t * .36 + p.x * 0.42));
-        float canopy = noise(q * .30) + .22 * noise(q * 1.02);
-        float dapple = smoothstep(.72, 1.02, canopy) * .42;
-        float sunVis = shadow * (1.0 - dapple * 0.56);
+        float sunVis = sampleShadow(N, SUN_DIR);
+        vec3 gLight = groundLight(N, sunVis);
 
-        float ndl = dot(N, SUN_DIR);
-        float lit = smoothstep(-0.14, 0.30, ndl) * sunVis;
-        float topSun = smoothstep(0.48, 0.84, ndl) * sunVis;
-        vec3 gLight = mix(vec3(0.44, 0.60, 0.74), vec3(1.03, 1.00, 0.91), lit);
-        gLight = mix(gLight, vec3(1.12, 1.08, 0.95), topSun * 0.26);
-        color = pigment * gLight + pigment * lanternGlow;
+        if (isIce) {
+            // WPE GlazeIce: hand-painted matte-gouache glacial ice strokes + crisp translucent rim!
+            vec3 V = normalize(camPos.xyz - world);
+            float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+            vec3 iceTex = sampleTriplanar(uTexSnowIce, world, N, 0.16);
+            vec3 iceCol = mix(iceTex * vec3(0.84, 0.98, 1.04), vec3(0.72, 0.92, 0.99), 0.26);
+            color = iceCol * gLight + vec3(0.24, 0.36, 0.42) * fresnel * sunVis + iceCol * lanternGlow;
+        } else {
+            float kind;
+            vec3 groundPig = groundPaint(N, kind);
+            color = groundPig * gLight + groundPig * lanternGlow;
+        }
     }
 
-    // Interactive elemental moisture, char & embers on meadow/grass
     if (stream < 0. && !isProp) {
-        float ash = noise(p * 3.8) * .75 + noise(p * 8.5) * .25;
-        float fibre = isBlade ? .50 + .6 * pigment.g : 1.0;
-        color = mix(color, color * vec3(.57, .83, .96), growth.z * .66);
-        color = mix(color, (vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash) * fibre, smoothstep(.0, .91, growth.x));
-        float ember = smoothstep(.40, .98, growth.y) * (.22 + .78 * ash);
-        ember += smoothstep(.12, .6, growth.y) * smoothstep(.56, .84, ash) * growth.x;
-        color += vec3(1., .20, .025) * ember;
+        if (growth.z > 0.005) {
+            color = mix(color, color * vec3(.57, .83, .96), growth.z * .66);
+        }
+        if (growth.x > 0.005 || growth.y > 0.005) {
+            float ash = noise(p * 3.8) * .75 + noise(p * 8.5) * .25;
+            color = mix(color, vec3(.12, .093, .086) + vec3(.22, .17, .14) * ash, smoothstep(.0, .91, growth.x));
+            float ember = smoothstep(.40, .98, growth.y) * (.22 + .78 * ash);
+            ember += smoothstep(.12, .6, growth.y) * smoothstep(.56, .84, ash) * growth.x;
+            color += vec3(1., .20, .025) * ember;
+        }
     }
 
-    // Soft Hero contact & directional ground shadow
     vec2 delta = p - player.xy;
     float h = player.z;
     float r = grid.z;
@@ -275,6 +419,7 @@ void main() {
     vec2 offset = delta - vec2(.41, .24) * (r + h);
     float hShadow = 1. - smoothstep(.57, 1.18 + h * .3, length(offset * vec2(.88, 1.)) / r);
     float occlude = max(contact * .82, hShadow * .58 / (1. + .65 * h)) * (1. - smoothstep(.35, .7, world.y - grid.w - h));
+    occlude *= 1. - smoothstep(.9, 1.8, grid.w - world.y); // nothing of it on what lies deep below a bridge
     if (stream > 0.) {
         occlude *= (1.0 - mergeInfo.x * 0.97);
     }
@@ -284,9 +429,14 @@ void main() {
     color = mix(color, color * vec3(.34, .48, .64), occlude);
     color += vec3(.38, .11, .025) * forms.z * (1. - smoothstep(.0, 2.23 * r, length(delta))) / (1. + h);
 
-    // Gentle distant spring mist far from camera focus (keeps foreground vibrant & crisp!)
+    // Wide alpine horizon haze so the +116m snow summit gleams in soft Ghibli cerulean mist!
     float distFromTarget = length(world.xz - view.xy);
-    float haze = smoothstep(22.0, 44.0, distFromTarget) * 0.26;
-    color = mix(color, vec3(0.68, 0.86, 0.84), haze);
-    finalColor = vec4(color, 1.);
+    float haze = smoothstep(58.0, 230.0, distFromTarget) * 0.40;
+    vec3 mistCol = mix(vec3(0.70, 0.87, 0.86), vec3(0.80, 0.90, 0.96), smoothstep(45.0, 100.0, world.y));
+    color = mix(color, mistCol, haze);
+    if (cut) {
+        discard;
+    }
+    finalColor = veilPaint(color, veil);
 }
+#endif

@@ -1,0 +1,78 @@
+//! Work for the other cores, so that the picture need not wait for it. The web build has only one thread and
+//! does everything on the spot.
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Mutex,
+    },
+    thread::{available_parallelism, scope, spawn, JoinHandle},
+};
+
+const THREADS: bool = !cfg!(target_os = "emscripten");
+
+/// Something being made on another core.
+pub enum Job<T> {
+    Running(JoinHandle<T>),
+    Done(T),
+}
+
+impl<T: Send + 'static> Job<T> {
+    pub fn start(work: impl FnOnce() -> T + Send + 'static) -> Self {
+        if THREADS {
+            Self::Running(spawn(work))
+        } else {
+            Self::Done(work())
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        match self {
+            Self::Running(thread) => thread.is_finished(),
+            Self::Done(_) => true,
+        }
+    }
+
+    /// Waits for the result if it is not there yet.
+    pub fn take(self) -> T {
+        match self {
+            Self::Running(thread) => thread.join().expect("a job failed"),
+            Self::Done(result) => result,
+        }
+    }
+}
+
+/// `make(0)`, `make(1)` … up to `count`, shared among all cores.
+pub fn all<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = available_parallelism().map_or(1, |n| n.get()).min(count);
+    if !THREADS || threads < 2 {
+        return (0..count).map(make).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let made = Mutex::new((0..count).map(|_| None).collect::<Vec<Option<T>>>());
+    scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let k = next.fetch_add(1, Relaxed);
+                if k >= count {
+                    break;
+                }
+                let result = make(k);
+                made.lock().unwrap()[k] = Some(result);
+            });
+        }
+    });
+    made.into_inner().unwrap().into_iter().map(|result| result.expect("every piece was made")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_work_comes_back_in_order() {
+        assert_eq!(all(100, |k| k * k), (0..100).map(|k| k * k).collect::<Vec<_>>());
+        assert_eq!(all(0, |k| k), Vec::<usize>::new());
+        let job = Job::start(|| 7);
+        assert_eq!(job.take(), 7);
+    }
+}

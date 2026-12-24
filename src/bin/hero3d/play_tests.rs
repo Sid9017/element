@@ -1,0 +1,955 @@
+//! Headless play-throughs: a bot steers Hero through the real game loop, lane by lane and puzzle by
+//! puzzle, so a slope, shrub, stone or air-wall that stops a player stops the tests first.
+use super::{
+    boulder::{BoulderPhase, ChuteBoulder},
+    camera,
+    encounters::{BeetleMode, Encounters},
+    gouache::prop_hides_hero,
+    input::ActionInput,
+    physics::Environment,
+    save::Save,
+    scene::{terrain, SANCTUARY_POOL},
+    sim::{Form, Hero},
+    sound::Sfx,
+    story::Story,
+    world_spec::{
+        tests::walk_route,
+        valley_paths::{BOWL_CENTER, CHASE_LOOPS, LEDGES, LEDGE_LINKS, PATHS},
+        world_spec, MountainLayerCheckpoint,
+    },
+    wpe::{ch1_layout, PropKind, PropPlacement},
+};
+use raylib_sys::Vector3 as V;
+
+const DT: f32 = 1.0 / 60.0;
+
+struct Bot {
+    hero: Hero,
+    env: Environment,
+    story: Story,
+    heard: Vec<Sfx>,
+}
+
+impl Bot {
+    /// Hero on the ground at `(x, z)`, opening already watched.
+    fn at(x: f32, z: f32) -> Self {
+        Self::with(x, z, |_| {})
+    }
+
+    /// Same, with every barrier already open, the water form awake and no beetle in the way.
+    fn stroller(x: f32, z: f32) -> Self {
+        let mut bot = Self::with(x, z, |enc| {
+            enc.beetles.clear();
+            enc.west_boulder = ChuteBoulder::spent();
+            enc.west_wedge_flipped = true;
+            enc.west_bramble_broken = true;
+            enc.nw_wall_broken = true;
+        });
+        bot.hero.unlocked_forms = 2;
+        bot
+    }
+
+    fn with(x: f32, z: f32, prepare: impl Fn(&mut Encounters)) -> Self {
+        let mut hero = Hero::new();
+        hero.teleport_to(x, z);
+        let mut story = Story::new();
+        story.skip_opening(&hero);
+        prepare(&mut story.encounters);
+        story.encounters.refresh_unlocks();
+        hero.unlocked_platforms = story.encounters.unlocked_platforms;
+        let mut bot = Self {
+            hero,
+            env: Environment::new(),
+            story,
+            heard: Vec::new(),
+        };
+        bot.wait(0.1);
+        bot
+    }
+
+    /// One frame of the game loop in still air, pushing the stick towards `goal`.
+    fn frame(&mut self, goal: Option<(f32, f32)>, jump: bool) {
+        let mut input = ActionInput {
+            jump_pressed: jump,
+            ..Default::default()
+        };
+        if let Some((x, z)) = goal {
+            let (dx, dz) = (x - self.hero.x, z - self.hero.z);
+            let d = dx.hypot(dz).max(0.001);
+            (input.move_x, input.move_y) = (dx / d, dz / d);
+        }
+        let heard = &mut self.heard;
+        if self
+            .story
+            .handle_ui_input(DT, input, &mut self.hero, &mut |s| heard.push(s))
+        {
+            input = ActionInput::default();
+        }
+        self.hero.extra_floor = self.story.dynamic_floor_for_hero(&self.hero);
+        // The wind grid takes most of a frame and does not matter here, so it stands still.
+        self.hero.step(DT, input, |s| heard.push(s));
+        self.story.step(
+            DT,
+            &mut self.hero,
+            &mut self.env,
+            goal.is_some() || jump,
+            None,
+            &mut |s| heard.push(s),
+        );
+    }
+
+    fn wait(&mut self, secs: f32) {
+        for _ in 0..(secs / DT) as usize {
+            self.frame(None, false);
+        }
+    }
+
+    fn sole(&self) -> f32 {
+        self.hero.floor() + self.hero.height
+    }
+
+    fn distance(&self, (x, z): (f32, f32)) -> f32 {
+        (self.hero.x - x).hypot(self.hero.z - z)
+    }
+
+    /// Walk to within `reach` of `goal`; says where Hero got stuck when it stops getting closer.
+    fn walk(&mut self, goal: (f32, f32), reach: f32) -> Result<(), String> {
+        let (mut best, mut idle) = (f32::INFINITY, 0.0_f32);
+        while self.distance(goal) > reach {
+            self.frame(Some(goal), false);
+            let d = self.distance(goal);
+            if d < best - 0.02 {
+                (best, idle) = (d, 0.0);
+            } else if !self.story.is_input_locked() {
+                idle += DT;
+            }
+            if idle > 1.2 {
+                let h = &self.hero;
+                return Err(format!(
+                    "stuck at ({:.1}, {:.1}) y {:.2}, {d:.1} m short of ({:.1}, {:.1})",
+                    h.x,
+                    h.z,
+                    self.sole(),
+                    goal.0,
+                    goal.1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Walk the shortest open way to within `reach` of `goal`, jumping up a bank that is too steep.
+    fn travel(&mut self, goal: (f32, f32), reach: f32) -> Result<(), String> {
+        let from = (self.hero.x, self.hero.z);
+        let route = walk_route(from, goal, self.hero.unlocked_platforms, reach)
+            .ok_or_else(|| format!("no open way from {from:?} to {goal:?}"))?;
+        for &p in &route {
+            if self.distance(goal) <= reach {
+                break;
+            }
+            if self.walk(p, 0.4).is_err() {
+                for tick in 0..60 {
+                    self.frame(Some(p), matches!(tick, 0 | 16));
+                }
+                self.walk(p, 0.6)?;
+            }
+        }
+        self.walk(goal, reach)
+    }
+
+    /// Press A, standing still.
+    fn press(&mut self) {
+        self.frame(None, true);
+    }
+
+    /// The game quit now and started again.
+    fn reloaded(&self) -> Self {
+        let mut save = Save::default();
+        self.story.write_to_save(&self.hero, &mut save);
+        let mut disk = Save::default();
+        disk.deserialize_for_test(&save.serialize_for_test());
+        let mut bot = Self {
+            hero: Hero::new(),
+            env: Environment::new(),
+            story: Story::new(),
+            heard: Vec::new(),
+        };
+        bot.story.restore_from_save(&disk, Some(&mut bot.hero));
+        bot.wait(0.1);
+        bot
+    }
+
+    fn enc(&self) -> &Encounters {
+        &self.story.encounters
+    }
+
+    /// Climb one mountain layer; its mushrooms throw Hero up the cliffs. Returns the seconds it took.
+    fn climb(&mut self, layer: &MountainLayerCheckpoint) -> Result<f32, String> {
+        let goal = (layer.end[0], layer.end[2]);
+        let way = walk_route(
+            (layer.start[0], layer.start[2]),
+            goal,
+            self.hero.unlocked_platforms,
+            0.8,
+        )
+        .ok_or_else(|| format!("L{}: no open way", layer.layer))?;
+        let level = |p: (f32, f32)| terrain(p.0, p.1);
+        let (mut at, mut secs, mut stuck, mut best) = (0, 0.0_f32, 0.0_f32, f32::INFINITY);
+        // In the air after a mushroom's throw.
+        let mut thrown = false;
+        while self.distance(goal) > 1.2 || (self.sole() - layer.end[1]).abs() > 1.5 {
+            if secs > 60.0 {
+                let h = &self.hero;
+                return Err(format!(
+                    "L{}: still at ({:.1}, {:.1}) y {:.1}",
+                    layer.layer,
+                    h.x,
+                    h.z,
+                    self.sole()
+                ));
+            }
+            secs += DT;
+            let airborne = self.hero.height > 0.05;
+            thrown = self.hero.vy > 9.0 || (thrown && airborne);
+            while at + 1 < way.len() && self.distance(way[at]) < 0.7 && level(way[at]) < self.sole() + 0.6 {
+                (at, best) = (at + 1, f32::INFINITY);
+            }
+            let ahead = way[(at + 3).min(way.len() - 1)];
+            // Too high to jump: go for the nearest mushroom at this level.
+            let cliff = level(ahead) - self.sole() > 1.6;
+            let mushroom = world_spec()
+                .mushrooms
+                .iter()
+                .filter(|m| (m.y - self.sole()).abs() < 2.5 && self.distance((m.x, m.z)) < 8.0)
+                .min_by(|a, b| self.distance((a.x, a.z)).total_cmp(&self.distance((b.x, b.z))));
+            if let (Some(m), true, false) = (mushroom, cliff, thrown) {
+                self.frame(Some((m.x, m.z)), !airborne && self.distance((m.x, m.z)) < 1.6);
+                continue;
+            }
+            let d = self.distance(way[at]);
+            if d < best - 0.02 {
+                (best, stuck) = (d, 0.0);
+            } else {
+                stuck += DT;
+            }
+            // Against a bank: jump, and again at the top of the jump.
+            let hop = stuck > 0.3 && (!airborne || (self.hero.vy < 1.0 && stuck > 0.55));
+            if hop && airborne {
+                stuck = 0.0;
+            }
+            self.frame(Some(if thrown { ahead } else { way[at] }), hop);
+        }
+        Ok(secs)
+    }
+
+    /// Follow a lane down its middle. A lantern or a sprite may stand right at its end.
+    fn follow(&mut self, nodes: &[(f32, f32)]) -> Result<(), String> {
+        let end = nodes[nodes.len() - 1];
+        for pair in nodes.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let steps = ((b.0 - a.0).hypot(b.1 - a.1) / 1.5).ceil().max(1.0) as usize;
+            for k in 1..=steps {
+                let f = k as f32 / steps as f32;
+                let goal = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+                self.walk(goal, if goal == end { 1.0 } else { 0.7 })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Run `job` for every item on four threads and collect the complaints.
+fn sweep<T: Sync>(items: &[T], job: impl Fn(&T) -> Result<(), String> + Sync) -> Vec<String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(item) = items.get(i) else { break };
+                if let Err(why) = job(item) {
+                    failed.lock().unwrap().push(why);
+                }
+            });
+        }
+    });
+    failed.into_inner().unwrap()
+}
+
+#[test]
+fn hero_walks_every_valley_lane_both_ways() {
+    let mut lanes: Vec<Vec<(f32, f32)>> = Vec::new();
+    for path in PATHS.iter().chain(LEDGE_LINKS) {
+        let there: Vec<_> = path.nodes.iter().map(|n| (n.0, n.1)).collect();
+        lanes.push(there.iter().rev().copied().collect());
+        lanes.push(there);
+    }
+    // Ledges only lead down.
+    lanes.extend(LEDGES.iter().map(|l| vec![(l.lip.0, l.lip.1), (l.foot.0, l.foot.1)]));
+    let failed = sweep(&lanes, |lane| {
+        let mut bot = Bot::stroller(lane[0].0, lane[0].1);
+        if lane.iter().any(|n| n.1 < -31.0 && n.0.abs() < 16.0) {
+            bot.hero.switch_form(Form::Water, true); // beyond the water curtain
+        }
+        bot.follow(lane)
+            .map_err(|e| format!("lane {:?} -> {:?}: {e}", lane[0], lane[lane.len() - 1]))
+    });
+    assert!(
+        failed.is_empty(),
+        "{} of {} walks failed:\n{}",
+        failed.len(),
+        lanes.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn hero_cannot_walk_or_jump_back_up_a_ledge() {
+    let failed = sweep(LEDGES, |ledge| {
+        let (lip, foot) = ((ledge.lip.0, ledge.lip.1), (ledge.foot.0, ledge.foot.1));
+        let mut bot = Bot::stroller(foot.0, foot.1);
+        for tick in 0..480 {
+            bot.frame(Some(lip), matches!(tick % 60, 5 | 22));
+        }
+        let top = terrain(lip.0, lip.1);
+        if bot.distance(lip) < 0.8 || bot.sole() > top - 0.4 {
+            return Err(format!("climbed the ledge at {lip:?}"));
+        }
+        Ok(())
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn props_seldom_hide_hero_on_a_lane() {
+    let layout = ch1_layout();
+    let (mut steps, mut hidden) = (0, Vec::new());
+    for t in world_spec().trails.iter().filter(|t| t.walkable && t.length_2d() > 0.1) {
+        let n = t.length_2d().ceil() as usize;
+        for k in 0..n {
+            let f = k as f32 / n as f32;
+            let (x, z) = (t.ax + (t.bx - t.ax) * f, t.az + (t.bz - t.az) * f);
+            let feet = terrain(x, z);
+            let (cam, _) = camera([x, feet + 0.34, z], 0.0, 1.6);
+            let to_hero = V::new(x, feet + 0.36, z) - cam.position;
+            steps += 1;
+            let hides = |p: &&PropPlacement| {
+                let (at, scale) = (V::new(p.x, p.y, p.z), V::new(p.scale[0], p.scale[1], p.scale[2]));
+                prop_hides_hero(p.kind, at, scale, p.cull_radius, feet, cam.position, to_hero)
+            };
+            hidden.extend(layout.placements.iter().find(hides).map(|p| (p.kind, x, z)));
+        }
+    }
+    let under_trees: Vec<_> = hidden
+        .iter()
+        .filter(|h| matches!(h.0, PropKind::CanopyTree | PropKind::CliffTree))
+        .collect();
+    assert!(under_trees.is_empty(), "Tree crowns hang over a lane: {under_trees:?}");
+    assert!(
+        hidden.len() * 40 < steps,
+        "{} of {steps} lane metres are hidden: {hidden:?}",
+        hidden.len()
+    );
+}
+
+#[test]
+fn the_lever_sends_the_boulder_through_the_bramble_and_frees_the_sprite() {
+    let ws = world_spec();
+    let held = ChuteBoulder::held();
+    let mut bot = Bot::at(-166.4, -45.4);
+
+    // Leaning on the stone does nothing, and the bramble keeps its lane shut.
+    for _ in 0..180 {
+        bot.frame(Some((held.x, held.z)), false);
+    }
+    assert_eq!(bot.enc().west_boulder.phase, BoulderPhase::Held);
+    let sprite = (ws.sprites[2].x, ws.sprites[2].z);
+    assert!(walk_route((bot.hero.x, bot.hero.z), sprite, bot.hero.unlocked_platforms, 1.0).is_none());
+
+    // Past the stone on its uphill side to the lever.
+    bot.walk((held.x - 2.6, held.z - 0.4), 0.5).unwrap();
+    bot.walk(ws.west_wedge_pos, 2.3).unwrap();
+    bot.press();
+    assert!(bot.enc().west_wedge_flipped);
+    // Quitting before it lets go sets the lever again.
+    let again = bot.reloaded();
+    assert!(!again.enc().west_wedge_flipped && again.enc().west_boulder.phase == BoulderPhase::Held);
+
+    bot.wait(1.5);
+    assert_eq!(bot.enc().west_boulder.phase, BoulderPhase::Rolling);
+    // Quitting while it runs finds it arrived, with the lane open.
+    let mut later = bot.reloaded();
+    assert_eq!(later.enc().west_boulder.phase, BoulderPhase::Spent);
+    assert!(later.enc().west_bramble_broken);
+    later.travel(sprite, 1.4).unwrap();
+    assert!(later.enc().sprites[2].rescued);
+
+    let mut secs = 0.0;
+    let mut watched = false;
+    while !bot.enc().west_bramble_broken {
+        bot.frame(None, false);
+        secs += DT;
+        watched = bot.story.is_input_locked();
+        assert!(secs < 12.0, "the bramble still stands");
+    }
+    assert!(watched, "the camera shows the bramble as it breaks");
+    bot.wait(4.0);
+    assert!(!bot.story.is_input_locked());
+    bot.travel(sprite, 1.4).unwrap();
+    assert!(bot.enc().sprites[2].rescued);
+}
+
+#[test]
+fn the_wisp_is_caught_three_times_by_running_after_it() {
+    for diving in [false, true] {
+        let mut bot = Bot::at(CHASE_LOOPS[0][4].0, CHASE_LOOPS[0][4].1);
+        let (mut secs, mut stage) = (0.0, 0);
+        while bot.enc().nw_chase_stage < 3 {
+            let wisp = bot.enc().nw_wisp;
+            let bends = CHASE_LOOPS[wisp.stage as usize];
+            if wisp.stage != stage {
+                // It has slipped away to the next loop.
+                stage = wisp.stage;
+                bot.travel(bends[4], 0.7).unwrap();
+                continue;
+            }
+            let goal = if bot.distance((wisp.x, wisp.z)) < 3.0 {
+                (wisp.x, wisp.z)
+            } else {
+                round_the_loop(bends, (bot.hero.x, bot.hero.z), (wisp.x, wisp.z))
+            };
+            let dive = diving && bot.distance((wisp.x, wisp.z)) < 3.2 && bot.hero.height < 0.01;
+            bot.frame(Some(goal), dive);
+            secs += DT;
+            let h = &bot.hero;
+            assert!(
+                secs < 120.0,
+                "diving {diving}: tag {} still open, Hero at ({:.1}, {:.1}), wisp at ({:.1}, {:.1})",
+                wisp.stage,
+                h.x,
+                h.z,
+                wisp.x,
+                wisp.z
+            );
+        }
+        assert!(
+            secs > 8.0,
+            "diving {diving}: caught within {secs:.1} s, no chase at all"
+        );
+        assert!(bot.heard.contains(&Sfx::Giggle));
+        let perch = (bot.enc().sprites[6].x, bot.enc().sprites[6].z);
+        bot.travel(perch, 1.4).unwrap();
+        assert!(bot.enc().sprites[6].rescued);
+    }
+}
+
+/// Where to run next to come closer to `quarry`, keeping to the lane loop `bends`.
+fn round_the_loop(bends: &[(f32, f32)], hero: (f32, f32), quarry: (f32, f32)) -> (f32, f32) {
+    let n = bends.len();
+    let mut ring = Vec::new();
+    for i in 0..n {
+        let (a, b) = (bends[i], bends[(i + 1) % n]);
+        let steps = ((b.0 - a.0).hypot(b.1 - a.1) / 0.5).ceil() as usize;
+        ring.extend((0..steps).map(|k| {
+            let f = k as f32 / steps as f32;
+            (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
+        }));
+    }
+    let nearest = |p: (f32, f32)| {
+        (0..ring.len())
+            .min_by(|&i, &j| {
+                let d = |i: usize| (ring[i].0 - p.0).hypot(ring[i].1 - p.1);
+                d(i).total_cmp(&d(j))
+            })
+            .unwrap()
+    };
+    let (from, to, len) = (nearest(hero), nearest(quarry), ring.len());
+    let ahead = (to + len - from) % len;
+    let lead = 3.min(ahead.min(len - ahead));
+    ring[if ahead <= len / 2 {
+        (from + lead) % len
+    } else {
+        (from + len - lead) % len
+    }]
+}
+
+#[test]
+fn the_five_pads_answer_the_tune_and_raise_the_sprite() {
+    let ws = world_spec();
+    let centre = ws.nw_music_center;
+    let mut bot = Bot::at(centre.0, centre.1 + 7.5);
+    let tones = |heard: &[Sfx]| {
+        heard
+            .iter()
+            .filter_map(|s| if let Sfx::PadTone(n) = s { Some(*n) } else { None })
+            .collect::<Vec<_>>()
+    };
+    let tread = |bot: &mut Bot, pads: &[u8]| {
+        for &p in pads {
+            bot.walk(ws.nw_music_pads[p as usize], 0.6).unwrap();
+            bot.walk(centre, 2.2).unwrap(); // back between the pads, short of the centre stone
+        }
+    };
+
+    // The centre stone plays the first tune.
+    bot.walk((centre.0, centre.1 + 2.2), 0.4).unwrap();
+    bot.heard.clear();
+    bot.walk(centre, 0.8).unwrap();
+    bot.wait(2.6);
+    assert_eq!(tones(&bot.heard), [0, 2, 4]);
+
+    tread(&mut bot, &[0, 2, 4]);
+    assert_eq!(bot.enc().nw_music_round, 1);
+    // The next tune follows on its own.
+    bot.heard.clear();
+    bot.wait(4.5);
+    assert_eq!(tones(&bot.heard), [1, 3, 2, 4]);
+    // A wrong pad plays it once more and starts the count afresh.
+    tread(&mut bot, &[1]);
+    bot.heard.clear();
+    tread(&mut bot, &[0]);
+    bot.wait(4.5);
+    assert_eq!(tones(&bot.heard), [0, 1, 3, 2, 4]);
+    assert!(!bot.enc().nw_music_completed);
+
+    let buried = bot.enc().sprites[8].y;
+    tread(&mut bot, &[1, 3, 2, 4]);
+    assert!(bot.enc().nw_music_completed);
+    bot.wait(2.5);
+    assert!(bot.enc().nw_music_sink > 0.99, "the centre stone has sunk away");
+    assert!(
+        bot.enc().sprites[8].y > buried + 0.6,
+        "sprite #9 has risen from under it"
+    );
+    bot.walk(centre, 1.2).unwrap();
+    assert!(bot.enc().sprites[8].rescued);
+}
+
+/// Walk round a bud and push it along the lanes towards `goal` until `done`, as a player would.
+/// Returns the seconds it took.
+fn push_bud(
+    bot: &mut Bot,
+    i: usize,
+    goal: (f32, f32),
+    limit: f32,
+    done: impl Fn(&Encounters) -> bool,
+) -> Result<f32, String> {
+    let (mut secs, mut waited) = (0.0, 0.0);
+    let mut lead = None;
+    while !done(bot.enc()) {
+        let bud = bot.enc().burr_buds[i];
+        if secs > limit {
+            return Err(format!(
+                "bud {i} is still at ({:.1}, {:.1}) after {secs:.0} s",
+                bud.x, bud.z
+            ));
+        }
+        secs += DT;
+        if bud.in_flight {
+            (lead, waited) = (None, 0.0);
+            bot.frame(None, false); // wait until it has come down
+            continue;
+        }
+        waited += DT;
+        // Round a bend push it to the next stretch of lane, not straight into the bank.
+        let (gx, gz) = *lead.get_or_insert_with(|| {
+            let way = walk_route((bud.x, bud.z), goal, bot.hero.unlocked_platforms, 1.6).unwrap_or_default();
+            if way.len() <= 12 {
+                goal
+            } else {
+                way[9]
+            }
+        });
+        let (dx, dz) = (gx - bud.x, gz - bud.z);
+        let d = dx.hypot(dz).max(0.01);
+        let (dx, dz) = (dx / d, dz / d);
+        let (hx, hz) = (bot.hero.x - bud.x, bot.hero.z - bud.z);
+        let (along, side) = (hx * dx + hz * dz, hx * -dz + hz * dx);
+        let aim = if waited > 6.0 || (along < -0.6 && side.abs() < 0.35) {
+            (bud.x, bud.z) // from behind; where there is no room behind it, just bump it
+        } else if along < 0.4 {
+            (bud.x - dx * 1.7, bud.z - dz * 1.7)
+        } else {
+            // Go round it, on the side with more room.
+            let beside = |s: f32| (bud.x - dz * s - dx * 0.4, bud.z + dx * s - dz * 0.4);
+            let tight = |p: (f32, f32)| world_spec().playable_corridor_clearance(p.0, p.1, 0);
+            let (left, right) = (beside(1.7), beside(-1.7));
+            if tight(left) < tight(right) {
+                left
+            } else {
+                right
+            }
+        };
+        bot.frame(Some(aim), false);
+    }
+    Ok(secs)
+}
+
+#[test]
+fn both_burr_buds_can_be_pushed_to_their_water() {
+    let ws = world_spec();
+    // The hub bud goes into the pool.
+    let bud = &ws.burr_buds[0];
+    let mut bot = Bot::at(bud.x + 2.4, bud.z + 1.6);
+    push_bud(&mut bot, 0, SANCTUARY_POOL, 60.0, |e| e.bud_bloomed[0]).unwrap();
+
+    // The north-west bud needs the sluice opened first, then a lift from the red mushroom.
+    let bud = &ws.burr_buds[1];
+    let shroom = ws
+        .mushrooms
+        .iter()
+        .find(|m| m.layer == 0 && (m.x - bud.x).hypot(m.z - bud.z) < 16.0)
+        .unwrap();
+    let mut sluice = Bot::at(-112.4, -208.4);
+    sluice.travel(ws.nw_sluice_pos, 2.4).unwrap();
+    sluice.press();
+    sluice.wait(3.0);
+    assert!(sluice.enc().nw_basin_filled);
+    // However the first push goes, the bud never ends up out of reach.
+    let starts: Vec<(f32, f32)> = (0..12)
+        .map(|k| (k as f32 * std::f32::consts::TAU / 12.0).sin_cos())
+        .collect();
+    let tries: Vec<_> = starts.iter().map(|d| (bud.x + d.0 * 1.6, bud.z + d.1 * 1.6)).collect();
+    let failed = sweep(&tries, |&(x, z)| {
+        let mut bot = sluice.reloaded();
+        bot.hero.teleport_to(x, z);
+        for _ in 0..30 {
+            bot.frame(Some((bud.x, bud.z)), false);
+        }
+        push_bud(&mut bot, 1, (shroom.x, shroom.z), 180.0, |e| e.bud_bloomed[1])
+            .map(|_| ())
+            .map_err(|e| format!("from ({x:.1}, {z:.1}): {e}"))
+    });
+    assert!(
+        failed.is_empty(),
+        "{} of {} failed:\n{}",
+        failed.len(),
+        tries.len(),
+        failed.join("\n")
+    );
+}
+
+/// A table to try shells on: nothing but the shell moves, and every kick starts afresh.
+struct ShellTable(Bot);
+
+impl ShellTable {
+    fn new(arena: u8) -> Self {
+        let mut bot = Bot::at(0.0, 5.2); // far away, out of the shell's path
+        bot.story.encounters.beetles.retain(|b| b.arena_id == arena);
+        bot.story.encounters.beetles.truncate(1);
+        Self(bot)
+    }
+
+    /// Kick a shell lying at `from` in the direction `a`: (cage broken, wall broken).
+    fn kick(&mut self, from: (f32, f32), a: f32) -> (bool, bool) {
+        let enc = &mut self.0.story.encounters;
+        let shell = &mut enc.beetles[0];
+        (shell.x, shell.z) = from;
+        (shell.vx, shell.vz) = (a.cos() * 13.5, a.sin() * 13.5);
+        shell.mode = BeetleMode::ShellSliding;
+        enc.nw_chimes_rung = [false; 2];
+        (enc.nw_chime_window, enc.nw_cage_broken, enc.nw_wall_broken) = (0.0, false, false);
+        while enc.beetles[0].mode == BeetleMode::ShellSliding && !enc.nw_cage_broken && !enc.nw_wall_broken {
+            enc.step(DT, &mut self.0.hero, [0.0; 2], &mut |_| {});
+        }
+        (enc.nw_cage_broken, enc.nw_wall_broken)
+    }
+}
+
+const KICKS: usize = 72;
+
+fn kick_angles() -> impl Iterator<Item = f32> {
+    (0..KICKS).map(|k| k as f32 * std::f32::consts::TAU / KICKS as f32)
+}
+
+#[test]
+fn one_kick_off_the_bowl_wall_can_ring_both_chimes() {
+    let ws = world_spec();
+    let mut starts: Vec<(f32, f32)> = ws
+        .beetles
+        .iter()
+        .filter(|b| b.arena_id == 1)
+        .map(|b| (b.home_x, b.home_z))
+        .collect();
+    // A missed shell may come to rest anywhere in the bowl.
+    starts.extend((0..14).map(|k| {
+        let (s, c) = (k as f32 * 2.4).sin_cos();
+        let r = 9.0 * ((k as f32 + 0.5) / 14.0).sqrt();
+        (BOWL_CENTER.0 + c * r, BOWL_CENTER.1 + s * r)
+    }));
+    starts.retain(|p| (p.0 - ws.nw_cage_pos.0).hypot(p.1 - ws.nw_cage_pos.1) > 2.2);
+    let shares = std::sync::Mutex::new(Vec::new());
+    let failed = sweep(&starts, |&from| {
+        let mut table = ShellTable::new(1);
+        let won = kick_angles().filter(|&a| table.kick(from, a).0).count();
+        shares.lock().unwrap().push(won);
+        if won >= 2 {
+            Ok(())
+        } else {
+            Err(format!("only {won} of {KICKS} kicks from {from:?} ring both"))
+        }
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    let shares = shares.into_inner().unwrap();
+    let mean = shares.iter().sum::<usize>() as f32 / (shares.len() * KICKS) as f32;
+    assert!(
+        (0.08..0.35).contains(&mean),
+        "{:.0}% of blind kicks free the sprite",
+        mean * 100.0
+    );
+}
+
+/// Jump on a beetle, then walk round the shell and kick it the way `aim` says until `done`.
+fn play_shell(
+    bot: &mut Bot,
+    idx: usize,
+    limit: f32,
+    mut aim: impl FnMut((f32, f32)) -> f32,
+    done: impl Fn(&Encounters) -> bool,
+) -> Result<(f32, u32), String> {
+    let (mut secs, mut kicks) = (0.0, 0);
+    let mut plan: Option<f32> = None;
+    while !done(bot.enc()) {
+        let b = bot.enc().beetles[idx];
+        if secs > limit {
+            return Err(format!(
+                "not done after {kicks} kicks, the shell is at ({:.1}, {:.1})",
+                b.x, b.z
+            ));
+        }
+        secs += DT;
+        match b.mode {
+            BeetleMode::Patrol => {
+                let near = bot.distance((b.x, b.z));
+                bot.frame(Some((b.x, b.z)), near < 2.4 && bot.hero.height < 0.01);
+            }
+            BeetleMode::ShellIdle => {
+                let (dz, dx) = plan.get_or_insert_with(|| aim((b.x, b.z))).sin_cos();
+                let (hx, hz) = (bot.hero.x - b.x, bot.hero.z - b.z);
+                let (along, side) = (hx * dx + hz * dz, hx * -dz + hz * dx);
+                let goal = if along < -1.2 && side.abs() < 0.06 {
+                    (b.x, b.z)
+                } else if along < 0.4 {
+                    (b.x - dx * 2.1, b.z - dz * 2.1)
+                } else {
+                    let s = if side >= 0.0 { 2.1 } else { -2.1 };
+                    (b.x - dz * s, b.z + dx * s)
+                };
+                bot.frame(Some(goal), false);
+            }
+            BeetleMode::ShellSliding => {
+                kicks += plan.take().is_some() as u32;
+                bot.frame(None, false);
+            }
+        }
+    }
+    Ok((secs, kicks))
+}
+
+#[test]
+fn hero_frees_the_caged_sprite_with_aimed_shells() {
+    let ws = world_spec();
+    let mut bot = Bot::at(BOWL_CENTER.0 + 6.0, BOWL_CENTER.1 + 6.5);
+    let idx = bot.enc().beetles.iter().position(|b| b.arena_id == 1).unwrap();
+    // The cage cannot be walked through while it stands.
+    let mut table = ShellTable::new(1);
+    let aim = |from| {
+        // The middle of the widest run of angles that work from here.
+        let won: Vec<bool> = kick_angles().map(|a| table.kick(from, a).0).collect();
+        let width = |k: usize| {
+            (0..KICKS / 2)
+                .take_while(|d| won[(k + d) % KICKS] && won[(k + KICKS - d) % KICKS])
+                .count()
+        };
+        let best = (0..KICKS).max_by_key(|&k| width(k)).unwrap();
+        kick_angles().nth(best).unwrap()
+    };
+    play_shell(&mut bot, idx, 150.0, aim, |e| e.nw_cage_broken).unwrap();
+    bot.wait(2.0);
+    bot.travel(ws.nw_cage_pos, 1.4).unwrap();
+    assert!(bot.enc().sprites[5].rescued);
+}
+
+#[test]
+fn a_shell_waits_until_hero_touches_it() {
+    let court = world_spec().beetles.iter().find(|b| b.arena_id == 0).unwrap();
+    let mut bot = Bot::at(-31.6, -30.6);
+    let shell = bot.story.encounters.beetles.iter_mut().find(|b| b.arena_id == 0).unwrap();
+    (shell.x, shell.z, shell.mode) = (court.home_x, court.home_z, BeetleMode::ShellIdle);
+    let mode = |bot: &Bot| bot.enc().beetles.iter().find(|b| b.arena_id == 0).unwrap().mode;
+    // Thrown up by his stomp he passes over it...
+    bot.hero.teleport_to_xyz(court.home_x - 0.5, 3.2, court.home_z);
+    bot.hero.height = 1.6;
+    bot.frame(None, false);
+    assert_eq!(mode(&bot), BeetleMode::ShellIdle);
+    // ...and kicks it only once he is down.
+    bot.wait(0.8);
+    assert_eq!(mode(&bot), BeetleMode::ShellSliding);
+}
+
+#[test]
+fn hero_stomps_the_court_beetle_and_kicks_it_through_the_wall() {
+    let ws = world_spec();
+    let court = ws.beetles.iter().find(|b| b.arena_id == 0).unwrap();
+    let mut table = ShellTable::new(0);
+    let won = kick_angles()
+        .filter(|&a| table.kick((court.home_x, court.home_z), a).1)
+        .count();
+    assert!(won >= KICKS / 12, "only {won} of {KICKS} kicks break the cracked wall");
+
+    let wall = ws.nw_cracked_wall_pos;
+    let mut bot = Bot::at(-31.6, -30.6);
+    let idx = bot.enc().beetles.iter().position(|b| b.arena_id == 0).unwrap();
+    let straight = |from: (f32, f32)| (wall.1 - from.1).atan2(wall.0 - from.0);
+    play_shell(&mut bot, idx, 60.0, straight, |e| e.nw_wall_broken).unwrap();
+    // The quick lane behind it is open now.
+    bot.travel((-53.6, -55.8), 1.0).unwrap();
+}
+
+#[test]
+fn hero_climbs_all_36_mountain_layers() {
+    let ws = world_spec();
+    let failed = sweep(&ws.mountain_layers, |layer| {
+        let mut bot = Bot::stroller(0.0, 5.2);
+        bot.hero
+            .teleport_to_xyz(layer.start[0], layer.start[1] + 0.2, layer.start[2]);
+        bot.wait(0.3);
+        bot.climb(layer).map(|_| ())
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn both_kicked_logs_lead_down_to_an_earlier_layer() {
+    let ws = world_spec();
+    let failed = sweep(&[0usize, 1], |&i| {
+        let (x, y, z) = ws.east_shortcut_logs[i];
+        let mut bot = Bot::at(0.0, 5.2);
+        bot.hero.teleport_to_xyz(x, y + 0.2, z);
+        bot.wait(0.5);
+        let bridge = ws.platforms.iter().find(|p| p.unlock_id == i as u8 + 1).unwrap();
+        // Outwards along the log.
+        let far = (bridge.x - x).hypot(bridge.z - z);
+        let out = ((bridge.x - x) / far, (bridge.z - z) / far);
+        let end = (bridge.x + out.0 * bridge.rx, bridge.z + out.1 * bridge.rx);
+        // Upright, it leads nowhere.
+        for _ in 0..240 {
+            bot.frame(Some(end), false);
+        }
+        if bot.sole() < y - 1.0 {
+            return Err(format!("log {i}: Hero falls before the log is down"));
+        }
+        bot.hero.teleport_to_xyz(x, y + 0.2, z);
+        bot.wait(0.2);
+        bot.press();
+        if !bot.enc().east_log_kicked[i] {
+            return Err(format!("log {i} cannot be kicked"));
+        }
+        bot.wait(1.0);
+        let start = bot.sole();
+        // Round the stone lantern that stands before the upper log.
+        if let Some(l) = ws
+            .lanterns
+            .iter()
+            .find(|l| (l.x - bridge.x).hypot(l.z - bridge.z) < 4.0)
+        {
+            for (ahead, aside) in [(-0.6, 1.9), (0.6, 1.9), (3.0, 0.0)] {
+                bot.walk(
+                    (l.x + out.0 * ahead - out.1 * aside, l.z + out.1 * ahead + out.0 * aside),
+                    0.5,
+                )?;
+            }
+        }
+        for _ in 0..600 {
+            bot.frame(Some((end.0 + out.0 * 3.0, end.1 + out.1 * 3.0)), false);
+        }
+        let fallen = start - bot.sole();
+        if fallen < 15.0 {
+            return Err(format!(
+                "log {i}: Hero is only {fallen:.1} m lower, at ({:.1}, {:.1})",
+                bot.hero.x, bot.hero.z
+            ));
+        }
+        // From there an earlier layer leads on, and back to the pool.
+        bot.travel((0.0, 5.2), 1.0).map_err(|e| format!("log {i}: {e}"))
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn a_lookout_sweeps_the_mist_off_a_wide_stretch() {
+    let ws = world_spec();
+    let cleared = |(x, z): (f32, f32)| {
+        let mut bot = Bot::at(0.0, 5.2);
+        let before = bot.story.map_fog.iter().filter(|&&f| f > 128).count();
+        bot.hero.teleport_to(x, z);
+        bot.wait(0.2);
+        bot.story.map_fog.iter().filter(|&&f| f > 128).count() - before
+    };
+    for &spot in &ws.lookouts {
+        // A few steps back along the lane, just out of its reach.
+        let lane = (0..24)
+            .map(|k| (k as f32 * 0.2618).sin_cos())
+            .map(|(s, c)| (spot.0 + c * 6.0, spot.1 + s * 6.0));
+        let near = lane
+            .filter(|p| ws.playable_corridor_clearance(p.0, p.1, 0) < -0.4)
+            .map(cleared)
+            .max()
+            .unwrap();
+        let there = cleared(spot);
+        assert!(
+            there as f32 > near as f32 * 1.6,
+            "lookout {spot:?} clears {there} cells, the lane beside it {near}"
+        );
+    }
+}
+
+#[test]
+fn a_save_from_the_old_map_restarts_at_the_last_lantern() {
+    let ws = world_spec();
+    let mut bot = Bot::at(ws.lanterns[3].x + 1.2, ws.lanterns[3].z + 1.2);
+    bot.story.lanterns_lit[0] = true;
+    bot.story.lanterns_lit[3] = true;
+    bot.story.last_lantern = Some(3);
+    bot.story.encounters.sprites[4].rescued = true;
+    bot.story.encounters.burr_buds[1].x -= 3.0;
+    bot.travel((-125.0, -184.8), 1.0).unwrap();
+    let left = (bot.hero.x, bot.hero.z);
+    let mut save = Save::default();
+    bot.story.write_to_save(&bot.hero, &mut save);
+    let load = |save: &Save| {
+        let mut again = Bot {
+            hero: Hero::new(),
+            env: Environment::new(),
+            story: Story::new(),
+            heard: Vec::new(),
+        };
+        again.story.restore_from_save(save, Some(&mut again.hero));
+        again
+    };
+
+    let same = load(&save);
+    assert!(same.distance(left) < 0.1, "today's save goes on where Hero left");
+    assert!((same.enc().burr_buds[1].x - bot.enc().burr_buds[1].x).abs() < 0.01);
+
+    for old in [None, Some("1")] {
+        match old {
+            Some(v) => save.set_world("v2_layout", v),
+            None => _ = save.world_state.remove("v2_layout"),
+        }
+        let mut again = load(&save);
+        assert!(
+            again.distance((ws.lanterns[3].x, ws.lanterns[3].z)) < 2.0,
+            "restarts beside the last lantern"
+        );
+        assert!(
+            (again.enc().burr_buds[1].x - ws.burr_buds[1].x).abs() < 0.01,
+            "the bud is back home"
+        );
+        assert!(
+            again.enc().sprites[4].rescued && again.story.lanterns_lit[3],
+            "progress is kept"
+        );
+        again.travel((-125.0, -184.8), 1.0).unwrap();
+    }
+}

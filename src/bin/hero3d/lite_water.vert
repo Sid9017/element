@@ -1,0 +1,38 @@
+// Creeks and pools in the light tier.
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;    // y = 1 + depth, below 1 past the shoreline
+uniform mat4 mvp;
+uniform sampler2D uFields;
+uniform vec4 grid;
+uniform vec4 uGridOrigin;
+uniform vec4 mergeInfo;    // how far Hero has melted into the water, his velocity, his radius
+uniform vec4 waterFlow;
+out vec3 world;
+out float depth;
+out float wave;
+out vec4 drift;            // where the two layers of light have wandered to
+out vec3 shade;            // place in Hero's shade, whose rim lies at 1; how deep it is
+
+void main() {
+    vec3 p = vertexPosition;
+    depth = vertexTexCoord.y - 1.0;
+    wave = 0.0;
+    vec2 cell = (p.xz - uGridOrigin.xy) / grid.y + 0.5;
+    if (cell.x > 1.5 && cell.x < grid.x - 1.5 && cell.y > 1.5 && cell.y < grid.x - 1.5) {
+        wave = textureLod(uFields, cell / grid.x, 0.0).x;
+    }
+    if (mergeInfo.x > 0.001) {
+        vec2 away = p.xz - player.xy;
+        float r = max(0.2, mergeInfo.w * 1.25);
+        wave += 0.032 * mergeInfo.x * exp(-dot(away, away) / (r * r));
+    }
+    p.y += wave;
+    float t = player.w;
+    float flow = (p.y > 8.0) ? 0.72 : (p.y > -0.10 && p.y < 0.40) ? 0.35 : clamp(waterFlow.x, 0.12, 1.0);
+    drift = vec4(p.xz * vec2(1.15, 2.35) - vec2(0.0, t * 0.12 * (0.4 + flow)), p.xz * 1.85 + vec2(t * 0.22, -t * 0.16));
+    float h = player.z;
+    vec2 away = p.xz - player.xy - vec2(0.41, 0.24) * (grid.z * 0.6 + h);
+    shade = vec3(away / (grid.z * 1.28 + 0.3 * h), (1.0 - 0.97 * mergeInfo.x) * (1.0 - smoothstep(0.35, 0.7, p.y - grid.w - h)) / (1.0 + 0.65 * h));
+    world = p;
+    gl_Position = mvp * vec4(p, 1.0);
+}

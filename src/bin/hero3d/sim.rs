@@ -88,7 +88,12 @@ pub struct Hero {
     pub squish: f32,
     pub hitstop: f32,
     pub carry_weight: f32,
+    pub unlocked_platforms: u8,
+    pub base_floor_y: f32,
+    pub surface_mat: Option<crate::wpe::WpeMaterialId>,
+    pub surface_mat_override: Option<crate::wpe::WpeMaterialId>,
     pub extra_floor: Option<f32>,
+    pub deck_floor: Option<f32>,
     pub jumps: u8,
     pub time: f32,
     pub blink: f32,
@@ -109,7 +114,7 @@ impl Hero {
         // Chapter 1 opening spawn: Origin Black resting inside the Stone Still Ring morning-dew basin,
         // with only 1 unlocked form (short dry-brush ink HUD, zero spoilers).
         let (x, z) = RING_CENTER;
-        let floor = scene().floor(x, z);
+        let (floor, surf) = scene().floor_below(x, z, scene().terrain(x, z) + 1.0, 0);
         Self {
             x,
             z,
@@ -127,6 +132,9 @@ impl Hero {
             hud_unlock_timer: 0.0,
             squish: 0.0,
             jumps: 2,
+            base_floor_y: floor,
+            surface_mat: Some(crate::wpe::surface_material_from_kind(surf)),
+            surface_mat_override: None,
             camera: [x, floor, z],
             ..Self::default()
         }
@@ -148,15 +156,30 @@ impl Hero {
 
     /// Cleanly reposition hero (used by Stone Lantern fast travel & checkpoint respawn).
     pub fn teleport_to(&mut self, x: f32, z: f32) {
+        let hint = scene().terrain(x, z) + 1.2;
+        self.teleport_to_xyz(x, hint, z);
+    }
+
+    pub fn teleport_to_xyz(&mut self, x: f32, y_hint: f32, z: f32) {
         self.x = x.clamp(WORLD_MIN_X, WORLD_MAX_X);
         self.z = z.clamp(WORLD_MIN_Z, WORLD_MAX_Z);
         self.vx = 0.0;
         self.vz = 0.0;
         self.vy = 0.0;
         self.height = 0.0;
+        let (by, surf) = scene().floor_below(self.x, self.z, y_hint, self.unlocked_platforms);
+        self.base_floor_y = by;
+        self.surface_mat = Some(crate::wpe::surface_material_from_kind(surf));
+        self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, by);
         self.jumps = 2;
-        let fy = scene().floor(self.x, self.z);
+        let fy = self.floor();
         self.camera = [self.x, fy, self.z];
+    }
+
+    pub fn current_surface_material(&self) -> crate::wpe::WpeMaterialId {
+        self.surface_mat_override
+            .or(self.surface_mat)
+            .unwrap_or(crate::wpe::WpeMaterialId::MeadowSoil)
     }
 
     #[allow(dead_code)]
@@ -206,7 +229,10 @@ impl Hero {
     }
 
     pub fn floor(&self) -> f32 {
-        let base = scene().floor(self.x, self.z);
+        let mut base = self.base_floor_y;
+        if let Some(y) = self.deck_floor {
+            base = base.max(y);
+        }
         self.extra_floor.map_or(base, |y| base.max(y))
     }
 
@@ -277,6 +303,54 @@ impl Hero {
             if !boulder.paving && boulder.top > sole + 0.18 {
                 self.push_out((boulder.pose.x, boulder.pose.z), boulder.size[0] * 0.87 + radius * 0.83);
             }
+        }
+        // WPE anti-clipping: smoothly slide around all solid Tripo tree trunks, boulders, monoliths,
+        // stone chimes, grotto walls, and waterwheel without clipping into geometry!
+        crate::wpe::depenetrate_against_solids(
+            &mut self.x,
+            &mut self.z,
+            &mut self.vx,
+            &mut self.vz,
+            sole,
+            SCALE * 1.45,
+            radius,
+            0.0,
+            false,
+        );
+        // Strict Designed-Path Corridor Air-Wall: prevents Hero from leaving designed trails onto
+        // off-route un-grassed slopes while sliding smoothly along natural trail boundaries!
+        {
+            const CORRIDOR_AIRWALL_MARGIN: f32 = 0.28;
+            let ws = crate::world_spec::world_spec();
+            let clr = ws.playable_corridor_clearance(self.x, self.z, self.unlocked_platforms);
+            if clr > CORRIDOR_AIRWALL_MARGIN {
+                let old_clr = ws.playable_corridor_clearance(old_x, old_z, self.unlocked_platforms);
+                let eps = 0.45_f32;
+                let gx = ws.playable_corridor_clearance(self.x + eps, self.z, self.unlocked_platforms)
+                    - ws.playable_corridor_clearance(self.x - eps, self.z, self.unlocked_platforms);
+                let gz = ws.playable_corridor_clearance(self.x, self.z + eps, self.unlocked_platforms)
+                    - ws.playable_corridor_clearance(self.x, self.z - eps, self.unlocked_platforms);
+                let glen = gx.hypot(gz);
+                if glen > 0.001 {
+                    let (nx, nz) = (-gx / glen, -gz / glen); // inward unit normal pointing back onto path
+                    let push = (clr - CORRIDOR_AIRWALL_MARGIN + 0.01).min(1.8);
+                    self.x += nx * push;
+                    self.z += nz * push;
+                    self.stop_into(nx, nz);
+                } else if old_clr < clr {
+                    self.x = old_x;
+                    self.z = old_z;
+                    self.vx = 0.0;
+                    self.vz = 0.0;
+                }
+            }
+        }
+        // One-way ledges: after dropping off the lip, the face below cannot be crossed back up.
+        let ledge = crate::world_spec::world_spec().one_way_block((old_x, old_z), (self.x, self.z), radius);
+        if let Some((x, z, nx, nz)) = ledge {
+            self.x = x;
+            self.z = z;
+            self.stop_into(nx, nz);
         }
         let (u, v) = map.gate.local(self.x, self.z);
         let span = 1.52 + radius;
@@ -448,6 +522,11 @@ impl Hero {
         let [water, wind, fire, earth] = self.weights;
         let old_floor = self.floor();
         let sole = old_floor + self.height;
+        let (probe_y, probe_surf) = scene().floor_below(self.x, self.z, sole + 0.12, self.unlocked_platforms);
+        self.base_floor_y = probe_y;
+        self.surface_mat = Some(crate::wpe::surface_material_from_kind(probe_surf));
+        let surface_props = self.current_surface_material().props();
+
         let was_wet = self.wet();
         let grounded = self.height <= 0.;
         let mut speed = 3.95 + water * 1.08 + wind * 0.4 + fire * 0.72 - earth * 1.52;
@@ -456,16 +535,34 @@ impl Hero {
             speed *= 0.72 + 0.38 * water;
         }
         speed /= input.move_x.hypot(input.move_y).max(1.);
-        let grip = follow(13. - 5. * water - 5.5 * earth);
+        // WPE surface friction: crisp stop on Stone/Soil, smooth glide on PackedSnow (0.28),
+        // authentic alpine slide + gentle downhill slope drift on GlazeIce (0.09)!
+        let friction_scale = if grounded {
+            (surface_props.friction / 0.80).clamp(0.11, 1.15)
+        } else {
+            0.55
+        };
+        let grip = follow((13. - 5. * water - 5.5 * earth) * friction_scale);
         self.vx += (input.move_x * speed - self.vx) * grip;
         self.vz += (input.move_y * speed - self.vz) * grip;
+        if grounded && surface_props.id == crate::wpe::WpeMaterialId::GlazeIce {
+            let (gx, gz, slope_mag) = crate::wpe::terrain_gradient(self.x, self.z);
+            if slope_mag > 0.08 {
+                self.vx -= gx * 3.8 * dt;
+                self.vz -= gz * 3.8 * dt;
+            }
+        }
         if !grounded {
-            // Low mass cloud form catches a gust; stone carries its momentum.
             let drag = (0.55 + wind * 3.7) * (1. - earth * 0.96);
             self.vx += self.air_velocity[0] * dt * drag;
             self.vz += self.air_velocity[1] * dt * drag;
         }
         let ceiling = self.move_across(dt, sole);
+        let (new_base_y, new_surf) = scene().floor_below(self.x, self.z, sole + 0.12, self.unlocked_platforms);
+        self.base_floor_y = new_base_y;
+        self.surface_mat = Some(crate::wpe::surface_material_from_kind(new_surf));
+        // Update WPE walkable static deck support
+        self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, sole);
         // Physical no-slip rolling for polygonal Earth stone boulder!
         if earth > 0.05 {
             let roll_speed = self.vx.hypot(self.vz);
@@ -521,12 +618,20 @@ impl Hero {
         } else {
             if jump && self.jumps > 0 {
                 let is_second = self.jumps == 1;
-                self.vy = 6.5
+                // WPE Snow/Ice first-jump traction damping: loose snow (0.84) & slick glaze ice (0.76)
+                // absorb ground push-off, making alpine ledges require momentum + timed double jump!
+                let traction = if !is_second && grounded {
+                    surface_props.jump_traction
+                } else {
+                    1.0
+                };
+                self.vy = (6.5
                     - 1.35 * earth
                     - wind
                     - 0.72 * self.carry_weight.clamp(0., 1.)
-                    - if is_second { 0.85 } else { 0. };
-                self.lift_speed = 4.8;
+                    - if is_second { 0.85 } else { 0. })
+                    * traction;
+                self.lift_speed = 4.8 * traction;
                 self.jumps -= 1;
                 play(if is_second { Sfx::DoubleJump } else { Sfx::Jump });
             }
@@ -822,7 +927,7 @@ mod tests {
         h.unlocked_forms = 2;
         h.form = Form::Water;
         h.weights = [1., 0., 0., 0.];
-        h.teleport_to(-18.5, 16.2); // Inside open Zone 3 stagnant creek basin
+        h.teleport_to(crate::scene::SANCTUARY_POOL.0, crate::scene::SANCTUARY_POOL.1); // Inside Central Sanctuary Pool
         run(&mut h, 40, ActionInput::default());
         assert!(h.wet());
         assert!(h.water_merge > 0.7);
@@ -839,11 +944,13 @@ mod tests {
     }
 
     #[test]
-    fn winding_chapter1_lanterns_fast_travel_jump_bump_enemies_and_no_water_unlock_work() {
-        use crate::encounters::*;
-        use crate::scene::{LANTERN_COUNT, LANTERN_POS, RESONANCE_PILLAR_POS, ROOT_HOLLOW_POS, SW_COVE_CENTER};
+    fn valley_of_water_spirit_lantern_teleport_combat_and_water_exit_work() {
+        use crate::scene::lantern_positions;
         use crate::story::CutsceneKind;
+        use crate::world_spec::{world_spec, SPRITE_GOAL};
 
+        let ws = world_spec();
+        let lpos = lantern_positions();
         let mut env = crate::physics::Environment::new();
         let mut hero = Hero::new();
         let mut story = crate::story::Story::new();
@@ -851,111 +958,97 @@ mod tests {
         assert_eq!(story.lit_count(), 0);
 
         // 1. Complete opening wake cutscene.
-        for _ in 0..290 {
+        for _ in 0..240 {
             hero.extra_floor = story.dynamic_floor(hero.x, hero.z);
             env.step(1. / 60., &mut hero, ActionInput::default(), |_| {});
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
         assert!(story.opening_done);
 
-        // 2. Enemy #1 (Brittle Burr) & Enemy #2 (Pebble-Beetle) Jump-Bump launch & wall smash!
-        hero.teleport_to(BRITTLE_POD_POS.0, BRITTLE_POD_POS.1);
-        hero.height = 0.35;
-        hero.vy = 2.0;
+        // 2. Press A to ignite Hub Mother Lantern #0 and East Snow Summit Lantern #2 -> warp straight back to Hub Foot!
+        let press_a = ActionInput { jump_pressed: true, ..Default::default() };
+        hero.teleport_to(lpos[0].0 + 0.5, lpos[0].1 + 0.4);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(story.encounters.pod_fly.active);
-        assert!(hero.hitstop > 0.0);
-        hero.hitstop = 0.0;
-
-        hero.teleport_to(BEETLE_START.0, BEETLE_START.1);
-        hero.height = 0.35;
-        hero.vy = 2.0;
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(story.encounters.beetle_fly.active);
-        for _ in 0..45 {
-            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
-        }
-        assert!(story.encounters.beetle_wall_broken);
-
-        // 3. Enemy #3 (Floating Spore-Puff) Jump-Bump billiards drops hanging bridge!
-        hero.teleport_to(SPORE_PUFF_POS.0, SPORE_PUFF_POS.1);
-        hero.height = 0.65;
-        hero.vy = 2.0;
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(story.encounters.spore_fly.active);
-        for _ in 0..60 {
-            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
-        }
-        assert!(story.encounters.latch_bridge_down > 0.5);
-
-        // 4. Touch-ignite Lantern #1 and Lantern #2 -> close-up cutscene + zero-text fast travel!
-        let (l0x, l0z) = LANTERN_POS[0];
-        hero.teleport_to(l0x + 0.5, l0z + 0.4);
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.lanterns_lit[0]);
-        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::IgniteLantern(0)));
         story.cutscene = None;
 
-        let (l1x, l1z) = LANTERN_POS[1];
-        hero.teleport_to(l1x + 0.5, l1z + 0.4);
+        hero.teleport_to_xyz(lpos[2].0 + 0.5, ws.lanterns[2].y + 0.5, lpos[2].1 + 0.4);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(story.lanterns_lit[1]);
-        assert_eq!(story.lit_count(), 2);
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
+        assert!(story.lanterns_lit[2]);
         story.cutscene = None;
-
-        // Open fast travel at Lantern #2, navigate back to Lantern #1, and warp!
-        let open = ActionInput { fuse_pressed: true, ..Default::default() };
-        assert!(story.handle_ui_input(1. / 60., open, &mut hero, &mut |_| {}));
+        // Press A at Snow Summit Lantern -> fast-travel back to Hub Foot Lantern #0!
+        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.fast_travel_open);
-        story.handle_ui_input(0.3, ActionInput { move_x: -1.0, ..Default::default() }, &mut hero, &mut |_| {});
-        assert_eq!(story.fast_travel_cursor, 0);
-        story.handle_ui_input(1. / 60., ActionInput { jump_pressed: true, ..Default::default() }, &mut hero, &mut |_| {});
+        story.fast_travel_cursor = 0;
+        story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {});
         assert!(!story.fast_travel_open);
-        assert!((hero.x - l0x).hypot(hero.z - l0z) < 2.2);
+        assert!((hero.x - lpos[0].0).hypot(hero.z - lpos[0].1) < 2.8);
 
-        // 5. Branch 3 Hardwood Wedge + Seesaw lock, Branch 5 Snap-Crab 2 Jump-Bumps -> Resonant Stone -> Pillars!
-        hero.teleport_to(ROOT_HOLLOW_POS.0, ROOT_HOLLOW_POS.1);
+        // 3. Mario-style Mossy Shell-Beetle stomp -> kick -> shatter NW Cracked Stone Wall!
+        let b0 = story.encounters.beetles[0];
+        hero.teleport_to(b0.x, b0.z);
+        hero.height = 0.55;
+        hero.vy = -1.5;
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert_eq!(story.encounters.carried, CarriedProp::HardwoodWedge);
-        hero.teleport_to(SEESAW_PIVOT.0, SEESAW_PIVOT.1);
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(story.encounters.wedge_locked);
+        assert_eq!(story.encounters.beetles[0].mode, crate::encounters::BeetleMode::ShellIdle);
 
-        // Defeat Snap-Crab Elite with 2 Jump-Bumps -> take Resonant Stone -> unlock Twin Pillars!
-        for _ in 0..2 {
-            hero.teleport_to(CRAB_HOME.0, CRAB_HOME.1);
-            story.encounters.crab_exposed = 1.5;
-            hero.height = 0.45;
-            hero.vy = 2.0;
-            story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        // 4. North Water-Curtain Gate blocks Origin Ink, then lets Water form glide right through once awakened!
+        hero.teleport_to(crate::scene::GATE_POS.0, crate::scene::GATE_POS.1 + 0.5);
+        hero.vz = -3.0;
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(hero.z > crate::scene::GATE_POS.1 + 0.9, "Water-curtain must gently bounce back Ink form");
+
+        // Rescue >= 8 sprites -> deliver to Water Spirit Mother -> unlock Form::Water -> clear Chapter 1!
+        for i in 0..SPRITE_GOAL {
+            story.encounters.sprites[i].rescued = true;
         }
-        assert_eq!(story.encounters.crab_hits, 2);
-        hero.teleport_to(SW_COVE_CENTER.0, SW_COVE_CENTER.1);
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert_eq!(story.encounters.carried, CarriedProp::ResonantStone);
-        assert!(hero.carry_weight > 0.8);
-        hero.teleport_to(RESONANCE_PILLAR_POS.0, RESONANCE_PILLAR_POS.1);
-        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
-        assert!(story.encounters.resonance_unlocked);
-
-        // 6. Enemy #9: Bramble Core Boss (3 Jump-Bump pods!)
-        for &(bx, bz, bh) in &BRAMBLE_PODS {
-            hero.teleport_to(bx, bz);
-            hero.height = bh;
-            hero.vy = 2.0;
-            story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        hero.teleport_to(crate::scene::SANCTUARY_POOL.0, crate::scene::SANCTUARY_POOL.1 + 4.8);
+        for _ in 0..30 {
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
-        assert!(story.encounters.boss_cleared);
-
-        // 7. Touch Finale Lantern #8 -> Chapter 1 clears with ZERO Water form unlock!
-        let (l7x, l7z) = LANTERN_POS[LANTERN_COUNT - 1];
-        hero.teleport_to(l7x + 0.5, l7z + 0.4);
+        assert!(story.encounters.water_mother_awakened);
+        assert!(hero.unlocked_forms >= 2 && hero.form == Form::Water);
+        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::WaterMotherAwakens));
         story.cutscene = None;
+
+        // Glide through North Water-Curtain into Upper Spring Pool -> Chapter 1 Cleared!
+        hero.teleport_to(crate::scene::UPPER_POOL_X, crate::scene::UPPER_POOL_Z + 1.0);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         assert!(story.chapter_cleared);
-        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::FinaleOverlook));
-        assert_eq!(hero.unlocked_forms, 1, "Chapter 1 must stay pure Origin Black (Water awakens in Ch.2!)");
-        assert_eq!(hero.form, Form::Ink);
+    }
+
+    #[test]
+    fn hero_is_strictly_contained_within_designed_corridors_by_airwalls() {
+        let ws = crate::world_spec::world_spec();
+        // Test pushing aggressively straight off-route from Hub, NW Silvergrass trail, West bank, and East Alpine Ridge!
+        for &(sx, sz, dir_x, dir_z, label) in &[
+            (0.0_f32, 6.0_f32, 0.0_f32, 1.0_f32, "Hub south edge"),
+            (-52.0, -56.0, 0.72, -0.69, "NW silvergrass trail shoulder"),
+            (-64.0, 44.0, 0.0, 1.0, "West South Reed Island rim"),
+            (ws.mountain_layers[20].end[0], ws.mountain_layers[20].end[2], 1.0, 0.0, "East Band 3 Alpine ridge"),
+        ] {
+            let mut h = Hero::new();
+            h.teleport_to(sx, sz);
+            for _ in 0..240 {
+                h.step(
+                    1. / 60.,
+                    ActionInput {
+                        move_x: dir_x,
+                        move_y: dir_z,
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
+            }
+            let clr = ws.playable_corridor_clearance(h.x, h.z, h.unlocked_platforms);
+            assert!(
+                clr <= 0.45,
+                "{label}: Hero escaped designed corridor (clearance={clr:.2}m at ({:.1},{:.1}))",
+                h.x, h.z
+            );
+        }
     }
 }
 
