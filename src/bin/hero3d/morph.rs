@@ -17,6 +17,7 @@
 
 use super::{
     flat,
+    gpu::flush,
     garden::rgb,
     scene::{scene, WATER_LEVEL},
     sim::{Form, SCALE},
@@ -789,7 +790,7 @@ impl MorphFx {
 
         // Pass 2: Soft translucent puffs (backface-culled so spheres stay velvety cotton-soft with zero bubble-ring overlap!)
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
             rl::rlDisableDepthMask();
             rl::rlEnableBackfaceCulling();
@@ -827,7 +828,7 @@ impl MorphFx {
         }
         // Pass 3: Double-sided curled flame wisp ribbons
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlDisableBackfaceCulling();
         }
         for p in &self.particles {
@@ -855,7 +856,7 @@ impl MorphFx {
             }
         }
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();
         }

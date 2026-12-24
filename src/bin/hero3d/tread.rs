@@ -62,6 +62,8 @@ struct Blades {
 
 pub struct Tread {
     cells: Vec<Blades>,
+    /// The rows of cells in which something may be going on
+    awake: [bool; SIDE],
     /// The cell Hero is in.
     centre: (i32, i32),
     shocks: Vec<Shock>,
@@ -84,6 +86,7 @@ impl Tread {
     pub fn new() -> Self {
         Self {
             cells: vec![Blades::default(); SIDE * SIDE],
+            awake: [false; SIDE],
             centre: (0, 0),
             shocks: Vec::new(),
             texels: vec![[0; 4]; SIDE * SIDE],
@@ -115,8 +118,16 @@ impl Tread {
                 self.shocks.push(shock);
             }
         }
-        for (cell, texel) in self.cells.iter().zip(&mut self.texels) {
-            *texel = if *cell == Blades::default() { [0; 4] } else { [cell.lean[0], cell.lean[1], cell.press, cell.flash].map(half) };
+        for ((cells, texels), awake) in self.cells.chunks(SIDE).zip(self.texels.chunks_mut(SIDE)).zip(&mut self.awake) {
+            if !*awake {
+                continue;
+            }
+            *awake = false;
+            for (cell, texel) in cells.iter().zip(texels) {
+                let still = *cell == Blades::default();
+                *texel = if still { [0; 4] } else { [cell.lean[0], cell.lean[1], cell.press, cell.flash].map(half) };
+                *awake |= !still;
+            }
         }
     }
 
@@ -144,7 +155,8 @@ impl Tread {
 
     fn swing(&mut self, dt: f32) {
         let (rise, fade) = ((-dt / RISE).exp(), (-dt / FADE).exp());
-        for cell in self.cells.iter_mut().filter(|c| **c != Blades::default()) {
+        let rows = self.cells.chunks_mut(SIDE).zip(&self.awake).filter(|(_, awake)| **awake);
+        for cell in rows.flat_map(|(cells, _)| cells).filter(|c| **c != Blades::default()) {
             for (lean, rate) in cell.lean.iter_mut().zip(&mut cell.rate) {
                 *rate -= (SPRING * SPRING * *lean + 2.0 * DAMPING * SPRING * *rate) * dt;
                 *lean += *rate * dt;
@@ -166,6 +178,7 @@ impl Tread {
             low.max(centre - half)..=high.min(centre + half - 1)
         };
         for j in span(z, self.centre.1) {
+            self.awake[j.rem_euclid(SIDE as i32) as usize] = true;
             for i in span(x, self.centre.0) {
                 let (dx, dz) = (i as f32 * CELL - x, j as f32 * CELL - z);
                 let away = dx.hypot(dz);
@@ -250,6 +263,14 @@ impl Tread {
         (self.impact, self.turn, self.vy) = (hero.impact, hero.turn, hero.vy);
     }
 
+    /// Whether any grass between the corners `low` and `high` is not still.
+    pub fn stirs(&self, low: [f32; 2], high: [f32; 2]) -> bool {
+        let half = SIDE as i32 / 2;
+        let span = |low: f32, high: f32, centre: i32| cell_at(low).max(centre - half)..=cell_at(high).min(centre + half - 1);
+        let across = span(low[0], high[0], self.centre.0);
+        span(low[1], high[1], self.centre.1).any(|j| across.clone().any(|i| self.cells[slot(i, j)] != Blades::default()))
+    }
+
     /// Lean, press and flash of the blades next to `(x, z)`.
     #[cfg(test)]
     fn blades(&self, x: f32, z: f32) -> Blades {
@@ -311,6 +332,8 @@ mod tests {
         assert!(size(tread.blades(3.25, -2.0)) > size(tread.blades(3.5, -2.0)));
         assert!(tread.blades(3.0, -2.0).press > 0.7 && tread.blades(3.5, -2.0).press < 0.1);
         assert_eq!(tread.blades(4.0, -2.0), Blades::default());
+        assert!(tread.stirs([2.0, -4.0], [6.0, 0.0]) && tread.stirs([3.2, -2.1], [3.3, -1.9]));
+        assert!(!tread.stirs([4.0, -4.0], [8.0, 0.0]) && !tread.stirs([19.0, -4.0], [23.0, 0.0]), "nothing moves there");
     }
 
     #[test]

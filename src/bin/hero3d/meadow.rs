@@ -4,10 +4,11 @@
 //! each, so that no pattern shows. In the vertex shader each blade looks up the height, length, wear and
 //! colour of the spot it roots in, then the wind and whatever pushes it aside. The ground below is painted
 //! with the very same blades (`carpet`): wherever they stand thinner or end, no flat green shows through.
+//! The light tier looks all of that up only once, see `sward.rs`.
 use super::{
-    garden::{noise, CHUNK_SIZE, CHUNK_STEP},
+    garden::{noise, Haste, CHUNK_SIZE, CHUNK_STEP},
     gouache::sun_dir,
-    gpu::{half, smoothly, view_projection, Frustum, Material, Texels},
+    gpu::{begin, flush, half, smoothly, view_projection, Frustum, Material, Texels},
     quality,
     scene::{scene, smooth, terrain, Rng, SANCTUARY_POOL},
     tread::{self, Tread},
@@ -16,6 +17,11 @@ use super::{
 use raylib_sys::{self as rl, Matrix};
 use std::f32::consts::TAU;
 use std::ffi::CStr;
+use std::sync::Arc;
+
+#[path = "sward.rs"]
+mod sward;
+pub use sward::Stir;
 
 /// Side of the square of turf, in metres.
 const CELL: f32 = 4.0;
@@ -25,7 +31,7 @@ const CELLS: usize = (CHUNK_SIZE / CELL) as usize;
 pub const SAMPLES: usize = (CHUNK_SIZE / CHUNK_STEP) as usize + 1;
 /// Blades are drawn this far around the camera target; beyond, the painted carpet is all there is to see.
 const VIEW: f32 = 34.0;
-/// The same in the light tier, where they have shrunk to nothing by then. As in `meadow.vert`.
+/// The same in the light tier, where they have shrunk to nothing by then. As in `sward.vert`.
 const VIEW_LITE: f32 = 17.0;
 /// Direction across the picture, from left to right.
 const RIGHT: (f32, f32) = (CAMERA_SIDE.1, -CAMERA_SIDE.0);
@@ -45,8 +51,10 @@ pub struct Growth {
     pub plumes: f32,
 }
 
-/// What grows at `(x, z)`, where the ground lies at `y` and falls by `steep` metres per metre.
-pub fn growth(x: f32, z: f32, y: f32, steep: f32) -> Growth {
+/// What grows at `(x, z)`, where the ground lies at `y` and falls by `steep` metres per metre. `turf` is that of
+/// `WorldSpec`: there it covers steeper ground than elsewhere.
+pub fn growth(x: f32, z: f32, y: f32, steep: f32, turf: f32) -> Growth {
+    let steep = steep - 0.5 * turf;
     let ws = world_spec();
     let worn = ws.trodden(x, z);
     let pool = (x - SANCTUARY_POOL.0).hypot(z - SANCTUARY_POOL.1);
@@ -108,11 +116,13 @@ fn sight_limit(x: f32, z: f32, y: f32) -> f32 {
     f32::INFINITY
 }
 
-/// The meadow of one chunk, not yet on the graphics card.
+/// What grows in one chunk.
 pub struct PlotMap {
     corner: [f32; 2],
     base: f32,
-    texels: Vec<[u16; 4]>,
+    /// At each of its points: height above `base`, length of the grass, how trodden it is (or, below zero, how
+    /// full of silvergrass) and how squarely the sun meets it.
+    spots: Vec<[f32; 4]>,
     /// `None` where nothing grows.
     cells: [Option<Cell>; CELLS * CELLS],
 }
@@ -129,9 +139,9 @@ struct Cell {
 }
 
 impl PlotMap {
-    /// `ground` gives the height, the steepness and how squarely the sun meets the ground at each of the
-    /// chunk's `SAMPLES` × `SAMPLES` points. `None` when nothing grows in the whole chunk.
-    pub fn survey(corner: [f32; 2], ground: impl Fn(usize, usize) -> (f32, f32, f32)) -> Option<Self> {
+    /// `ground` gives the height, the steepness, how squarely the sun meets the ground, how far turf covers it and
+    /// its relief at each of the chunk's `SAMPLES` × `SAMPLES` points. `None` when nothing grows in the whole chunk.
+    pub fn survey(corner: [f32; 2], ground: impl Fn(usize, usize) -> (f32, f32, f32, f32, f32)) -> Option<Self> {
         let [x0, z0] = corner;
         let near = |x: f32, z: f32, r: f32| {
             x > x0 - r && x < x0 + CHUNK_SIZE + r && z > z0 - r && z < z0 + CHUNK_SIZE + r
@@ -145,8 +155,8 @@ impl PlotMap {
         for j in 0..SAMPLES {
             for i in 0..SAMPLES {
                 let (x, z) = (x0 + i as f32 * CHUNK_STEP, z0 + j as f32 * CHUNK_STEP);
-                let (y, steep, sun) = ground(i, j);
-                let mut spot = growth(x, z, y, steep);
+                let (y, steep, sun, turf, relief) = ground(i, j);
+                let mut spot = growth(x, z, y, steep, turf);
                 if slabs.iter().any(|s| (x - s.pose.x).hypot(z - s.pose.z) < s.size[0].max(s.size[1])) {
                     spot.length = spot.length.min(0.05);
                 }
@@ -154,7 +164,9 @@ impl PlotMap {
                 for deck in decks.iter().filter(|p| p.contains_xz(x, z, 0.4)) {
                     spot.length = spot.length.min((deck.top_y - deck.thickness - y - 0.1).max(0.0));
                 }
-                spots.push((y, spot, smooth(-0.14, 0.34, sun)));
+                // As `groundLight` in `grove.frag`: hollows are darker than crests.
+                let light = 1.0 + if relief < 0.0 { 0.80 * relief } else { 0.40 * relief };
+                spots.push((y, spot, smooth(-0.14, 0.34, sun) * light));
             }
         }
         if spots.iter().all(|s| s.1.length < 0.03) {
@@ -176,42 +188,42 @@ impl PlotMap {
                 trail: here().any(|k| spots[k].1.worn > 0.0),
             })
         });
-        let texels = spots
-            .iter()
-            .map(|&(y, spot, sun)| {
-                // Plumes stand only where the ground is untrodden: one channel holds both.
+        let spots = spots
+            .into_iter()
+            .map(|(y, spot, sun)| {
+                // Plumes stand only where the ground is untrodden: one number tells both.
                 let kind = if spot.worn > 0.0 { spot.worn } else { -spot.plumes };
-                [y - base, spot.length, kind, sun].map(half)
+                [y - base, spot.length, kind, sun]
             })
             .collect();
-        Some(Self { corner, base, texels, cells })
+        Some(Self { corner, base, spots, cells })
     }
 
     pub fn upload(self) -> Plot {
-        let texture = Texels::new(&self.texels, rl::RL_TEXTURE_WRAP_CLAMP);
-        Plot { corner: self.corner, base: self.base, texture, cells: self.cells }
+        let texels = || self.spots.iter().map(|spot| spot.map(half)).collect::<Vec<_>>();
+        let texture = (!quality::lite()).then(|| Texels::new(&texels(), rl::RL_TEXTURE_WRAP_CLAMP));
+        Plot { texture, map: Arc::new(self) }
     }
 }
 
 /// The meadow of one chunk, ready to be drawn.
 pub struct Plot {
-    corner: [f32; 2],
-    base: f32,
-    texture: Texels,
-    cells: [Option<Cell>; CELLS * CELLS],
+    map: Arc<PlotMap>,
+    /// `map` for the shader. The light tier does without.
+    texture: Option<Texels>,
 }
 
 impl Plot {
     /// The cells of this chunk that are in the picture, nearest first, each as `uCell` wants it.
     fn cells_in(&self, view: &Frustum, focus: (f32, f32)) -> Vec<([f32; 4], Cell)> {
-        let reach = if quality::lite() { VIEW_LITE + CELL * 0.71 } else { VIEW };
+        let PlotMap { corner, cells, .. } = &*self.map;
         let mut found: Vec<(f32, ([f32; 4], Cell))> = Vec::new();
-        for (k, cell) in self.cells.iter().enumerate() {
+        for (k, cell) in cells.iter().enumerate() {
             let Some(cell) = *cell else { continue };
             let (low, high) = cell.span;
-            let (x, z) = (self.corner[0] + (k % CELLS) as f32 * CELL, self.corner[1] + (k / CELLS) as f32 * CELL);
+            let (x, z) = (corner[0] + (k % CELLS) as f32 * CELL, corner[1] + (k / CELLS) as f32 * CELL);
             let middle = (x + CELL * 0.5, z + CELL * 0.5);
-            if (middle.0 - focus.0).hypot(middle.1 - focus.1) > reach {
+            if (middle.0 - focus.0).hypot(middle.1 - focus.1) > VIEW {
                 continue;
             }
             // Blades lean out of their cell by up to half a metre.
@@ -249,8 +261,8 @@ struct Vertex {
 }
 
 const LENGTH_UNIT: f32 = 1.5;
-/// How far from its middle a blade of the greatest width reaches, and a row of blades in the light tier.
-/// As in `meadow.vert`.
+/// How far from its middle a blade of the greatest width reaches, as in `meadow.vert`, and a row of blades in the
+/// light tier.
 const SPREAD: f32 = 0.06;
 const SPREAD_LITE: f32 = 0.16;
 
@@ -712,8 +724,22 @@ pub fn painted(side: i32, paint: impl FnOnce()) -> u32 {
 }
 
 fn sow_plots() -> u32 {
+    const SIDE: i32 = 512;
+    /// A handheld's graphics chip works on them for most of a second. The system takes it for stuck when a single
+    /// order keeps it busy for half a second, and starts it anew. So it gets them strip by strip.
+    const STRIPS: i32 = 16;
     let seeds = Material::new(COVER_VS, &format!("{GLSL}{PLOTS_FS}"));
-    painted(512, || cover(&seeds))
+    painted(SIDE, || {
+        for strip in 0..STRIPS {
+            unsafe {
+                rl::rlEnableScissorTest();
+                rl::rlScissor(0, SIDE / STRIPS * strip, SIDE, SIDE / STRIPS);
+            }
+            cover(&seeds);
+            begin();
+        }
+        unsafe { rl::rlDisableScissorTest() };
+    })
 }
 
 /// Fills the target with a shader made with `COVER_VS`.
@@ -770,14 +796,20 @@ fn weave_carpet(sheet: &Sheet) -> u32 {
         })
         .collect();
     painted(1024, || {
-        loom.set_cells(&cells);
+        loom.set_row(c"uCell", &cells);
         sheet.draw(0, cells.len());
     })
 }
 
+/// How the grass is drawn.
+#[allow(clippy::large_enum_variant)]
+enum Grass {
+    Full { sheet: Sheet, paint: Material },
+    Lite(sward::Sward),
+}
+
 pub struct Meadow {
-    sheet: Sheet,
-    paint: Material,
+    grass: Grass,
     /// What the ground is painted with, see `meadow.glsl`.
     pub plots: u32,
     pub carpet: u32,
@@ -790,13 +822,14 @@ impl Meadow {
         let sheet = Sheet::upload(&Turf::grow(&FULL));
         let plots = sow_plots();
         let carpet = weave_carpet(&sheet);
-        let sheet = if quality::lite() { Sheet::upload(&Turf::grow(&LITE)) } else { sheet };
-        let paint = Material::new(
-            &format!("{}{GLSL}{}", include_str!("veil.glsl"), include_str!("meadow.vert")),
-            include_str!("meadow.frag"),
-        );
+        let grass = if quality::lite() {
+            Grass::Lite(sward::Sward::new(plots))
+        } else {
+            let vertex = format!("{}{GLSL}{}", include_str!("veil.glsl"), include_str!("meadow.vert"));
+            Grass::Full { sheet, paint: Material::new(&vertex, include_str!("meadow.frag")) }
+        };
         let tread = Texels::new(&[[0; 4]; tread::SIDE * tread::SIDE], rl::RL_TEXTURE_WRAP_REPEAT);
-        Self { sheet, paint, plots, carpet, tread }
+        Self { grass, plots, carpet, tread }
     }
 
     /// Takes over how the grass bends in this frame.
@@ -804,41 +837,66 @@ impl Meadow {
         self.tread.update(&tread.texels);
     }
 
-    /// Draws the grass of `plots` as the camera sees it, each with the texture that tells the sun from the shade
-    /// there: the shadow map, or in the light tier the painting of its chunk. `uniforms` are those of the ground.
+    /// Light tier: sees to it that grass stands wherever it will soon be seen around `focus`. `plot` finds what grows
+    /// in a chunk. Returns whether none is missing in the picture.
+    pub fn tend<'a>(&mut self, focus: (f32, f32), haste: Haste, plot: impl Fn((i32, i32)) -> Option<&'a Plot>) -> bool {
+        match &mut self.grass {
+            Grass::Lite(sward) => sward.tend(focus, haste, |chunk| plot(chunk).map(|plot| &plot.map)),
+            _ => true,
+        }
+    }
+
+    /// Draws the grass of the light tier. `painting` finds the texture that shows the ground of a chunk in sun and
+    /// shade, `uniforms` are those of the ground.
+    pub fn draw_lite(
+        &self,
+        focus: (f32, f32),
+        painting: impl Fn((i32, i32)) -> Option<u32>,
+        uniforms: &[(&'static CStr, [f32; 4])],
+        fields: u32,
+        stir: &Stir,
+    ) {
+        if let Grass::Lite(sward) = &self.grass {
+            sward.draw(focus, painting, uniforms, &[(c"uFields", fields), (c"uTread", self.tread.id)], stir);
+        }
+    }
+
+    /// Draws the grass of `plots` in the full tier as the camera sees it, with the shadow map among the `textures`.
+    /// `uniforms` are those of the ground.
     pub fn draw<'a>(
         &self,
-        plots: impl Iterator<Item = (&'a Plot, u32)>,
+        plots: impl Iterator<Item = &'a Plot>,
         focus: (f32, f32),
         uniforms: &[(&'static CStr, [f32; 4])],
         light_vp: Matrix,
         textures: &[(&'static CStr, u32)],
     ) {
+        let Grass::Full { sheet, paint } = &self.grass else { return };
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             let mvp = view_projection();
             let view = Frustum::of(&mvp);
-            self.paint.set_mat(c"mvp", mvp);
-            self.paint.set_mat(c"lightVP", light_vp);
+            paint.set_mat(c"mvp", mvp);
+            paint.set_mat(c"lightVP", light_vp);
             for &(name, value) in uniforms {
-                self.paint.set(name, value);
+                paint.set(name, value);
             }
-            for (slot, &(name, id)) in (2..).zip([(c"uPlots", self.plots), (c"uTread", self.tread.id)].iter().chain(textures)) {
-                self.paint.bind_texture_slot(name, slot, id);
+            for (slot, &(name, id)) in (1..).zip(textures.iter().chain(&[(c"uPlots", self.plots), (c"uTread", self.tread.id)])) {
+                paint.bind_texture_slot(name, slot, id);
             }
             rl::rlDisableColorBlend();
-            let mut plots: Vec<_> = plots.map(|p| (p, p.0.cells_in(&view, focus))).filter(|(_, cells)| !cells.is_empty()).collect();
+            let mut plots: Vec<_> = plots.map(|p| (p, p.cells_in(&view, focus))).filter(|(_, cells)| !cells.is_empty()).collect();
             let depth = |cells: &[([f32; 4], Cell)]| cells[0].0[0] * CAMERA_SIDE.0 + cells[0].0[1] * CAMERA_SIDE.1;
             plots.sort_by(|a, b| depth(&b.1).total_cmp(&depth(&a.1)));
-            for ((plot, sunlight), cells) in plots {
-                self.paint.bind_texture_slot(c"uMap", 0, plot.texture.id);
-                self.paint.bind_texture_slot(if quality::lite() { c"uPainting" } else { c"uShadow" }, 1, sunlight);
-                self.paint.set(c"uChunk", [plot.corner[0], plot.corner[1], plot.base, 0.0]);
+            for (plot, cells) in plots {
+                let (map, texture) = (&plot.map, plot.texture.as_ref().expect("the full tier uploads it"));
+                paint.bind_texture_slot(c"uMap", 0, texture.id);
+                paint.set(c"uChunk", [map.corner[0], map.corner[1], map.base, 0.0]);
                 for (part, grows) in [|_: &Cell| true, |cell: &Cell| cell.silver, |cell: &Cell| cell.trail].into_iter().enumerate() {
                     let cells: Vec<_> = cells.iter().filter(|(_, cell)| grows(cell)).map(|c| c.0).collect();
                     if !cells.is_empty() {
-                        self.paint.set_cells(&cells);
-                        self.sheet.draw(part, cells.len());
+                        paint.set_row(c"uCell", &cells);
+                        sheet.draw(part, cells.len());
                     }
                 }
             }

@@ -3,9 +3,7 @@
 in vec3 vertexPosition;
 in vec2 vertexTexCoord; // x = how trodden
 in vec3 vertexNormal;
-uniform mat4 mvp;
-uniform sampler2D uTexCliff;
-uniform sampler2D uTexSnowIce;
+in vec4 vertexColor;    // as in `grove.vert`
 out vec3 color;
 out vec3 patches; // how much brighter the light patches of the meadow are than the dark ones
 out vec2 spot;
@@ -17,16 +15,16 @@ void main() {
     vec3 ground = meadowPatch(grass, 0.46);
     float bare = smoothstep(0.38, 0.62, worn) * (1.0 - smoothstep(66.0, 82.0, world.y));
     ground = mix(ground, vec3(0.70, 0.55, 0.37), bare);
-    vec3 rock = textureLod(uTexCliff, vec2(0.5), 20.0).rgb * mix(vec3(1.0), vec3(0.91, 0.94, 0.99), smoothstep(56.0, 88.0, world.y));
-    float sheer = smoothstep(0.82, 0.68, vertexNormal.y);
+    vec3 rock = CLIFF_TONE * mix(vec3(1.0), vec3(0.91, 0.94, 0.99), smoothstep(56.0, 88.0, world.y));
+    float sheer = smoothstep(0.82, 0.68, vertexNormal.y + 0.42 * (1.0 - vertexColor.r));
     ground = mix(ground, rock, sheer);
-    vec3 snow = textureLod(uTexSnowIce, vec2(0.5), 20.0).rgb;
     float white = smoothstep(80.0, 92.0, world.y) * smoothstep(0.40, 0.76, vertexNormal.y);
-    ground = mix(ground, snow, white);
+    ground = mix(ground, SNOW_TONE, white);
     float cool = smoothstep(72.0, 96.0, world.y);
     vec3 shaded = mix(vec3(0.54, 0.66, 0.69), vec3(0.72, 0.82, 0.93), cool);
     vec3 lit = mix(vec3(1.02, 1.00, 0.92), vec3(1.01, 1.02, 1.04), cool);
-    vec3 light = mix(shaded, lit, smoothstep(-0.14, 0.30, dot(vertexNormal, SUN_DIR)));
+    vec3 light = mix(shaded, lit, smoothstep(-0.14, 0.30, dot(vertexNormal, SUN_DIR)))
+               * (1.0 - vec3(0.36, 0.30, 0.24) * (1.0 - vertexColor.g) + 0.18 * (1.0 - vertexColor.b));
     vec3 gain = vec3(1.0);
     vec3 glow = vec3(0.0);
     haze(world, gain, glow);

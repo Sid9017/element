@@ -6,40 +6,45 @@
 //! - Key prompts (`prompts.rs`): a row of paper key caps at the bottom right and a paper slip above
 //!   whatever Hero can use, each key with a pictogram of what it does
 //! - Hand-painted sumi-ink stone seal while paused
-//! - Hand-painted deckled parchment botanical valley map for Stone Lantern fast travel
+//! - Hand-painted deckled parchment botanical valley map for Stone Lantern fast travel, with a mark where Hero is
+//! - The painted clouds of that map, which close over the whole picture while the view leaps (`crossing.rs`)
 use super::{
     assets::Pictures,
+    atlas::{world_to_map_uv, MAP_LANTERN_UV},
     garden::rgb,
+    gpu::{flush, Material, Mesh, Triangles},
     scene::LANTERN_COUNT,
     sim::{Form, Hero, FORMS, SCALE},
-    prompts::Prompts,
-    story::{InteractivePrompt, Story, MAP_FOG_H, MAP_FOG_LEN, MAP_FOG_W, MAP_LANTERN_UV},
+    prompts::{self, Prompts},
+    story::{InteractivePrompt, Story, MAP_FOG_H, MAP_FOG_LEN, MAP_FOG_W},
     world_spec::{SPRITE_GOAL, SPRITE_TOTAL},
 };
-use raylib_sys::{self as rl, Camera3D, Color, Matrix, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
+use raylib_sys::{self as rl, Camera3D, Color, Rectangle, Texture2D, Vector2 as P, Vector3 as V};
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
-use std::ffi::{CStr, CString};
 
 const MAP_FOG_VS: &str = r#"
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 uniform vec4 uRect; // x0, y0 (left, top NDC), x1, y1 (right, bottom NDC)
+uniform vec4 uTime; // x = elapsed seconds
 out vec2 vUv;
+out vec4 vDrift;    // places in two gently parallax-drifting layers of hand-painted antique parchment mist clouds
 void main() {
     vUv = vertexTexCoord;
+    vDrift = vUv.xyxy * vec4(2.45, 1.48, 3.75, 2.30) + vec4(0.0, 0.0, 0.41, 0.63) + uTime.x * vec4(0.0085, -0.0032, -0.0055, -0.0024);
     float nx = mix(uRect.x, uRect.z, vertexPosition.x);
     float ny = mix(uRect.y, uRect.w, vertexPosition.y);
     gl_Position = vec4(nx, ny, 0.0, 1.0);
 }
 "#;
 
-const MAP_FOG_FS: &str = r#"
+pub const MAP_FOG_FS: &str = r#"
 in vec2 vUv;
-uniform sampler2D uMapTex;    // slot 0: Illustrated deckled parchment map (RGBA)
-uniform sampler2D uFogClouds; // slot 1: Seamless hand-painted swirling parchment mist clouds (RGB)
-uniform sampler2D uFogMask;   // slot 2: Live 32x18 exploration visibility mask (R: 0=fog, 1=revealed)
-uniform vec4 uTime;           // x = elapsed seconds
+in vec4 vDrift;
+uniform sampler2D uMapTex;    // Illustrated deckled parchment map (RGBA)
+uniform sampler2D uFogClouds; // Seamless hand-painted swirling parchment mist clouds (RGB)
+uniform sampler2D uFogMask;   // Live 32x18 exploration visibility mask (R: 0=fog, 1=revealed)
 out vec4 finalColor;
 
 void main() {
@@ -48,12 +53,8 @@ void main() {
         discard;
     }
 
-    // Two gentle parallax-drifting layers of hand-painted antique parchment mist clouds!
-    float t = uTime.x;
-    vec2 uv1 = vUv * vec2(2.45, 1.48) + vec2(t * 0.0085, -t * 0.0032);
-    vec2 uv2 = vUv * vec2(3.75, 2.30) - vec2(t * 0.0055,  t * 0.0024) + vec2(0.41, 0.63);
-    vec3 cloudA = texture(uFogClouds, uv1).rgb;
-    vec3 cloudB = texture(uFogClouds, uv2).rgb;
+    vec3 cloudA = texture(uFogClouds, vDrift.xy).rgb;
+    vec3 cloudB = texture(uFogClouds, vDrift.zw).rgb;
     vec3 cloudCol = mix(cloudA, cloudB, 0.28);
 
     // Organic cloud-billow edge perturbation so fog parts along curling hand-drawn cloud contours (zero geometric circles!)
@@ -79,54 +80,46 @@ void main() {
 }
 "#;
 
-fn compile_map_fog_shader() -> rl::Shader {
-    let header = if cfg!(any(feature = "gizlet-os", target_os = "emscripten")) {
-        "#version 300 es\nprecision highp float;\n"
-    } else {
-        "#version 330\n"
-    };
-    let vs = CString::new(format!("{header}{MAP_FOG_VS}")).unwrap();
-    let fs = CString::new(format!("{header}{MAP_FOG_FS}")).unwrap();
-    unsafe { rl::LoadShaderFromMemory(vs.as_ptr(), fs.as_ptr()) }
+const CLOUDS_VS: &str = r#"
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+uniform vec4 uSky; // how far the clouds have closed, width of the picture by its height, elapsed seconds
+out vec2 vFrom;    // from the middle of the picture, in its height
+out vec4 vDrift;   // places in two layers of clouds, which drift past each other
+void main() {
+    vFrom = (vertexTexCoord - 0.5) * vec2(uSky.y, 1.0);
+    vec2 at = vertexTexCoord * vec2(uSky.y, 1.0);
+    // While they close the clouds draw together towards the middle.
+    vec2 drawn = vFrom * (1.0 - uSky.x) * 0.16;
+    vDrift = vec4((at - drawn) * 1.22 + uSky.z * vec2(0.012, -0.004), (at - drawn * 1.8) * 0.83 + vec2(0.37, 0.61) - uSky.z * vec2(0.009, 0.003));
+    gl_Position = vec4(vertexPosition.xy * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }
+"#;
 
-fn build_unit_quad() -> rl::Mesh {
-    let mut verts: [f32; 18] = [
-        0.0, 0.0, 0.0,  1.0, 0.0, 0.0,  1.0, 1.0, 0.0,
-        0.0, 0.0, 0.0,  1.0, 1.0, 0.0,  0.0, 1.0, 0.0,
-    ];
-    let mut uvs: [f32; 12] = [
-        0.0, 0.0,  1.0, 0.0,  1.0, 1.0,
-        0.0, 0.0,  1.0, 1.0,  0.0, 1.0,
-    ];
-    let mut mesh = rl::Mesh {
-        vertexCount: 6,
-        triangleCount: 2,
-        vertices: verts.as_mut_ptr(),
-        texcoords: uvs.as_mut_ptr(),
-        ..Default::default()
-    };
-    unsafe { rl::UploadMesh(&mut mesh, false) };
-    mesh.vertices = std::ptr::null_mut();
-    mesh.texcoords = std::ptr::null_mut();
-    mesh
+/// The clouds come in from the rim, billow by billow. Hero in the middle goes last and comes back first.
+pub const CLOUDS_FS: &str = r#"
+in vec2 vFrom;
+in vec4 vDrift;
+uniform sampler2D uFogClouds;
+uniform vec4 uSky;
+out vec4 finalColor;
+void main() {
+    vec3 near = texture(uFogClouds, vDrift.xy).rgb;
+    vec3 far = texture(uFogClouds, vDrift.zw).rgb;
+    float billow = dot(near * 0.62 + far * 0.38, vec3(0.30, 0.50, 0.20));
+    float grown = length(vFrom) * 0.95 + billow * 1.25 + uSky.x * 2.55 - 2.45;
+    float cloud = max(smoothstep(0.0, 0.24, grown), step(1.0, uSky.x));
+    // Thin where they begin
+    finalColor = vec4(mix(near, far, 0.24) * vec3(1.0, 0.99, 0.955) + (1.0 - cloud) * 0.06, cloud);
 }
+"#;
 
-fn bind_hud_tex_slot(sh: rl::Shader, name: &CStr, slot: i32, tex_id: u32) {
-    unsafe {
-        let loc = rl::GetShaderLocation(sh, name.as_ptr());
-        if loc >= 0 {
-            rl::rlActiveTextureSlot(slot);
-            rl::rlEnableTexture(tex_id);
-            rl::SetShaderValue(
-                sh,
-                loc,
-                (&slot as *const i32).cast(),
-                rl::ShaderUniformDataType::SHADER_UNIFORM_INT as i32,
-            );
-            rl::rlActiveTextureSlot(0);
-        }
+fn build_unit_quad() -> Mesh {
+    let mut quad = Triangles::default();
+    for [u, v] in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+        quad.vertex(V::new(u, v, 0.0), Color::WHITE, [u, v]);
     }
+    quad.upload()
 }
 
 fn create_fog_mask_texture() -> Texture2D {
@@ -151,8 +144,9 @@ pub struct HudAssets {
     pub map_scroll: Texture2D,
     pub fog_clouds: Texture2D,
     pub fog_mask: Texture2D,
-    pub mat_map_fog: rl::Material,
-    pub map_quad: rl::Mesh,
+    mat_map_fog: Material,
+    mat_clouds: Material,
+    map_quad: Mesh,
     uploaded_fog_version: Cell<u64>,
     pub droplet: Texture2D,
     pub droplet_gold: Texture2D,
@@ -195,14 +189,12 @@ impl HudAssets {
         ];
         let mut art = Pictures::read(&[&DIGITS[..], &PICTURES].concat());
         let digits = DIGITS.map(|name| art.texture(name, false, false));
-        let sh_fog = compile_map_fog_shader();
-        let mut mat_map_fog = unsafe { rl::LoadMaterialDefault() };
-        mat_map_fog.shader = sh_fog;
         Self {
             map_scroll: art.texture("ui/ch1_fast_travel_map.png", false, false),
             fog_clouds: art.texture("ui/map_fog_clouds.png", true, false),
             fog_mask: create_fog_mask_texture(),
-            mat_map_fog,
+            mat_map_fog: Material::new(MAP_FOG_VS, MAP_FOG_FS),
+            mat_clouds: Material::new(CLOUDS_VS, CLOUDS_FS),
             map_quad: build_unit_quad(),
             uploaded_fog_version: Cell::new(0),
             droplet: art.texture("ui/hud_droplet.png", false, false),
@@ -233,11 +225,6 @@ impl Drop for HudAssets {
         unload(self.map_scroll);
         unload(self.fog_clouds);
         unload(self.fog_mask);
-        unsafe {
-            (*self.mat_map_fog.maps).texture.id = rl::rlGetTextureIdDefault();
-            rl::UnloadMaterial(self.mat_map_fog);
-            rl::UnloadMesh(self.map_quad);
-        }
         unload(self.droplet);
         unload(self.droplet_gold);
         unload(self.droplet_empty);
@@ -806,10 +793,11 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
 /// Hand-painted illustrated matte-gouache parchment map for Stone Lantern fast travel!
 /// Zero geometric boxes/lines/dots: real botanical scroll illustration + hand-painted lantern badges,
 /// rotating gold calligraphy selection halo, and 15 miniature hand-painted water droplets along the bottom!
-pub fn draw_fast_travel(story: &Story, assets: &HudAssets, prompts: &Prompts, time: f32, w: f32, h: f32) {
+pub fn draw_fast_travel(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, w: f32, h: f32) {
     if !story.fast_travel_open {
         return;
     }
+    let time = hero.time;
     let scale = (h / 720.).min(w / 765.).max(0.46);
     let sw = w / scale;
     let sh_v = h / scale;
@@ -861,41 +849,26 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, prompts: &Prompts, ti
         }
         assets.uploaded_fog_version.set(story.map_fog_version);
     }
-    let sh = assets.mat_map_fog.shader;
-    let use_fog_shader = sh.id > 0
-        && assets.fog_clouds.id > 0
-        && assets.fog_mask.id > 0
-        && assets.map_scroll.id > 0
-        && sh.id != unsafe { rl::rlGetShaderIdDefault() };
+    let use_fog_shader = assets.fog_clouds.id > 0 && assets.fog_mask.id > 0 && assets.map_scroll.id > 0;
     if use_fog_shader {
         // Compute exact NDC screen rect `[left, top, right, bottom]` matching virtual `(map_left, map_top, map_w, map_h)`!
         let ndc_x0 = (map_left / sw) * 2.0 - 1.0;
         let ndc_x1 = ((map_left + map_w) / sw) * 2.0 - 1.0;
         let ndc_y0 = 1.0 - (map_top / sh_v) * 2.0;
         let ndc_y1 = 1.0 - ((map_top + map_h) / sh_v) * 2.0;
-        let rect_v = [ndc_x0, ndc_y0, ndc_x1, ndc_y1];
-        let time_v = [time, 0.0_f32, 0.0, 0.0];
+        let veil = &assets.mat_map_fog;
         unsafe {
-            rl::rlDrawRenderBatchActive();
+            flush();
             rl::rlDisableDepthTest();
             rl::rlDisableBackfaceCulling();
             rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
-            rl::rlEnableShader(sh.id);
-            let loc_rect = rl::GetShaderLocation(sh, c"uRect".as_ptr());
-            if loc_rect >= 0 {
-                rl::SetShaderValue(sh, loc_rect, rect_v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
+            veil.set(c"uRect", [ndc_x0, ndc_y0, ndc_x1, ndc_y1]);
+            veil.set(c"uTime", [time, 0.0, 0.0, 0.0]);
+            for (slot, (name, texture)) in (1..).zip([(c"uMapTex", assets.map_scroll), (c"uFogClouds", assets.fog_clouds), (c"uFogMask", assets.fog_mask)]) {
+                veil.bind_texture_slot(name, slot, texture.id);
             }
-            let loc_time = rl::GetShaderLocation(sh, c"uTime".as_ptr());
-            if loc_time >= 0 {
-                rl::SetShaderValue(sh, loc_time, time_v.as_ptr().cast(), rl::ShaderUniformDataType::SHADER_UNIFORM_VEC4 as i32);
-            }
-            bind_hud_tex_slot(sh, c"uMapTex", 0, assets.map_scroll.id);
-            bind_hud_tex_slot(sh, c"uFogClouds", 1, assets.fog_clouds.id);
-            bind_hud_tex_slot(sh, c"uFogMask", 2, assets.fog_mask.id);
-            (*assets.mat_map_fog.maps).texture.id = assets.map_scroll.id;
-            rl::DrawMesh(assets.map_quad, assets.mat_map_fog, Matrix::identity());
-            (*assets.mat_map_fog.maps).texture.id = rl::rlGetTextureIdDefault();
-            rl::rlDrawRenderBatchActive();
+            veil.draw(&assets.map_quad);
+            flush();
             rl::EndBlendMode();
         }
     } else {
@@ -957,20 +930,26 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, prompts: &Prompts, ti
         draw_tex_centered(lantern_tex, p, sz, sz, 0.0, tint);
     }
 
+    // Hero himself, hopping a little where he stands
+    let (u, v) = world_to_map_uv(hero.x, hero.floor(), hero.z);
+    let foot = P::new(map_left + u * map_w, map_top + v * map_h);
+    let hop = (time * 3.4).sin().abs();
+    let ring = 44.0 + 5.0 * (1.0 - hop);
+    draw_tex_centered(assets.cursor_ring, foot, ring, ring * 0.62, 0.0, Color::new(20, 28, 34, 150));
+    prompts::draw_hero_mark(assets.keys, foot - P::new(0.0, 13.0 + 7.0 * hop), 40.0);
+
     // 3. 15 Hand-painted miniature water droplets along the bottom parchment margin (ZERO raw dots!)
     let ribbon_y = map_top + map_h - 26.0;
     let step_x = (map_w * 0.56) / (SPRITE_TOTAL as f32);
     let start_x = cx - ((SPRITE_TOTAL as f32 - 1.0) * 0.5) * step_x;
     for (i, sp) in story.encounters.sprites.iter().enumerate() {
         let p = P::new(start_x + i as f32 * step_x, ribbon_y);
-        let (tex, tint, sz) = if sp.delivered {
+        let (tex, tint, sz) = if sp.rescued {
             if sp.bonus_crown {
                 (assets.droplet_gold, Color::WHITE, 26.0)
             } else {
                 (assets.droplet, Color::WHITE, 23.0)
             }
-        } else if sp.rescued {
-            (assets.droplet, rgb(0xfff1a8), 23.0)
         } else if sp.bonus_crown {
             (assets.droplet_empty, rgb(0xffe09c).alpha(0.88), 22.0)
         } else {
@@ -983,5 +962,27 @@ pub fn draw_fast_travel(story: &Story, assets: &HudAssets, prompts: &Prompts, ti
 
     unsafe {
         rl::EndMode2D();
+    }
+}
+
+/// The clouds over everything else while the view leaps across the valley.
+pub fn draw_clouds(story: &Story, assets: &HudAssets, time: f32, w: f32, h: f32) {
+    let cover = story.crossing.cover();
+    if cover <= 0.0 {
+        return;
+    }
+    // They gather way and come to rest softly.
+    let closed = if cover < 1.0 { cover * cover * (3.0 - 2.0 * cover) } else { 1.0 };
+    let clouds = &assets.mat_clouds;
+    unsafe {
+        flush();
+        rl::rlDisableDepthTest();
+        rl::rlDisableBackfaceCulling();
+        rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+        clouds.set(c"uSky", [closed, w / h, time, 0.0]);
+        clouds.bind_texture_slot(c"uFogClouds", 1, assets.fog_clouds.id);
+        clouds.draw(&assets.map_quad);
+        flush();
+        rl::EndBlendMode();
     }
 }

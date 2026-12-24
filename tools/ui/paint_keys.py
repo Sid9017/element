@@ -9,7 +9,8 @@ standard library is needed. `src/bin/hero3d/prompts.rs` reads the sheet by the s
   y 192..288   caps, 96 px each: see CAPS
   y 288..384   wide caps, 160 px each, the paper slip (192 px), then the four PLACES, 96 px each
   y 384..480   the ink stroke behind the prompts of a menu (1024 px)
-  y 480..      pictograms, 96 px each: first all in white with a dark outline, then all as plain masks
+  y 480..      pictograms, 96 px each: first all in white with a dark outline, then all as plain masks,
+               then Hero's mark for the map
 
 Usage: tools/ui/paint_keys.py [out.png]
 """
@@ -393,6 +394,24 @@ def place(index, x, y):
     return out
 
 
+def hero_mark(x, y):
+    """Hero as a drop of ink with two eyes, cut out of paper."""
+    drop = curve("M 46 14 C 49 24 60 27 68 36 C 80 50 74 78 48 78 C 22 78 16 50 28 36 C 34 29 44 27 46 14 Z")[0]
+    far = lambda q: to_fill(q, drop)
+    out = (14, 12, 10, soft(12.0, -2.0, far((x - 1.0, y - 5.0)) - 5.0) * 0.40)
+    d = far((x, y))
+    paper = d - 6.0 + cut_edge(x, y, 111) * 0.7
+    out = over(RIM, soft(0.7, -0.7, paper) * 0.92, out)
+    out = over(PAPER, soft(-1.4, -2.8, paper), out)
+    # The brush leaves the ink a little lighter towards the light.
+    wash = soft(26, 0, math.hypot(x - 38, y - 42)) * 26 + (noise(x * 0.10, y * 0.10, 112) - 0.5) * 9
+    out = over(tuple(max(0, c + wash) for c in (30, 32, 38)), soft(0.8, -0.8, d), out)
+    for side in (-1, 1):
+        eye = to_line((x, y), (48 + side * 9.0, 47), (48 + side * 9.0, 54)) - 3.9
+        out = over((250, 246, 232), soft(0.8, -0.8, eye), out)
+    return out
+
+
 def stroke_of_ink(x, y):
     """One dry stroke of a broad brush."""
     bristle = (noise(y * 0.55, 3.0, 101) - 0.5) * 2
@@ -429,6 +448,8 @@ def region(job):
                 c = place(index, px, py)
             elif what == "ink":
                 c = stroke_of_ink(px + left, py)
+            elif what == "mark":
+                c = hero_mark(px, py)
             else:
                 d = shapes[index].distance(((px - 48) / 2.7 + 16, (py - 48) / 2.7 + 16)) * 2.7
                 rim = shapes[index].distance(((px - 48.6) / 2.7 + 16, (py - 50.4) / 2.7 + 16)) * 2.7
@@ -451,6 +472,7 @@ def main():
     jobs += [("place", k, 512 + k * 96, 288, 96, 96) for k in range(len(PLACES))]
     jobs += [("ink", 0, x, 384, 64, 96) for x in range(0, SIDE, 64)]
     jobs += [("act", k, k % 10 * 96, 480 + k // 10 * 96, 96, 96) for k in range(acts)]
+    jobs += [("mark", 0, 2 * acts % 10 * 96, 480 + 2 * acts // 10 * 96, 96, 96)]
     sheet = [bytearray(SIDE * 4) for _ in range(TALL)]
     with multiprocessing.Pool() as pool:
         for (what, index, left, top, width, _), rows in pool.imap_unordered(region, jobs):

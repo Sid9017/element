@@ -1,7 +1,8 @@
 // Matte Gouache Storybook World Vertex Shader (560m × 520m Chunked LOD + Sliding Clipmap):
 // vertexTexCoord.y (`stream`) encodes surface class:
 //   >  0.0  : Stylized translucent water surface (depth = stream - 1.0)
-//   == -0.01: Ground: meadow, lanes, rock and snow (vertexNormal = true terrain normal, uv.x = how trodden the ground is)
+//   == -0.01: Ground: meadow, lanes, rock and snow (vertexNormal = true terrain normal, uv.x = how trodden the ground is,
+//             1 - rgb = how far turf covers it however steep it is, whether it lies in a hollow, on a crest)
 //   == -0.04: Slick Alpine Glaze Ice ramp / frost rock
 //   -0.15..-0.55: Sculpted props (vertexNormal = true 3D shading normal, uv.x = base AO / crown weight)
 //      -0.20 = matte weathered stone & moss
@@ -38,7 +39,8 @@ void main() {
     world = vertexPosition;
     pigment = meadowTone(world);
     stream = vertexTexCoord.y;
-    wave = growth = vec3(0.0);
+    wave = 1.0 - vertexColor.rgb;
+    growth = vec3(0.0);
     surfNormal = vertexNormal;
     propAux = vertexTexCoord.x;
     foot = world.y;
@@ -96,8 +98,11 @@ void main() {
         if (inClipmap) {
             p.y += texture(uFields, uv).x;
         }
-    } else if (stream < 0. && inClipmap) {
-        growth = texture(uFields, uv).zwy;
+    } else if (stream < 0.) {
+        wave = 1.0 - vertexColor.rgb;
+        if (inClipmap) {
+            growth = texture(uFields, uv).zwy;
+        }
     }
     world = p;
     vLightSpace = lightVP * vec4(p, 1.0);

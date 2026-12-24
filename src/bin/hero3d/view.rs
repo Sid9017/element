@@ -21,8 +21,8 @@ const FOVY: f32 = 22.0;
 /// The camera keeps at least so far above the ground.
 const ROOM: f32 = 3.2;
 /// The height and the slope of a cone that covers the whole mountain, and the height of its foothills.
-const CONE: (f32, f32) = (150.0, 1.2);
-const FOOTHILLS: f32 = 29.0;
+const CONE: (f32, f32) = (151.5, 1.2);
+const FOOTHILLS: f32 = 30.0;
 
 pub struct View {
     target: V,
