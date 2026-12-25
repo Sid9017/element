@@ -1,6 +1,7 @@
 #!/bin/sh
 # scripts/package.sh [OUT] [TARGET]: builds Elements for TARGET (aarch64 Gizlet OS by default,
 # desktop targets, or wasm32-unknown-emscripten for the web) and assembles the .gzl package.
+# The pictures and props are the same everywhere but on the web. They are a pack of their own, the TARGET "art".
 # Adapted from gizlet/overeaten & gizlet/lights-on (MIT).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,6 +9,14 @@ out=${1:-$root/dist/element}
 target=${2:-aarch64-unknown-linux-gnu}
 python=${PYTHON:-python3}
 cd "$root"
+
+if [ "$target" = art ]; then
+  rm -rf "$out"
+  "$python" scripts/assets.py "$out"
+  "$python" scripts/pack.py "$out" art
+  exit 0
+fi
+
 version=$("$python" -c 'import tomllib; print(tomllib.load(open("gizlet.toml", "rb"))["version"])')
 export GIZLET_APP_VERSION="$version"
 
@@ -40,5 +49,7 @@ binary=element
 [ "$target" != x86_64-pc-windows-msvc ] || binary=element.exe
 cp "target/$target/release/$binary" "$out/bin/$binary"
 cp LICENSE "$out/licenses/element-MIT.txt"
-"$python" scripts/assets.py "$out"
+# Compressed on another system the same pictures can give other bytes, and all packages have to name the same pack. So
+# CI makes it once, puts it beside them and says so.
+[ "${ELEMENT_ART:-}" = packed ] || sh scripts/package.sh "$(dirname "$out")/art" art
 "$python" scripts/pack.py "$out" "$target"

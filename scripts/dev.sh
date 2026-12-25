@@ -14,5 +14,5 @@ case "$command" in
     done ;;
   web) exec bash scripts/web.sh ;;
   shots) exec bash scripts/shots.sh "$@" ;;
-  *) echo "Unknown command: $command (run, hero3d, test, build, package [TARGET...], web, shots)" >&2; exit 2 ;;
+  *) echo "Unknown command: $command (run, hero3d, test, build, package [TARGET...|art], web, shots)" >&2; exit 2 ;;
 esac

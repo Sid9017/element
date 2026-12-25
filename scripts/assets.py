@@ -1,10 +1,10 @@
-"""Copies the pictures and props the game reads at run time into an assembled app folder:
+"""Gathers the pictures and props the game reads at run time in a folder:
 
-    python3 scripts/assets.py APP [--web]
+    python3 scripts/assets.py FOLDER [--web]
 
-The Store takes 100 MiB for the packages of all systems together (the last job of CI adds them up), so they travel light:
-Blender packs a picture into every GLB that the game never looks at, which is left out, and the colours of the
-props go along at half their size and with 64 shades of each. A handheld has no memory for more either.
+They are the same on every system, so all of them but the browser share one pack of this folder (`scripts/pack.py`).
+They travel light, since a handheld has no memory for more: Blender packs a picture into every GLB that the game never
+looks at, which is left out, and the colours of the props go along at half their size and with 64 shades of each.
 
 A browser downloads everything anew before the game can start. With `--web` the same pictures become WebP, for which
 `cwebp` has to be installed, and everything goes into one file, the gzipped tar `assets.data`.
@@ -184,10 +184,10 @@ def pack(target: Path) -> None:
 def main() -> None:
     if "--web" in sys.argv[2:]:
         return pack(Path(sys.argv[1]) / "assets.data")
-    app = Path(sys.argv[1]) / "assets"
+    folder = Path(sys.argv[1])
 
     def place(source: Path) -> Path:
-        path = app / source.relative_to(SOURCE)
+        path = folder / source.relative_to(SOURCE)
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -198,8 +198,8 @@ def main() -> None:
     colours = sorted(SOURCE.glob(COLOURS))
     with ProcessPoolExecutor() as pool:
         list(pool.map(lighten, colours, map(place, colours)))
-    files = [path for path in app.rglob("*") if path.is_file()]
-    print(f"{len(files)} files, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB, in {app}")
+    files = [path for path in folder.rglob("*") if path.is_file()]
+    print(f"{len(files)} files, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB, in {folder}")
 
 
 if __name__ == "__main__":

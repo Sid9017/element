@@ -15,8 +15,27 @@ concurrency:
 permissions: {}
 
 jobs:
+  # The pictures and props are one pack that the packages of all systems name by its hash, so it is made only once.
+  package-art:
+    name: Pack the shared art
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: ./scripts/dev.sh package art
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages-art
+          path: dist/*.gzla
+          if-no-files-found: error
+          overwrite: true
+
   package:
     name: Test and package (Gizlet OS)
+    needs: package-art
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
@@ -56,8 +75,14 @@ jobs:
       - name: Build Gizlet runtime raylib
         working-directory: gizlet-os
         run: bazel build --config=r36s //runtime:raylib
+      - name: Fetch the shared art
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gizlet-packages-art
+          path: dist
       - name: Build Gizlet packages
         env:
+          ELEMENT_ART: packed
           GIZLET_RAYLIB_LIB: ${{ github.workspace }}/gizlet-os/bazel-bin/runtime
         run: ./scripts/dev.sh package
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -69,6 +94,7 @@ jobs:
 
   package-windows:
     name: Test and package (Windows x64)
+    needs: package-art
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
@@ -77,6 +103,7 @@ jobs:
       run:
         shell: bash
     env:
+      ELEMENT_ART: packed
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       PYTHON: python
     steps:
@@ -86,6 +113,11 @@ jobs:
       - uses: gizlet/.github/.github/actions/version@latest
       - run: rustup target add x86_64-pc-windows-msvc
       - run: ./scripts/dev.sh test
+      - name: Fetch the shared art
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gizlet-packages-art
+          path: dist
       - run: ./scripts/dev.sh package x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -96,10 +128,13 @@ jobs:
 
   package-macos:
     name: Test and package (macOS)
+    needs: package-art
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      ELEMENT_ART: packed
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -107,6 +142,11 @@ jobs:
       - uses: gizlet/.github/.github/actions/version@latest
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: ./scripts/dev.sh test
+      - name: Fetch the shared art
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gizlet-packages-art
+          path: dist
       - run: ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -143,7 +183,7 @@ jobs:
 
   packages:
     name: Collect packages
-    needs: [package, package-windows, package-macos, package-web]
+    needs: [package-art, package, package-windows, package-macos, package-web]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -158,13 +198,15 @@ jobs:
           ls -l dist
           total=$(cat dist/*.gzl | wc -c)
           if [ "$total" -gt $((100 * 1024 * 1024)) ]; then
-            echo "::error::The Store takes 100 MiB for all packages of a release, these are $total bytes"
+            echo "::error::Without the shared art the Store takes 100 MiB for all packages of a release, these are $total bytes"
             exit 1
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages
-          path: dist/*.gzl
+          path: |
+            dist/*.gzl
+            dist/*.gzla
           if-no-files-found: error
           overwrite: true
 
