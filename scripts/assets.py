@@ -1,19 +1,26 @@
 """Copies the pictures and props the game reads at run time into an assembled app folder:
 
-    python3 scripts/assets.py APP
+    python3 scripts/assets.py APP [--web]
 
 The Store takes 100 MiB for the packages of all systems together (the last job of CI adds them up), so they travel light:
 Blender packs a picture into every GLB that the game never looks at, which is left out, and the colours of the
 props go along at half their size and with 64 shades of each. A handheld has no memory for more either.
+
+A browser downloads everything anew before the game can start. With `--web` the same pictures become WebP, for which
+`cwebp` has to be installed, and everything goes into one file, the gzipped tar `assets.data`.
 """
 
 from concurrent.futures import ProcessPoolExecutor
+import gzip
+import io
 from itertools import accumulate
 import json
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
+import tarfile
 import zlib
 
 SOURCE = Path("assets")
@@ -112,7 +119,71 @@ def lighten(source: Path, target: Path) -> None:
     target.write_bytes(write_png(width // 2, [row.translate(shades) for row in halved(rows)]))
 
 
+def bled(rows: list[bytes]) -> list[bytes]:
+    """The same square picture with the colours of its painted islands spread into the empty texels between them. The
+    game does that itself, but it could no longer tell what is empty: WebP blurs the edges of the islands."""
+    levels = [rows]
+    while len(levels[-1]) > 1:
+        levels.append(halved(levels[-1]))
+    full = levels.pop()
+    for level in reversed(levels):
+        coarse, full = full, []
+        for y, row in enumerate(level):
+            line = bytearray(row)
+            painted = [any(texel) for texel in zip(*(row[c::4] for c in range(4)))]
+            for c in range(4):
+                around = bytearray(len(painted))
+                around[::2] = around[1::2] = coarse[y // 2][c::4]
+                line[c::4] = bytes(own if is_painted else near for is_painted, own, near in zip(painted, row[c::4], around))
+            full.append(bytes(line))
+    return full
+
+
+def stacked(rows: list[bytes]) -> bytes:
+    """The colours as a PPM picture, and below them, as grey, what was their alpha. In the props that is no
+    transparency but how much light reaches a texel, and WebP takes much more room for alpha than for colours."""
+    wide = len(rows[0]) // 4
+    colours, shade = bytearray(wide * 3 * len(rows)), bytearray(wide * 3 * len(rows))
+    texels = b"".join(rows)
+    for c in range(3):
+        colours[c::3], shade[c::3] = texels[c::4], texels[3::4]
+    return b"P6\n%d %d\n255\n" % (wide, 2 * len(rows)) + colours + shade
+
+
+def webp(picture: bytes, quality: int) -> bytes:
+    """A PNG or PPM picture as WebP. Alpha stays as it is, and so do the colours under it."""
+    command = ["cwebp", "-quiet", "-m", "6", "-q", str(quality), "-exact", "-o", "-", "--", "-"]
+    return subprocess.run(command, input=picture, stdout=subprocess.PIPE, check=True).stdout
+
+
+def for_web(source: Path) -> tuple[str, bytes]:
+    """What becomes of a file on the web, name first."""
+    data, name = source.read_bytes(), Path("assets") / source.relative_to(SOURCE)
+    if source.match(SHAPES):
+        return name.as_posix(), bare(data)
+    if source.match(COLOURS):
+        data = webp(stacked(bled(halved(read_png(data)[1]))), 85)
+    else:
+        data = webp(data, 90)
+    return name.with_suffix(".webp").as_posix(), data
+
+
+def pack(target: Path) -> None:
+    sources = [path for pattern in (*WHOLE, SHAPES, COLOURS) for path in sorted(SOURCE.glob(pattern))]
+    with ProcessPoolExecutor() as pool:
+        files = list(pool.map(for_web, sources))
+    # Without a date the same files always make the same pack.
+    with gzip.GzipFile(target, "wb", 9, mtime=0) as packed, tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, data in files:
+            about = tarfile.TarInfo(name)
+            about.size = len(data)
+            tar.addfile(about, io.BytesIO(data))
+    print(f"{len(files)} files, {target.stat().st_size / 1e6:.1f} MB, in {target}")
+
+
 def main() -> None:
+    if "--web" in sys.argv[2:]:
+        return pack(Path(sys.argv[1]) / "assets.data")
     app = Path(sys.argv[1]) / "assets"
 
     def place(source: Path) -> Path:

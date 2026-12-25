@@ -49,8 +49,9 @@ const GROUND_VIEW: f32 = 108.0;
 /// Water, and leaves in the wind, leave the shape of their mesh by at most this much.
 const WAVES: f32 = 0.35;
 const MAX_CACHED_CHUNKS: usize = 40;
-/// Chunks worked out at the same time on other cores, and that many when nothing else is going on.
-const DRAFTS: usize = 2;
+/// Chunks worked out at the same time on other cores, and that many when nothing else is going on. Without other
+/// cores each one holds up the picture.
+const DRAFTS: usize = if jobs::THREADS { 2 } else { 1 };
 const DRAFTS_UNSEEN: usize = if jobs::THREADS { 3 } else { 1 };
 /// The picture shows ground this far around the camera target: what is missing there cannot wait.
 const IN_PICTURE: f32 = 14.0;
@@ -556,7 +557,7 @@ impl Garden {
 
     /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus, worked out on other cores, skipping
     /// far off-route chunks to save memory/CPU while guaranteeing 100% full-screen coverage!
-    pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, haste: Haste) {
+    pub fn update_streaming(&mut self, focus: V, unlocked_mask: u8, mut haste: Haste) {
         self.frame_tick += 1;
         let cx = (focus.x / CHUNK_SIZE).floor() as i32;
         let cz = (focus.z / CHUNK_SIZE).floor() as i32;
@@ -574,6 +575,16 @@ impl Garden {
             }
         }
         needed.sort_unstable_by_key(|t| t.0);
+
+        if !jobs::THREADS && self.chunks.is_empty() {
+            // Without other cores each chunk holds up the picture, and so does its grass. All that is near gets ready
+            // before the first one.
+            let drafts = jobs::all(needed.len(), |k| draft_chunk(needed[k].1, needed[k].2, unlocked_mask));
+            for (&(_, kx, kz), draft) in needed.iter().zip(drafts) {
+                self.chunks.insert((kx, kz), draft.upload(self.frame_tick));
+            }
+            haste = Haste::Still;
+        }
 
         let mut urgent = Vec::new();
         self.is_ready = true;

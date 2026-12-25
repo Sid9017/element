@@ -530,6 +530,9 @@ fn bleed_islands(tex: &mut BakedPixels) {
     /// Sum of the baked texels under a cell: r, g, b, a, count.
     type Cell = [u32; 5];
     let empty = |p: &[u8]| p == [0, 0, 0, 0];
+    if !tex.rgba.chunks_exact(4).any(empty) {
+        return; // the web package has them filled already
+    }
     let (mut w, mut h) = (tex.w.div_ceil(2), tex.h.div_ceil(2));
     let mut level: Vec<Cell> = vec![[0; 5]; w * h];
     for (i, p) in tex.rgba.chunks_exact(4).enumerate().filter(|(_, p)| !empty(p)) {

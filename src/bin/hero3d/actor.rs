@@ -51,6 +51,7 @@ impl Actor {
         self.smooth.as_ref().filter(|_| flame + stone == 0.0).unwrap_or(&self.shell)
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn film(&self, pose: &super::cinema::Ink, cam: &super::cinema::Camera, shadow: bool, t: f32) {
         let p = pose.base;
         let view = cam.position - cam.target;

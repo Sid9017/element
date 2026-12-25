@@ -1,6 +1,6 @@
-//! Keeps the light tier fluent on slow devices: when frames come late the picture is drawn coarser, or for every
-//! other refresh of the screen, and finer again once there is time to spare. Only the 3D picture changes; what
-//! lies over it stays as sharp as the screen.
+//! Keeps the game fluent on slow devices, on handhelds and in browsers: when frames come late the picture is
+//! drawn coarser, or for every other refresh of the screen, and finer again once there is time to spare. Only the
+//! 3D picture changes; what lies over it stays as sharp as the screen.
 //!
 //! Where `chip.rs` tells how long the graphics chip draws on each picture, that decides: the finest step at which
 //! the pictures are ready in time. Elsewhere there is only how they come, and finer steps have to be tried.

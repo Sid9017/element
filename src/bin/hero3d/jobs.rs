@@ -1,5 +1,7 @@
 //! Work for the other cores, so that the picture need not wait for it. The web build has only one thread and
 //! does everything on the spot.
+#[cfg(target_os = "emscripten")]
+use super::page;
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -72,7 +74,13 @@ impl Helper {
 pub fn all<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = available_parallelism().map_or(1, |n| n.get()).min(count);
     if !THREADS || threads < 2 {
-        return (0..count).map(make).collect();
+        let one = |k| {
+            let made = make(k);
+            #[cfg(target_os = "emscripten")]
+            page::breathe();
+            made
+        };
+        return (0..count).map(one).collect();
     }
     let next = AtomicUsize::new(0);
     let made = Mutex::new((0..count).map(|_| None).collect::<Vec<Option<T>>>());
@@ -99,6 +107,8 @@ mod tests {
     fn shared_work_comes_back_in_order() {
         assert_eq!(all(100, |k| k * k), (0..100).map(|k| k * k).collect::<Vec<_>>());
         assert_eq!(all(0, |k| k), Vec::<usize>::new());
+        // One piece needs no other core. The web build does all of them this way.
+        assert_eq!(all(1, |k| k + 5), [5]);
         let job = Job::start(|| 7);
         assert_eq!(job.take(), 7);
     }

@@ -42,8 +42,21 @@ body {
   overflow: hidden; background: #181519; border-radius: 5px;
 }
 canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; outline: 0; touch-action: none; }
-#status { position: absolute; inset: 0; margin: 0; display: grid; place-content: center; color: #fff4df; background: #211b23; }
-#status[hidden] { display: none; }
+/* A drop of water that fills while the game loads, or an arrow to start over when that fails. No words, as in the game. */
+#loading, #retry { position: absolute; inset: 0; display: grid; place-content: center; background: #211b23; }
+#loading { transition: opacity .6s .2s; }
+#loading.done { opacity: 0; pointer-events: none; }
+#loading[hidden], #retry[hidden] { display: none; }
+#loading svg { width: 84px; overflow: visible; animation: bob 2.4s ease-in-out infinite alternate; }
+#loading .empty { fill: #2c3a45; }
+#loading .level { transform: translateY(calc(116px - 112px * var(--level, 0))); transition: transform .5s ease-out; }
+#loading .water { fill: #59b8d0; animation: wave 1.8s linear infinite; }
+#loading .edge { fill: none; stroke: #24606f; stroke-width: 5; stroke-linejoin: round; }
+#loading .shine { fill: none; stroke: #dff5f8; stroke-width: 5; stroke-linecap: round; opacity: .75; }
+#retry { width: 100%; padding: 0; border: 0; color: #dff5f8; }
+#retry svg { width: 72px; fill: none; stroke: currentColor; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes bob { from { transform: translateY(-4px); } to { transform: translateY(4px); } }
+@keyframes wave { to { transform: translateX(96px); } }
 button {
   appearance: none; border: 1px solid #362a2b; color: inherit; font: inherit;
   cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;

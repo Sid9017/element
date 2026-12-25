@@ -1,5 +1,6 @@
 //! How much work one picture may be. Handhelds with a Mali-G31 draw the same valley in the light tier: wider
-//! and fewer blades, smaller paintings, simpler shading. `ELEMENT_QUALITY=lite` or `full` overrides the choice.
+//! and fewer blades, smaller paintings, simpler shading. So does the web version, which is to show what a handheld
+//! shows. `ELEMENT_QUALITY=lite` or `full` overrides the choice.
 use std::sync::OnceLock;
 
 pub fn lite() -> bool {
@@ -7,8 +8,16 @@ pub fn lite() -> bool {
     *LITE.get_or_init(|| match std::env::var("ELEMENT_QUALITY").as_deref() {
         Ok("lite") => true,
         Ok("full") => false,
+        #[cfg(target_os = "emscripten")]
+        _ => super::page::lite(),
+        #[cfg(not(target_os = "emscripten"))]
         _ => cfg!(feature = "gizlet-os"),
     })
+}
+
+/// Whether `pace` watches over the frames: always in a browser, where any machine may be behind the page.
+pub fn paced() -> bool {
+    lite() || cfg!(target_os = "emscripten")
 }
 
 /// Settles how the graphics driver of Gizlet OS goes about its work. It looks at this once, when the window opens; no

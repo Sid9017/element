@@ -154,6 +154,7 @@ impl Triangles {
         &self.roots
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn flat(&mut self, points: &[Vector3], color: Color) {
         for &p in points {
             self.vertex(p, color, [0., 0.]);
@@ -282,7 +283,19 @@ impl Gatherer {
 
     /// Needs the window. raylib's own ring takes over again when this is dropped.
     pub fn new() -> Self {
-        let batch = Box::into_raw(Box::new(unsafe { rl::rlLoadRenderBatch(Self::BUFFERS, Self::QUADS) }));
+        let ring = unsafe {
+            // raylib binds normals too, for which its own shader has no slot. A browser complains about that, buffer by
+            // buffer. So the shader gets one for the moment, as raylib has it for its own ring.
+            let normal = rl::rlGetShaderLocsDefault().add(rl::rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_NORMAL as usize);
+            let none = *normal;
+            if cfg!(target_os = "emscripten") {
+                *normal = rl::RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL as i32;
+            }
+            let ring = rl::rlLoadRenderBatch(Self::BUFFERS, Self::QUADS);
+            *normal = none;
+            ring
+        };
+        let batch = Box::into_raw(Box::new(ring));
         unsafe { rl::rlSetRenderBatchActive(batch) };
         GATHERED.set(batch);
         Self(batch)
@@ -442,6 +455,7 @@ impl Material {
     }
 
     /// Material map 2 holds the painted scenery, owned by the film material.
+    #[cfg(not(target_os = "emscripten"))]
     pub fn with_horizon(self, png: &[u8]) -> Self {
         unsafe {
             let image = rl::LoadImageFromMemory(c".png".as_ptr(), png.as_ptr(), png.len() as i32);
@@ -525,6 +539,7 @@ impl Material {
 
     // Render targets are borrowed for one draw. The material still owns
     // only the original albedo texture when it is dropped.
+    #[cfg(not(target_os = "emscripten"))]
     pub fn sample(&mut self, mesh: &Mesh, texture: rl::Texture2D) {
         unsafe {
             let map = self.raw.maps;
@@ -535,6 +550,7 @@ impl Material {
         }
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn with_reflections(&mut self, mesh: &Mesh, shadow: rl::Texture2D, reflection: rl::Texture2D) {
         unsafe {
             let map = self.raw.maps.add(1);

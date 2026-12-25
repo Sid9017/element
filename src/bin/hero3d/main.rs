@@ -5,6 +5,8 @@ mod atlas;
 mod beat;
 mod boulder;
 mod chip;
+/// A browser cannot ask for the film, and its scenery would more than double the download.
+#[cfg(not(target_os = "emscripten"))]
 mod cinema;
 mod crossing;
 mod depot;
@@ -23,6 +25,8 @@ mod meadow;
 mod mist;
 mod morph;
 mod pace;
+#[cfg(target_os = "emscripten")]
+mod page;
 mod physics;
 mod prompts;
 mod quality;
@@ -186,6 +190,7 @@ fn draw(
     paints
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn size() -> Option<(i32, i32)> {
     let value = std::env::var("ELEMENT_WINDOW").ok()?;
     let (w, h) = value.split_once('x')?;
@@ -206,16 +211,28 @@ fn tour(frame: usize) -> ActionInput {
     }
 }
 
-#[cfg(target_os = "emscripten")]
-fn browser_framebuffer() -> (i32, i32) {
-    unsafe extern "C" {
-        fn el_screen_pixels(axis: i32) -> i32;
+/// Frames per second to aim at. In a browser `page::next_frame` keeps the time.
+fn aim_at(fps: i32) {
+    if !cfg!(target_os = "emscripten") {
+        unsafe { rl::SetTargetFPS(fps) };
     }
-    unsafe { (el_screen_pixels(0), el_screen_pixels(1)) }
+}
+
+/// Seconds between the last frame and the one to draw now, or `None` at the end. A browser says when it wants the
+/// next one, and just stops asking.
+fn next_frame(#[allow(unused)] fps: i32) -> Option<f32> {
+    #[cfg(target_os = "emscripten")]
+    return Some(page::next_frame(fps));
+    #[cfg(not(target_os = "emscripten"))]
+    unsafe {
+        (!rl::WindowShouldClose()).then(|| rl::GetFrameTime())
+    }
 }
 
 fn main() {
     let begun = std::time::Instant::now();
+    #[cfg(target_os = "emscripten")]
+    page::watch_over();
     if std::env::args().nth(1).as_deref() == Some("--version") {
         let version = option_env!("GIZLET_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         println!("element {version}");
@@ -239,6 +256,7 @@ fn main() {
         return;
     }
     quality::tune_driver();
+    #[cfg(not(target_os = "emscripten"))]
     if std::env::args().any(|arg| arg == "--film") {
         cinema::run();
         return;
@@ -286,21 +304,22 @@ fn main() {
         #[cfg(not(target_os = "emscripten"))]
         let (w, h) = if kms { (0, 0) } else { size().unwrap_or((1152, 720)) };
         #[cfg(target_os = "emscripten")]
-        let (w, h) = browser_framebuffer();
+        let (w, h) = page::size();
         rl::InitWindow(w, h, c"Elements".as_ptr());
         assert!(
             rl::IsWindowReady() && rl::rlGetShaderIdDefault() != 0,
             "3D window unavailable"
         );
-        if quality::lite() {
-            println!("pace: light tier on a screen of {}x{}", rl::GetRenderWidth(), rl::GetRenderHeight());
+        if quality::paced() {
+            let tier = if quality::lite() { "light" } else { "full" };
+            println!("pace: {tier} tier on a screen of {}x{}", rl::GetRenderWidth(), rl::GetRenderHeight());
         }
         rl::SetExitKey(0);
         if !kms {
             rl::SetWindowMinSize(320, 240);
         }
-        rl::SetTargetFPS(60);
     }
+    aim_at(60);
     let audio = capture.is_none()
         && std::env::var("ELEMENT_MUTE").as_deref() != Ok("1")
         && unsafe {
@@ -561,8 +580,6 @@ fn main() {
         } else {
             #[cfg(target_os = "emscripten")]
             let mut framebuffer = unsafe { (rl::GetScreenWidth(), rl::GetScreenHeight()) };
-            #[cfg(target_os = "emscripten")]
-            let mut reported_screen = false;
             let mut tick = 0;
             let mut veil = gouache::Veil::default();
             // On a handheld there is one screen, and its beat tells when a picture is due.
@@ -577,7 +594,7 @@ fn main() {
             let (mut diary, mut work) = (pace::Diary::default(), 0.0);
             // Whether the last picture tells how long the valley takes to paint
             let mut telling = true;
-            if quality::lite() {
+            if quality::paced() {
                 gouache.scale = pace.step().scale;
                 if chip.is_some() {
                     gouache.keep_targets(pace::Pace::scales());
@@ -587,30 +604,24 @@ fn main() {
                 println!("pace: ready after {:.1} s; the beat of the screen: {known}; the loads of the chip: {loads}", begun.elapsed().as_secs_f32());
             }
             // A screen that keeps its beat says itself when the next picture is due.
-            let timer = |beat: bool, fps: i32| unsafe { rl::SetTargetFPS(if beat { 0 } else { fps }) };
+            let timer = |beat: bool, fps: i32| aim_at(if beat { 0 } else { fps });
             timer(beat.is_some(), pace.step().fps);
-            while !unsafe { rl::WindowShouldClose() } {
+            while let Some(took) = next_frame(pace.step().fps) {
+                pace::lap(Part::Screen);
+                let (started, begins) = (std::time::Instant::now(), chip::now());
                 #[cfg(target_os = "emscripten")]
                 {
-                    let next = browser_framebuffer();
+                    let next = page::size();
                     if next != framebuffer {
                         unsafe { rl::SetWindowSize(next.0, next.1) };
                         framebuffer = next;
                     }
-                    if !reported_screen {
-                        unsafe extern "C" {
-                            fn emscripten_run_script(script: *const std::ffi::c_char);
-                        }
-                        unsafe { emscripten_run_script(c"globalThis.elScreen('Playing', false)".as_ptr()) };
-                        reported_screen = true;
-                    }
                 }
-                let (took, started, begins) = (unsafe { rl::GetFrameTime() }, std::time::Instant::now(), chip::now());
                 while let Some(load) = orders.next_done() {
                     pace.drew(load);
                     diary.drew(load);
                 }
-                if quality::lite() && telling {
+                if quality::paced() && telling {
                     pace.worked(work);
                     if let Some(step) = pace.note(took) {
                         gouache.scale = step.scale;
@@ -704,8 +715,11 @@ fn main() {
                     }
                 }
                 unsafe { rl::EndDrawing() };
+                #[cfg(target_os = "emscripten")]
+                if tick == 0 {
+                    page::playing();
+                }
                 depot::Keeper::next_picture();
-                pace::lap(Part::Screen);
                 tick += 1;
             }
             // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
