@@ -1,10 +1,10 @@
-//! Studio Matte Gouache Storybook rendering pipeline + Complete 28-asset Chapter 1 Tripo GLB Registry
+//! Studio Matte Gouache Storybook rendering pipeline + registry of all Chapter 1 Tripo GLBs
 //! for real-time playable `hero3d` (OpenGL 3.3 / GLES 3.0 compatible).
 //!
 //! Pipeline per frame:
 //!   1. Moving texel-snapped 2048x2048 directional shadow map (`rt_shadow`)
 //!   2. G-Buffer pass (`rt_gbuf`: world normal + linearized depth) for delicate micro-silhouette
-//!   3. Opaque + transparent world color pass (`rt_scene`: terrain, grass, 28 Tripo GLBs, hero, story, water)
+//!   3. Opaque + transparent world color pass (`rt_scene`: terrain, grass, Tripo GLBs, hero, story, water)
 //!   4. Fullscreen Matte Gouache post-process (warm-slate micro-outline + storybook vignette + gentle ACES)
 use super::{
     assets,
@@ -14,7 +14,7 @@ use super::{
     garden::Garden,
     glb,
     gpu::{flush, forget_depth, Frustum, Material, Mesh, Triangles},
-    jobs, quality,
+    jobs, pool, quality,
     scene::{rough_terrain, terrain, LANTERN_COUNT},
     sim::{Hero, SCALE},
     story::Story,
@@ -70,6 +70,8 @@ void main() {
 
 /// The see-through opening before Hero, shared by every world shader.
 const VEIL: &str = include_str!("veil.glsl");
+/// What the water spirits are made of, in both tiers.
+const LIVING_WATER: &str = include_str!("living_water.glsl");
 
 const GBUF_VS: &str = r#"
 in vec3 vertexPosition;
@@ -118,6 +120,9 @@ in vec3 vertexNormal;
 uniform mat4 mvp;
 uniform mat4 matModel;
 uniform mat4 lightVP;
+uniform vec4 uSunDir;
+uniform vec4 uBaseCol;
+uniform vec4 uParams;
 out vec3 vWorldPos;
 out vec3 vWorldNorm;
 out vec3 vLocalPos;
@@ -128,6 +133,11 @@ void main() {
     vWorldPos = wp.xyz;
     vWorldNorm = normalize(mat3(matModel) * vertexNormal);
     vLocalPos = vertexPosition;
+    if (uParams.x > 2.5) {
+        // Light falls right through living water: it lies in the shade of others only, never in its own.
+        vLocalPos = wp.xyz - matModel[3].xyz;
+        wp.xyz += uSunDir.xyz * uBaseCol.a * 2.0;
+    }
     vUv = vertexTexCoord;
     vLightSpace = lightVP * wp;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
@@ -148,9 +158,9 @@ uniform vec4 uCamPos;         // xyz = cam pos, w = time
 uniform vec4 uSunDir;         // xyz = normalized toward sun
 uniform vec4 uLantern0;       // xyz = nearest lit lantern hearth pos, w = glow (0..1)
 uniform vec4 uLantern1;       // xyz = 2nd nearest lit lantern hearth pos, w = glow (0..1)
-uniform vec4 uBaseCol;        // rgb = material tint, a = extra moss amount (0..1)
+uniform vec4 uBaseCol;        // rgb = material tint, a = extra moss amount (0..1); of living water the size
 uniform vec4 uMossCol;        // rgb = extra moss tint
-uniform vec4 uParams;         // x = matClass (0=stone, 1=wood, 2=foliage/flora), y = hasGouacheTex, z = viewCenterX, w = viewCenterZ
+uniform vec4 uParams;         // x = matClass (0=stone, 1=wood, 2=foliage/flora, 3=living water), y = hasGouacheTex, z = viewCenterX, w = viewCenterZ
 
 out vec4 finalColor;
 
@@ -217,10 +227,14 @@ void main() {
     float ao = 1.0;
     float mossAmt = uBaseCol.a;
 
+    float through = 0.0; // how much of what lies behind it can be seen
     if (hasGouache) {
         vec4 gTex = texture(texture0, vUv);
         albedo = gTex.rgb * uBaseCol.rgb;
-        if (matClass == 0) {
+        if (matClass == 3) {
+            ao = mix(0.80, 1.0, gTex.a);
+            through = gTex.b;
+        } else if (matClass == 0) {
             float instVar = vnoise(vWorldPos.xz * 0.65 + vec2(vWorldPos.y * 0.4));
             albedo *= mix(0.95, 1.05, instVar);
             float bakedAO = mix(0.66, 1.0, gTex.a);
@@ -273,6 +287,11 @@ void main() {
     float topSun = smoothstep(0.48, 0.84, ndl) * shadow;
     vec3 light = mix(vec3(0.42, 0.58, 0.72), vec3(1.02, 0.99, 0.91), lit);
     light = mix(light, vec3(1.12, 1.08, 0.95), topSun * 0.28);
+    if (matClass == 3) {
+        vec4 water = livingWater(N, L, normalize(uCamPos.xyz - vWorldPos), vLocalPos, uBaseCol.a, shadow, uCamPos.w);
+        light = mix(vec3(0.95), water.rgb, smoothstep(0.30, 0.75, albedo.b)); // eyes of ink are matt
+        through *= water.a;
+    }
     vec3 color = albedo * light * ao + albedo * lanternGlow;
 
     // Wide alpine horizon mist matching `grove.frag` (keeps +116m snow summit visible!)
@@ -284,6 +303,7 @@ void main() {
         discard;
     }
     finalColor = veilPaint(color, veil);
+    finalColor.a *= 1.0 - through;
 }
 "#;
 
@@ -293,12 +313,15 @@ in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec3 vertexNormal;
 uniform mat4 matModel;
-uniform vec4 uBaseCol; // rgb = tint
-uniform vec4 uParams;  // x = 0 stone, 1 wood, 2 leaves
+uniform vec4 uBaseCol; // rgb = tint, a = size of living water
+uniform vec4 uParams;  // x = 0 stone, 1 wood, 2 leaves, 3 living water
+#ifndef CUT
+uniform vec4 camPos;
+#endif
 out vec2 at;
 out vec3 color;
 out vec3 glow;
-out vec2 nook;         // light in the deepest nook, and how much more there is outside
+out vec3 nook;         // light in the deepest nook, how much more there is outside, how much shows through
 
 float hearth(vec3 at, vec4 lantern) {
     float away = distance(at, lantern.xyz);
@@ -309,20 +332,24 @@ void main() {
     vec3 world = (matModel * vec4(vertexPosition, 1.0)).xyz;
     at = vertexTexCoord;
     vec3 n = normalize(mat3(matModel) * vertexNormal);
-    if (uParams.x > 1.5) {
+    vec3 light;
+    if (uParams.x > 2.5) {
+        vec4 water = livingWater(n, SUN_DIR, normalize(camPos.xyz - world), world - matModel[3].xyz, uBaseCol.a, 1.0, player.w);
+        light = water.rgb;
+        nook = vec3(0.80, 0.20, water.a);
+    } else if (uParams.x > 1.5) {
         n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.58));
-        nook = vec2(0.84, 0.20);
-    } else if (uParams.x > 0.5) {
-        nook = vec2(0.64, 0.36);
+        light = daylight(dot(n, SUN_DIR) + 0.06);
+        nook = vec3(0.84, 0.20, 0.0);
     } else {
-        nook = vec2(0.66, 0.34) * mix(0.86, 1.0, smoothstep(0.0, 0.20, vertexPosition.y));
+        light = daylight(dot(n, SUN_DIR));
+        nook = (uParams.x > 0.5) ? vec3(0.64, 0.36, 0.0) : vec3(0.66, 0.34, 0.0) * mix(0.86, 1.0, smoothstep(0.0, 0.20, vertexPosition.y));
     }
-    float facing = dot(n, SUN_DIR);
     vec3 gain = 1.0 + lanternAt(world, uLantern0) + lanternAt(world, uLantern1);
     gain += vec3(1.55, 0.84, 0.20) * (hearth(world, uLantern0) + hearth(world, uLantern1));
     glow = vec3(0.0);
     haze(world, gain, glow);
-    color = uBaseCol.rgb * daylight(uParams.x > 1.5 ? facing + 0.06 : facing) * gain;
+    color = uBaseCol.rgb * light * gain;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 #ifdef CUT
     cut(world, uVeilPass.z);
@@ -334,12 +361,12 @@ pub const PROP_LITE_FS: &str = r#"
 in vec2 at;
 in HALF vec3 color;
 in HALF vec3 glow;
-in HALF vec2 nook;
+in HALF vec3 nook;
 uniform sampler2D texture0; // rgb = paint, a = how open the spot is
 out HALF vec4 finalColor;
 void main() {
     HALF vec4 paint = texture(texture0, at);
-    finalColor = vec4(paint.rgb * color * (nook.x + nook.y * paint.a) + glow, 1.0);
+    finalColor = vec4(paint.rgb * color * (nook.x + nook.y * paint.a) + glow, 1.0 - nook.z * paint.b);
 #ifdef CUT
     finalColor.rgb = mix(finalColor.rgb, MIST, opening());
 #endif
@@ -416,7 +443,7 @@ void main() {
 struct PropAssetSpec {
     glb: &'static str,
     rgba: &'static str,
-    mat_class: f32, // 0.0 = stone/earth, 1.0 = wood, 2.0 = foliage/flora/canopy
+    mat_class: f32, // 0.0 = stone/earth, 1.0 = wood, 2.0 = foliage/flora/canopy, 3.0 = living water
     casts_shadow: bool,
     writes_gbuf: bool,
 }
@@ -450,6 +477,14 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
     PropAssetSpec { glb: "26_seesaw_log_wedge.glb", rgba: "26_seesaw_log_wedge_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "27_wooden_waterwheel_mill.glb", rgba: "27_wooden_waterwheel_mill_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "28_resonant_stone_key.glb", rgba: "28_resonant_stone_key_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "29_water_spirit_mother.glb", rgba: "29_water_spirit_mother_rgba.png", mat_class: 3.0, casts_shadow: true, writes_gbuf: false },
+    PropAssetSpec { glb: "29_water_spirit_mother_skirt.glb", rgba: "29_water_spirit_mother_skirt_rgba.png", mat_class: 3.0, casts_shadow: true, writes_gbuf: false },
+    PropAssetSpec { glb: "29_water_spirit_mother_ring.glb", rgba: "29_water_spirit_mother_ring_rgba.png", mat_class: 3.0, casts_shadow: true, writes_gbuf: false },
+    PropAssetSpec { glb: "30_water_sprite_baby.glb", rgba: "30_water_sprite_baby_rgba.png", mat_class: 3.0, casts_shadow: true, writes_gbuf: false },
+    PropAssetSpec { glb: "39_sanctuary_socket_curb.glb", rgba: "39_sanctuary_socket_curb_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "57_crown_pedestal.glb", rgba: "57_crown_pedestal_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "57_crown_pedestal_blossom.glb", rgba: "57_crown_pedestal_blossom_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "58_golden_sprite_crown.glb", rgba: "58_golden_sprite_crown_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
 ];
 
 struct LoadedProp {
@@ -460,6 +495,13 @@ struct LoadedProp {
     mat_class: f32,
     casts_shadow: bool,
     writes_gbuf: bool,
+}
+
+impl LoadedProp {
+    /// Made of living water, which lets shine through what lies behind it.
+    fn is_water(&self) -> bool {
+        self.mat_class > 2.5
+    }
 }
 
 pub struct PropInstance {
@@ -623,8 +665,8 @@ fn build_ch1_instances() -> Vec<PropInstance> {
     ch1_layout()
         .placements
         .iter()
-        // Waterwheel is rendered dynamically in `populate_dynamic_instances` so it rotates smoothly when activated!
-        .filter(|p| p.kind != PropKind::Waterwheel)
+        // The waterwheel turns and the Water Spirit Mother breathes: `populate_dynamic_instances` draws them.
+        .filter(|p| !matches!(p.kind, PropKind::Waterwheel | PropKind::MotherBody))
         .map(|p| {
             let pos = V::new(p.x, p.y, p.z);
             let rot = V::new(p.rot[0], p.rot[1], p.rot[2]);
@@ -653,6 +695,11 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
             cull_radius: cull,
         });
     };
+
+    // The Water Spirit Mother, all droplets with their crowns, and the blossoms on the pedestals
+    for p in pool::parts(enc) {
+        push(p.kind, p.at, p.turn, p.scale, p.tint, p.cull);
+    }
 
     // Dynamic Bounce-Cap Mushrooms (golden-angle diverse yaw + subtle organic tilt & scale!)
     for (i, sh) in enc.shrooms.iter().enumerate() {
@@ -1030,11 +1077,11 @@ impl GouachePipeline {
         let (rw, rh) = unsafe { (rl::GetRenderWidth().max(1), rl::GetRenderHeight().max(1)) };
         let props = load_tripo_assets();
         let prop = if lite {
-            let vertex = format!("{}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
+            let vertex = format!("{}{LIVING_WATER}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
             let fragment = format!("{}{PROP_LITE_FS}", include_str!("lite_frag.glsl"));
             ["", "#define CUT\n"].map(|cut| Material::with(cut, &vertex, &fragment)).into()
         } else {
-            vec![Material::new(PROP_VS, &format!("{VEIL}{PROP_FS}"))]
+            vec![Material::new(PROP_VS, &format!("{VEIL}{LIVING_WATER}{PROP_FS}"))]
         };
         Self {
             shadow: Material::new(SHADOW_VS, SHADOW_FS),
@@ -1178,8 +1225,7 @@ impl GouachePipeline {
             self.shadow.set_mat(c"lightVP", light_vp);
             others(&self.shadow, &sight);
             for (ins, asset) in self.props_near(middle, reach, sight) {
-                let moves = matches!(ins.kind, PropKind::VineRaft | PropKind::SeesawLog | PropKind::RollingBoulder);
-                if asset.casts_shadow && !(stay && moves) {
+                if asset.casts_shadow && !(stay && ins.kind.moves()) {
                     self.shadow.draw_at(&asset.mesh, ins.xform, 0);
                 }
             }
@@ -1271,7 +1317,8 @@ impl GouachePipeline {
         flat::look_from(cam.position);
     }
 
-    /// Draws all visible static & dynamic Tripo hero GLB props with Style 01 Matte Gouache shading.
+    /// Draws all visible static & dynamic Tripo hero GLB props with Style 01 Matte Gouache shading. Those of living
+    /// water come later.
     pub fn draw_tripo_props(
         &self,
         cam_pos: V,
@@ -1280,7 +1327,34 @@ impl GouachePipeline {
         veil: Veil,
         time: f32,
     ) {
-        self.draw_tripo_pass(cam_pos, cam_target, hero, veil, 1.0, time);
+        self.prepare_tripo_pass(cam_pos, cam_target, hero, veil, 1.0, time);
+        for (ins, asset) in self.props_in_pass(cam_target, hero, 1.0).filter(|(_, asset)| !asset.is_water()) {
+            self.draw_prop(ins, asset, cam_target, hero, veil, 1.0);
+        }
+    }
+
+    /// Draws what is made of living water, once everything is there that shines through it. The farthest comes first,
+    /// and each lays down its depth before its colour, so that only its own nearest layer is blended.
+    pub fn draw_living_water(&self, cam_pos: V, cam_target: V, hero: &Hero, veil: Veil, time: f32) {
+        let ahead = cam_target - cam_pos;
+        let mut seen: Vec<_> = self
+            .props_in_pass(cam_target, hero, 1.0)
+            .filter(|(_, asset)| asset.is_water())
+            .map(|(ins, asset)| ((ins.ball(asset).0 - cam_pos).dot(ahead), ins, asset))
+            .collect();
+        if seen.is_empty() {
+            return;
+        }
+        seen.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.prepare_tripo_pass(cam_pos, cam_target, hero, veil, 1.0, time);
+        see_through(|| {
+            for (_, ins, asset) in seen {
+                for visible in [false, true] {
+                    unsafe { rl::rlColorMask(visible, visible, visible, visible) };
+                    self.draw_prop(ins, asset, cam_target, hero, veil, 1.0);
+                }
+            }
+        });
     }
 
     /// Pass 3b: Draws ONLY the locally cut-out foreground Tripo prop veil smoothly translucent over the Hero.
@@ -1296,7 +1370,10 @@ impl GouachePipeline {
         if !veil.is_open() {
             return;
         }
-        self.draw_tripo_pass(cam_pos, cam_target, hero, veil, pass, time);
+        self.prepare_tripo_pass(cam_pos, cam_target, hero, veil, pass, time);
+        for (ins, asset) in self.props_in_pass(cam_target, hero, pass) {
+            self.draw_prop(ins, asset, cam_target, hero, veil, pass);
+        }
     }
 
     /// Runs `draw` twice for the translucent veil before Hero: once for its depth alone, once for its
@@ -1313,20 +1390,24 @@ impl GouachePipeline {
             draw(self, 3.0);
             flush();
             rl::rlColorMask(true, true, true, true);
-            // The usual blend, except that the picture's alpha keeps the share of the scene still seen through it.
-            let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
-            rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);
-            rl::BeginBlendMode(rl::BlendMode::BLEND_CUSTOM_SEPARATE as i32);
-            rl::rlDisableDepthMask();
-            draw(self, 2.0);
-            flush();
-            rl::rlEnableDepthMask();
-            rl::EndBlendMode();
+            see_through(|| {
+                rl::rlDisableDepthMask();
+                draw(self, 2.0);
+                flush();
+                rl::rlEnableDepthMask();
+            });
             rl::rlDisableScissorTest();
         }
     }
 
-    fn draw_tripo_pass(
+    /// The props that a pass has to draw.
+    fn props_in_pass(&self, cam_target: V, hero: &Hero, pass_mode: f32) -> impl Iterator<Item = (&PropInstance, &LoadedProp)> {
+        let (middle, reach) = if pass_mode > 1.5 { ((hero.x, hero.z), 14.0) } else { ((cam_target.x, cam_target.z), 56.0) };
+        self.props_near(middle, reach, Frustum::current())
+    }
+
+    /// Tells the shaders all that is the same for every prop of a pass.
+    fn prepare_tripo_pass(
         &self,
         cam_pos: V,
         cam_target: V,
@@ -1336,7 +1417,6 @@ impl GouachePipeline {
         time: f32,
     ) {
         let sun = sun_dir();
-        let (middle, reach) = if pass_mode > 1.5 { ((hero.x, hero.z), 14.0) } else { ((cam_target.x, cam_target.z), 56.0) };
         flush();
         for prop in &self.prop {
             prop.set_mat(c"lightVP", self.light_vp);
@@ -1354,21 +1434,21 @@ impl GouachePipeline {
             }
             prop.bind_texture_slot(c"uShadow", 1, self.rt_shadow.texture.id);
         }
-        let blank = unsafe { rl::rlGetTextureIdDefault() };
-        for (ins, asset) in self.props_near(middle, reach, Frustum::current()) {
-            let cut = self.prop.len() > 1 && {
-                let (at, radius) = ins.ball(asset);
-                self.opening.touches([at.x - radius, at.y - radius, at.z - radius], [at.x + radius, at.y + radius, at.z + radius])
-            };
-            let prop = &self.prop[cut as usize];
-            let (name, value) = veil.pass(hero, pass_mode, ins.pos.y);
-            prop.set(name, value);
-            prop.set(c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], ins.moss]);
-            let paint = asset.rgba_tex.map(|t| t.id);
-            prop.set(c"uParams", [asset.mat_class, paint.is_some() as u8 as f32, cam_target.x, cam_target.z]);
-            prop.draw_at(&asset.mesh, ins.xform, paint.unwrap_or(blank));
-        }
-        flush();
+    }
+
+    fn draw_prop(&self, ins: &PropInstance, asset: &LoadedProp, cam_target: V, hero: &Hero, veil: Veil, pass_mode: f32) {
+        let cut = self.prop.len() > 1 && {
+            let (at, radius) = ins.ball(asset);
+            self.opening.touches([at.x - radius, at.y - radius, at.z - radius], [at.x + radius, at.y + radius, at.z + radius])
+        };
+        let prop = &self.prop[cut as usize];
+        let (name, value) = veil.pass(hero, pass_mode, ins.pos.y);
+        prop.set(name, value);
+        let more = if asset.is_water() { asset.ball.1 } else { ins.moss };
+        prop.set(c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], more]);
+        let paint = asset.rgba_tex.map(|t| t.id);
+        prop.set(c"uParams", [asset.mat_class, paint.is_some() as u8 as f32, cam_target.x, cam_target.z]);
+        prop.draw_at(&asset.mesh, ins.xform, paint.unwrap_or_else(|| unsafe { rl::rlGetTextureIdDefault() }));
     }
 
     pub fn end_scene_pass(&self) {
@@ -1410,6 +1490,18 @@ impl Drop for GouachePipeline {
             rl::UnloadRenderTexture(self.rt_scene);
             self.spare.iter().for_each(|rt| rl::UnloadRenderTexture(*rt));
         }
+    }
+}
+
+/// Runs `draw` with the usual blend, except that the picture's alpha keeps the share of the scene that is still seen
+/// through what is drawn.
+fn see_through(draw: impl FnOnce()) {
+    let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
+    unsafe {
+        rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);
+        rl::BeginBlendMode(rl::BlendMode::BLEND_CUSTOM_SEPARATE as i32);
+        draw();
+        rl::EndBlendMode();
     }
 }
 

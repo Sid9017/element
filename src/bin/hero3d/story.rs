@@ -695,7 +695,7 @@ impl Story {
 
         if rests(self) {
             if self.away {
-                self.encounters.step_sanctuary(dt);
+                self.encounters.step_sanctuary(dt, (hero.x, hero.floor() + hero.height, hero.z));
             }
             self.hud_droplet.step(dt, self.encounters.rescued_count(), play);
             self.update_prompt_and_fades(dt, hero);

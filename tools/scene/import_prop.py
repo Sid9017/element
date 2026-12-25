@@ -14,9 +14,12 @@ Single-prop incremental usage (standard workflow for new/replaced props):
   blender --background --python tools/scene/import_prop.py -- \\
     --id 08_stone_bell --input path/to/raw.glb --tris 4000 --axis y --size 2.2
 
-Batch re-import usage (re-processes Chapter 1 hero props 01..07):
+Batch usage (every Chapter 1 model whose raw file lies in the folder, or only some of them):
   blender --background --python tools/scene/import_prop.py -- \\
-    --batch-dir path/to/raw_dir [--out-dir assets/scene/props]
+    --batch-dir path/to/raw_dir [--only 29,30] [--out-dir assets/scene/props]
+
+A model whose parts move or light up on their own comes apart first, one GLB and one texture per part, the curb of the
+sanctuary pool is bent to the pool's rim, and the water spirits are painted like water: see `parts.py`.
 """
 
 import argparse
@@ -29,10 +32,14 @@ import bmesh
 import numpy as np
 from mathutils import Vector
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parts import BENDS, EYES, HEWN, SPLITS, WATERY, draw_eyes, move_points, points_of, seat, watery  # noqa: E402
+
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_PROPS_DIR = os.path.join(REPO_ROOT, "assets", "scene", "props")
 
-# Chapter 1 batch specs (28 props): (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg)
+# Chapter 1 batch specs (33 models): (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg)
 CH1_BATCH_SPECS = [
     ("01_dolmen_stone_arch", ["01_dolmen_stone_arch.glb"], 4500, "x", 3.80, 0.0),
     ("02_stone_lantern_cairn", ["02_stone_lantern_cairn.glb"], 4000, "y", 1.60, 0.0),
@@ -62,6 +69,11 @@ CH1_BATCH_SPECS = [
     ("26_seesaw_log_wedge", ["26_seesaw_log_wedge.glb"], 3200, "max_xz", 3.60, 0.0),
     ("27_wooden_waterwheel_mill", ["27_wooden_waterwheel_mill.glb"], 4500, "max_xz", 1.65, 0.0),
     ("28_resonant_stone_key", ["28_resonant_stone_key.glb"], 2000, "max_xz", 0.68, 0.0),
+    ("29_water_spirit_mother", ["29_water_spirit_mother_raw.glb"], 3000, "y", 3.45, 0.0),
+    ("30_water_sprite_baby", ["30_water_sprite_baby_raw.glb"], 1800, "y", 0.78, 0.0),
+    ("39_sanctuary_socket_curb", ["39_sanctuary_socket_curb_raw.glb"], 3400, "bend", 0.0, 0.0),
+    ("57_crown_pedestal", ["57_crown_pedestal_raw.glb"], 1000, "y", 1.45, 0.0),
+    ("58_golden_sprite_crown", ["58_golden_sprite_crown_raw.glb"], 900, "max_xz", 0.28, 0.0),
 ]
 
 
@@ -89,12 +101,10 @@ def configure_cycles_metal():
     return scene
 
 
-def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len, rot_y_deg=0.0, tex_size=1024):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = configure_cycles_metal()
-
+def load_raw(in_glb, rot_y_deg):
+    """The whole Tripo model as one object, already turned."""
     bpy.ops.import_scene.gltf(filepath=in_glb)
-    meshes = [o for o in scene.objects if o.type == "MESH"]
+    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not meshes:
         raise RuntimeError(f"No mesh objects found in {in_glb}")
     bpy.context.view_layer.update()
@@ -112,19 +122,20 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
     if abs(rot_y_deg) > 1e-3:
         high.rotation_euler = (0.0, 0.0, math.radians(rot_y_deg))
         bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+    return high
 
-    pts = [high.matrix_world @ Vector(v) for v in high.bound_box]
-    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
-    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+
+def settle(high, target_axis, target_len):
+    """Scales the model to metres and stands it on the origin, the middle of its base there."""
+    pts = points_of(high)
+    mn, mx = pts.min(axis=0), pts.max(axis=0)
     sz = mx - mn
-    axis_map = {"x": sz.x, "y": sz.z, "z": sz.y, "max_xz": max(sz.x, sz.y), "max": max(sz.x, sz.y, sz.z)}
+    axis_map = {"x": sz[0], "y": sz[2], "z": sz[1], "max_xz": max(sz[0], sz[1]), "max": max(sz)}
     scale = target_len / max(axis_map[target_axis], 1e-5)
+    move_points(high, (pts - [(mn[0] + mx[0]) * 0.5, (mn[1] + mx[1]) * 0.5, mn[2]]) * scale)
 
-    cx, cy, bz = (mn.x + mx.x) * 0.5, (mn.y + mx.y) * 0.5, mn.z
-    high.location = (-cx * scale, -cy * scale, -bz * scale)
-    high.scale = (scale, scale, scale)
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
+def make_matte(high):
     for slot in high.material_slots:
         mat = slot.material
         if not mat or not mat.node_tree:
@@ -138,12 +149,45 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
                             nt.links.remove(link)
                         node.inputs[inp_name].default_value = val
 
+
+def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len, rot_y_deg=0.0, tex_size=1024):
+    """Imports one Tripo model. Returns what came of it, one entry per part."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = configure_cycles_metal()
+    high = load_raw(in_glb, rot_y_deg)
+    if asset_id in BENDS:
+        BENDS[asset_id](high)
+    else:
+        settle(high, target_axis, target_len)
+    if asset_id in EYES:
+        draw_eyes(high, EYES[asset_id])
+    make_matte(high)
+    if asset_id not in SPLITS:
+        return [make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size)]
+    made = []
+    for part in SPLITS[asset_id](high):
+        at = seat(part["mesh"], part.get("middle"))
+        info = make_game_mesh(scene, part["id"], part["mesh"], out_dir, part["tris"], part.get("tex", tex_size))
+        made.append({**info, "at_m": [round(v, 4) for v in at]})
+    return made
+
+
+def show_only(scene, *shown):
+    """Nothing else is there while a texture is baked: other parts would throw their shade on it."""
+    for obj in scene.objects:
+        obj.hide_render = obj.hide_viewport = obj not in shown
+
+
+def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
+    """Reduces `high`, bakes its colours and nooks into one texture, and writes both files."""
+    pts = points_of(high)
+    diag = max(float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))), 0.5)
     low = high.copy()
     low.data = high.data.copy()
     low.name = asset_id
     scene.collection.objects.link(low)
+    show_only(scene, high, low)
 
-    diag = max((mx - mn).length * scale, 0.5)
     bm = bmesh.new()
     bm.from_mesh(low.data)
     # Weld exact UV-seam duplicate vertices only; preserve Tripo's outward face winding
@@ -158,11 +202,15 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
     bpy.context.view_layer.objects.active = low
 
     if welded_tris > target_tris:
+        # On a model of a few centimetres the modifier runs out of digits and stops early: it works on one metre.
+        size = float(np.ptp(points_of(low), axis=0).max())
+        move_points(low, points_of(low) / size)
         mod = low.modifiers.new("Decimate", "DECIMATE")
         mod.decimate_type = "COLLAPSE"
-        mod.ratio = max(0.001, min(1.0, target_tris / float(welded_tris)))
+        mod.ratio = max(0.0001, min(1.0, target_tris / float(welded_tris)))
         mod.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=mod.name)
+        move_points(low, points_of(low) * size)
 
     # Clean degenerate/loose geometry and ensure every connected mesh island has outward-facing normals
     low.data.validate(verbose=False)
@@ -237,8 +285,15 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
     bpy.ops.object.mode_set(mode="OBJECT")
     low.data.validate(verbose=False)
 
+    # The normals the raw model came with no longer fit its reduced shape, and would win over what is worked out here.
+    bpy.ops.mesh.customdata_custom_splitnormals_clear()
     low.data.polygons.foreach_set("use_smooth", [True] * len(low.data.polygons))
     low.data.update()
+    if asset_id in HEWN:
+        bpy.ops.object.shade_smooth_by_angle(angle=math.radians(48))
+        level = low.modifiers.new("Level", "WEIGHTED_NORMAL")
+        level.mode, level.weight, level.keep_sharp = "FACE_AREA", 50, True
+        bpy.ops.object.modifier_apply(modifier=level.name)
 
     # Pass 1: Pure-matte diffuse albedo bake (High -> Low)
     albedo_img = bpy.data.images.new(f"{asset_id}_albedo", width=tex_size, height=tex_size, alpha=False)
@@ -273,8 +328,7 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
     bpy.ops.object.bake(type="DIFFUSE")
 
     # Pass 2: Cycles raytraced AO on low-poly alone (hide HighPoly so it does not self-occlude!)
-    high.hide_render = True
-    high.hide_viewport = True
+    show_only(scene, low)
     ao_img = bpy.data.images.new(f"{asset_id}_ao", width=tex_size, height=tex_size, alpha=False)
     ao_img.colorspace_settings.name = "Non-Color"
     ao_n = nt.nodes.new("ShaderNodeTexImage")
@@ -289,6 +343,9 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
 
     alb_arr = np.array(albedo_img.pixels[:], dtype=np.float32).reshape((tex_size, tex_size, 4))
     ao_arr = np.array(ao_img.pixels[:], dtype=np.float32).reshape((tex_size, tex_size, 4))[:, :, 0]
+    if asset_id in WATERY:
+        baked = alb_arr[:, :, :3].any(axis=2)
+        alb_arr[baked, :3] = watery(alb_arr[baked, :3])
     rgba_arr = alb_arr.copy()
     rgba_arr[:, :, 3] = np.clip(ao_arr, 0.0, 1.0)
 
@@ -350,25 +407,32 @@ def main():
     ap.add_argument("--rot-y", type=float, default=0.0, help="Optional Y-up yaw rotation in degrees")
     ap.add_argument("--tex-size", type=int, default=1024, help="Baked RGBA texture size (default: 1024)")
     ap.add_argument("--batch-dir", help="Batch directory containing raw Chapter 1 Tripo GLBs")
+    ap.add_argument("--only", help="Numbers of the models to take from --batch-dir, e.g. 29,30 (default: all)")
     ap.add_argument("--out-dir", default=DEFAULT_PROPS_DIR, help="Output directory (default: assets/scene/props)")
     args = ap.parse_args(raw_args)
 
-    results = []
     if args.batch_dir:
+        only = args.only.split(",") if args.only else None
+        jobs = []
         for asset_id, candidates, tris, axis, length, rot_y in CH1_BATCH_SPECS:
-            src = next((os.path.join(args.batch_dir, c) for c in candidates if os.path.exists(os.path.join(args.batch_dir, c))), None)
-            if not src:
-                print(f"SKIP {asset_id}: not found in {args.batch_dir}", flush=True)
+            if only and asset_id.split("_")[0] not in only:
                 continue
-            info = process_one(asset_id, src, args.out_dir, tris, axis, length, rot_y, args.tex_size)
-            results.append(info)
-            print(f"IMPORTED {asset_id}: tris={info['tris']} bounds={info['bounds_m']} glb={info['glb_bytes']}B png={info['png_bytes']}B ao_mean={info['ao_mean']}", flush=True)
+            src = next((p for p in (os.path.join(args.batch_dir, c) for c in candidates) if os.path.exists(p)), None)
+            if src:
+                jobs.append((asset_id, src, args.out_dir, tris, axis, length, rot_y, args.tex_size))
+            else:
+                print(f"SKIP {asset_id}: not found in {args.batch_dir}", flush=True)
     elif args.id and args.input:
-        info = process_one(args.id, args.input, args.out_dir, args.tris, args.axis, args.size, args.rot_y, args.tex_size)
-        results.append(info)
-        print(f"IMPORTED {args.id}: tris={info['tris']} bounds={info['bounds_m']} glb={info['glb_bytes']}B png={info['png_bytes']}B ao_mean={info['ao_mean']}", flush=True)
+        jobs = [(args.id, args.input, args.out_dir, args.tris, args.axis, args.size, args.rot_y, args.tex_size)]
     else:
         ap.error("Specify either (--id AND --input) for single-prop import, or --batch-dir for batch import.")
+
+    results = []
+    for job in jobs:
+        for info in process_one(*job):
+            results.append(info)
+            at = f" at={info['at_m']}" if "at_m" in info else ""
+            print(f"IMPORTED {info['id']}: tris={info['tris']} bounds={info['bounds_m']}{at} glb={info['glb_bytes']}B png={info['png_bytes']}B ao_mean={info['ao_mean']}", flush=True)
 
     print("SUMMARY_JSON " + json.dumps(results), flush=True)
 

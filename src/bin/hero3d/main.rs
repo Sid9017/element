@@ -28,6 +28,7 @@ mod pace;
 #[cfg(target_os = "emscripten")]
 mod page;
 mod physics;
+mod pool;
 mod prompts;
 mod quality;
 #[allow(dead_code)]
@@ -153,6 +154,7 @@ fn draw(
             garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil);
             story.draw(hero, cam.target, use_tripo);
             water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
+            gouache.draw_living_water(cam.position, cam.target, hero, veil, hero.time);
             // Hero comes after the mist, so that it never veils him however close to the cut he stands.
             let misty = mist::draw(mist, veil);
             actor.draw(hero, env, cam.position, misty);
@@ -527,6 +529,16 @@ fn main() {
                         (shell.vx, shell.vz) = (12.9, -4.1);
                         shell.mode = encounters::BeetleMode::ShellSliding;
                     }
+                    // `pool:12`: by the sanctuary pool, with that many droplets on their way home
+                    pool if pool.starts_with("pool:") => {
+                        let home: usize = pool[5..].parse().expect("HERO_SHOT=pool:0 to pool:15 expected");
+                        hero.teleport_to(0.0, 2.8);
+                        for s in &mut story.encounters.sprites[..home] {
+                            s.rescued = true;
+                        }
+                        story.hud_droplet.sync_count(home);
+                        story.skip_opening(&hero);
+                    }
                     // `at:x,z` or `at:x,z,y`: any spot in the valley, for checking a lane or a prop
                     spot if spot.starts_with("at:") => {
                         let at: Vec<f32> = spot[3..].split(',').filter_map(|v| v.parse().ok()).collect();
@@ -542,6 +554,9 @@ fn main() {
                     }
                 }
             }
+            if std::env::var("HERO_CLOSE").as_deref() == Ok("1") {
+                (hero.close, hero.zoom) = (true, 1.0);
+            }
             // `HERO_FORM=water`: the form he takes in the first frame. `HERO_FORM=fire,ink`: and in frame 60 the next
             let forms: Vec<Form> = std::env::var("HERO_FORM").map_or_else(|_| vec![], |list| list.split(',').map(|form| match form {
                 "ink" => Form::Ink,
@@ -551,6 +566,13 @@ fn main() {
                 "stone" => Form::Earth,
                 _ => panic!("HERO_FORM=ink, water, wind, fire or stone expected, got {form}"),
             }).collect());
+            // `HERO_WALK="0,-1 2.4,-4.5! 0,2"`: he goes from spot to spot, `x,z` each, and jumps where a `!` stands
+            let mut way: std::collections::VecDeque<_> = std::env::var("HERO_WALK").map_or_else(|_| Default::default(), |way| {
+                way.split_whitespace().map(|spot| {
+                    let (x, z) = spot.trim_end_matches('!').split_once(',').expect("HERO_WALK=x,z x,z! ... expected");
+                    ((x.parse::<f32>().expect("a number"), z.parse::<f32>().expect("a number")), spot.ends_with('!'))
+                }).collect()
+            });
             let mut veil = gouache::Veil::default();
             let sequence = path.contains("{frame}");
             for i in 0..=frame {
@@ -558,12 +580,22 @@ fn main() {
                     hero.switch_form(form, false);
                 }
                 let raw = replay.map_or_else(Default::default, |f| f(i));
-                let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
-                let action = if story.is_input_locked() {
+                let mut any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
+                let mut action = if story.is_input_locked() {
                     Default::default()
                 } else {
                     align_input(raw)
                 };
+                if let Some(&((x, z), jumps)) = way.front().filter(|_| !story.is_input_locked()) {
+                    let (dx, dz) = (x - hero.x, z - hero.z);
+                    let d = dx.hypot(dz).max(1e-3);
+                    let there = d < 0.25;
+                    any_move = true;
+                    action = ActionInput { move_x: dx / d, move_y: dz / d, jump_pressed: there && jumps, ..Default::default() };
+                    if there {
+                        way.pop_front();
+                    }
+                }
                 go_on(1. / 60., &mut hero, &mut env, &story, action, |_| {});
                 story.step(1. / 60., &mut hero, &mut env, any_move, None, &mut |_| {});
                 prompts.follow(&hero, &story, &controls, 1. / 60.);

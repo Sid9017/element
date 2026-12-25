@@ -2,7 +2,7 @@
 //! 1. Physical materials (density, concentration/viscosity, gravity scale, restitution, friction,
 //!    air drag, water buoyancy, and Zelda-style elemental chemistry flags);
 //! 2. Collision layers & response rules;
-//! 3. Complete 28-asset Tripo GLB physics registry + grounding anchor profiles;
+//! 3. Complete physics registry of all Tripo models and their moving parts + grounding anchor profiles;
 //! 4. Automatic static layout grounding & solid-solid depenetration (auto-detect & auto-fix
 //!    floating tree roots, floating props, and interpenetration/clipping);
 //! 5. Unified runtime solid collider table & circle depenetration for Hero and dynamic bodies;
@@ -13,9 +13,11 @@
 //! Full agent-readable specification: `docs/WPE.md`.
 
 use super::{
+    pool::{BODY_AT, MOTHER_DRAFT},
     scene::{
-        corridor_clearance, scene, standing_stone_pos, terrain, water_level_at, Rng, LAMP_BASE, POST, POST_BASE,
-        WORLD_MAX_X, WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z,
+        corridor_clearance, sanctuary_crown_pillar_pos, scene, smooth, terrain, water_level_at, Rng, CURB_HALF_WIDTH, CURB_RADIUS,
+        CURB_SEGMENTS, CURB_TOP_Y, LAMP_BASE, POST, POST_BASE, SANCTUARY_POOL, WORLD_MAX_X, WORLD_MAX_Z, WORLD_MIN_X,
+        WORLD_MIN_Z,
     },
     world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, SIGHT_RISE},
 };
@@ -350,7 +352,7 @@ pub fn material_for_visual_id(id: &str) -> Option<WpeMaterialId> {
 }
 
 // ============================================================================
-// 3. Collision Layers, Grounding Rules & 28-Prop Physics Registry
+// 3. Collision Layers, Grounding Rules & Prop Physics Registry
 // ============================================================================
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,9 +424,28 @@ pub enum PropKind {
     SeesawLog = 25,
     Waterwheel = 26,
     ResonantStone = 27,
+    /// The Water Spirit Mother comes in three parts, each of which moves on its own.
+    MotherBody = 28,
+    MotherSkirt = 29,
+    MotherRing = 30,
+    WaterSprite = 31,
+    SocketCurb = 32,
+    CrownPedestal = 33,
+    /// The blossom on the pedestal, which turns to gold.
+    PedestalBlossom = 34,
+    SpriteCrown = 35,
 }
 
-pub const PROP_COUNT: usize = 28;
+/// 33 Tripo models; two of them are taken apart into several files.
+pub const PROP_COUNT: usize = 36;
+
+impl PropKind {
+    /// Leaves its place or never holds still, so that its shadow must not be painted onto the ground for good.
+    pub fn moves(self) -> bool {
+        use PropKind::*;
+        matches!(self, VineRaft | SeesawLog | RollingBoulder | MotherBody | MotherSkirt | MotherRing | WaterSprite | SpriteCrown)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 #[allow(dead_code)]
@@ -767,6 +788,94 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         solid_radius: 0.30,
         solid_height: 0.21,
     },
+    PropPhysicsSpec {
+        kind: PropKind::MotherBody,
+        catalog_id: "tripo_29_water_spirit_mother",
+        glb: "29_water_spirit_mother.glb",
+        bounds_m: [2.07, 3.65, 2.05],
+        material: WpeMaterialId::SpringWater,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::WaterFloating { draft: MOTHER_DRAFT - BODY_AT[1] },
+        solid_radius: 0.0, // Skirt and body stop Hero at different heights (`extract_runtime_solids`)
+        solid_height: 3.45,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::MotherSkirt,
+        catalog_id: "tripo_29_water_spirit_mother_skirt",
+        glb: "29_water_spirit_mother_skirt.glb",
+        bounds_m: [3.06, 0.84, 3.05],
+        material: WpeMaterialId::SpringWater,
+        layer: CollisionLayer::WaterSurface,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::MotherRing,
+        catalog_id: "tripo_29_water_spirit_mother_ring",
+        glb: "29_water_spirit_mother_ring.glb",
+        bounds_m: [1.38, 0.16, 1.37],
+        material: WpeMaterialId::SpringWater,
+        layer: CollisionLayer::WaterSurface,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::WaterSprite,
+        catalog_id: "tripo_30_water_sprite",
+        glb: "30_water_sprite_baby.glb",
+        bounds_m: [0.44, 0.78, 0.43],
+        material: WpeMaterialId::SpringWater,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SocketCurb,
+        catalog_id: "tripo_39_socket_curb",
+        glb: "39_sanctuary_socket_curb.glb",
+        bounds_m: [1.45, 0.92, 5.25],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.55, embed: 0.12 },
+        solid_radius: 0.0, // A piece of the ring (`SolidShape::Arc`)
+        solid_height: 0.88,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::CrownPedestal,
+        catalog_id: "tripo_57_crown_pedestal",
+        glb: "57_crown_pedestal.glb",
+        bounds_m: [0.65, 1.22, 0.65],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.34, embed: 0.10 },
+        solid_radius: 0.30,
+        solid_height: 1.45,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::PedestalBlossom,
+        catalog_id: "tripo_57_crown_pedestal_blossom",
+        glb: "57_crown_pedestal_blossom.glb",
+        bounds_m: [0.78, 0.24, 0.79],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SpriteCrown,
+        catalog_id: "tripo_58_golden_sprite_crown",
+        glb: "58_golden_sprite_crown.glb",
+        bounds_m: [0.28, 0.10, 0.24],
+        material: WpeMaterialId::SoftFoliage,
+        layer: CollisionLayer::SoftFoliage,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
 ];
 
 pub fn prop_spec(kind: PropKind) -> &'static PropPhysicsSpec {
@@ -825,7 +934,19 @@ pub enum SolidShape {
     Cylinder { radius: f32 },
     /// Oriented bounding box centered at `(x, z)` rotated by `yaw` (radians around +Y).
     Obb { hx: f32, hz: f32, yaw: f32 },
+    /// A piece of a closed ring of that radius: `(x, z)` is its middle, and turned by `yaw` its +x points away from
+    /// the centre. It pushes only towards the centre or away from it, never along the ring, where its neighbour
+    /// begins; so nothing catches on the joints. From outside, bodies get onto it by themselves where the ground is
+    /// less than `CURB_CLIMB` below its top.
+    Arc { radius: f32, half_width: f32, half_angle: f32, yaw: f32 },
 }
+
+/// The highest edge of a curb that a walking or rolling body gets over without a jump.
+pub const CURB_CLIMB: f32 = 0.30;
+/// It begins to rise that far before the edge, which is a little before its side touches the stone.
+const CURB_RAMP: f32 = 0.50;
+/// How far its middle may lean out over the inner edge.
+const CURB_LEAN: f32 = 0.08;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SolidCollider {
@@ -848,7 +969,21 @@ impl SolidCollider {
         match self.shape {
             SolidShape::Cylinder { radius } => radius,
             SolidShape::Obb { hx, hz, .. } => hx.hypot(hz),
+            SolidShape::Arc { radius, half_width, half_angle, .. } => radius * half_angle.sin() + half_width,
         }
+    }
+
+    /// For a piece of a ring: the direction from the centre of the ring to `(px, pz)` and how far beyond the middle
+    /// of its band that lies. `None` for other shapes, and where another piece is in charge.
+    fn across_arc(&self, px: f32, pz: f32) -> Option<((f32, f32), f32)> {
+        let SolidShape::Arc { radius, half_angle, yaw, .. } = self.shape else { return None };
+        let (ox, oz) = rotate_y(1.0, 0.0, yaw);
+        let (dx, dz) = (px - (self.x - ox * radius), pz - (self.z - oz * radius));
+        let d = dx.hypot(dz);
+        let (nx, nz) = if d > 1e-4 { (dx / d, dz / d) } else { (ox, oz) };
+        let along = (nx * oz - nz * ox).atan2(nx * ox + nz * oz);
+        // A hair wider than it is, so that no gap opens between two pieces.
+        (along.abs() <= half_angle + 1e-4).then_some(((nx, nz), d - radius))
     }
 
     /// True if `(px, pz)` lies horizontally inside the collider's footprint (with optional margin).
@@ -858,6 +993,9 @@ impl SolidCollider {
             SolidShape::Obb { hx, hz, yaw } => {
                 let (lx, lz) = rotate_y(px - self.x, pz - self.z, -yaw);
                 lx.abs() <= hx + margin && lz.abs() <= hz + margin
+            }
+            SolidShape::Arc { half_width, .. } => {
+                self.across_arc(px, pz).is_some_and(|(_, off)| off.abs() <= half_width + margin)
             }
         }
     }
@@ -873,7 +1011,25 @@ impl SolidCollider {
                 let qz = lz.abs() - hz;
                 qx.max(0.0).hypot(qz.max(0.0)) + qx.max(qz).min(0.0)
             }
+            SolidShape::Arc { half_width, .. } => {
+                self.across_arc(px, pz).map_or(f32::INFINITY, |(_, off)| off.abs() - half_width)
+            }
         }
+    }
+
+    /// Height of its walkable top under a body that comes to `(px, pz)` with its sole at `foot_y`. `None` where the
+    /// body is beside it, or too low to get onto it.
+    fn deck_at(&self, px: f32, pz: f32, foot_y: f32) -> Option<f32> {
+        if let SolidShape::Arc { half_width, .. } = self.shape {
+            let (_, off) = self.across_arc(px, pz)?;
+            if foot_y < self.top_y - CURB_CLIMB || off < -half_width - CURB_LEAN || off >= half_width + CURB_RAMP {
+                return None;
+            }
+            let ground = terrain(px, pz);
+            return Some(ground + (self.top_y - ground).max(0.0) * (1.0 - smooth(0.0, CURB_RAMP, off - half_width)));
+        }
+        let margin = if self.step_up { 0.14 } else { 0.06 };
+        (self.contains_xz(px, pz, margin) && (self.step_up || foot_y >= self.top_y - 0.26)).then_some(self.top_y)
     }
 }
 
@@ -1300,6 +1456,37 @@ fn extract_runtime_solids(placements: &[PropPlacement]) -> Vec<SolidCollider> {
                     });
                 }
             }
+            PropKind::SocketCurb => solids.push(SolidCollider {
+                x: p.x,
+                z: p.z,
+                base_y: p.y,
+                top_y: CURB_TOP_Y,
+                shape: SolidShape::Arc {
+                    radius: CURB_RADIUS,
+                    half_width: CURB_HALF_WIDTH,
+                    half_angle: std::f32::consts::PI / CURB_SEGMENTS as f32,
+                    yaw,
+                },
+                walkable_top: true,
+                step_up: false,
+                material: spec.material,
+            }),
+            // Whoever wades up to her stops at the hem of her skirt, and can hop onto it; above it her belly holds him
+            // off. She stays inside this while she breathes and when she has risen.
+            PropKind::MotherBody => {
+                for (radius, height, walkable_top) in [(1.42, 0.80, true), (1.00, 4.0, false)] {
+                    solids.push(SolidCollider {
+                        x: p.x,
+                        z: p.z,
+                        base_y: p.y,
+                        top_y: p.y - BODY_AT[1] + height,
+                        shape: SolidShape::Cylinder { radius },
+                        walkable_top,
+                        step_up: false,
+                        material: spec.material,
+                    });
+                }
+            }
             _ if spec.layer == CollisionLayer::SolidStatic => {
                 let r = placement_solid_radius(p);
                 if r > 0.0 {
@@ -1385,20 +1572,34 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         }
     }
 
-    // 3. Central Sanctuary Pool 7 Standing Monolith Rim Markers + Lush Framing Trees
-    for i in 0..7 {
-        let (sx, sz) = standing_stone_pos(i);
-        let sy = terrain(sx, sz);
+    // 3. Sanctuary pool: the mother in its middle, three pedestals behind it with a flagstone before each, and
+    //    framing trees. The curb round it stands at the end of the list.
+    push(
+        PropKind::MotherBody,
+        [SANCTUARY_POOL.0, 0.0, SANCTUARY_POOL.1],
+        [0.0; 3],
+        [1.0; 3],
+        [1.0; 3],
+        0.0,
+        3.0,
+        true,
+    );
+    for i in 0..3 {
+        let (px, pz) = sanctuary_crown_pillar_pos(i);
+        let out = (px - SANCTUARY_POOL.0, pz - SANCTUARY_POOL.1);
+        let d = out.0.hypot(out.1);
         push(
-            PropKind::Flagstone,
-            [sx, sy - 0.02, sz],
-            [0.0, i as f32 * 0.9, 0.0],
-            [0.92, 0.85, 0.92],
-            [1.0, 1.0, 1.0],
+            PropKind::CrownPedestal,
+            [px, terrain(px, pz) - 0.10, pz],
+            [0.0, i as f32 * TAU / 5.0, 0.0],
+            [1.0; 3],
+            [1.0; 3],
             0.0,
-            1.6,
+            1.2,
             true,
         );
+        let (fx, fz) = (px - out.0 / d * 0.98, pz - out.1 / d * 0.98);
+        push(PropKind::Flagstone, [fx, terrain(fx, fz) - 0.02, fz], [0.0; 3], [0.80, 0.85, 0.80], [1.0; 3], 0.0, 1.6, true);
     }
     for &(tx, tz, sc) in &[
         (-15.5, -10.5, 1.25),
@@ -1674,6 +1875,23 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         stone(PropKind::MossyBoulder, 0.24, 1.16, 1.24, s.h / 2.35, 0.24);
     }
 
+    // The curb round the sanctuary pool: six pieces of one ring, all at the same height, sockets every 30 degrees.
+    for k in 0..CURB_SEGMENTS {
+        let a = (k as f32 + 0.25) * TAU / CURB_SEGMENTS as f32;
+        list.push(PropPlacement {
+            kind: PropKind::SocketCurb,
+            x: SANCTUARY_POOL.0 + a.cos() * CURB_RADIUS,
+            y: CURB_TOP_Y - prop_spec(PropKind::SocketCurb).solid_height,
+            z: SANCTUARY_POOL.1 + a.sin() * CURB_RADIUS,
+            rot: [0.0, -a, 0.0],
+            scale: [1.0; 3],
+            tint: [1.0; 3],
+            moss: 0.0,
+            cull_radius: 3.0,
+            pinned: true,
+        });
+    }
+
     // Everything that is not a landmark steps aside for the lanes.
     for p in &mut list {
         let Some((foot, crown)) = room_beside_lanes(p) else { continue };
@@ -1907,28 +2125,16 @@ pub fn ch1_layout() -> &'static ResolvedLayout {
 }
 
 /// Walkable upper deck height from WPE static solids (EarthCliff grassy top, VineRaft, SoilTile,
-/// HollowTrough, MossVines, MossyBoulder) when `foot_y` clears the step lip (`>= top_y - 0.26`) or
-/// the deck is a low step-up pad (`top_y - terrain <= 0.34`).
+/// HollowTrough, MossVines, MossyBoulder, the curb of the pool) when `foot_y` clears the step lip (`>= top_y - 0.26`)
+/// or the deck is a low step-up pad (`top_y - terrain <= 0.34`).
 pub fn static_deck_floor(x: f32, z: f32, foot_y: f32) -> Option<f32> {
-    let mut best: Option<f32> = None;
-    for c in &ch1_layout().solids {
-        if !c.walkable_top {
-            continue;
-        }
-        let margin = if c.step_up { 0.14 } else { 0.06 };
-        if !c.contains_xz(x, z, margin) {
-            continue;
-        }
-        if c.step_up || foot_y >= c.top_y - 0.26 {
-            best = Some(best.map_or(c.top_y, |cur| cur.max(c.top_y)));
-        }
-    }
-    best
+    let decks = ch1_layout().solids.iter().filter(|c| c.walkable_top);
+    decks.filter_map(|c| c.deck_at(x, z, foot_y)).reduce(f32::max)
 }
 
-/// Resolve horizontal circular penetration against all WPE static solids (cylinders AND rotated OBBs:
+/// Resolve horizontal circular penetration against all WPE static solids (cylinders, rotated OBBs and pieces of a ring:
 /// EarthCliff, MossVines, HollowTrough, trees, boulders, monoliths, chimes, grotto walls, wet fissure,
-/// waterwheel). When `restitution > 0`, reflects velocity elastically!
+/// waterwheel, the pool's curb, mother and pedestals). When `restitution > 0`, reflects velocity elastically!
 pub fn depenetrate_against_solids(
     x: &mut f32,
     z: &mut f32,
@@ -1941,6 +2147,13 @@ pub fn depenetrate_against_solids(
     include_lamps_and_gate: bool,
 ) -> bool {
     let mut hit = false;
+    let bounce = |vx: &mut f32, vz: &mut f32, nx: f32, nz: f32, e: f32| {
+        let vn = *vx * nx + *vz * nz;
+        if vn < 0.0 {
+            *vx -= (1.0 + e) * vn * nx;
+            *vz -= (1.0 + e) * vn * nz;
+        }
+    };
     let resolve_circle = |x: &mut f32, z: &mut f32, vx: &mut f32, vz: &mut f32, cx: f32, cz: f32, cr: f32, e: f32| -> bool {
         let dx = *x - cx;
         let dz = *z - cz;
@@ -1952,12 +2165,7 @@ pub fn depenetrate_against_solids(
         let (nx, nz) = if d > 0.00005 { (dx / d, dz / d) } else { (0.0, 1.0) };
         *x = cx + nx * min_d;
         *z = cz + nz * min_d;
-        let vn = *vx * nx + *vz * nz;
-        if vn < 0.0 {
-            let factor = 1.0 + e;
-            *vx -= factor * vn * nx;
-            *vz -= factor * vn * nz;
-        }
+        bounce(vx, vz, nx, nz, e);
         true
     };
 
@@ -1991,12 +2199,26 @@ pub fn depenetrate_against_solids(
         let (nx, nz) = rotate_y(nlx, nlz, yaw);
         *x = cx + wx;
         *z = cz + wz;
-        let vn = *vx * nx + *vz * nz;
-        if vn < 0.0 {
-            let factor = 1.0 + e;
-            *vx -= factor * vn * nx;
-            *vz -= factor * vn * nz;
+        bounce(vx, vz, nx, nz, e);
+        true
+    };
+
+    let resolve_arc = |x: &mut f32, z: &mut f32, vx: &mut f32, vz: &mut f32, c: &SolidCollider, half_width: f32, e: f32| -> bool {
+        let Some(((nx, nz), off)) = c.across_arc(*x, *z) else { return false };
+        let side = if off < 0.0 { -1.0 } else { 1.0 };
+        let below = c.top_y - foot_y;
+        if side > 0.0 && below <= CURB_CLIMB {
+            return false; // `deck_at` lifts it onto the curb.
         }
+        // A ball beside an edge: the farther it has sunk below it, the more room it needs.
+        let room = if below < radius { (radius * radius - (radius - below).powi(2)).sqrt() } else { radius };
+        let push = half_width + room - off.abs();
+        if push <= 0.0 {
+            return false;
+        }
+        *x += nx * side * push;
+        *z += nz * side * push;
+        bounce(vx, vz, nx * side, nz * side, e);
         true
     };
 
@@ -2006,7 +2228,11 @@ pub fn depenetrate_against_solids(
             continue;
         }
         // If entity clears the walkable top lip, don't push it off sideways!
-        let top_clearance = if c.walkable_top { 0.22 } else { 0.05 };
+        let top_clearance = match c.shape {
+            SolidShape::Arc { .. } => 0.0,
+            _ if c.walkable_top => 0.22,
+            _ => 0.05,
+        };
         if foot_y + body_h <= c.base_y + 0.06 || foot_y >= c.top_y - top_clearance {
             continue;
         }
@@ -2018,6 +2244,7 @@ pub fn depenetrate_against_solids(
         let collided = match c.shape {
             SolidShape::Cylinder { radius: cr } => resolve_circle(x, z, vx, vz, c.x, c.z, cr, surface_e),
             SolidShape::Obb { hx, hz, yaw } => resolve_obb(x, z, vx, vz, c.x, c.z, hx, hz, yaw, surface_e),
+            SolidShape::Arc { half_width, .. } => resolve_arc(x, z, vx, vz, c, half_width, surface_e),
         };
         if collided {
             hit = true;
@@ -2522,12 +2749,12 @@ mod tests {
     use crate::save::Save;
     use crate::sim::{Form, Hero};
     use crate::story::Story;
-    use crate::scene::{RING_CENTER, SANCTUARY_POOL};
+    use crate::scene::RING_CENTER;
     use crate::world_spec::{world_spec, SPRITE_GOAL, SPRITE_TOTAL};
     use std::path::Path;
 
     #[test]
-    fn all_28_tripo_props_have_valid_wpe_specs_and_match_catalog() {
+    fn every_tripo_prop_has_a_valid_wpe_spec_and_matches_the_catalog() {
         assert_eq!(PROP_PHYSICS.len(), PROP_COUNT);
         for (i, spec) in PROP_PHYSICS.iter().enumerate() {
             assert_eq!(spec.kind as usize, i, "PROP_PHYSICS index mismatch for {:?}", spec.kind);

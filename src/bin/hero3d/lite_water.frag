@@ -20,7 +20,7 @@ void main() {
     if (edge < 0.0) {
         discard; // past the shoreline
     }
-    HALF vec3 color = creekTone(depth, world.y) + creekLight(noise(drift.xy + vec2(ripple * 0.55, 0.0)));
+    HALF vec3 color = creekTone(depth, world.y - wave) + creekLight(noise(drift.xy + vec2(ripple * 0.55, 0.0)));
     HALF float dim = 1.0 - dot(shade.xy, shade.xy);
     if (dim > 0.0) {
         color *= 1.0 - vec3(0.58, 0.46, 0.32) * (dim * (2.0 - dim) * shade.z);

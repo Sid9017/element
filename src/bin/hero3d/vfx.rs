@@ -11,11 +11,13 @@ use super::{
     encounters::{Burst, BurstKind, Streak, CHIME_WINDOW, MUSIC_SPRITE_DEPTH},
     gpu::{flush, grain, Material},
     physics::Environment,
+    pool,
     prompts::Act,
     quality,
-    scene::{smooth, terrain, SANCTUARY_POOL},
+    scene::{smooth, terrain, SANCTUARY_POOL, WATER_LEVEL},
     sim::Hero,
     story::Story,
+    view::{CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z},
     world_spec::world_spec,
 };
 use raylib_sys::{self as rl, Color, Vector3 as V};
@@ -320,6 +322,69 @@ pub fn emit_ch1_vfx(
                 color: Color::new(146, 240, 255, (118.0 * (0.55 + 0.45 * mother_glow)) as u8),
                 seed: 60.0 + wi as f32 * 4.3,
                 scroll_speed: 0.62,
+                additive: false,
+            });
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2b. The sanctuary pool: a glow over every seat that is taken, and rings on the water where droplets come down
+    // -------------------------------------------------------------------------
+    if in_range(SANCTUARY_POOL.0, SANCTUARY_POOL.1) {
+        let enc = &story.encounters;
+        // Held towards the camera, so that the stone around a light does not cut it off
+        let ahead = V::new(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
+        let glow = |at: V, radius: f32, (r, g, b): (u8, u8, u8), alpha: f32, seed: f32| VfxBillboard {
+            pos: at + ahead * (radius * 1.3),
+            radius,
+            color: Color::new(r, g, b, alpha as u8),
+            kind: VFX_KIND_HEARTH_GLOW,
+            seed,
+            rot: 0.0,
+            additive: false,
+        };
+        for (i, lit) in enc.seats().into_iter().enumerate().filter(|&(_, lit)| lit > 0.0) {
+            let breath = 0.88 + 0.12 * (t * 1.6 + i as f32 * 1.3).sin();
+            out.push_billboard(glow(pool::socket(i).0, 0.46, (92, 226, 255), 96.0 * lit * breath, 210.0 + i as f32 * 2.3));
+        }
+        for (i, lit) in enc.golden_seats().into_iter().enumerate().filter(|&(_, lit)| lit > 0.0) {
+            let breath = 0.88 + 0.12 * (t * 1.4 + i as f32 * 1.9).sin();
+            let at = pool::blossom(i) + V::new(0.0, 0.18, 0.0);
+            out.push_billboard(VfxBillboard {
+                additive: true,
+                ..glow(at, 0.68, (255, 196, 84), 116.0 * lit * breath, 250.0 + i as f32 * 3.1)
+            });
+            for k in 0..4 {
+                let seed = 262.0 + i as f32 * 11.7 + k as f32 * 2.9;
+                let u = (t * 0.24 + hash1(seed)).fract();
+                let (s, c) = (k as f32 * TAU / 4.0 + t * 0.4 + u).sin_cos();
+                out.push_billboard(VfxBillboard {
+                    pos: at + V::new(c * (0.20 + 0.16 * u), 0.05 + 0.75 * u, s * (0.20 + 0.16 * u)),
+                    radius: 0.045 + 0.02 * hash1(seed + 1.1),
+                    color: Color::new(255, 214, 96, (215.0 * lit * smooth(0.0, 0.18, u) * (1.0 - smooth(0.6, 1.0, u))) as u8),
+                    kind: VFX_KIND_GOLD_LEAF,
+                    seed,
+                    rot: t * 1.5 + seed,
+                    additive: false,
+                });
+            }
+        }
+        let corners = if quality::lite() { 14 } else { 24 };
+        for (i, s) in enc.sprites.iter().enumerate().filter(|(_, s)| s.rescued) {
+            let v = s.hop_phase.rem_euclid(1.0);
+            let [x, z, out_of_water] = s.landed;
+            let radius = 0.30 + 0.66 * (1.0 - (1.0 - v) * (1.0 - v));
+            out.push_ribbon(VfxRibbon {
+                points: (0..=corners)
+                    .map(|k| {
+                        // Open in front, where it swims
+                        let (s, c) = (s.yaw + k as f32 * TAU / corners as f32).sin_cos();
+                        (V::new(x + c * radius, WATER_LEVEL + 0.05, z + s * radius), 0.035 + 0.045 * v)
+                    })
+                    .collect(),
+                color: Color::new(214, 250, 255, (150.0 * out_of_water * smooth(0.0, 0.10, v) * (1.0 - v)) as u8),
+                seed: 280.0 + i as f32 * 1.7,
+                scroll_speed: 0.3,
                 additive: false,
             });
         }
