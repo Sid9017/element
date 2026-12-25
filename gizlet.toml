@@ -30,25 +30,34 @@ zh-CN = "store/about.zh-CN.md"
 [descriptions]
 zh-CN = "操控可形变的 3D 流体主角漫游山谷，在原初黑质与水、风、火、土形态间丝滑切换，全程无文字解开机关唤醒春水。"
 
+# Pictures and props, once for all systems. The page in the browser has smaller ones of its own.
+[[assets]]
+name = "art"
+mount = "assets"
+
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
 tier = "lite"
 entry = "bin/element"
+assets = ["art"]
 
 [[packages]]
 target = "aarch64-apple-darwin"
 tier = "full"
 entry = "bin/element"
+assets = ["art"]
 
 [[packages]]
 target = "x86_64-apple-darwin"
 tier = "full"
 entry = "bin/element"
+assets = ["art"]
 
 [[packages]]
 target = "x86_64-pc-windows-msvc"
 tier = "full"
 entry = "bin/element.exe"
+assets = ["art"]
 
 [[packages]]
 target = "wasm32-unknown-emscripten"

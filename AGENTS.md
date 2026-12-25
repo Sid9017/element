@@ -9,7 +9,7 @@ Rules for coding agents working in `Sid9017/element`. See [README.md](README.md)
   - `./scripts/dev.sh run` — run 3D Elements (`element` binary)
   - `./scripts/dev.sh build` — release build with `--locked`
   - `./scripts/dev.sh test` — run headless physics, morph, and story tests (no display required)
-  - `./scripts/dev.sh package [TARGET...]` — package `.gzl` for Gizlet OS (`aarch64-unknown-linux-gnu`), macOS, Windows, or Web
+  - `./scripts/dev.sh package [TARGET...]` — package `.gzl` for Gizlet OS (`aarch64-unknown-linux-gnu`), macOS, Windows, or Web, and with every native one the art they share as `.gzla` (`package art` makes only that)
   - `./scripts/dev.sh web` — build `dist/web/` for gizlet.io browser play
   - `./scripts/dev.sh shots` — regenerate `store/` cover and 4:3 screenshots
 
