@@ -18,6 +18,9 @@ const STEP: f32 = 1. / 60.;
 /// The window follows Hero in steps of this many metres.
 pub const SNAP: f32 = 1.0;
 
+/// How strongly water that Hero has pushed down finds back to its level: a pool he swims in for long would run dry.
+const REFILL: f32 = 6.0;
+
 /// Farther than the root of this from Hero nothing he does reaches a cell.
 const NEAR: f32 = 3.2;
 
@@ -494,7 +497,7 @@ impl Environment {
             }
             let (c, site) = (&self.cells[i], &self.sites[i]);
             let lap = if count > 0. { sum / count - c.height } else { 0. };
-            let mut v = (c.vertical + lap * 46. * STEP) * self.damping[i];
+            let mut v = (c.vertical + (lap * 46. - c.height * REFILL) * STEP) * self.damping[i];
             if site.water_tier == stir.tier && stir.immersion > 0.01 {
                 if let Some(off) = self.off(i, stir) {
                     let ring = 1. - smooth(0.12, stir.radius + 0.35, off[0].hypot(off[1]));
@@ -594,7 +597,7 @@ mod tests {
             if site.water_tier > 0 {
                 let kin: Vec<f32> = neighbors.iter().filter(|&&n| env.sites[n].water_tier == site.water_tier).map(|&n| env.cells[n].height).collect();
                 let lap = if kin.is_empty() { 0. } else { kin.iter().sum::<f32>() / kin.len() as f32 - c.height };
-                let mut v = (c.vertical + lap * 46. * STEP) * damping;
+                let mut v = (c.vertical + (lap * 46. - c.height * REFILL) * STEP) * damping;
                 if near && site.water_tier == stir.tier && stir.immersion > 0.01 {
                     let ring = 1. - smooth(0.12, stir.radius + 0.35, d);
                     v -= (stir.speed[0].hypot(stir.speed[1]) * 0.42 + stir.splash * 2.8) * ring * stir.immersion * STEP * 5.2;
@@ -716,5 +719,31 @@ mod tests {
         assert!(env.samples[middle][1] > 0, "it is wet there");
         let (low, high) = ([x - 0.1, z - 0.1], [x + 0.1, z + 0.1]);
         assert!(!env.marks(low, high), "but that is no mark");
+    }
+
+    #[test]
+    fn a_pool_keeps_its_level_however_long_hero_swims_in_it() {
+        let (middle, r, speed) = (super::super::scene::SANCTUARY_POOL, 2.9, 3.0);
+        let mut hero = Hero::new();
+        hero.weights = [1., 0., 0., 0.];
+        hero.teleport_to(middle.0 + r, middle.1);
+        let mut env = Environment::new();
+        env.maybe_recenter(hero.x, hero.z);
+        for tick in 0..60 * 16 {
+            let (s, c) = (tick as f32 * STEP * speed / r).sin_cos();
+            if tick < 60 * 12 {
+                (hero.x, hero.z, hero.vx, hero.vz) = (middle.0 + r * c, middle.1 + r * s, -speed * s, speed * c);
+            } else {
+                (hero.x, hero.z, hero.vx, hero.vz) = (middle.0, middle.1 + 10.0, 0., 0.);
+            }
+            env.maybe_recenter(hero.x, hero.z);
+            env.advance(STEP, &hero);
+            let pool: Vec<f32> = env.waters.iter().map(|&(i, _)| env.cells[i as usize].height).collect();
+            let mean = pool.iter().sum::<f32>() / pool.len() as f32;
+            assert!(pool.len() > 200 && mean.abs() < 0.03, "after {tick} steps it stands {mean} m off its level");
+            if tick == 60 * 16 - 1 {
+                assert!(pool.iter().all(|h| h.abs() < 0.01), "it calms down once he has left");
+            }
+        }
     }
 }
