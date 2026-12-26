@@ -71,8 +71,9 @@ vec3 veilAt(vec3 pos, float foot, vec3 cam) {
     return vec3(open * uVeilHero.w, mist, puff);
 }
 
+// The veil begins a little before the cut: laid over itself it hides the seam and the ink along the edge.
 bool veilCuts(float open) {
-    return (uVeilPass.y > 1.5) ? open <= 0.004 : (uVeilPass.y > 0.5 && open > 0.004);
+    return (uVeilPass.y > 1.5) ? open <= 0.004 : (uVeilPass.y > 0.5 && open > 0.03);
 }
 
 vec4 veilPaint(vec3 color, vec3 veil) {

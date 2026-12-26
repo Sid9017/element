@@ -126,17 +126,15 @@ def cut_off(obj, at, look):
     obj.data.update()
 
 
-def cut_round(obj, out, height, reach):
-    """Cuts `obj` along a curve round its axis that lies `out` metres from it, one value for each direction, where its
-    surface is within `reach` of `height`. Returns which vertices lie on the cut."""
+def cut_along(obj, past, near):
+    """Cuts `obj` along the line on its surface where `past` changes its sign, as far as `near` holds. Both name a value
+    for each of the points they are given. Returns which vertices lie on the cut."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=float(np.ptp(points_of(obj), axis=0).max()) * 1e-5)
     bm.to_mesh(obj.data)
     pts = points_of(obj).astype(np.float64)
-    turn, ways = np.arctan2(pts[:, 1], pts[:, 0]), np.arange(len(out)) / len(out) * math.tau
-    past = np.hypot(pts[:, 0], pts[:, 1]) - np.interp(turn, ways, out, period=math.tau)
-    near = np.abs(pts[:, 2] - np.interp(turn, ways, height, period=math.tau)) < reach
+    past, near = past(pts), near(pts)
     ends = np.empty(len(obj.data.edges) * 2, dtype=np.int32)
     obj.data.edges.foreach_get("vertices", ends)
     ends = ends.reshape(-1, 2)
@@ -159,11 +157,26 @@ def cut_round(obj, out, height, reach):
     return cut
 
 
+def cut_round(obj, out, height, reach):
+    """Cuts `obj` along a curve round its axis that lies `out` metres from it, one value for each direction, where its
+    surface is within `reach` of `height`. Returns which vertices lie on the cut."""
+    ways = np.arange(len(out)) / len(out) * math.tau
+    there = lambda pts, ring: np.interp(np.arctan2(pts[:, 1], pts[:, 0]), ways, ring, period=math.tau)
+    return cut_along(obj, lambda pts: np.hypot(pts[:, 0], pts[:, 1]) - there(pts, out),
+                     lambda pts: np.abs(pts[:, 2] - there(pts, height)) < reach)
+
+
+def piece_at(obj, piece, spot):
+    """The faces of the piece that comes closest to `spot`."""
+    return piece == piece[np.argmin(((middles_of(obj) - spot) ** 2).sum(axis=1))]
+
+
 def close(bm, rim, inwards, tip):
     """Closes the opening that the corners `rim` run round, ring by ring, and takes the colour of its edge along.
     `inwards` names for a point of the edge those that follow on the way to `tip`."""
     layer = bm.loops.layers.uv.active
-    rows = {corner.vert: [corner.vert, *(bm.verts.new(at) for at in inwards(corner.vert.co))] for corner in rim}
+    edge = {vert for corner in rim for vert in corner.edge.verts}
+    rows = {vert: [vert, *(bm.verts.new(at) for at in inwards(vert.co))] for vert in edge}
     tip = bm.verts.new(tip)
     for corner in rim:
         past = corner.link_loop_next
@@ -191,6 +204,70 @@ def run_on(obj, profile):
     obj.data.update()
 
 
+def shut(obj, tip=(0.0, 0.0, 0.0), on=(0.0, 0.0, 0.0), like=None):
+    """Closes the openings of `obj` with caps in the colours of their edges, or in that of the spot `like`. From its edge
+    each goes `on` as it is for so many metres, and then ends in a dome whose top lies another `tip` metres away."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=float(np.ptp(points_of(obj), axis=0).max()) * 1e-5)
+    left, rims = {edge for edge in bm.edges if edge.is_boundary}, []
+    while left:
+        rim, todo = [], [left.pop()]
+        while todo:
+            edge = todo.pop()
+            rim.append(edge.link_loops[0])
+            more = {other for vert in edge.verts for other in vert.link_edges} & left
+            left -= more
+            todo += more
+        rims.append((np.mean([corner.vert.co for corner in rim], axis=0), rim))
+    layer, old = bm.loops.layers.uv.active, set(bm.faces)
+    on, tip = np.array(on), np.array(tip)
+    for heart, rim in rims:
+        straight = [on * share for share in (0.5, 1.0)] if on.any() else []
+        dome = lambda at: [np.array(at) + way for way in straight] + [heart + on + (np.array(at) - heart) * share + tip * math.sqrt(1.0 - share * share) for share in (0.85, 0.5)]
+        close(bm, rim, dome, heart + on + tip)
+    if like is not None:
+        spot = min((corner for face in old for corner in face.loops), key=lambda corner: sum((a - b) ** 2 for a, b in zip(corner.vert.co, like)))
+        uv = spot[layer].uv.copy()
+        for face in bm.faces:
+            if face not in old:
+                for corner in face.loops:
+                    corner[layer].uv = uv
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def paint_of(obj):
+    """The colour of every face, as the texture has it in its middle."""
+    image = next(node.image for slot in obj.material_slots for node in slot.material.node_tree.nodes if node.type == "TEX_IMAGE")
+    wide, high = image.size
+    paint = np.empty(wide * high * 4, dtype=np.float32)
+    image.pixels.foreach_get(paint)
+    first = np.empty(len(obj.data.polygons), dtype=np.int32)
+    obj.data.polygons.foreach_get("loop_start", first)
+    uv = np.empty(len(obj.data.loops) * 2, dtype=np.float32)
+    obj.data.uv_layers.active.data.foreach_get("uv", uv)
+    count = np.diff([*first, len(obj.data.loops)])
+    middle = np.add.reduceat(uv.reshape(-1, 2), first) / count[:, None]
+    column, row = np.clip((middle * [wide, high]).astype(int), 0, [wide - 1, high - 1]).T
+    return paint.reshape(high, wide, 4)[row, column, :3]
+
+
+def stretch(obj, wide, tall, deep):
+    """Stands the model on the middle of its base and gives it these measures in metres, whatever its own are."""
+    pts = points_of(obj)
+    low, high = pts.min(axis=0), pts.max(axis=0)
+    move_points(obj, (pts - [*(low + high)[:2] / 2, low[2]]) * (np.array([wide, deep, tall]) / (high - low)))
+
+
+def turned(pts, degrees, axis=(0.0, 0.0)):
+    """`pts` after a turn about the upright line through `axis`, from the front towards the right as seen from before."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    x, y = pts[:, 0] - axis[0], pts[:, 1] - axis[1]
+    return np.column_stack([x * c - y * s + axis[0], x * s + y * c + axis[1], pts[:, 2]])
+
+
 def seat(obj, middle=None):
     """Stands a part on its own origin. Returns where that lies in the whole model, `(x, up, z)` as the game counts."""
     pts = points_of(obj)
@@ -198,6 +275,37 @@ def seat(obj, middle=None):
     x, y = middle if middle is not None else ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2)
     move_points(obj, pts - [x, y, low[2]])
     return (float(x), float(low[2]), float(-y))
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 27 · Waterwheel: the wheel on its axle, and the two forks the axle turns in
+# ----------------------------------------------------------------------------------------------------------------------
+
+WHEEL_HUB = (-0.003, 0.785)  # Across and up
+WHEEL_ASKEW = -4.6  # The wheel does not sit square on its axle, and that is a crooked branch: here is its middle, given as how
+# far before the wheel, across and up. Both are put straight, or the wheel would wobble in its forks.
+WHEEL_AXLE = ((-0.80, -0.16, 0.14, 0.81), (-0.277, -0.037, 0.030, 0.085), (0.875, 0.785, 0.785, 0.760))
+
+
+def split_wheel(high):
+    """The wheel comes to hang on its hub: that is its origin. A second stick behind it, which leads nowhere, is left out."""
+    piece, before = pieces_of(high), -middles_of(high)[:, 1]
+    back, front = np.full(piece.max() + 1, np.inf), np.full(piece.max() + 1, -np.inf)
+    np.minimum.at(back, piece, before)
+    np.maximum.at(front, piece, before)
+    is_fork = ((back > 0.5) | (front < -0.5))[piece]
+    is_axle, is_stick = ((front - back > long)[piece] for long in (1.0, 0.5))
+    forks, axle, wheel = only(high, "forks", is_fork), only(high, "axle", is_axle), only(high, "wheel", ~is_fork & ~is_stick)
+    print(f"WHEEL forks {is_fork.sum()}, axle {is_axle.sum()}, left out {(is_stick & ~is_axle).sum()} of {len(piece)} faces")
+    for part in (forks, axle):
+        pts = points_of(part)
+        across, up = (np.interp(-pts[:, 1], WHEEL_AXLE[0], line) for line in WHEEL_AXLE[1:])
+        move_points(part, pts - np.column_stack([across, np.zeros(len(pts)), up]))
+    move_points(wheel, turned(points_of(wheel) - [WHEEL_HUB[0], 0.0, WHEEL_HUB[1]], WHEEL_ASKEW))
+    return [
+        {"id": "27_wooden_waterwheel_mill", "mesh": join([wheel, axle], "wheel"), "tris": 3500, "stays": True},
+        {"id": "27_wooden_waterwheel_mill_forks", "mesh": forks, "tris": 1100, "middle": (0.0, 0.0), "tex": 512},
+    ]
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -209,7 +317,9 @@ INK = (0.02, 0.09, 0.22)
 EYES = {
     "29_water_spirit_mother": [(-0.236, 2.473, 0.100, 0.148), (0.236, 2.473, 0.100, 0.148)],
     "30_water_sprite_baby": [(-0.078, 0.445, 0.021, 0.042), (0.103, 0.441, 0.021, 0.042)],
+    "32_airy_spore_bouncer": [(-0.113, 0.649, 0.030, 0.058), (0.111, 0.649, 0.030, 0.058)],
 }
+OTHER_INK = {"32_airy_spore_bouncer": (0.14, 0.11, 0.07)}
 # What living water is painted with: Tripo's turquoise turns to these by how bright it is.
 WATERY = {"29_water_spirit_mother", "29_water_spirit_mother_skirt", "29_water_spirit_mother_ring", "30_water_sprite_baby"}
 WATER = [(0.42, (0.05, 0.36, 0.82)), (0.55, (0.13, 0.58, 0.94)), (0.68, (0.30, 0.78, 0.99)), (0.78, (0.46, 0.88, 1.00)),
@@ -225,14 +335,14 @@ def watery(paint):
     return np.asarray(INK) + (water - INK) * share
 
 
-def draw_eyes(obj, eyes):
-    """Paints the eyes of a creature with ink. Where the model has a hole for one, it is closed first, level with the
+def draw_eyes(obj, eyes, ink=INK):
+    """Paints the eyes of a creature with `ink`. Where the model has a hole for one, it is closed first, level with the
     skin around: few triangles cannot keep it smooth."""
     for slot in obj.material_slots:
         tree = slot.material.node_tree
         for shader in [node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"]:
             paint, eye, inside, mix = (tree.nodes.new(f"ShaderNode{kind}") for kind in ("RGB", "Attribute", "Math", "MixRGB"))
-            paint.outputs[0].default_value = (*(((c + 0.055) / 1.055) ** 2.4 if c > 0.04045 else c / 12.92 for c in INK), 1.0)
+            paint.outputs[0].default_value = (*(((c + 0.055) / 1.055) ** 2.4 if c > 0.04045 else c / 12.92 for c in ink), 1.0)
             eye.attribute_name, inside.operation, inside.inputs[1].default_value = "eye", "GREATER_THAN", 1.0
             skin = shader.inputs["Base Color"]
             tree.links.new(skin.links[0].from_socket, mix.inputs["Color1"])
@@ -245,50 +355,74 @@ def draw_eyes(obj, eyes):
     bm.from_mesh(obj.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=float(np.ptp(points_of(obj), axis=0).max()) * 1e-5)
     mark = bm.verts.layers.float.new("eye")  # 2 in the middle of an eye, 1 at its edge
-    for across, up, wide, tall in eyes:
-        bm.verts.ensure_lookup_table()
-        pts = np.array([vert.co for vert in bm.verts])
-        # The skin around the eye as a gently bent sheet: first seen from before, then the way it looks itself
-        shape = lambda a, b: np.stack([np.ones_like(a), a, b, a * a, a * b, b * b], axis=-1)
-        a, b = pts[:, 0] - across, pts[:, 2] - up
-        around = np.hypot(a / wide, b / tall)
-        rim = (pts[:, 1] < 0.0) & (around > 1.5) & (around < 2.6)
-        bend = np.linalg.lstsq(shape(a[rim], b[rim]), pts[rim, 1], rcond=None)[0]
-        ahead = np.array([bend[1], -1.0, bend[2]])
-        ahead /= np.linalg.norm(ahead)
-        right = np.cross((0.0, 0.0, 1.0), ahead)
-        right /= np.linalg.norm(right)
-        frame = np.stack([right, np.cross(ahead, right), ahead])
-        heart = np.array([across, bend[0], up])
-        a, b, high = ((pts - heart) @ frame.T).T
-        around = np.hypot(a / wide, b / tall)
-        rim = (np.abs(high) < tall) & (around > 1.5) & (around < 2.6)
-        bend = np.linalg.lstsq(shape(a[rim], b[rim]), high[rim], rcond=None)[0]
-        skin = lambda a, b: heart + np.array([a, b, float(shape(np.float64(a), np.float64(b)) @ bend)]) @ frame
-
-        below = shape(a, b) @ bend - high
-        hole = (around < 1.5) & (below > 0.03 * tall) & (below < 2.0 * tall)
-        lost = []
-        if hole.any():
-            # All of it goes, its walls and what hangs over them too, so that one round opening is left in the skin.
-            hole = (around < 1.03 * around[hole].max()) & (below > -0.3 * tall) & (below < 2.0 * tall)
-            lost = list({face for i in np.flatnonzero(hole) for face in bm.verts[int(i)].link_faces})
-            bmesh.ops.delete(bm, geom=lost, context="FACES")
-            near = lambda vert: np.linalg.norm(np.array(vert.co) - heart) < 2.0 * tall
-            edges = [edge for edge in bm.edges if edge.is_boundary and near(edge.verts[0])]
-            assert all(sum(edge.is_boundary for edge in vert.link_edges) == 2 for edge in edges for vert in edge.verts), "ragged opening"
-            inwards = lambda at: [skin(*(frame @ (np.array(at) - heart))[:2] * share) for share in (0.75, 0.5, 0.25)]
-            close(bm, [edge.link_loops[0] for edge in edges], inwards, skin(0.0, 0.0))
-        print(f"EYE looks {np.round(ahead, 2).tolist()}, skin off by {np.abs(shape(a[rim], b[rim]) @ bend - high[rim]).max():.4f} m, "
-              f"{len(lost)} faces of a hole closed")
-        bm.verts.ensure_lookup_table()
-        a, b, high = ((np.array([vert.co for vert in bm.verts]) - heart) @ frame.T).T
-        around = np.hypot(a / wide, b / tall)
-        for i in np.flatnonzero((around < 2.0) & (np.abs(high) < tall)):
+    for eye in eyes:
+        around, high = even_out(bm, *eye)
+        for i in np.flatnonzero((around < 2.0) & (np.abs(high) < eye[3])):
             bm.verts[int(i)][mark] = 2.0 - around[i]
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
+
+
+def wipe(obj, spots, axis=(0.0, 0.0)):
+    """Takes eyes away where the model has too many: the skin around goes on over them. `spots` lists `(degrees from the
+    front towards the right as seen from before, up, half as wide, half as tall)`, as they lie round the upright line
+    through `axis`."""
+    for way, up, wide, tall in spots:
+        move_points(obj, turned(points_of(obj).astype(np.float64), -way, axis) - [*axis, 0.0])
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=float(np.ptp(points_of(obj), axis=0).max()) * 1e-5)
+        even_out(bm, 0.0, up, wide, tall, wholly=True)
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+        move_points(obj, turned(points_of(obj).astype(np.float64) + [*axis, 0.0], way, axis))
+
+
+def even_out(bm, across, up, wide, tall, wholly=False):
+    """Closes the hole that the model has for an eye, level with the skin around; `wholly` lays new skin over all of the
+    spot, hole or not. Returns for every vertex how far out from the middle of the eye it lies, 1 at its edge, and how
+    high over the skin."""
+    bm.verts.ensure_lookup_table()
+    pts = np.array([vert.co for vert in bm.verts])
+    # The skin around the eye as a gently bent sheet: first seen from before, then the way it looks itself
+    shape = lambda a, b: np.stack([np.ones_like(a), a, b, a * a, a * b, b * b], axis=-1)
+    a, b = pts[:, 0] - across, pts[:, 2] - up
+    around = np.hypot(a / wide, b / tall)
+    rim = (pts[:, 1] < 0.0) & (around > 1.5) & (around < 2.6)
+    bend = np.linalg.lstsq(shape(a[rim], b[rim]), pts[rim, 1], rcond=None)[0]
+    ahead = np.array([bend[1], -1.0, bend[2]])
+    ahead /= np.linalg.norm(ahead)
+    right = np.cross((0.0, 0.0, 1.0), ahead)
+    right /= np.linalg.norm(right)
+    frame = np.stack([right, np.cross(ahead, right), ahead])
+    heart = np.array([across, bend[0], up])
+    a, b, high = ((pts - heart) @ frame.T).T
+    around = np.hypot(a / wide, b / tall)
+    rim = (np.abs(high) < tall) & (around > 1.5) & (around < 2.6)
+    bend = np.linalg.lstsq(shape(a[rim], b[rim]), high[rim], rcond=None)[0]
+    skin = lambda a, b: heart + np.array([a, b, float(shape(np.float64(a), np.float64(b)) @ bend)]) @ frame
+
+    below = shape(a, b) @ bend - high
+    hole = (around < 1.5) & (below > 0.03 * tall) & (below < 2.0 * tall)
+    lost = []
+    if hole.any() or wholly:
+        # All of it goes, its walls and what hangs over them too, so that one round opening is left in the skin.
+        reach = 1.35 if wholly else 1.03 * around[hole].max()
+        hole = (around < reach) & (below > -0.3 * tall) & (below < 2.0 * tall)
+        lost = list({face for i in np.flatnonzero(hole) for face in bm.verts[int(i)].link_faces})
+        bmesh.ops.delete(bm, geom=lost, context="FACES")
+        near = lambda vert: np.linalg.norm(np.array(vert.co) - heart) < 2.0 * tall
+        edges = [edge for edge in bm.edges if edge.is_boundary and near(edge.verts[0])]
+        assert all(sum(edge.is_boundary for edge in vert.link_edges) == 2 for edge in edges for vert in edge.verts), "ragged opening"
+        inwards = lambda at: [skin(*(frame @ (np.array(at) - heart))[:2] * share) for share in (0.75, 0.5, 0.25)]
+        close(bm, [edge.link_loops[0] for edge in edges], inwards, skin(0.0, 0.0))
+    print(f"EYE looks {np.round(ahead, 2).tolist()}, skin off by {np.abs(shape(a[rim], b[rim]) @ bend - high[rim]).max():.4f} m, "
+          f"{len(lost)} faces of a hole closed")
+    bm.verts.ensure_lookup_table()
+    a, b, high = ((np.array([vert.co for vert in bm.verts]) - heart) @ frame.T).T
+    return np.hypot(a / wide, b / tall), high
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -592,15 +726,402 @@ def bend_curb(high):
     bpy.data.objects.remove(whole)
 
 
+# ----------------------------------------------------------------------------------------------------------------------
+# 31 · Mossy shell beetle: the shell, the head that pulls in, and twice three legs that step in turn
+# ----------------------------------------------------------------------------------------------------------------------
+
+# The model has eight legs, set anyhow, each of them thickening towards the belly. How high that hangs over the ground, by
+# the distance from a point a little behind the middle; measured from there the model is a tenth longer than wide.
+BEETLE_HEART, BEETLE_LONGER = 0.020, 1.076
+BEETLE_BELLY = ([0.0, 0.10, 0.16, 0.20, 0.24, 0.28, 0.30, 0.32, 0.34, 0.36, 0.38],
+                [0.082, 0.085, 0.092, 0.100, 0.110, 0.124, 0.135, 0.149, 0.168, 0.193, 0.193])
+BEETLE_LEGS = [(0.332, -0.145), (0.343, 0.178), (0.197, 0.400), (0.0, 0.431), (-0.197, 0.398), (-0.330, 0.173), (-0.330, -0.149), (0.201, -0.346)]
+BEETLE_LEG_CUT = 0.098  # So high up a leg is still thin,
+BEETLE_LEG_ROOT = 0.015  # and so much below the belly nothing but legs is left.
+BEETLE_BEST_LEG, BEETLE_LEG_LEANS = (-0.341, 0.180), (0.018, -0.009, 0.090)  # The longest one, and how it goes on to its hip
+BEETLE_STEPS = {"legs_a": (-34, 90, -143), "legs_b": (34, -90, 143)}  # Where six like it stand, in degrees from the front
+# Where the round head runs into the shell, and how far from its axis nothing but the head lies there, by the angle
+BEETLE_NECK, BEETLE_NECK_UP = 0.338, 0.270
+BEETLE_NECK_ROOM = [0.150, 0.140, 0.128, 0.124, 0.128, 0.140, 0.150, 0.128, 0.102, 0.093, 0.102, 0.128]
+BEETLE_HEAD = 0.390  # Its middle, before that of the shell. The head looks a little aside.
+BEETLE_LOOKS_ASIDE = 7.4
+BEETLE_WIPED = [(-71.2, 0.286, 0.022, 0.042), (-34.5, 0.295, 0.024, 0.044), (50.0, 0.300, 0.024, 0.046)]  # Three eyes: one too many
+BEETLE_EYES = [(-0.064, 0.295, 0.020, 0.040), (0.085, 0.297, 0.018, 0.040)]
+
+
+def split_beetle(high):
+    size = float(np.ptp(points_of(high)[:, 1]))  # Everything above is measured on a model one metre long.
+    move_points(high, points_of(high) / size)
+
+    def by_a_leg(pts):
+        return (np.min([np.hypot(pts[:, 0] - x, pts[:, 1] - y) for x, y in BEETLE_LEGS], axis=0) < 0.095) & (pts[:, 2] < 0.2)
+
+    def under_the_belly(pts):
+        out = np.hypot(pts[:, 0], (pts[:, 1] - BEETLE_HEART) / BEETLE_LONGER)
+        return np.interp(out, *BEETLE_BELLY) - BEETLE_LEG_ROOT - pts[:, 2]
+
+    def by_the_neck(pts):
+        x, up = pts[:, 0], pts[:, 2] - BEETLE_NECK_UP
+        room = np.interp(np.arctan2(up, x), np.arange(12) / 12 * math.tau, BEETLE_NECK_ROOM, period=math.tau)
+        return (np.hypot(x, up) < room) & (np.abs(pts[:, 1] + BEETLE_NECK) < 0.02)
+
+    leg = only(high, "leg", np.ones(len(high.data.polygons), dtype=bool))
+    piece = pieces_of(leg, cut_along(leg, lambda pts: BEETLE_LEG_CUT - pts[:, 2], by_a_leg))
+    leg = only(leg, "leg", piece_at(leg, piece, (*BEETLE_BEST_LEG, 0.0)))
+    shut(leg, (0.0, 0.0, 0.03), BEETLE_LEG_LEANS)
+    piece = pieces_of(high, cut_along(high, under_the_belly, by_a_leg))
+    legs = np.any([piece_at(high, piece, (x, y, 0.04)) for x, y in BEETLE_LEGS], axis=0)
+    rest = only(high, "rest", ~legs)
+    shut(rest)
+
+    piece = pieces_of(rest, cut_along(rest, lambda pts: -BEETLE_NECK - pts[:, 1], by_the_neck))
+    is_head = piece_at(rest, piece, (0.0, -0.5, BEETLE_NECK_UP))
+    print(f"BEETLE legs {legs.sum()} faces, head {is_head.sum()} of {len(is_head)}")
+    head, shell = only(rest, "head", is_head), only(rest, "shell", ~is_head)
+    shut(head, (0.0, 0.05, 0.0))
+    shut(shell, like=(0.0, -0.34, 0.41))  # In the shade under the rim, where the head goes in
+    axis = (0.0, -BEETLE_HEAD)
+    wipe(head, BEETLE_WIPED, axis)
+    move_points(head, points_of(head) - [*axis, 0.0])
+    draw_eyes(head, BEETLE_EYES, (0.06, 0.15, 0.14))
+    move_points(head, turned(points_of(head), -BEETLE_LOOKS_ASIDE) + [*axis, 0.0])
+
+    out = np.hypot(BEETLE_BEST_LEG[0], (BEETLE_BEST_LEG[1] - BEETLE_HEART) / BEETLE_LONGER)
+    own = math.degrees(math.atan2(BEETLE_BEST_LEG[0], BEETLE_HEART - BEETLE_BEST_LEG[1]))
+    one = points_of(leg) - [*BEETLE_BEST_LEG, 0.0]
+    parts = [{"id": "31_mossy_shell_beetle", "mesh": shell, "tris": 1900},
+             {"id": "31_mossy_shell_beetle_head", "mesh": head, "tris": 620, "tex": 512}]
+    for name, ways in BEETLE_STEPS.items():
+        legs = []
+        for way in ways:
+            foot = (out * math.sin(math.radians(way)), BEETLE_HEART - out * math.cos(math.radians(way)) * BEETLE_LONGER, 0.0)
+            legs.append(only(leg, name, np.ones(len(leg.data.polygons), dtype=bool)))
+            move_points(legs[-1], turned(one, way - own) + foot)
+        parts.append({"id": f"31_mossy_shell_beetle_{name}", "mesh": join(legs, name), "tris": 210, "tex": 256})
+    for part in parts:  # All of them keep the place they have in the whole.
+        move_points(part["mesh"], points_of(part["mesh"]) * size)
+        part["stays"] = True
+    return parts
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 33 · Floaty burr bud: the bud as it is, and what it opens into: a heart and one petal, laid round it five times
+# ----------------------------------------------------------------------------------------------------------------------
+
+BUD_WIPED = [(160.2, 0.520, 0.033, 0.063), (-159.3, 0.517, 0.033, 0.061), (-102.4, 0.531, 0.032, 0.064)]
+BUD_EYES = [(-0.109, 0.517, 0.030, 0.058), (0.105, 0.518, 0.030, 0.058)]
+# The petal at its back: how many degrees it spans to either side, by the height
+BUD_PETAL = ([0.250, 0.300, 0.380, 0.460, 0.550, 0.630, 0.690, 0.725, 0.742], [27.0, 32.0, 36.0, 36.0, 32.5, 26.0, 17.0, 8.0, 0.0])
+BUD_PETAL_THICK = 0.020
+BUD_SEPALS = 0.264  # The crease between them and the bud lies right below this height.
+
+
+def split_bud(high):
+    size = float(np.ptp(points_of(high)[:, 2])) / 0.937
+    move_points(high, points_of(high) / size)
+    wipe(high, BUD_WIPED)
+    paint = paint_of(high)
+    hue = paint[:, 0] / np.maximum(paint[:, 1], 1e-3)  # Sepals 3.6, bud 1.8, pollen 1.1
+    everything = np.ones(len(hue), dtype=bool)
+
+    def past(pts):
+        out, way = np.hypot(pts[:, 0], pts[:, 1]), np.abs(np.degrees(np.arctan2(pts[:, 0], pts[:, 1])))
+        return np.maximum(np.radians(way - np.interp(pts[:, 2], *BUD_PETAL)) * out, BUD_PETAL[0][0] - pts[:, 2])
+
+    petal = only(high, "petal", everything)
+    piece = pieces_of(petal, cut_along(petal, past, lambda pts: (np.hypot(pts[:, 0], pts[:, 1]) > 0.19) & (pts[:, 1] > 0.0) & (pts[:, 2] > 0.2)))
+    petal = only(petal, "petal", piece_at(petal, piece, (0.0, 0.36, 0.45)))
+    outside = len(petal.data.polygons)
+    thick = petal.modifiers.new("Thick", "SOLIDIFY")
+    thick.thickness, thick.offset, thick.use_rim, thick.use_quality_normals = BUD_PETAL_THICK, -1.0, True, True
+    bpy.ops.object.select_all(action="DESELECT")
+    petal.select_set(True)
+    bpy.context.view_layer.objects.active = petal
+    bpy.ops.object.modifier_apply(modifier=thick.name)
+    pollen = int(np.argmin(((middles_of(high) - (0.0, 0.0, 0.937)) ** 2).sum(axis=1)))
+    uv = high.data.uv_layers.active.data[high.data.polygons[pollen].loop_start].uv.copy()
+    for face in petal.data.polygons[outside:2 * outside]:
+        for corner in face.loop_indices:
+            petal.data.uv_layers.active.data[corner].uv = uv
+    move_points(petal, turned(points_of(petal), 180.0))
+    pts = points_of(petal)
+    root = float(np.median(pts[pts[:, 2] < BUD_PETAL[0][0] + 0.01, 1]))
+
+    sepals = only(high, "sepals", everything)
+    piece = pieces_of(sepals, cut_along(sepals, lambda pts: pts[:, 2] - BUD_SEPALS, lambda pts: np.ones(len(pts), dtype=bool)))
+    sepals = only(sepals, "sepals", piece_at(sepals, piece, (0.0, -0.45, 0.17)))
+    shut(sepals, (0.0, 0.0, 0.01))
+    ball = only(high, "ball", hue < 1.3)
+    ball = only(ball, "ball", pieces_of(ball) == 0)
+    shut(ball)
+    ball_at = float((points_of(ball)[:, 2]).min())
+    print(f"BUD petal {outside} faces, its root {-root:.3f} out, sepals {len(sepals.data.polygons)}, ball {len(ball.data.polygons)} from {ball_at * size:.3f} m up")
+    draw_eyes(high, BUD_EYES, (0.11, 0.10, 0.11))
+    parts = [{"id": "33_floaty_burr_bud", "mesh": high, "tris": 1900, "middle": (0.0, 0.0)},
+             {"id": "33_floaty_burr_bud_petal", "mesh": petal, "tris": 230, "middle": (0.0, root * size), "tex": 256},
+             {"id": "33_floaty_burr_bud_sepals", "mesh": sepals, "tris": 700, "middle": (0.0, 0.0), "tex": 512},
+             {"id": "33_floaty_burr_bud_pollen", "mesh": ball, "tris": 300, "tex": 256}]
+    for part in parts:
+        move_points(part["mesh"], points_of(part["mesh"]) * size)
+    return parts
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 45 · Fragile moss pillar: only its upper half ever shows, and Hero stands on it
+# ----------------------------------------------------------------------------------------------------------------------
+
+PILLAR_FROM = 0.33  # Below it lie boulders that would be under ground.
+PILLAR_WIDE, PILLAR_TALL = 2.70, 1.90
+PILLAR_LEVEL = (0.945, 0.35)  # Above this height the cushions of its cap keep only this share of their relief.
+
+
+def shape_pillar(high):
+    pts = points_of(high)
+    size = float(np.ptp(pts[:, 2]))
+    move_points(high, (pts - [*(pts.min(axis=0) + pts.max(axis=0))[:2] / 2, pts[:, 2].min()]) / size)
+    cut_off(high, (0.0, 0.0, PILLAR_FROM), (0.0, 0.0, -1.0))
+    pts = points_of(high)
+    level, share = PILLAR_LEVEL
+    pts[:, 2] = np.where(pts[:, 2] > level, level + (pts[:, 2] - level) * share, pts[:, 2])
+    move_points(high, pts)
+    stretch(high, PILLAR_WIDE, PILLAR_TALL, PILLAR_WIDE)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 47 · Ice slalom gate: the arch, and the three drops of ice in it that tell how the run goes
+# ----------------------------------------------------------------------------------------------------------------------
+
+GATE_DROPS = [(-0.041, 0.0, 0.017), (0.005, 0.0, 0.024), (0.050, 0.0, 0.017)]  # Across, front to back, and the room round it
+GATE_DROPS_FROM = 0.648
+
+
+def split_gate(high):
+    size = float(np.ptp(points_of(high)[:, 0]))
+    by_a_drop = lambda pts: np.any([np.hypot(pts[:, 0] - x * size, pts[:, 1] - y * size) < room * size for x, y, room in GATE_DROPS], axis=0)
+    piece = pieces_of(high, cut_along(high, lambda pts: GATE_DROPS_FROM * size - pts[:, 2], lambda pts: by_a_drop(pts) & (np.abs(pts[:, 2] - GATE_DROPS_FROM * size) < 0.01 * size)))
+    is_drop = np.any([piece_at(high, piece, (x * size, y * size, 0.60 * size)) for x, y, _ in GATE_DROPS], axis=0)
+    print(f"GATE drops {is_drop.sum()} of {len(is_drop)} faces")
+    drops, gate = only(high, "drops", is_drop), only(high, "gate", ~is_drop)
+    shut(drops)
+    shut(gate)
+    return [
+        {"id": "47_ice_slalom_pine_gate", "mesh": gate, "tris": 2700, "middle": (0.0, 0.0)},
+        {"id": "47_ice_slalom_pine_gate_icicles", "mesh": drops, "tris": 180, "middle": (0.0, 0.0), "tex": 256},
+    ]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 51 · Stone sluice: its two posts, and the round slab between them that rolls aside
+# ----------------------------------------------------------------------------------------------------------------------
+
+
+def split_sluice(high):
+    piece = pieces_of(high)
+    is_slab = piece_at(high, piece, (0.0, 0.0, 0.6 * float(points_of(high)[:, 2].max())))
+    posts, slab = only(high, "posts", ~is_slab), only(high, "slab", is_slab)
+    return [
+        {"id": "51_stone_sluice_gate", "mesh": posts, "tris": 1100, "middle": (0.0, 0.0)},
+        {"id": "51_stone_sluice_gate_disc", "mesh": slab, "tris": 620, "tex": 512},
+    ]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 52 · Dewdrop ring: the wreath, and the drops of living water on it
+# ----------------------------------------------------------------------------------------------------------------------
+
+RING_DROPS = [(0.141, -0.046, 0.144), (0.333, -0.043, 0.305), (0.437, -0.021, 0.481), (-0.217, -0.046, 0.189), (-0.323, -0.019, 0.264),
+              (-0.393, -0.049, 0.421), (0.002, -0.063, 0.142)]  # Across, front to back, and how high its tip is
+
+
+def split_ring(high):
+    size = float(np.ptp(points_of(high)[:, 2]))
+    blue = paint_of(high)[:, 2] > paint_of(high)[:, 0] + 0.12
+    is_drop = np.zeros(len(blue), dtype=bool)
+    piece = pieces_of(only(high, "blue", blue))
+    is_drop[np.flatnonzero(blue)[piece < len(RING_DROPS)]] = True
+    drops, wreath = only(high, "drops", is_drop), only(high, "wreath", ~is_drop)
+    print(f"RING {len(RING_DROPS)} drops of {np.bincount(piece)[:9].tolist()} faces")
+    shut(drops)
+    shut(wreath)
+    return [
+        {"id": "52_dewdrop_ring_blossom", "mesh": wreath, "tris": 2300, "middle": (0.0, 0.0)},
+        {"id": "52_dewdrop_ring_blossom_drops", "mesh": drops, "tris": 560, "middle": (0.0, 0.0), "tex": 256},
+    ]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 48 · Woven root bridge: a section of it, its deck drawn wider while the roots of its railings keep their thickness
+# ----------------------------------------------------------------------------------------------------------------------
+
+BRIDGE_LONG = 5.0  # Six sections make the bridge.
+BRIDGE_FREE = 0.137  # Half the deck between the railings, measured on a model one metre long
+BRIDGE_HALF = 1.93  # and what it is to be in metres
+
+
+def widen_bridge(high):
+    stretch(high, *(float(np.ptp(points_of(high)[:, k])) / float(np.ptp(points_of(high)[:, 1])) for k in (0, 2, 1)))
+    pts = points_of(high)
+    aside = np.abs(pts[:, 0])
+    wide = np.where(aside < BRIDGE_FREE, aside / BRIDGE_FREE * BRIDGE_HALF, BRIDGE_HALF + (aside - BRIDGE_FREE) * BRIDGE_LONG)
+    move_points(high, np.column_stack([np.sign(pts[:, 0]) * wide, pts[:, 1:] * BRIDGE_LONG]))
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 54 · Ruined wall: a piece of the round wall of the shell bowl
+# ----------------------------------------------------------------------------------------------------------------------
+
+WALL_RADIUS = 14.8
+WALL_LONG, WALL_TALL, WALL_THICK = 4.40, 1.25, 0.85
+
+
+def bend_wall(high):
+    """Turns the wall across and lays it along the circle, its hollow side to the front."""
+    move_points(high, turned(points_of(high), 90.0))
+    stretch(high, WALL_LONG, WALL_TALL, WALL_THICK)
+    pts = points_of(high)
+    turn, out = pts[:, 0] / WALL_RADIUS, WALL_RADIUS + pts[:, 1]
+    move_points(high, np.column_stack([out * np.sin(turn), out * np.cos(turn) - WALL_RADIUS, pts[:, 2]]))
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 59 · Hollow root citadel: made to measure for its one place, where the lane leads into it and out through its doorway
+# ----------------------------------------------------------------------------------------------------------------------
+
+# The middle of its hollow, as it comes and with its longest side one metre. Angles are counted from its right side
+# towards the back, in degrees.
+CITADEL_MIDDLE = (-0.0102, -0.0848)
+# How the wall is laid around the lane: by the angle in the raw model that of the finished one. The doorway, 15 to 49
+# degrees, becomes twice as wide, and both ends make room for the lanes that pass them.
+CITADEL_TURN = ((-60.0, -30.0), (-50.0, -20.0), (14.5, 61.0), (49.0, 108.5), (190.0, 195.0), (200.0, 202.0))
+# By the raw angle how far from the middle the inner face of the wall is, and where that comes to be. What lies further
+# in or out keeps its distance from it.
+CITADEL_FACE = (
+    (-50.0, 0.325), (-45.0, 0.314), (-40.0, 0.318), (-35.0, 0.333), (-30.0, 0.351), (-25.0, 0.361), (-15.0, 0.355), (-5.0, 0.341),
+    (10.0, 0.330), (50.0, 0.330), (70.0, 0.340), (80.0, 0.346), (95.0, 0.361), (110.0, 0.364), (120.0, 0.355), (130.0, 0.345),
+    (150.0, 0.340), (165.0, 0.328), (175.0, 0.315), (185.0, 0.305),
+)
+CITADEL_RADIUS, CITADEL_THICK = 6.40, 14.0
+# The top of the doorway, raw and finished, in metres above the deepest foot of the wall.
+CITADEL_DOOR = (0.33, 9.35)
+# By the finished angle how deep the foot of the wall reaches. The ground around it climbs by five metres.
+CITADEL_FOOT = (
+    (-20.0, 0.0), (-14.0, 2.1), (-2.0, 2.4), (4.0, 2.7), (10.0, 3.3), (16.0, 4.2), (34.0, 4.0), (64.0, 4.1), (106.0, 4.3),
+    (112.0, 4.7), (118.0, 5.6), (124.0, 6.0), (142.0, 6.0), (154.0, 5.5), (166.0, 5.0), (184.0, 4.7), (190.0, 4.0), (196.0, 3.0), (204.0, 2.1),
+)
+# By the finished angle how much of the raw height the wall keeps above the doorway: little there, where it would hide
+# the lane behind it, and most on the left, where nobody walks behind it.
+CITADEL_RISE = (
+    (-20.0, 10.0), (0.0, 9.0), (20.0, 7.0), (40.0, 5.5), (60.0, 4.5), (108.0, 4.5), (125.0, 9.0), (140.0, 14.0), (155.0, 17.0), (170.0, 19.0),
+    (185.0, 20.0),
+)
+
+
+def along(table, at):
+    """Reads a table of pairs, straight lines between them."""
+    return np.interp(at, *zip(*table))
+
+
+def lay_out_citadel(pts):
+    pts = pts - [*(pts.min(axis=0) + pts.max(axis=0))[:2] / 2, pts[:, 2].min()]
+    pts = pts / np.ptp(pts, axis=0).max()
+    x, y = pts[:, 0] - CITADEL_MIDDLE[0], pts[:, 1] - CITADEL_MIDDLE[1]
+    raw = np.degrees(np.arctan2(y, x))
+    raw = np.where(raw < -100.0, raw + 360.0, raw)
+    turn = along(CITADEL_TURN, raw)
+    out = CITADEL_RADIUS + (np.hypot(x, y) - along(CITADEL_FACE, raw)) * CITADEL_THICK
+    foot, (door, top) = along(CITADEL_FOOT, turn), CITADEL_DOOR
+    up = np.where(pts[:, 2] < door, foot + (top - foot) * pts[:, 2] / door, top + (pts[:, 2] - door) * along(CITADEL_RISE, turn))
+    turn = np.radians(turn)
+    return np.column_stack([out * np.cos(turn), out * np.sin(turn), up])
+
+
+def bend_citadel(high):
+    pts = lay_out_citadel(points_of(high).astype(np.float64))
+    move_points(high, pts)
+    out = np.hypot(pts[:, 0], pts[:, 1])
+    draw_grain(high, np.column_stack([np.arctan2(pts[:, 1], pts[:, 0]) * CITADEL_RADIUS, pts[:, 2], out]))
+
+
+# Strokes of wood grain: how many there are to a metre across the grain, along it and into the wood; between which values
+# of the noise they go from dark to light; and what the colour of the model is multiplied with at either end.
+GRAIN = [
+    ((1.1, 0.10, 0.5), (0.36, 0.64), (0.66, 0.62, 0.64), (1.34, 1.24, 1.06)),
+    ((4.6, 0.30, 0.8), (0.40, 0.58), (0.80, 0.76, 0.76), (1.10, 1.08, 1.02)),
+    ((8.5, 0.42, 1.0), (0.30, 0.37), (0.50, 0.45, 0.45), (1.00, 1.00, 1.00)),
+]
+
+
+def draw_grain(obj, places):
+    """Paints wood grain on a model that comes plain: lighter and darker strokes and a few cracks. `places` says for every
+    vertex, in metres, where it lies across the grain, along it and in the depth of the wood."""
+    grain = obj.data.attributes.new("grain", "FLOAT_VECTOR", "POINT")
+    grain.data.foreach_set("vector", np.asarray(places, dtype=np.float32).ravel())
+    for slot in obj.material_slots:
+        tree = slot.material.node_tree
+        for shader in [node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"]:
+            place = tree.nodes.new("ShaderNodeAttribute")
+            place.attribute_name = "grain"
+            for often, (dark, light), dark_ink, light_ink in GRAIN:
+                spread, noise, stroke, ink, paint = (tree.nodes.new(f"ShaderNode{kind}") for kind in ("VectorMath", "TexNoise", "MapRange", "MixRGB", "MixRGB"))
+                spread.operation, spread.inputs[1].default_value = "MULTIPLY", often
+                noise.inputs["Scale"].default_value, noise.inputs["Detail"].default_value, noise.inputs["Distortion"].default_value = 1.0, 2.0, 0.5
+                stroke.inputs[1].default_value, stroke.inputs[2].default_value = dark, light
+                ink.inputs["Color1"].default_value, ink.inputs["Color2"].default_value = (*dark_ink, 1.0), (*light_ink, 1.0)
+                paint.blend_type, paint.inputs["Fac"].default_value = "MULTIPLY", 1.0
+                skin = shader.inputs["Base Color"]
+                tree.links.new(place.outputs["Vector"], spread.inputs[0])
+                tree.links.new(spread.outputs[0], noise.inputs["Vector"])
+                tree.links.new(noise.outputs[0], stroke.inputs[0])
+                tree.links.new(stroke.outputs[0], ink.inputs["Fac"])
+                tree.links.new(skin.links[0].from_socket, paint.inputs["Color1"])
+                tree.links.new(ink.outputs[0], paint.inputs["Color2"])
+                tree.links.new(paint.outputs[0], skin)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# 62 · Chime capstone: Hero stands on its middle
+# ----------------------------------------------------------------------------------------------------------------------
+
+CAPSTONE_WIDE, CAPSTONE_TALL, CAPSTONE_EVEN = 2.10, 0.24, 0.24
+
+
+def even_capstone(high):
+    """Presses the engraving in the middle flat, few triangles only make dents of it. Its paint stays."""
+    stretch(high, CAPSTONE_WIDE, CAPSTONE_TALL, CAPSTONE_WIDE)
+    pts = points_of(high)
+    middle = (np.hypot(pts[:, 0], pts[:, 1]) < CAPSTONE_EVEN) & (pts[:, 2] > 0.6 * CAPSTONE_TALL)
+    pts[middle, 2] = np.median(pts[middle, 2])
+    move_points(high, pts)
+
+
 SPLITS = {
+    "27_wooden_waterwheel_mill": split_wheel,
     "29_water_spirit_mother": split_mother,
+    "31_mossy_shell_beetle": split_beetle,
+    "33_floaty_burr_bud": split_bud,
+    "47_ice_slalom_pine_gate": split_gate,
+    "51_stone_sluice_gate": split_sluice,
+    "52_dewdrop_ring_blossom": split_ring,
     "57_crown_pedestal": split_pedestal,
 }
 
 BENDS = {
     "39_sanctuary_socket_curb": bend_curb,
+    "45_fragile_moss_pillar": shape_pillar,
+    "48_woven_root_skybridge": widen_bridge,
+    "54_ruin_curved_wall_segment": bend_wall,
+    "59_hollow_root_citadel": bend_citadel,
+    "62_chime_capstone": even_capstone,
 }
 
 # Hewn stone: large, level faces with narrow rounded edges. Its corners take their light from the largest face beside
 # them; otherwise the rounding would run in long triangles right across the faces.
-HEWN = {"39_sanctuary_socket_curb", "57_crown_pedestal"}
+HEWN = {
+    "37_cracked_stone_cage", "39_sanctuary_socket_curb", "40_dry_stone_stair_flight", "44_saddle_timber_bridge", "49_mossy_timber_dock",
+    "51_stone_sluice_gate", "51_stone_sluice_gate_disc", "54_ruin_curved_wall_segment", "56_pentatonic_chime_pad", "57_crown_pedestal",
+    "61_ice_start_crystal", "62_chime_capstone",
+}
+
+# Covered all over with small leaves, of which few triangles would make splinters: the game mesh is a smooth hull laid over
+# them, made of cells this large in metres, and the leaves are only painted on it.
+LEAFY = {"55_dense_hedge_shrub_border": 0.05}

@@ -51,7 +51,7 @@ void main() {
         float foam = clamp(core * 0.95 + ringA * 0.78 + spray * 0.72, 0.0, 1.0);
         float edgeMask = 1.0 - smoothstep(0.76, 0.98, rr);
         vec3 col = mix(vec3(0.68, 0.95, 0.96), vec3(0.97, 1.0, 0.99), smoothstep(0.25, 0.75, foam));
-        finalColor = vec4(col, foam * edgeMask * 0.86);
+        finalColor = vec4(col, foam * edgeMask * 0.86 * (2.0 - run.z));
         return;
     }
 
@@ -92,5 +92,11 @@ void main() {
 
     float edgeFade = smoothstep(0.0, 0.07, u) * smoothstep(1.0, 0.93, u) * smoothstep(0.0, 0.03, v);
     float alpha = mix(0.78, 0.97, foam) * edgeFade * run.y;
+    if (run.z < 0.0) {
+        // Its head runs ahead, all foam.
+        float ahead = v + run.z + 0.10 * (f1 - 0.5);
+        col = mix(col, foamWhite, smoothstep(-0.16, -0.05, ahead) * 0.8);
+        alpha *= (1.0 - smoothstep(-0.05, 0.0, ahead)) * (1.0 - smoothstep(0.93, 1.0, v));
+    }
     finalColor = vec4(col, alpha);
 }

@@ -1,7 +1,7 @@
 {
   "version": 5,
   "generator": "Tripo Studio (H3.0 / H3.5 / P2.0) + Blender 5.1 import_prop.py & build_env.py -> Rust GLES 3.0 Matte Gouache Pipeline",
-  "total_assets": 53,
+  "total_assets": 93,
   "assets": [
     {
       "id": "tripo_01_arch",
@@ -632,12 +632,12 @@
       "category": "wood",
       "mesh": "props/27_wooden_waterwheel_mill.glb",
       "texture": "props/27_wooden_waterwheel_mill_rgba.png",
-      "tris": 4499,
+      "tris": 3388,
       "default_material": "wood_timber_warm",
       "supports_moss": false,
       "casts_shadow": true,
       "bounds_m": [
-        1.571,
+        1.575,
         1.552,
         1.65
       ],
@@ -646,10 +646,34 @@
         "model": "P2.0 Smart Mesh",
         "task_uuid": "cec29529-26f2-4e14-a37f-441d458c4a77",
         "concept": "concepts/27_wooden_waterwheel_mill.jpg",
-        "glb_bytes": 1188540,
-        "rgba_png_bytes": 1514919
+        "glb_bytes": 1090916,
+        "rgba_png_bytes": 1511184
       },
-      "description": "止水原木素陶水车（Tripo P2.0 + Blender 5.1 归一化与 Cycles AO）"
+      "description": "原木素陶水车：轮与轴，原点在轮心，绕自己的 z 轴转（Tripo P2.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_27_waterwheel_forks",
+      "category": "wood",
+      "mesh": "props/27_wooden_waterwheel_mill_forks.glb",
+      "texture": "props/27_wooden_waterwheel_mill_forks_rgba.png",
+      "tris": 1059,
+      "default_material": "wood_timber_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.378,
+        0.926,
+        1.485
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "P2.0 Smart Mesh",
+        "task_uuid": "cec29529-26f2-4e14-a37f-441d458c4a77",
+        "concept": "concepts/27_wooden_waterwheel_mill.jpg",
+        "glb_bytes": 317908,
+        "rgba_png_bytes": 443091
+      },
+      "description": "水车前后托住轮轴的两个木叉，站在池底不动（Tripo P2.0 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
       "id": "tripo_28_resonant_stone",
@@ -866,6 +890,966 @@
         "rgba_png_bytes": 1629209
       },
       "description": "隐藏水灵的小金冠（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_31_mossy_shell_beetle",
+      "category": "props",
+      "mesh": "props/31_mossy_shell_beetle.glb",
+      "texture": "props/31_mossy_shell_beetle_rgba.png",
+      "tris": 1900,
+      "default_material": "moss_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.896,
+        0.667,
+        0.922
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "2e475c19-f436-45b1-a92e-0c0adc2d1e8d",
+        "concept": "concepts/31_mossy_shell_beetle.jpg",
+        "glb_bytes": 955716,
+        "rgba_png_bytes": 1302239
+      },
+      "description": "苔甲虫：甲壳与肚腹（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_31_mossy_shell_beetle_head",
+      "category": "props",
+      "mesh": "props/31_mossy_shell_beetle_head.glb",
+      "texture": "props/31_mossy_shell_beetle_head_rgba.png",
+      "tris": 620,
+      "default_material": "moss_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.282,
+        0.316,
+        0.216
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "2e475c19-f436-45b1-a92e-0c0adc2d1e8d",
+        "concept": "concepts/31_mossy_shell_beetle.jpg",
+        "glb_bytes": 194356,
+        "rgba_png_bytes": 243494
+      },
+      "description": "苔甲虫：头（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_31_mossy_shell_beetle_legs_a",
+      "category": "props",
+      "mesh": "props/31_mossy_shell_beetle_legs_a.glb",
+      "texture": "props/31_mossy_shell_beetle_legs_a_rgba.png",
+      "tris": 210,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.683,
+        0.219,
+        0.739
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "2e475c19-f436-45b1-a92e-0c0adc2d1e8d",
+        "concept": "concepts/31_mossy_shell_beetle.jpg",
+        "glb_bytes": 54776,
+        "rgba_png_bytes": 71620
+      },
+      "description": "苔甲虫：左前、右中、左后三条腿（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_31_mossy_shell_beetle_legs_b",
+      "category": "props",
+      "mesh": "props/31_mossy_shell_beetle_legs_b.glb",
+      "texture": "props/31_mossy_shell_beetle_legs_b_rgba.png",
+      "tris": 210,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.684,
+        0.218,
+        0.738
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "2e475c19-f436-45b1-a92e-0c0adc2d1e8d",
+        "concept": "concepts/31_mossy_shell_beetle.jpg",
+        "glb_bytes": 51736,
+        "rgba_png_bytes": 68132
+      },
+      "description": "苔甲虫：右前、左中、右后三条腿（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_32_airy_spore_bouncer",
+      "category": "props",
+      "mesh": "props/32_airy_spore_bouncer.glb",
+      "texture": "props/32_airy_spore_bouncer_rgba.png",
+      "tris": 2200,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.974,
+        1.244,
+        0.938
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "2664f513-e652-46b6-8f9d-bb100a71d8e9",
+        "concept": "concepts/32_airy_spore_bouncer.jpg",
+        "glb_bytes": 965032,
+        "rgba_png_bytes": 1383496
+      },
+      "description": "风铃浮孢（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_33_floaty_burr_bud",
+      "category": "props",
+      "mesh": "props/33_floaty_burr_bud.glb",
+      "texture": "props/33_floaty_burr_bud_rgba.png",
+      "tris": 1900,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.798,
+        0.739,
+        0.675
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "c0144e09-0b12-4b01-b4a3-d43ee9897476",
+        "concept": "concepts/33_floaty_burr_bud.jpg",
+        "glb_bytes": 897784,
+        "rgba_png_bytes": 1334222
+      },
+      "description": "浮水花苞：合拢时的整朵（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_33_floaty_burr_bud_petal",
+      "category": "props",
+      "mesh": "props/33_floaty_burr_bud_petal.glb",
+      "texture": "props/33_floaty_burr_bud_petal_rgba.png",
+      "tris": 229,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.34,
+        0.383,
+        0.129
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "c0144e09-0b12-4b01-b4a3-d43ee9897476",
+        "concept": "concepts/33_floaty_burr_bud.jpg",
+        "glb_bytes": 41096,
+        "rgba_png_bytes": 58138
+      },
+      "description": "浮水花苞：一片花瓣，游戏里画五片（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_33_floaty_burr_bud_sepals",
+      "category": "props",
+      "mesh": "props/33_floaty_burr_bud_sepals.glb",
+      "texture": "props/33_floaty_burr_bud_sepals_rgba.png",
+      "tris": 700,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.798,
+        0.217,
+        0.675
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "c0144e09-0b12-4b01-b4a3-d43ee9897476",
+        "concept": "concepts/33_floaty_burr_bud.jpg",
+        "glb_bytes": 279640,
+        "rgba_png_bytes": 421589
+      },
+      "description": "浮水花苞：开花后的萼片（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_33_floaty_burr_bud_pollen",
+      "category": "props",
+      "mesh": "props/33_floaty_burr_bud_pollen.glb",
+      "texture": "props/33_floaty_burr_bud_pollen_rgba.png",
+      "tris": 300,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.294,
+        0.172,
+        0.298
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "c0144e09-0b12-4b01-b4a3-d43ee9897476",
+        "concept": "concepts/33_floaty_burr_bud.jpg",
+        "glb_bytes": 100172,
+        "rgba_png_bytes": 113665
+      },
+      "description": "浮水花苞：花粉球（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_34_frost_bounce_mushroom",
+      "category": "props",
+      "mesh": "props/34_frost_bounce_mushroom.glb",
+      "texture": "props/34_frost_bounce_mushroom_rgba.png",
+      "tris": 1900,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.654,
+        0.88,
+        1.654
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "ff5b8a8d-a0f4-4b38-b17d-fbdbea71008c",
+        "concept": "concepts/34_frost_bounce_mushroom.jpg",
+        "glb_bytes": 740584,
+        "rgba_png_bytes": 1135240
+      },
+      "description": "霜蓝弹菇（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_35_alpine_snow_pine",
+      "category": "foliage",
+      "mesh": "props/35_alpine_snow_pine.glb",
+      "texture": "props/35_alpine_snow_pine_rgba.png",
+      "tris": 2200,
+      "default_material": "meadow_grass_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.067,
+        5.216,
+        4.08
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "8df6ccdf-692e-4c6d-b118-d2e6c50dfffb",
+        "concept": "concepts/35_alpine_snow_pine.jpg",
+        "glb_bytes": 1021852,
+        "rgba_png_bytes": 1468351
+      },
+      "description": "薄雪高山松（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_36_bramble_vine_barrier",
+      "category": "props",
+      "mesh": "props/36_bramble_vine_barrier.glb",
+      "texture": "props/36_bramble_vine_barrier_rgba.png",
+      "tris": 4200,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.19,
+        2.108,
+        1.039
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "059b79b4-79e8-4d81-964c-b084072ea77d",
+        "concept": "concepts/36_bramble_vine_barrier.jpg",
+        "glb_bytes": 1172388,
+        "rgba_png_bytes": 1426406
+      },
+      "description": "荆棘拦路藤（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_37_cracked_stone_cage",
+      "category": "stone",
+      "mesh": "props/37_cracked_stone_cage.glb",
+      "texture": "props/37_cracked_stone_cage_rgba.png",
+      "tris": 2600,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.951,
+        2.027,
+        2.941
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "e4aa48ac-33c3-4d2f-a459-d0a7953a33f3",
+        "concept": "concepts/37_cracked_stone_cage.jpg",
+        "glb_bytes": 787172,
+        "rgba_png_bytes": 1122396
+      },
+      "description": "裂石笼（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_38_full_snow_summit_pine",
+      "category": "foliage",
+      "mesh": "props/38_full_snow_summit_pine.glb",
+      "texture": "props/38_full_snow_summit_pine_rgba.png",
+      "tris": 1999,
+      "default_material": "meadow_grass_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.719,
+        5.339,
+        3.695
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "777f6980-3cc5-4cc6-81cb-ec1f775922f2",
+        "concept": "concepts/38_full_snow_summit_pine.jpg",
+        "glb_bytes": 891300,
+        "rgba_png_bytes": 1328372
+      },
+      "description": "满雪峰顶松（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_40_dry_stone_stair_flight",
+      "category": "stone",
+      "mesh": "props/40_dry_stone_stair_flight.glb",
+      "texture": "props/40_dry_stone_stair_flight_rgba.png",
+      "tris": 1800,
+      "default_material": "stone_slab_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.799,
+        1.712,
+        2.601
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "e92cb899-8d9a-4e42-9d2f-8ccf05da1ea9",
+        "concept": "concepts/40_dry_stone_stair_flight.jpg",
+        "glb_bytes": 1009764,
+        "rgba_png_bytes": 1308813
+      },
+      "description": "干砌石阶：一段六级（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_41_evergreen_alpine_pine",
+      "category": "foliage",
+      "mesh": "props/41_evergreen_alpine_pine.glb",
+      "texture": "props/41_evergreen_alpine_pine_rgba.png",
+      "tris": 1800,
+      "default_material": "meadow_grass_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.915,
+        5.194,
+        3.639
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "ab82c388-61b7-4a95-85b8-8708cccdac4b",
+        "concept": "concepts/41_evergreen_alpine_pine.jpg",
+        "glb_bytes": 956444,
+        "rgba_png_bytes": 1441372
+      },
+      "description": "常青高山松（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_42_layered_cliff_buttress",
+      "category": "stone",
+      "mesh": "props/42_layered_cliff_buttress.glb",
+      "texture": "props/42_layered_cliff_buttress_rgba.png",
+      "tris": 2400,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.755,
+        2.827,
+        3.806
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "43144267-22ef-4993-a243-128af9b5865f",
+        "concept": "concepts/42_layered_cliff_buttress.jpg",
+        "glb_bytes": 1280496,
+        "rgba_png_bytes": 1698512
+      },
+      "description": "层岩崖柱（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_43_shortcut_mossy_log",
+      "category": "wood",
+      "mesh": "props/43_shortcut_mossy_log.glb",
+      "texture": "props/43_shortcut_mossy_log_rgba.png",
+      "tris": 1799,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.307,
+        1.674,
+        10.917
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "1558560c-5af6-406e-bf82-cc3aa1b8f679",
+        "concept": "concepts/43_shortcut_mossy_log.jpg",
+        "glb_bytes": 1070956,
+        "rgba_png_bytes": 1437079
+      },
+      "description": "近路倒木（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_44_saddle_timber_bridge",
+      "category": "wood",
+      "mesh": "props/44_saddle_timber_bridge.glb",
+      "texture": "props/44_saddle_timber_bridge_rgba.png",
+      "tris": 3199,
+      "default_material": "wood_timber_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.43,
+        1.6,
+        11.001
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "f82143be-06ca-4819-8db2-87ad58f39158",
+        "concept": "concepts/44_saddle_timber_bridge.jpg",
+        "glb_bytes": 1026568,
+        "rgba_png_bytes": 1252153
+      },
+      "description": "鞍部木桥（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_45_fragile_moss_pillar",
+      "category": "stone",
+      "mesh": "props/45_fragile_moss_pillar.glb",
+      "texture": "props/45_fragile_moss_pillar_rgba.png",
+      "tris": 1298,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.705,
+        1.904,
+        2.705
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "2decf843-d513-45b9-bc4d-e8d6042ff4ca",
+        "concept": "concepts/45_fragile_moss_pillar.jpg",
+        "glb_bytes": 822280,
+        "rgba_png_bytes": 1195334
+      },
+      "description": "覆苔石柱（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_46_snowy_summit_stone_wall",
+      "category": "stone",
+      "mesh": "props/46_snowy_summit_stone_wall.glb",
+      "texture": "props/46_snowy_summit_stone_wall_rgba.png",
+      "tris": 1700,
+      "default_material": "stone_slab_cool",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.214,
+        1.363,
+        2.229
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "d03e842d-4664-4ae3-9667-02ef688d1670",
+        "concept": "concepts/46_snowy_summit_stone_wall.jpg",
+        "glb_bytes": 928624,
+        "rgba_png_bytes": 1340103
+      },
+      "description": "雪峰挡风石墙（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_47_ice_slalom_pine_gate",
+      "category": "wood",
+      "mesh": "props/47_ice_slalom_pine_gate.glb",
+      "texture": "props/47_ice_slalom_pine_gate_rgba.png",
+      "tris": 2700,
+      "default_material": "wood_timber_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.599,
+        2.656,
+        1.288
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "f50f2e2f-8aff-4b7a-b636-46736c8ce516",
+        "concept": "concepts/47_ice_slalom_pine_gate.jpg",
+        "glb_bytes": 1103300,
+        "rgba_png_bytes": 1472890
+      },
+      "description": "松枝冰门（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_47_ice_slalom_pine_gate_icicles",
+      "category": "props",
+      "mesh": "props/47_ice_slalom_pine_gate_icicles.glb",
+      "texture": "props/47_ice_slalom_pine_gate_icicles_rgba.png",
+      "tris": 180,
+      "default_material": "stone_slab_cool",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.423,
+        0.617,
+        0.133
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "f50f2e2f-8aff-4b7a-b636-46736c8ce516",
+        "concept": "concepts/47_ice_slalom_pine_gate.jpg",
+        "glb_bytes": 52352,
+        "rgba_png_bytes": 73978
+      },
+      "description": "松枝冰门：三枚冰凌（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_48_woven_root_skybridge",
+      "category": "wood",
+      "mesh": "props/48_woven_root_skybridge.glb",
+      "texture": "props/48_woven_root_skybridge_rgba.png",
+      "tris": 2600,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.365,
+        1.442,
+        4.998
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "8f0c5929-287b-4bad-93ca-e8dc0fc67ac5",
+        "concept": "concepts/48_woven_root_skybridge.jpg",
+        "glb_bytes": 1186184,
+        "rgba_png_bytes": 1561234
+      },
+      "description": "盘根空桥：六节接成一座（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_49_mossy_timber_dock",
+      "category": "wood",
+      "mesh": "props/49_mossy_timber_dock.glb",
+      "texture": "props/49_mossy_timber_dock_rgba.png",
+      "tris": 1998,
+      "default_material": "wood_timber_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.995,
+        1.248,
+        6.403
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "37b5cfcc-b1df-4870-8a80-f19940877b2d",
+        "concept": "concepts/49_mossy_timber_dock.jpg",
+        "glb_bytes": 945104,
+        "rgba_png_bytes": 1294614
+      },
+      "description": "覆苔木浮台（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_50_creek_cattail_reeds",
+      "category": "foliage",
+      "mesh": "props/50_creek_cattail_reeds.glb",
+      "texture": "props/50_creek_cattail_reeds_rgba.png",
+      "tris": 1300,
+      "default_material": "meadow_grass_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.725,
+        2.16,
+        1.768
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "f7db9eb4-b90a-45a0-9c60-53b744b58cc1",
+        "concept": "concepts/50_creek_cattail_reeds.jpg",
+        "glb_bytes": 454548,
+        "rgba_png_bytes": 624346
+      },
+      "description": "溪畔香蒲（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_51_stone_sluice_gate",
+      "category": "stone",
+      "mesh": "props/51_stone_sluice_gate.glb",
+      "texture": "props/51_stone_sluice_gate_rgba.png",
+      "tris": 1100,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.601,
+        0.874,
+        1.035
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "8f0c23e4-ec6f-476c-9c0f-0c0d02528313",
+        "concept": "concepts/51_stone_sluice_gate.jpg",
+        "glb_bytes": 1054272,
+        "rgba_png_bytes": 1382442
+      },
+      "description": "石水闸：两根闸柱（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_51_stone_sluice_gate_disc",
+      "category": "stone",
+      "mesh": "props/51_stone_sluice_gate_disc.glb",
+      "texture": "props/51_stone_sluice_gate_disc_rgba.png",
+      "tris": 620,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.378,
+        1.291,
+        1.377
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "8f0c23e4-ec6f-476c-9c0f-0c0d02528313",
+        "concept": "concepts/51_stone_sluice_gate.jpg",
+        "glb_bytes": 266052,
+        "rgba_png_bytes": 290922
+      },
+      "description": "石水闸：滚到一旁的石盘（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_52_dewdrop_ring_blossom",
+      "category": "props",
+      "mesh": "props/52_dewdrop_ring_blossom.glb",
+      "texture": "props/52_dewdrop_ring_blossom_rgba.png",
+      "tris": 2298,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.291,
+        2.153,
+        0.457
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "85d6e0ed-d1a0-4827-840b-93519ae886db",
+        "concept": "concepts/52_dewdrop_ring_blossom.jpg",
+        "glb_bytes": 1147060,
+        "rgba_png_bytes": 1536693
+      },
+      "description": "露珠花环（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_52_dewdrop_ring_blossom_drops",
+      "category": "water",
+      "mesh": "props/52_dewdrop_ring_blossom_drops.glb",
+      "texture": "props/52_dewdrop_ring_blossom_drops_rgba.png",
+      "tris": 558,
+      "default_material": "actor_water_blue",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.176,
+        1.153,
+        0.242
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "85d6e0ed-d1a0-4827-840b-93519ae886db",
+        "concept": "concepts/52_dewdrop_ring_blossom.jpg",
+        "glb_bytes": 92856,
+        "rgba_png_bytes": 108363
+      },
+      "description": "露珠花环：水珠（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_53_silvergrass_plume_clump",
+      "category": "foliage",
+      "mesh": "props/53_silvergrass_plume_clump.glb",
+      "texture": "props/53_silvergrass_plume_clump_rgba.png",
+      "tris": 2398,
+      "default_material": "meadow_grass_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.093,
+        2.255,
+        1.899
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "75973b5c-afa6-4cef-a190-8d195187a4b0",
+        "concept": "concepts/53_silvergrass_plume_clump.jpg",
+        "glb_bytes": 433432,
+        "rgba_png_bytes": 438656
+      },
+      "description": "银芒草丛（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_54_ruin_curved_wall_segment",
+      "category": "stone",
+      "mesh": "props/54_ruin_curved_wall_segment.glb",
+      "texture": "props/54_ruin_curved_wall_segment_rgba.png",
+      "tris": 1300,
+      "default_material": "stone_slab_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        4.435,
+        1.247,
+        0.969
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "bcfce24b-93aa-4ea6-beb1-56e8028e9e8f",
+        "concept": "concepts/54_ruin_curved_wall_segment.jpg",
+        "glb_bytes": 1048848,
+        "rgba_png_bytes": 1343972
+      },
+      "description": "遗迹弧墙段（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_55_dense_hedge_shrub_border",
+      "category": "foliage",
+      "mesh": "props/55_dense_hedge_shrub_border.glb",
+      "texture": "props/55_dense_hedge_shrub_border_rgba.png",
+      "tris": 998,
+      "default_material": "moss_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.759,
+        1.072,
+        1.637
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "55914e29-8486-4b1d-a586-73d43ac29d4b",
+        "concept": "concepts/55_dense_hedge_shrub_border.jpg",
+        "glb_bytes": 777880,
+        "rgba_png_bytes": 963160
+      },
+      "description": "密叶矮篱（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_56_pentatonic_chime_pad",
+      "category": "stone",
+      "mesh": "props/56_pentatonic_chime_pad.glb",
+      "texture": "props/56_pentatonic_chime_pad_rgba.png",
+      "tris": 1300,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.102,
+        0.271,
+        2.1
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "53dfaefb-d948-47f3-a7a6-eb36844fd0d9",
+        "concept": "concepts/56_pentatonic_chime_pad.jpg",
+        "glb_bytes": 710744,
+        "rgba_png_bytes": 899169
+      },
+      "description": "五音石（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_59_hollow_root_citadel",
+      "category": "wood",
+      "mesh": "props/59_hollow_root_citadel.glb",
+      "texture": "props/59_hollow_root_citadel_rgba.png",
+      "tris": 4999,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        17.735,
+        14.23,
+        10.319
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "072aef53-922f-4ff9-b466-cfba38905f46",
+        "concept": "concepts/59_hollow_root_citadel.jpg",
+        "glb_bytes": 2897388,
+        "rgba_png_bytes": 3955712
+      },
+      "description": "空心树根堡（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_60_waterwheel_twig_jam",
+      "category": "wood",
+      "mesh": "props/60_waterwheel_twig_jam.glb",
+      "texture": "props/60_waterwheel_twig_jam_rgba.png",
+      "tris": 1497,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.405,
+        0.713,
+        0.998
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "f55c5590-5d47-4ec6-8cc0-4798fa0f49a5",
+        "concept": "concepts/60_waterwheel_twig_jam.jpg",
+        "glb_bytes": 481456,
+        "rgba_png_bytes": 601976
+      },
+      "description": "卡住水车的枝条堆（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_61_ice_start_crystal",
+      "category": "props",
+      "mesh": "props/61_ice_start_crystal.glb",
+      "texture": "props/61_ice_start_crystal_rgba.png",
+      "tris": 998,
+      "default_material": "stone_slab_cool",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.797,
+        1.001,
+        0.778
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "be3b7ccd-3d1e-4adb-a2b6-99d940c78d98",
+        "concept": "concepts/61_ice_start_crystal.jpg",
+        "glb_bytes": 294436,
+        "rgba_png_bytes": 386389
+      },
+      "description": "滑冰起点冰晶（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_62_chime_capstone",
+      "category": "stone",
+      "mesh": "props/62_chime_capstone.glb",
+      "texture": "props/62_chime_capstone_rgba.png",
+      "tris": 1000,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.104,
+        0.243,
+        2.098
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "ff95d59c-303c-4a2c-86a5-11c305e3fc45",
+        "concept": "concepts/62_chime_capstone.jpg",
+        "glb_bytes": 739996,
+        "rgba_png_bytes": 858060
+      },
+      "description": "音阵中心盖石（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_63_trailside_stump",
+      "category": "wood",
+      "mesh": "props/63_trailside_stump.glb",
+      "texture": "props/63_trailside_stump_rgba.png",
+      "tris": 900,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.409,
+        0.72,
+        1.342
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "5c07c94a-fa2b-45d8-847c-7656264da949",
+        "concept": "concepts/63_trailside_stump.jpg",
+        "glb_bytes": 288656,
+        "rgba_png_bytes": 382439
+      },
+      "description": "路旁树桩（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_65_snowdrift_boulder",
+      "category": "stone",
+      "mesh": "props/65_snowdrift_boulder.glb",
+      "texture": "props/65_snowdrift_boulder_rgba.png",
+      "tris": 800,
+      "default_material": "stone_slab_cool",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.402,
+        1.144,
+        2.406
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "ca2b8da5-f020-4dde-97e3-c8d0f47bcc4d",
+        "concept": "concepts/65_snowdrift_boulder.jpg",
+        "glb_bytes": 212064,
+        "rgba_png_bytes": 264947
+      },
+      "description": "雪堆石（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
       "id": "slab_step_a",

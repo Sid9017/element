@@ -32,6 +32,9 @@ const STEPS_BEHIND: usize = 27;
 const OVER: f32 = 0.45;
 /// Over so many metres it thins out.
 const FADE: f32 = 1.8;
+/// So much higher than the lane the ground has to be for a line of sight to end inside it. The opening leaves all that is
+/// lower where it is (`Cut::shelf`), and there it would be seen.
+const INSIDE: f32 = 0.25;
 /// Hero's size for the mist before him, see `actor.vert`: how far he reaches to either side, and how tall he is.
 const GIRTH: f32 = 0.45;
 const TALL: f32 = 0.82;
@@ -90,12 +93,13 @@ impl Column {
         self.side + self.lean * v
     }
 
-    /// Is the line of sight that meets the level of the lane at `level` inside the rock there?
+    /// Is the line of sight that meets the level of the lane at `level` well inside the rock there? One that skims over
+    /// the edge of a terrace is not: it looks past it, and a puff would flicker up there while the camera moves.
     fn inside(&self, cut: &Cut, level: f32) -> bool {
         let step = self.ground[1].0 - self.ground[0].0;
         let k = (((level - self.ground[0].0) / step).max(0.0) as usize).min(STEPS - 2);
         let (far, near) = (self.ground[k], self.ground[k + 1]);
-        far.1 + (near.1 - far.1) * (level - far.0) / step > cut.ground - 0.05
+        far.1 + (near.1 - far.1) * (level - far.0) / step > cut.ground + INSIDE
     }
 
     /// Where this line of sight ends on the ground between the steps `k - 1` and `k`, which rises to meet it there.
@@ -354,7 +358,7 @@ mod tests {
             let at = place(u + (eye_u - u) * (v - middle) / (eye_v - middle), v);
             (at, eye_y - (eye_v - v) * (eye_y - cut.ground) / (eye_v - level), rough_terrain(at.0, at.1))
         };
-        let inside = look(level).2 > cut.ground - 0.05;
+        let inside = look(level).2 > cut.ground + INSIDE;
         let (_, y, ground) = look(middle + 11.0);
         let mut above = y > ground;
         for k in 1..220 {
@@ -372,7 +376,7 @@ mod tests {
         let (ground, mut veil) = (terrain(x, z), Veil::default());
         let (hero, view) = (V::new(x, ground + 0.36, z), View::of([x, ground + 0.7, z], 0.12, 1.6));
         let hidden = terrain_occludes_hero(hero, view.usual_place()) as u8 as f32;
-        veil.follow(view.veil(Veil { strength: hidden, wide: hidden, ground, back: 0.0 }, veil), 1.0);
+        veil.follow(view.veil(Veil { strength: hidden, land: hidden, wide: hidden, ground, back: 0.0 }, veil), 1.0);
         (veil.wide > 0.0).then(|| Cut::new(hero, ground, view.camera(veil.back).position))
     }
 

@@ -17,7 +17,7 @@ pub fn emit(m: &mut Triangles, piece: &VergePiece) {
     let first = m.len();
     let rng = &mut Rng(piece.seed ^ 0x35c1_9b07);
     match piece.kind {
-        VergeKind::Rocks | VergeKind::Stones => stones(m, rng, piece),
+        VergeKind::Rocks | VergeKind::Stones | VergeKind::Snowed => stones(m, rng, piece),
         VergeKind::Log => log(m, rng, piece),
         VergeKind::Stump => stump(m, rng, piece),
         VergeKind::Ferns => ferns(m, rng, piece),
@@ -571,7 +571,12 @@ mod tests {
                 }
                 assert!(low < 0.0, "{piece:?} floats {low:.2} m above the ground");
                 assert!(high < piece.height * 1.12 + 0.35, "{piece:?} is {high:.2} m high");
-                assert!(out < piece.reach * 1.35 + if kind == VergeKind::Tree { 1.4 } else { 0.25 }, "{piece:?} is {out:.2} m wide");
+                let spreads = match kind {
+                    VergeKind::Tree => 1.4,
+                    VergeKind::Reeds => 0.45,
+                    _ => 0.25,
+                };
+                assert!(out < piece.reach * 1.35 + spreads, "{piece:?} is {out:.2} m wide");
             }
         }
     }

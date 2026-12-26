@@ -4,7 +4,8 @@ in vec4 vertexColor;
 in vec2 vertexTexCoord;
 in vec3 vertexNormal;
 uniform mat4 mvp;
-uniform vec4 timeFlow; // time, speed, flow, mode (0 = ribbon, 1 = plunge foam)
+uniform vec4 timeFlow; // time, speed, flow, mode: 0 = ribbon, below 0 = a ribbon that has run that far;
+                       // from 1 on plunge foam, which fades until 2
 out vec2 uv;
 out vec3 world;
 out vec3 vNormal;

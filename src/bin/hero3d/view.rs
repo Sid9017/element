@@ -87,7 +87,7 @@ impl View {
             return hidden;
         }
         let back = blocked || near && away;
-        Veil { strength: 1.0, wide: 1.0, back: if back { 1.0 } else { 0.0 }, ..hidden }
+        Veil { strength: 1.0, land: 1.0, wide: 1.0, back: if back { 1.0 } else { 0.0 }, ..hidden }
     }
 
     /// The camera, `back` of the way from its usual place to the one beyond the mountain.
@@ -177,7 +177,7 @@ mod tests {
                 height = if jumped { ground } else { height + (ground - height) * 0.1 };
                 let view = View::of([x, height + 0.7, z], 0.12, 1.6);
                 let behind = terrain_occludes_hero(V::new(x, ground + 0.36, z), view.usual_place());
-                let hidden = if behind { Veil { strength: 1.0, wide: 1.0, ground, back: 0.0 } } else { Veil { ground, ..Default::default() } };
+                let hidden = if behind { Veil { strength: 1.0, land: 1.0, wide: 1.0, ground, back: 0.0 } } else { Veil { ground, ..Default::default() } };
                 let was = veil.back;
                 veil.follow(view.veil(hidden, veil), if jumped { 1.0 } else { 0.1535 });
                 trips += (was == 0.0 && veil.back > 0.0) as usize;

@@ -4,7 +4,7 @@ use super::{
     boulder::{BoulderPhase, ChuteBoulder},
     camera,
     encounters::{BeetleMode, Encounters},
-    gouache::prop_hides_hero,
+    gouache::{terrain_occludes_hero, PropInstance},
     input::ActionInput,
     physics::Environment,
     save::Save,
@@ -17,7 +17,7 @@ use super::{
         valley_paths::{BOWL_CENTER, CHASE_LOOPS, LEDGES, LEDGE_LINKS, PATHS},
         world_spec, MountainLayerCheckpoint,
     },
-    wpe::{ch1_layout, PropKind, PropPlacement},
+    wpe::{ch1_layout, PropKind},
 };
 use raylib_sys::Vector3 as V;
 
@@ -322,22 +322,24 @@ fn hero_cannot_walk_or_jump_back_up_a_ledge() {
 
 #[test]
 fn props_seldom_hide_hero_on_a_lane() {
-    let layout = ch1_layout();
+    let props: Vec<_> = ch1_layout().placements.iter().map(|p| (p.kind, PropInstance::from(p))).collect();
     let (mut steps, mut hidden) = (0, Vec::new());
     for t in world_spec().trails.iter().filter(|t| t.walkable && t.length_2d() > 0.1) {
         let n = t.length_2d().ceil() as usize;
         for k in 0..n {
             let f = k as f32 / n as f32;
             let (x, z) = (t.ax + (t.bx - t.ax) * f, t.az + (t.bz - t.az) * f);
-            let feet = terrain(x, z);
+            // Where a bridge or a pillar carries him he walks on that.
+            let feet = world_spec().support_below(x, z, terrain(x, z) + 0.7, 0).0;
             let (cam, _) = camera([x, feet + 0.34, z], 0.0, 1.6);
-            let to_hero = V::new(x, feet + 0.36, z) - cam.position;
+            let hero = V::new(x, feet + 0.36, z);
+            let to_hero = hero - cam.position;
+            if terrain_occludes_hero(hero, cam.position) {
+                continue; // The view of him is cut free there anyway.
+            }
             steps += 1;
-            let hides = |p: &&PropPlacement| {
-                let (at, scale) = (V::new(p.x, p.y, p.z), V::new(p.scale[0], p.scale[1], p.scale[2]));
-                prop_hides_hero(p.kind, at, scale, p.cull_radius, feet, cam.position, to_hero)
-            };
-            hidden.extend(layout.placements.iter().find(hides).map(|p| (p.kind, x, z)));
+            let hides = props.iter().find(|(_, p)| p.hides_hero(feet, cam.position, to_hero));
+            hidden.extend(hides.map(|&(kind, _)| (kind, x, z)));
         }
     }
     let under_trees: Vec<_> = hidden
@@ -790,12 +792,14 @@ fn play_shell(
 ) -> Result<(f32, u32), String> {
     let (mut secs, mut kicks) = (0.0, 0);
     let mut plan: Option<f32> = None;
+    // Once he stands behind the shell he runs at it.
+    let mut runs = false;
     while !done(bot.enc()) {
         let b = bot.enc().beetles[idx];
         if secs > limit {
             return Err(format!(
-                "not done after {kicks} kicks, the shell is at ({:.1}, {:.1})",
-                b.x, b.z
+                "not done after {kicks} kicks, the shell is at ({:.1}, {:.1}), {:?}, Hero at ({:.2}, {:.2}) {:.2}",
+                b.x, b.z, b.mode, bot.hero.x, bot.hero.z, bot.sole()
             ));
         }
         secs += DT;
@@ -808,7 +812,8 @@ fn play_shell(
                 let (dz, dx) = plan.get_or_insert_with(|| aim((b.x, b.z))).sin_cos();
                 let (hx, hz) = (bot.hero.x - b.x, bot.hero.z - b.z);
                 let (along, side) = (hx * dx + hz * dz, hx * -dz + hz * dx);
-                let goal = if along < -1.2 && side.abs() < 0.06 {
+                runs = side.abs() < if runs { 0.25 } else { 0.06 } && along < if runs { 0.0 } else { -1.2 };
+                let goal = if runs {
                     (b.x, b.z)
                 } else if along < 0.4 {
                     (b.x - dx * 2.1, b.z - dz * 2.1)
@@ -820,6 +825,7 @@ fn play_shell(
             }
             BeetleMode::ShellSliding => {
                 kicks += plan.take().is_some() as u32;
+                runs = false;
                 bot.frame(None, false);
             }
         }
@@ -942,6 +948,9 @@ fn both_kicked_logs_lead_down_to_an_earlier_layer() {
             }
         }
         for _ in 0..600 {
+            if bot.hero.height <= 0.0 && start - bot.sole() > 5.0 {
+                break;
+            }
             bot.frame(Some((end.0 + out.0 * 3.0, end.1 + out.1 * 3.0)), false);
         }
         let fallen = start - bot.sole();
@@ -951,7 +960,9 @@ fn both_kicked_logs_lead_down_to_an_earlier_layer() {
                 bot.hero.x, bot.hero.z
             ));
         }
-        // From there an earlier layer leads on, and back to the pool.
+        // From there, off the edge that caught him, an earlier layer leads on, and back to the pool.
+        let inwards = (bot.hero.x - out.0 * 0.8, bot.hero.z - out.1 * 0.8);
+        bot.walk(inwards, 0.3)?;
         bot.travel((0.0, 5.2), 1.0).map_err(|e| format!("log {i}: {e}"))
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
@@ -1013,7 +1024,7 @@ fn a_save_from_the_old_map_restarts_at_the_last_lantern() {
     assert!(same.distance(left) < 0.1, "today's save goes on where Hero left");
     assert!((same.enc().burr_buds[1].x - bot.enc().burr_buds[1].x).abs() < 0.01);
 
-    for old in [None, Some("1")] {
+    for old in [None, Some("1"), Some("2")] {
         match old {
             Some(v) => save.set_world("v2_layout", v),
             None => _ = save.world_state.remove("v2_layout"),
