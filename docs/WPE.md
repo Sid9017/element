@@ -173,7 +173,7 @@ WPE 在两个层面自动发现并修复穿模：
 - **读档直接是最终样子**（`Works::settled`）：不重放过程，也不会先看到旧的样子。
 - **西翼双闸水车**：清掉枝条、打开水闸，两件都做完水车才转。浮台升到 `4.2 m`，从那里跳上旁边叠起的石鼓，水灵 `#4` 在顶上。
 - **水车分成两件**：木叉站在池底不动，轮和轴绕木叉转，原点就在轮心。下半轮顺着水流的方向走，所以改 `water_fx::CURRENT` 的最后一段时，要一起改 `WHEEL_TURNED`（有测试核对）。
-- **西北小溪（`brook.rs`）**：水从闸口落下崖台，沿踩实的小路流进石盆。水面处处高出地面，除了几处浅坑，一路向下，不往高处流。
+- **西北小溪（`brook.rs`）**：水从两根闸柱之间涌出，落下崖台，积成一个小水潭，再沿踩实的小路流进石盆。水面处处高出地面，除了几处浅坑，一路向下，不往高处流。
 
 ### 6.3 视觉特效与草地渲染准则（VFX Scheme C+D & Meadow Option 2+7）
 - **严禁原始几何特效**：禁止使用硬边圆环（`draw_ground_ring`）、半透明圆球（`DrawSphereEx` 光晕/光点）或圆柱环（`draw_mushroom_bounce_ring`）充当交互高亮或引导特效。所有交互高亮、灯火余烬、收集物微光、引路风息与蘑菇弹射均由 `src/bin/hero3d/vfx.rs` 的柔边着色器粒子与卷曲烟带（**方案 C 东方金箔青烟 + 方案 D 克制自然微光**）驱动。
@@ -268,4 +268,5 @@ WPE 在两个层面自动发现并修复穿模：
    - `play_tests::*` — 由模拟玩家实际走完每条小路、爬完 36 层雪峰并解开 `#3` / `#6` / `#7` / `#9`；
    - `gouache::tests::wherever_the_mountain_hides_hero_the_view_opens` — 逐米校验主角被山体挡住时画面必定透开；
    - `sim::tests::valley_of_water_spirit_lantern_teleport_combat_and_water_exit_work` — 端到端校验石灯点燃与雪峰一键传送回山脚、甲虫踩壳战斗、水幕门阻挡原墨/放行水形态通关；
-   - `vfx::tests::vfx_emits_bounded_finite_particles_and_ribbons_for_lanterns_sprites_and_mushrooms` — 验证石灯、水元素母灵/子嗣与蘑菇弹射柔边粒子及烟带受顶点上限保护。
+   - `vfx::tests::vfx_emits_bounded_finite_particles_and_ribbons_for_lanterns_sprites_and_mushrooms` — 验证石灯、水元素母灵/子嗣与蘑菇弹射柔边粒子及烟带受顶点上限保护；
+   - `vfx::tests::no_mist_folds_into_a_shard` — 校验水灵身边的烟带从镜头看去不会折出硬边。

@@ -605,7 +605,7 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         kind: PropKind::DewBasin,
         catalog_id: "tripo_08_basin",
         glb: "08_dew_stone_basin.glb",
-        bounds_m: [1.648, 0.385, 1.650],
+        bounds_m: [1.649, 0.384, 1.646],
         material: WpeMaterialId::Stone,
         layer: CollisionLayer::WalkableDeck,
         grounding: GroundingRule::FootprintGrounded { radius: 0.78, embed: 0.08 },

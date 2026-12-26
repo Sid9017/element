@@ -74,7 +74,8 @@ void main() {
     // Fine lacy vertical filaments & anti-aliased sun specular glints.
     float fineStreaks = smoothstep(0.64, 0.80, f2 * 0.65 + f3 * 0.35);
     float microStreaks = smoothstep(0.72, 0.88, f3) * 0.78;
-    float sideFoam = smoothstep(0.78, 0.96, abs(u - 0.5) * 2.0 + (f2 - 0.5) * 0.20);
+    float across = run.z > 0.0 ? 0.5 : u; // a skirt has no sides
+    float sideFoam = smoothstep(0.78, 0.96, abs(across - 0.5) * 2.0 + (f2 - 0.5) * 0.20);
     float lipFoam = (1.0 - smoothstep(0.02, 0.14 + 0.06 * f2, v)) * smoothstep(0.22, 0.62, f2 + 0.25);
     float plungeFoam = smoothstep(0.78 - 0.09 * f1, 0.95, v) * smoothstep(0.20, 0.68, f2 + 0.30);
 
@@ -90,13 +91,18 @@ void main() {
     col = mix(col, foamWhite, foam);
     col += vec3(1.0, 0.98, 0.90) * specGlint * 0.85;
 
-    float edgeFade = smoothstep(0.0, 0.07, u) * smoothstep(1.0, 0.93, u) * smoothstep(0.0, 0.03, v);
+    float edgeFade = smoothstep(0.0, 0.07, across) * smoothstep(1.0, 0.93, across) * smoothstep(0.0, 0.03, v);
     float alpha = mix(0.78, 0.97, foam) * edgeFade * run.y;
     if (run.z < 0.0) {
         // Its head runs ahead, all foam.
         float ahead = v + run.z + 0.10 * (f1 - 0.5);
         col = mix(col, foamWhite, smoothstep(-0.16, -0.05, ahead) * 0.8);
         alpha *= (1.0 - smoothstep(-0.05, 0.0, ahead)) * (1.0 - smoothstep(0.93, 1.0, v));
+    } else if (run.z > 0.0) {
+        // Its foot breaks up into foam that spreads on the pool.
+        float ragged = v + 0.20 * (f1 - 0.5) + 0.10 * (f3 - 0.5);
+        col = mix(col, foamWhite, smoothstep(0.66, 0.88, ragged) * 0.75);
+        alpha *= (1.0 - smoothstep(0.80, 0.96, ragged)) * (1.0 - smoothstep(0.92, 1.0, v));
     }
     finalColor = vec4(col, alpha);
 }

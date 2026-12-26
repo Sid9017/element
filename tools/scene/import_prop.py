@@ -34,7 +34,7 @@ from mathutils import Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from parts import BENDS, EYES, HEWN, INK, LEAFY, OTHER_INK, SPLITS, WATERY, draw_eyes, move_points, points_of, seat, stretch, turned, watery  # noqa: E402
+from parts import BENDS, EYES, HEWN, INK, HULLS, OTHER_INK, SPLITS, WATERY, draw_eyes, move_points, points_of, seat, stretch, turned, watery  # noqa: E402
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_PROPS_DIR = os.path.join(REPO_ROOT, "assets", "scene", "props")
@@ -49,7 +49,7 @@ CH1_BATCH_SPECS = [
     ("05_vine_wooden_raft", ["05_vine_wooden_raft.glb"], 4500, "max_xz", 2.15, 0.0),
     ("06_gnarled_cliff_tree", ["06_gnarled_cliff_tree.glb"], 5000, "y", 3.45, 0.0),
     ("07_mossy_boulder_hero", ["07_mossy_boulder_hero_h3_clean.glb", "07_mossy_boulder_hero.glb"], 2500, "max_xz", 1.55, 0.0),
-    ("08_dew_stone_basin", ["08_dew_stone_basin.glb"], 3000, "max_xz", 1.65, 0.0),
+    ("08_dew_stone_basin", ["08_dew_stone_basin.glb", "08_dew_stone_basin_raw.glb"], 3000, "bend", 0.0, 0.0),
     ("09_standing_monolith", ["09_standing_monolith.glb"], 2600, "y", 1.40, 0.0),
     ("10_flagstone_slab", ["10_flagstone_slab.glb"], 1600, "max_xz", 1.25, 0.0),
     ("11_river_pebble_cluster", ["11_river_pebble_cluster.glb"], 1800, "max_xz", 0.68, 0.0),
@@ -316,12 +316,13 @@ def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
     bpy.ops.object.select_all(action="DESELECT")
     low.select_set(True)
     bpy.context.view_layer.objects.active = low
-    if asset_id in LEAFY:
+    if asset_id in HULLS:
         hull = low.modifiers.new("Hull", "REMESH")
-        hull.mode, hull.voxel_size = "VOXEL", LEAFY[asset_id]
+        cell, rounds = HULLS[asset_id]
+        hull.mode, hull.voxel_size = "VOXEL", cell
         bpy.ops.object.modifier_apply(modifier=hull.name)
         even = low.modifiers.new("Even", "SMOOTH")
-        even.factor, even.iterations = 0.5, 6
+        even.factor, even.iterations = 0.5, rounds
         bpy.ops.object.modifier_apply(modifier=even.name)
     sound = is_sound(low)
     welded_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)

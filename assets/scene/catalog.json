@@ -176,22 +176,22 @@
       "category": "stone",
       "mesh": "props/08_dew_stone_basin.glb",
       "texture": "props/08_dew_stone_basin_rgba.png",
-      "tris": 2992,
+      "tris": 2996,
       "default_material": "stone_slab_grey",
       "supports_moss": false,
       "casts_shadow": true,
       "bounds_m": [
-        1.648,
-        0.385,
-        1.65
+        1.649,
+        0.384,
+        1.646
       ],
       "source": {
         "provider": "tripo",
         "model": "H3.0",
         "task_uuid": "913c68fe-6b3b-4b35-919b-4a9d6cbbe4ef",
         "concept": "concepts/08_dew_stone_basin.jpg",
-        "glb_bytes": 1103576,
-        "rgba_png_bytes": 1428786
+        "glb_bytes": 768580,
+        "rgba_png_bytes": 1052019
       },
       "description": "原石静环中央露水石凹（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
     },

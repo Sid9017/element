@@ -8,11 +8,15 @@ use super::{
     quality,
     scene::{smooth, terrain, CASCADE_PLUNGE, GATE_POS, UPPER_POOL_X, UPPER_POOL_Z, UPPER_WATER_LEVEL, WHEEL_PLUNGE, WHEEL_WATER_LEVEL},
     sim::Hero,
+    view::{CAM_DIR_X, CAM_DIR_Z},
     works::{self, Works},
     world_spec::world_spec,
 };
 use raylib_sys::{self as rl, Color, Matrix, Vector3 as V};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
+
+/// How `waterfall.frag` draws water that closes all round: without sides, and with a foot that breaks up.
+const SKIRT: f32 = 0.25;
 
 pub struct WaterFx {
     ribbons: Mesh,
@@ -21,9 +25,9 @@ pub struct WaterFx {
     /// The current from the western sluice to the wheel, and the fall under the north-western one.
     current: Mesh,
     fall: Mesh,
-    /// Foam where water comes down or presses through, each with its middle: at the two sluices, at the foot of the
-    /// stone bowl, under the wheel.
-    gushes: [Mesh; 4],
+    /// Foam where water comes down or presses through, each with its middle: at the western sluice, in the pool under the
+    /// other one, at the foot of the stone bowl, under the wheel, and where the fall springs out of the ground.
+    gushes: [Mesh; 5],
     /// The spring under the dock, one metre tall, and the foam around it.
     spring: Mesh,
     spring_foam: Mesh,
@@ -118,36 +122,56 @@ fn draft_current() -> Triangles {
 fn draft_fall() -> Triangles {
     let mut m = Triangles::default();
     let (points, out) = brook::fall();
-    let last = points.len() - 1;
-    let rungs: Vec<Rung> = (0..=last)
-        .map(|i| {
-            let (before, after) = (points[i.saturating_sub(1)], points[(i + 1).min(last)]);
+    let last = (points.len() - 1) as f32;
+    let on = |k: f32| {
+        let i = (k as usize).min(points.len() - 2);
+        points[i] + (points[i + 1] - points[i]) * (k - i as f32)
+    };
+    // It springs out of the ground: its head is round, and has more rungs than the rest.
+    let rungs = [0.0, 0.1, 0.3, 0.6, 1.0, 1.5].into_iter().chain((2..points.len()).map(|k| k as f32));
+    let rungs: Vec<Rung> = rungs
+        .map(|k| {
+            let (before, after) = (on((k - 1.0).max(0.0)), on((k + 1.0).min(last)));
             let steep = (before.y - after.y) / (after - before).length();
-            let v = i as f32 / last as f32;
-            Rung { at: points[i], side: V::new(out.z, 0.0, -out.x) * (0.56 - 0.10 * smooth(0.1, 0.4, v) + 0.14 * smooth(0.5, 1.0, v)), normal: (out * steep + V::new(0.0, 1.0 - steep * 0.8, 0.0)).normalize(), v }
+            // It lands in the pool: only the last bit of it thins out.
+            let v = if k < last { 0.93 * k / (last - 1.0) } else { 1.0 };
+            let head = (1.0 - (1.0 - (on(k) - points[0]).length() / 0.5).max(0.0).powi(2)).sqrt();
+            let wide = head * (0.56 - 0.10 * smooth(0.1, 0.4, v) + 0.14 * smooth(0.5, 1.0, v));
+            Rung { at: on(k), side: V::new(out.z, 0.0, -out.x) * wide, normal: (out * steep + V::new(0.0, 1.0 - steep * 0.8, 0.0)).normalize(), v }
         })
         .collect();
     strip(&mut m, &rungs, 0.15);
     m
 }
 
-/// Curtains of water all around a spring that stands one metre tall, its foot at the origin.
+/// A skirt of water all around a spring that stands one metre tall, its foot at the origin. It is drawn from its back to its
+/// front, which hides the rest. At the back the pattern has its seam.
 fn draft_spring() -> Triangles {
-    const CURTAINS: usize = 9;
+    const AROUND: i32 = 40;
+    const DOWN: usize = 12;
+    /// So many ribbons side by side go once around it: the water is as fine as theirs.
+    const RIBBONS: f32 = 7.0;
     let mut m = Triangles::default();
-    for k in 0..CURTAINS {
-        let (s, c) = (k as f32 * TAU / CURTAINS as f32 + 0.35).sin_cos();
-        let out = V::new(c * works::SPRING_WIDE[0], 0.0, s * works::SPRING_WIDE[1]);
-        let side = V::new(-s * works::SPRING_WIDE[0], 0.0, c * works::SPRING_WIDE[1]) * (PI / CURTAINS as f32 * 1.22);
-        let rungs: Vec<Rung> = (0..=10)
-            .map(|i| {
-                let v = i as f32 / 10.0;
-                // It spreads under the planks, falls, and spreads again where it meets the water.
-                let reach = 0.92 + 0.10 * smooth(0.25, 0.0, v) + 0.26 * v.powi(3) + if k % 2 == 0 { 0.05 } else { 0.0 };
-                Rung { at: out * reach + V::new(0.0, 1.0 - v, 0.0), side: side * reach, normal: V::new(c, 0.25, s).normalize(), v }
-            })
-            .collect();
-        strip(&mut m, &rungs, (k as f32 * 0.37).fract());
+    let front = CAM_DIR_Z.atan2(CAM_DIR_X);
+    let corner = |k: i32, i: usize| {
+        let (round, v) = (k as f32 / AROUND as f32, i as f32 / DOWN as f32);
+        let (s, c) = (front + round * TAU).sin_cos();
+        // It spreads under the planks, falls, and spreads again where it meets the water, here more and there less.
+        let uneven = 0.05 * (round * TAU * 3.0 + 0.6).sin() + 0.03 * (round * TAU * 7.0 + 2.1).sin();
+        let reach = 0.92 + 0.10 * smooth(0.25, 0.0, v) + 0.34 * v.powi(3) + uneven * v;
+        let at = V::new(c * works::SPRING_WIDE[0] * reach, 1.0 - v, s * works::SPRING_WIDE[1] * reach);
+        (at, V::new(c, 0.25 + 1.5 * v.powi(4), s).normalize(), [(round + 0.5) * RIBBONS, v])
+    };
+    let col = Color::new(255, 255, 255, 94);
+    for step in (0..AROUND / 2).rev() {
+        for k in [step, -step - 1] {
+            for i in 0..DOWN {
+                let [a, b, d, e] = [(k, i), (k + 1, i), (k, i + 1), (k + 1, i + 1)].map(|(k, i)| corner(k, i));
+                for (at, normal, uv) in [a, b, d, b, e, d] {
+                    m.lit(at, normal, col, uv);
+                }
+            }
+        }
     }
     m
 }
@@ -227,7 +251,7 @@ impl WaterFx {
             let foam = |share: f32, speed: f32| [t, speed, 1.0, 2.0 - share.clamp(0.0, 1.0)];
             let run = |share: f32| [t, 0.55, 0.80, -1.15 * share];
             let (west, north_west) = (works.runs[0], works.runs[1]);
-            let strong = [smooth(0.0, 0.3, west), smooth(brook::FALLS, 0.35, north_west), smooth(0.9, 1.0, north_west), works.wheel];
+            let strong = [smooth(0.0, 0.3, west), smooth(brook::FALLS, 0.35, north_west), smooth(0.9, 1.0, north_west), works.wheel, smooth(0.0, 0.12, north_west)];
             for (mesh, share) in self.gushes.iter().zip(strong).filter(|(_, share)| *share > 0.0) {
                 runs.push((mesh, foam(share, 0.8), still));
             }
@@ -238,7 +262,7 @@ impl WaterFx {
                 let foot = works::spring_stands();
                 let stands = unsafe { rl::MatrixMultiply(rl::MatrixScale(1.0, tall, 1.0), rl::MatrixTranslate(foot.x, foot.y, foot.z)) };
                 runs.push((&self.spring_foam, foam(smooth(0.05, 0.4, tall), 0.8), still));
-                runs.push((&self.spring, [t, 0.60, 0.95 * smooth(0.05, 0.25, tall), 0.0], stands));
+                runs.push((&self.spring, [t, 0.60, 0.95 * smooth(0.05, 0.25, tall), SKIRT], stands));
             }
         }
         let sight = Frustum::current();
@@ -269,16 +293,17 @@ impl WaterFx {
 }
 
 /// Where water presses out: middle, reach and phase of the foam.
-fn gushes() -> [(V, f32, f32); 4] {
+fn gushes() -> [(V, f32, f32); 5] {
     let ws = world_spec();
     let on_ground = |x: f32, z: f32| V::new(x, terrain(x, z) + 0.07, z);
     let (fall, bowl) = (brook::fall().0, brook::ends());
-    let foot = fall[fall.len() - 1];
+    let over = V::new(0.0, 0.02, 0.0);
     [
         (V::new(ws.west_sluice_pos.0, WHEEL_WATER_LEVEL + 0.05, ws.west_sluice_pos.1 + 0.9), 1.5, 0.2),
-        (on_ground(foot.x, foot.z), 0.95, 0.6),
+        (fall[fall.len() - 1] + over, 0.72, 0.6),
         (on_ground(bowl.0, bowl.1), 0.75, 0.9),
         (V::new(WHEEL_PLUNGE.0, WHEEL_WATER_LEVEL + 0.05, WHEEL_PLUNGE.1), 1.7, 0.4),
+        (fall[4] + over, 0.52, 0.35),
     ]
 }
 

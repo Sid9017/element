@@ -1094,6 +1094,53 @@ def even_capstone(high):
     move_points(high, pts)
 
 
+# ----------------------------------------------------------------------------------------------------------------------
+# 08 · Dew basin: the stones of its rim are hollow, and their tops lie at the bottom of the hollows
+# ----------------------------------------------------------------------------------------------------------------------
+
+BASIN_WIDE = 1.65
+BASIN_RIM = (0.575, 0.80)  # The hollows reach from here to there, counted from the middle
+
+
+def close_basin(high):
+    """Lifts the tops of the stones out of the hollows, level with the edges round them."""
+    size = np.ptp(points_of(high), axis=0)
+    stretch(high, *(size[[0, 2, 1]] * BASIN_WIDE / max(size[:2])))
+    # What one sees from above, all along the rim.
+    ways, rungs = 720, 60
+    turn, out = np.arange(ways) / ways * math.tau, np.linspace(*BASIN_RIM, rungs)
+    seen = np.array([[high.ray_cast((r * math.cos(a), r * math.sin(a), 1.0), (0.0, 0.0, -1.0))[1][2] for a in turn] for r in out])
+    low = seen < 0.12
+    outside = np.zeros_like(low)
+    outside[-1] = low[-1]
+    for _ in range(rungs):
+        near = outside | np.roll(outside, 1, axis=1) | np.roll(outside, -1, axis=1)
+        near[1:] |= outside[:-1]
+        near[:-1] |= outside[1:]
+        outside = near & low
+    hollow = low & ~outside
+    # A skin over the hollows that hangs on their edges.
+    skin = np.where(hollow, np.median(seen[~low]), seen)
+    for _ in range(1500):
+        tall = np.vstack([skin[:1], skin, skin[-1:]])
+        skin = np.where(hollow, (tall[:-2] + tall[2:] + np.roll(skin, 1, axis=1) + np.roll(skin, -1, axis=1)) / 4, seen)
+    middles, looks = middles_of(high), normals_of(high)
+    first = np.empty(len(high.data.polygons), dtype=np.int32)
+    high.data.polygons.foreach_get("loop_start", first)
+    corner = np.empty(len(high.data.loops), dtype=np.int32)
+    high.data.loops.foreach_get("vertex_index", corner)
+    spots = lambda pts: (np.clip(np.round((np.hypot(pts[:, 0], pts[:, 1]) - out[0]) / (out[1] - out[0])).astype(int), 0, rungs - 1),
+                         np.round(np.arctan2(pts[:, 1], pts[:, 0]) / math.tau * ways).astype(int) % ways)
+    far = np.hypot(middles[:, 0], middles[:, 1])
+    at = spots(middles)
+    tops = (looks[:, 2] > 0.5) & (middles[:, 2] < 0.09) & (far > BASIN_RIM[0]) & (far < BASIN_RIM[1]) & (hollow[at] | (seen[at] - middles[:, 2] > 0.1))
+    lifted = np.unique(corner[np.repeat(tops, np.diff([*first, len(corner)]))])
+    pts = points_of(high)
+    at = spots(pts[lifted])
+    pts[lifted, 2] = skin[at] - np.where(hollow[at], 0.0, 0.004)
+    move_points(high, pts)
+
+
 SPLITS = {
     "27_wooden_waterwheel_mill": split_wheel,
     "29_water_spirit_mother": split_mother,
@@ -1106,6 +1153,7 @@ SPLITS = {
 }
 
 BENDS = {
+    "08_dew_stone_basin": close_basin,
     "39_sanctuary_socket_curb": bend_curb,
     "45_fragile_moss_pillar": shape_pillar,
     "48_woven_root_skybridge": widen_bridge,
@@ -1122,6 +1170,6 @@ HEWN = {
     "61_ice_start_crystal", "62_chime_capstone",
 }
 
-# Covered all over with small leaves, of which few triangles would make splinters: the game mesh is a smooth hull laid over
-# them, made of cells this large in metres, and the leaves are only painted on it.
-LEAFY = {"55_dense_hedge_shrub_border": 0.05}
+# The game mesh of these is a hull laid over the model, `(the size of its cells in metres, how often it is smoothed)`:
+# small leaves, of which few triangles would make splinters, are only painted on it, and a hollow inside is gone.
+HULLS = {"08_dew_stone_basin": (0.006, 2), "55_dense_hedge_shrub_border": (0.05, 6)}
