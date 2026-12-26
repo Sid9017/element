@@ -6,6 +6,7 @@
 //! - Automatic snowfall above `+75m` in `petals()`.
 use super::{
     assets::Pictures,
+    brook::Brook,
     gouache::{sun_dir, Veil},
     gpu::{flush, only_upper_sides, Frustum, Material, Mesh, Packed, Sheet, Texels, Triangles},
     jobs::{self, Job},
@@ -13,7 +14,9 @@ use super::{
     physics::{Environment, DX, N, SNAP},
     quality,
     scene::{scene, smooth, terrain, Rng, LANTERN_COUNT},
+    scenery,
     sim::{Hero, SCALE},
+    works::Works,
     world_spec::{
         valley_paths::{UNLOCK_BRAMBLE, UNLOCK_CRACKED_WALL},
         world_spec, PlatformKind, MOUNTAIN_AXIS,
@@ -177,6 +180,9 @@ pub struct Garden {
     /// Whether nothing is missing in the picture any more. Only behind clouds it may be.
     pub is_ready: bool,
     frame_tick: u64,
+    /// Whether the models are there that `scenery` and `works` place.
+    models: bool,
+    brook: Brook,
     look: Look,
     /// What `physics.rs` works out around Hero.
     fields: Texels,
@@ -246,6 +252,22 @@ impl Spot {
     fn lay(&self, mesh: &mut Triangles) {
         let but = |share: f32| 255 - (share.clamp(0.0, 1.0) * 255.0).round() as u8;
         mesh.lit(self.at, self.normal, Color::new(but(self.turf), but(-self.relief), but(self.relief), 255), [self.worn, -0.01]);
+    }
+}
+
+/// Height of the ground as it is drawn, between its points: `Triangles::knit` folds each cell where it is most level. On a
+/// ledge that is up to half a metre off `terrain`.
+pub fn drawn_ground(x: f32, z: f32) -> f32 {
+    let (u, v) = (x / CHUNK_STEP, z / CHUNK_STEP);
+    let (i, j) = (u.floor(), v.floor());
+    let (a, b) = (u - i, v - j);
+    let at = |di: f32, dj: f32| terrain((i + di) * CHUNK_STEP, (j + dj) * CHUNK_STEP);
+    let [p, q, r, s] = [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)];
+    match (p - s).abs() + 0.001 < (q - r).abs() {
+        true if a > b => p + (q - p) * a + (s - q) * b,
+        true => p + (r - p) * b + (s - r) * a,
+        false if a + b < 1.0 => p + (q - p) * a + (r - p) * b,
+        false => s + (r - s) * (1.0 - a) + (q - s) * (1.0 - b),
     }
 }
 
@@ -408,7 +430,7 @@ fn emit_platform_mesh(mesh: &mut Triangles, p: &super::world_spec::SolidPlatform
 }
 
 /// Heading and half width of the lane at a point on it, a little wider so a barrier leaves no gap.
-fn lane_across((x, z): (f32, f32)) -> ((f32, f32), f32) {
+pub fn lane_across((x, z): (f32, f32)) -> ((f32, f32), f32) {
     let near = |t: &&crate::world_spec::TrailSeg| t.edge_dist(x, z);
     let lane = world_spec().trails.iter().filter(|t| t.unlock_id != 0 && t.length_2d() > 0.1);
     let t = lane.min_by(|a, b| near(a).total_cmp(&near(b))).expect("barriers stand on a locked lane");
@@ -427,7 +449,8 @@ fn unlocks_in_chunk(cx: i32, cz: i32) -> u8 {
 }
 
 /// Work out one `32m × 32m` high-detail streaming chunk (ground + local water + 3D SolidPlatforms + biome vegetation).
-fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8) -> ChunkDraft {
+/// With `models` it leaves out what `scenery` and `works` have models for.
+fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8, models: bool) -> ChunkDraft {
     let ws = world_spec();
     let lite = quality::lite();
     let x0 = cx as f32 * CHUNK_SIZE;
@@ -476,7 +499,8 @@ fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8) -> ChunkDraft {
         if p.unlock_id != 0 && (unlocked_mask & (1 << p.unlock_id)) == 0 {
             continue;
         }
-        if p.x >= x0 && p.x < x1 && p.z >= z0 && p.z < z1 {
+        let shaped = !models || matches!(p.kind, PlatformKind::IceRamp | PlatformKind::SnowLedge | PlatformKind::CliffDeck);
+        if shaped && p.x >= x0 && p.x < x1 && p.z >= z0 && p.z < z1 {
             emit_platform_mesh(&mut verge, p);
         }
     }
@@ -486,12 +510,12 @@ fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8) -> ChunkDraft {
     let stand = |mesh: &mut Triangles, around: f32| {
         let mut rng = Rng(seed ^ 0x2f6e2b1);
         let inside = |x: f32, z: f32| x >= x0 - around && x < x1 + around && z >= z0 - around && z < z1 + around;
-        for piece in ws.verges.iter().filter(|p| inside(p.x, p.z)) {
+        for piece in ws.verges.iter().filter(|p| inside(p.x, p.z) && !(models && scenery::has_model(p.kind))) {
             verge_shapes::emit(mesh, piece);
         }
         // What still shuts a lane goes the moment its bit is set
         let (bramble, wall) = (ws.west_bramble_pos, ws.nw_cracked_wall_pos);
-        if inside(bramble.0, bramble.1) && unlocked_mask & (1 << UNLOCK_BRAMBLE) == 0 {
+        if !models && inside(bramble.0, bramble.1) && unlocked_mask & (1 << UNLOCK_BRAMBLE) == 0 {
             let (heading, half) = lane_across(bramble);
             shrine::emit_bramble(mesh, &mut rng, bramble, heading, half);
         }
@@ -528,7 +552,7 @@ impl Garden {
     pub fn new(use_tripo_props: bool) -> Self {
         let far_horizon = build_far_horizon();
         let mut props_tri = Triangles::default();
-        shrine::build_props(&mut props_tri, &mut Rng(83417), use_tripo_props);
+        shrine::build_props(&mut props_tri, use_tripo_props);
         let (meadow, textures) = (Meadow::new(), TerrainTextures::load());
         let look = if quality::lite() {
             Look::Lite(lite::Lite::new(&meadow, &textures))
@@ -548,6 +572,8 @@ impl Garden {
             drafts: HashMap::new(),
             is_ready: false,
             frame_tick: 1,
+            models: use_tripo_props,
+            brook: Brook::new(),
             look,
             fields: Texels::new(&vec![[0; 4]; N * N], rl::RL_TEXTURE_WRAP_CLAMP),
             meadow,
@@ -579,7 +605,7 @@ impl Garden {
         if !jobs::THREADS && self.chunks.is_empty() {
             // Without other cores each chunk holds up the picture, and so does its grass. All that is near gets ready
             // before the first one.
-            let drafts = jobs::all(needed.len(), |k| draft_chunk(needed[k].1, needed[k].2, unlocked_mask));
+            let drafts = jobs::all(needed.len(), |k| draft_chunk(needed[k].1, needed[k].2, unlocked_mask, self.models));
             for (&(_, kx, kz), draft) in needed.iter().zip(drafts) {
                 self.chunks.insert((kx, kz), draft.upload(self.frame_tick));
             }
@@ -604,7 +630,8 @@ impl Garden {
             let at_once = haste == Haste::Still || (haste == Haste::Seen && missing && in_picture);
             self.is_ready &= at_once || !(missing && in_picture);
             if at_once || self.drafts.len() < if haste == Haste::Hidden { DRAFTS_UNSEEN } else { DRAFTS } {
-                self.drafts.entry(key).or_insert_with(|| Job::start(move || draft_chunk(kx, kz, unlocked_mask)));
+                let models = self.models;
+                self.drafts.entry(key).or_insert_with(|| Job::start(move || draft_chunk(kx, kz, unlocked_mask, models)));
             }
             if at_once {
                 urgent.push(key);
@@ -678,6 +705,7 @@ impl Garden {
         cam_target: V,
         gouache: &super::gouache::GouachePipeline,
         veil: Veil,
+        works: &Works,
     ) {
         let (x, z) = (cam_target.x, cam_target.z);
         let [grid_x, grid_z] = env.origin();
@@ -694,8 +722,9 @@ impl Garden {
             (c"view", [x, z, width * 0.5, height * 0.5]),
             (c"uPixel", gouache.pixel()),
         ];
-        uniforms.extend(veil.uniforms(hero, 1.0));
         uniforms.extend(gouache.opening.uniforms());
+        uniforms.extend(veil.of_land().uniforms(hero, 1.0));
+        let (standing, land) = (veil.uniforms(hero, 1.0), gouache.opening.of_land());
         self.fields.update(&env.samples);
         self.meadow.bend(&env.tread);
 
@@ -704,9 +733,9 @@ impl Garden {
             Look::Full { light, .. } => light,
             Look::Lite(lite) => {
                 let painting = |key| Some(self.chunks.get(&key)?.painting()?.id);
-                let stir = Stir { hero, env, lanterns: [gouache.lantern0, gouache.lantern1], opening: &gouache.opening };
+                let stir = Stir { hero, env, lanterns: [gouache.lantern0, gouache.lantern1], opening: &land };
                 self.meadow.draw_lite((x, z), painting, &uniforms, self.fields.id, &stir);
-                return self.draw_lite(lite, &uniforms, cam_target, [hero.x, hero.z, hero.height], &gouache.opening);
+                return self.draw_lite(lite, &uniforms, &standing, cam_target, [hero.x, hero.z, hero.height], &gouache.opening, works);
             }
         };
         let plots = self.chunks_near(cam_target, GROUND_VIEW).filter_map(|ch| ch.meadow.as_ref());
@@ -714,13 +743,18 @@ impl Garden {
         light.set_mat(c"lightVP", gouache.light_vp);
         light.bind_texture_slot(c"uShadow", 1, gouache.shadow_tex_id());
         self.bind_paints(light);
-        for (name, value) in uniforms {
+        for &(name, value) in uniforms.iter().chain(&standing) {
             light.set(name, value);
         }
         let sight = Frustum::current();
         self.draw_props_with(light, &sight, cam_target, VERGE_VIEW);
+        for (name, value) in veil.of_land().uniforms(hero, 1.0) {
+            light.set(name, value);
+        }
         // 2. Active near high-res chunks, then the far horizon silhouette (entire 576×512m world + +116m snow summit!)
         self.draw_ground(light, &sight, cam_target, GROUND_VIEW);
+        // 3. The water that Hero has let loose
+        self.brook.in_sight(works).for_each(|(mesh, at)| light.draw_at(mesh, at, 0));
     }
 
     /// Every hand-painted surface the world shader mixes.
@@ -765,7 +799,7 @@ impl Garden {
     fn draw_ground_depth(&self, hero: &Hero, cam_pos: V, cam_target: V, veil: Veil, pass: f32) {
         let Look::Full { depth, .. } = &self.look else { return };
         depth.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
-        for (name, value) in veil.uniforms(hero, pass) {
+        for (name, value) in veil.of_land().uniforms(hero, pass) {
             depth.set(name, value);
         }
         self.draw_ground(depth, &Frustum::current(), cam_target, GROUND_VIEW);
@@ -784,15 +818,20 @@ impl Garden {
             return;
         }
         self.bind_paints(light);
+        let sight = Frustum::current();
+        if veil.of_land().is_open() {
+            // All ground between the camera, some 40 m off, and Hero: `draw` has cut the opening out of it.
+            for (name, value) in veil.of_land().uniforms(hero, pass) {
+                light.set(name, value);
+            }
+            if pass > 2.5 {
+                self.draw_ground_depth(hero, cam_pos, cam_target, veil, pass);
+            } else {
+                self.draw_ground(light, &sight, cam_target, GROUND_VIEW);
+            }
+        }
         for (name, value) in veil.uniforms(hero, pass) {
             light.set(name, value);
-        }
-        // All ground between the camera, some 40 m off, and Hero: `draw` has cut the opening out of it.
-        let sight = Frustum::current();
-        if pass > 2.5 {
-            self.draw_ground_depth(hero, cam_pos, cam_target, veil, pass);
-        } else {
-            self.draw_ground(light, &sight, cam_target, GROUND_VIEW);
         }
         self.draw_props_with(light, &sight, cam_target, VERGE_VIEW);
     }

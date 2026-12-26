@@ -10,7 +10,10 @@
 //! - every wing has forks: a `Loop` rejoins the network, a `Nook` is a short dead end with a lookout,
 //!   a `Shortcut` is a way home that opens from its far side;
 //! - a `Ledge` drops onto a lower lane and cannot be climbed back.
-use super::TrailKind::{self, *};
+use super::{
+    TrailKind::{self, *},
+    FLIGHT_FREE,
+};
 
 /// Bit in the unlock mask: the rolling boulder has smashed the West bramble.
 pub const UNLOCK_BRAMBLE: u8 = 4;
@@ -81,13 +84,25 @@ const fn path(kind: TrailKind, hw: f32, role: PathRole, verge: Verge, nodes: &'s
 use PathRole::*;
 use Verge::*;
 
+/// The climb to the upper spring: two runs of dry-stone steps (#40) with a landing between them. The second one goes
+/// straight for the middle of the water, so that its last step lies in it.
+pub const STAIRS: [[(f32, f32, f32); 2]; 2] = [
+    [(-1.5, -38.8, 5.2), (-6.95, -43.37, 10.2)],
+    [(-7.29, -46.69, 10.2), (-2.91, -52.29, 15.2)],
+];
+/// So many flights make up each run.
+pub const FLIGHTS: usize = 3;
+
 pub const PATHS: &[PathSpec] = &[
     // ---------------------------------------------------------------------
     // North stairs: sanctuary -> water-curtain gate -> upper spring
     // ---------------------------------------------------------------------
     path(NorthFinale, 1.9, Main, Bare, &[(0.0, -12.2, 0.34), (1.5, -18.0, 1.55), (-1.4, -24.0, 3.0), (0.0, -30.0, 4.5)]),
     path(NorthFinale, 2.3, Main, Bare, &[(0.0, -30.0, 4.5), (0.0, -40.0, 5.2)]),
-    path(NorthFinale, 1.9, Main, Bare, &[(0.0, -40.0, 5.2), (-3.4, -43.6, 8.3), (-4.8, -48.2, 11.4), (-3.4, -52.4, 14.4), (-0.6, -55.2, 15.2)]),
+    path(NorthFinale, FLIGHT_FREE, Main, Bare, &STAIRS[0]),
+    path(NorthFinale, 2.35, Main, Bare, &[STAIRS[0][1], (-8.72, -44.86, 10.2), STAIRS[1][0]]),
+    path(NorthFinale, FLIGHT_FREE, Main, Bare, &STAIRS[1]),
+    path(NorthFinale, 1.9, Main, Bare, &[STAIRS[1][1], (-0.6, -55.2, 15.2)]),
     // Narrow side ledge past the waterfall to the hidden cleft (#15)
     path(NorthFinale, 1.4, Nook, Bare, &[(1.0, -38.2, 5.2), (6.2, -41.6, 5.6), (10.6, -46.4, 6.6), (13.5, -51.5, 7.4)]),
 
@@ -114,7 +129,7 @@ pub const PATHS: &[PathSpec] = &[
     path(WestCreekBank, 1.6, Main, Wild, &[(-108.6, 22.6, 1.55), (-113.8, 19.2, 1.70), (-118.0, 13.4, 1.55)]),
     path(WestCreekBank, 1.45, Nook, Wild, &[(-135.0, 24.8, 4.30), (-137.6, 32.2, 4.60), (-144.2, 34.8, 4.90)]),
     // Spiral up the ancient roots to the hanging bridge
-    path(WestCreekBank, 1.75, Main, Wild, &[(-156.4, 19.8, 5.90), (-161.4, 14.2, 6.80), (-157.8, 7.4, 7.80), (-150.6, 6.2, 8.60), (-147.0, 0.2, 9.30), (-152.4, -5.4, 9.95), (-148.0, -10.6, 10.45)]),
+    path(WestCreekBank, 1.75, Main, Wild, &[(-156.4, 19.8, 5.90), (-161.4, 14.2, 6.80), (-157.8, 7.4, 7.80), (-150.6, 6.2, 8.60), (-149.2, 0.6, 9.30), (-152.4, -5.4, 9.95), (-148.0, -10.6, 10.45)]),
     path(WestCreekBank, 1.45, Loop, Wild, &[(-138.8, 18.4, 4.90), (-139.4, 11.4, 5.20), (-143.2, 8.8, 5.40)]),
 
     // ---------------------------------------------------------------------

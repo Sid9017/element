@@ -2,20 +2,16 @@
 //! - Central Sanctuary Pool flagstones & standing rim monoliths;
 //! - North Water-Curtain Archway framing the Chapter 2 exit;
 //! - West Creek stepping stones, Ancient Root Citadel arches;
-//! - Stylized Alpine Snow Pines along the 36-layer East Mountain (+26m -> +116m):
-//!   - Bare evergreen pines (+20m -> +74m)
-//!   - Snow-dusted Alpine Snow Pines (+74m -> +94m, placeholder until Tripo #35)
-//!   - Fully snow-blanketed Summit Pines (+94m -> +116m, placeholder until Tripo #38)
+//! - Stylized pines where the models #35, #38 and #41 would stand, should those be missing;
 //! - NW Silvergrass Ruin Arch & chime monoliths.
 use super::*;
-use crate::world_spec::{world_spec, BIOME_FOOTHILL_MAX_Y, BIOME_ICE_START_Y, BIOME_SNOW_START_Y};
+use crate::wpe::{ch1_layout, prop_spec, PropKind};
 
 pub const MAT_STONE: f32 = -0.20;
 pub const MAT_BARK: f32 = -0.30;
 pub const MAT_LEAF: f32 = -0.40;
 /// Plain matte paint: petals, toadstools, cut wood.
 pub const MAT_PAINT: f32 = -0.50;
-const PINE_CROWN: crate::wpe::Crown = crate::wpe::Crown { height: 2.4, radius: 0.8 };
 
 pub fn lit_tri(m: &mut Triangles, p: [V; 3], n: [V; 3], col: Color, ao: [f32; 3], mat: f32) {
     for i in 0..3 {
@@ -56,33 +52,15 @@ fn emit_flagstone(m: &mut Triangles, stone: &crate::scene::Stone) {
     }
 }
 
-/// Altitude-driven snow coverage tier for East Mountain alpine pines.
+/// How much snow lies on a pine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PineSnowCover {
-    /// Lower mist forest & alpine ridge (< +74m): deep evergreen boughs.
+enum PineSnowCover {
     Bare,
-    /// Snowline transition (+74m .. +94m): snow-dusted pine (placeholder for Tripo #35 `35_alpine_snow_pine.glb`).
     Dusted,
-    /// High-altitude ice/summit band (>= +94m): completely snow-blanketed pine (placeholder for Tripo #38 `38_full_snow_summit_pine.glb`).
     FullBlanket,
 }
 
-/// Choose pine snow coverage band by ground altitude (`y` in metres).
-#[inline]
-pub fn pine_snow_cover_for_altitude(y: f32) -> PineSnowCover {
-    if y >= BIOME_ICE_START_Y {
-        PineSnowCover::FullBlanket
-    } else if y >= BIOME_SNOW_START_Y - 8.0 {
-        PineSnowCover::Dusted
-    } else {
-        PineSnowCover::Bare
-    }
-}
-
-/// Sculpted stylized Alpine Pine placeholder:
-/// - `Bare`: evergreen conifer
-/// - `Dusted`: Tripo #35 (`35_alpine_snow_pine.glb`)
-/// - `FullBlanket`: Tripo #38 (`38_full_snow_summit_pine.glb`) — completely snow-enveloped high-altitude summit pine
+/// Sculpted pine that stands in for the models #41 (`Bare`), #35 (`Dusted`) and #38 (`FullBlanket`).
 fn emit_alpine_pine(m: &mut Triangles, x: f32, y: f32, z: f32, scale: f32, cover: PineSnowCover) {
     let first = m.len();
     let trunk_r = 0.23 * scale;
@@ -329,59 +307,26 @@ pub fn emit_cracked_wall(m: &mut Triangles, rng: &mut Rng, (x, z): (f32, f32), (
     }
 }
 
-pub fn build_props(m: &mut Triangles, rng: &mut Rng, _use_tripo_props: bool) {
-    let map = scene();
-    let ws = world_spec();
-
-    // 1. All scene flagstones & stepping stones
-    for stone in &map.stones {
+/// The flagstones, and unless there are `models` for them, the arches of the root citadel and the pines.
+pub fn build_props(m: &mut Triangles, models: bool) {
+    for stone in &scene().stones {
         emit_flagstone(m, stone);
     }
-
-    // 2. Grounded West Ancient Root Citadel arches (from WPE single source of truth)
+    if models {
+        return;
+    }
     for arch in &crate::wpe::ROOT_ARCHES {
         emit_root_arch(m, arch);
     }
-
-    // 3. Stylized Alpine Pines flanking the 36-layer East Mountain across Mist Forest, Gold Ridge & Snow Summit!
-    for (idx, cp) in ws.mountain_layers.iter().enumerate() {
-        if idx % 2 != 0 && cp.layer != 36 {
-            continue;
-        }
-        let px = cp.end[0];
-        let py = cp.end[1];
-        let pz = cp.end[2];
-        if py < BIOME_FOOTHILL_MAX_Y - 6.0 || cp.layer == 36 {
-            continue;
-        }
-        let ang = pz.atan2(px - 150.0);
-        let side = if idx % 4 == 0 { 1.0 } else { -1.0 };
-        let (tx, tz) = crate::wpe::off_lane_spot(px + ang.cos() * (5.8 * side), pz + ang.sin() * (5.8 * side), 0.9, PINE_CROWN);
-        if ws.lanterns.iter().any(|l| (tx - l.x).hypot(tz - l.z) < 9.5) {
-            continue;
-        }
-        let ty = terrain(tx, tz);
-        let sc = rng.range(0.95, 1.45);
-        emit_alpine_pine(m, tx, ty, tz, sc, pine_snow_cover_for_altitude(ty));
-    }
-    // Iconic Full-Snow Summit Pines (#38) framing the BACK-LEFT & BACK-RIGHT (North side) of the +116m Snow Summit!
-    for &(sx, sz, sc) in &[(150.0 - 4.6, -5.2, 1.45_f32), (150.0 + 4.4, -4.6, 1.20_f32)] {
-        let (sx, sz) = crate::wpe::off_lane_spot(sx, sz, 0.9, PINE_CROWN);
-        emit_alpine_pine(m, sx, terrain(sx, sz), sz, sc, PineSnowCover::FullBlanket);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alpine_pines_transition_to_full_snow_blanket_at_high_altitude() {
-        assert_eq!(pine_snow_cover_for_altitude(40.0), PineSnowCover::Bare);
-        assert_eq!(pine_snow_cover_for_altitude(73.9), PineSnowCover::Bare);
-        assert_eq!(pine_snow_cover_for_altitude(74.0), PineSnowCover::Dusted);
-        assert_eq!(pine_snow_cover_for_altitude(88.0), PineSnowCover::Dusted);
-        assert_eq!(pine_snow_cover_for_altitude(BIOME_ICE_START_Y), PineSnowCover::FullBlanket);
-        assert_eq!(pine_snow_cover_for_altitude(116.0), PineSnowCover::FullBlanket);
+    /// Height of a pine of size 1.
+    const TALL: f32 = 4.66;
+    for p in &ch1_layout().placements {
+        let cover = match p.kind {
+            PropKind::GreenPine => PineSnowCover::Bare,
+            PropKind::DustedPine => PineSnowCover::Dusted,
+            PropKind::SnowPine => PineSnowCover::FullBlanket,
+            _ => continue,
+        };
+        emit_alpine_pine(m, p.x, terrain(p.x, p.z), p.z, p.scale[1] * prop_spec(p.kind).bounds_m[1] / TALL, cover);
     }
 }

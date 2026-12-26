@@ -53,8 +53,8 @@ uniform vec4 uVeilSlope;
 out vec4 rim;
 out vec2 beside;
 
-// To be called once `gl_Position` is known.
-void cut(vec3 at, float foot) {
+// To be called once `gl_Position` is known. `small`: all triangles around are much smaller than the opening.
+void cut(vec3 at, float foot, bool small) {
     float ground = uVeilPass.x;
     vec3 sight = uVeilHero.xyz - camPos.xyz;
     float heroDist = length(sight);
@@ -65,15 +65,15 @@ void cut(vec3 at, float foot) {
     beside = at.xz - uVeilHero.xz;
     // What lies well within the opening is moved out of the picture, so that no pixel of it costs anything.
     // Never close to Hero, where triangles that end behind him would come to lie before him, nor close to the
-    // camera, where one triangle spans half the picture.
-    if (rim.x > 4.0 && along > 6.0) {
+    // camera, where one triangle spans half the picture. A broad triangle would leave a hole far beyond the opening.
+    if (small && rim.x > 4.0 && along > 6.0) {
         vec3 off = ray * (heroDist / along) - sight * heroDist;
         vec3 right = normalize(cross(sight, vec3(0.0, 1.0, 0.0)));
         vec2 q = vec2(dot(off, right), dot(off, cross(right, sight)));
-        vec2 small = vec2(q.x / 2.6, (q.y - 0.55) / 2.05);
+        vec2 near = vec2(q.x / 2.6, (q.y - 0.55) / 2.05);
         float away = length(beside);
         vec3 most = clamp(vec3(rim.y - away * 1.31, rim.z - away * 0.50, (q.y + 0.95) / 0.85), 0.0, 1.0);
-        float open = clamp(1.254 * (1.0 - dot(small, small)), 0.0, 1.0) * most.x * most.z;
+        float open = clamp(1.254 * (1.0 - dot(near, near)), 0.0, 1.0) * most.x * most.z;
         if (uVeilSlope.x > 0.0) {
             vec2 wide = vec2(q.x / 18.0, (q.y - 1.0) / 11.5);
             open = max(open, most.y * uVeilSlope.x * clamp(1.434 * (1.0 - dot(wide, wide)), 0.0, 1.0));

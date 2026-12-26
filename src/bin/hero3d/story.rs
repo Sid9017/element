@@ -2,6 +2,7 @@
 //! Water Spirit Mother Awakening Cutscene, and Smooth Fading Key Prompts & VFX Weights.
 use super::{
     atlas::{lantern_towards, world_to_map_uv, MAP_LANTERN_UV},
+    critters::OPENS,
     crossing::{Crossing, Leap},
     encounters::Encounters,
     input::ActionInput,
@@ -10,9 +11,11 @@ use super::{
     save::Save,
     scene::{
         lantern_positions, smooth, terrain, LANTERN_COUNT, RING_CENTER, SANCTUARY_POOL, UPPER_POOL_X, UPPER_POOL_Z,
+        WHEEL_WATER_LEVEL,
     },
     sim::Hero,
     sound::Sfx,
+    works::BASIN_FILLS,
     world_spec::{world_spec, SPRITE_GOAL},
 };
 use raylib_sys::Vector3 as V;
@@ -54,8 +57,9 @@ pub struct FlyingDroplet {
     pub gold_crown: bool,
 }
 
-/// Version of the Chapter 1 lane layout. Positions saved under another version are not used.
-pub const LAYOUT: &str = "2";
+/// Version of the Chapter 1 lane layout and of what stands beside the lanes. Positions saved under another version are
+/// not used.
+pub const LAYOUT: &str = "3";
 
 #[derive(Clone, Debug)]
 pub struct HudDropletState {
@@ -725,13 +729,14 @@ impl Story {
             } else {
                 self.cutscene = Some(Self::mother_wakes());
             }
-        } else if self.cutscene.is_none() {
-            // 1.5s gentle causal focus cutscenes (exact fixed gameplay pitch, mild zoom only!)
+        } else if self.cutscene.is_none_or(|cs| cs.kind == CutsceneKind::PuzzleFocus(6) && ev.bud_just_bloomed.is_some()) {
+            // Gentle causal focus cutscenes (exact fixed gameplay pitch, mild zoom only!). Each lasts until what it shows
+            // is over; its last second leads back to Hero.
             if let Some((_, pos)) = ev.bud_just_bloomed {
                 self.cutscene = Some(Cutscene {
                     kind: CutsceneKind::PuzzleFocus(1),
                     age: 0.0,
-                    duration: 1.5,
+                    duration: OPENS + 1.0,
                     focus: [pos[0], pos[1] + 0.75, pos[2]],
                     zoom: 0.28,
                     golden_shift: [0.0, 0.0],
@@ -751,13 +756,14 @@ impl Story {
                     chime_played: false,
                 });
             } else if ev.west_waterwheel_just_activated {
-                let (wx, wz) = ws.west_waterwheel_pos;
+                // From the sluice to the wheel, with the dock that rises between them: the camera draws back a little.
+                let (gate, wheel) = (ws.west_sluice_pos, ws.west_waterwheel_pos);
                 self.cutscene = Some(Cutscene {
                     kind: CutsceneKind::PuzzleFocus(3),
                     age: 0.0,
-                    duration: 1.5,
-                    focus: [wx, terrain(wx, wz) + 1.4, wz],
-                    zoom: 0.22,
+                    duration: self.encounters.works.dock_is_up_in() + 0.8,
+                    focus: [(gate.0 + wheel.0) * 0.5, WHEEL_WATER_LEVEL + 1.1, (gate.1 + wheel.1) * 0.5 - 0.6],
+                    zoom: -0.3,
                     golden_shift: [0.0, 0.0],
                     chime_played: false,
                 });
@@ -783,12 +789,13 @@ impl Story {
                     golden_shift: [0.0, 0.0],
                     chime_played: false,
                 });
-            } else if ev.nw_basin_just_filled {
+            } else if ev.nw_basin_fills {
+                // The water rises in the bowl; a bud that is there hops in and blooms.
                 let (bx, bz) = ws.nw_dry_basin_pos;
                 self.cutscene = Some(Cutscene {
                     kind: CutsceneKind::PuzzleFocus(6),
                     age: 0.0,
-                    duration: 1.5,
+                    duration: BASIN_FILLS + 1.6,
                     focus: [bx, terrain(bx, bz) + 0.9, bz],
                     zoom: 0.24,
                     golden_shift: [0.0, 0.0],

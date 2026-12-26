@@ -7,6 +7,7 @@ use super::{
     encounters::{Encounters, WaterSpriteState},
     flat,
     garden::rgb,
+    pose::{mix, Frame, Posed},
     scene::{
         sanctuary_crown_pillar_pos, sanctuary_socket_pos, smooth, terrain, CURB_HALF_WIDTH, CURB_RADIUS, CURB_TOP_Y,
         SANCTUARY_POOL, WATER_LEVEL,
@@ -128,100 +129,62 @@ pub fn swim(at: (f32, f32), ang: f32, free: f32, hero: Option<(f32, f32)>, dt: f
     let (r, r_hero, a_hero) = (at.0.hypot(at.1), hero.0.hypot(hero.1), hero.1.atan2(hero.0));
     let ahead = turn_between(at.1.atan2(at.0), a_hero) * r;
     let next = in_ring(moved(at, polar(ang, swim_past(r, free, ahead, r_hero)), CATCHES_UP * dt));
+    keep_clear(at, next, hero, SWIM_CLEAR, (SWIM_FROM, SWIM_TO), dt)
+}
+
+/// Where something that floats at `at` goes instead of `next`, so that it keeps `clear` metres from `hero` and stays
+/// between the two distances `ring` from the middle of the pool: behind him, or along the rim if there is no room.
+pub fn keep_clear(at: (f32, f32), next: (f32, f32), hero: (f32, f32), clear: f32, ring: (f32, f32), dt: f32) -> (f32, f32) {
     let gap = |p: (f32, f32)| (p.0 - hero.0).hypot(p.1 - hero.1);
-    if gap(next) >= SWIM_CLEAR {
+    if gap(next) >= clear {
         return next;
     }
-    let k = SWIM_CLEAR / gap(next).max(1e-3);
-    let mut aside = in_ring((hero.0 + (next.0 - hero.0) * k, hero.1 + (next.1 - hero.1) * k));
-    if gap(aside) < SWIM_CLEAR - 1e-3 {
+    let k = clear / gap(next).max(1e-3);
+    let (x, z) = (hero.0 + (next.0 - hero.0) * k, hero.1 + (next.1 - hero.1) * k);
+    let r = x.hypot(z).max(1e-6);
+    let mut aside = (x * r.clamp(ring.0, ring.1) / r, z * r.clamp(ring.0, ring.1) / r);
+    if gap(aside) < clear - 1e-3 {
         // No room behind it: it slips off along the rim.
-        let r = aside.0.hypot(aside.1);
-        let far = ((r * r + r_hero * r_hero - SWIM_CLEAR * SWIM_CLEAR) / (2.0 * r * r_hero).max(1e-6)).clamp(-1.0, 1.0).acos();
+        let (r, r_hero, a_hero) = (aside.0.hypot(aside.1), hero.0.hypot(hero.1), hero.1.atan2(hero.0));
+        let far = ((r * r + r_hero * r_hero - clear * clear) / (2.0 * r * r_hero).max(1e-6)).clamp(-1.0, 1.0).acos();
         let side = if turn_between(a_hero, aside.1.atan2(aside.0)) < 0.0 { -1.0 } else { 1.0 };
         aside = polar(a_hero + side * far, r);
     }
     moved(at, aside, GIVES_WAY * dt)
 }
 
-/// One part of a creature or a seat: which model, where it stands, how far it is turned about x, y and z and how it is
-/// stretched.
-#[derive(Clone, Copy, Debug)]
-pub struct Part {
-    pub kind: PropKind,
-    pub at: V,
-    pub turn: V,
-    pub scale: V,
-    pub tint: [f32; 3],
-    pub cull: f32,
-}
-
-impl Part {
-    /// Where a point of this model is in the world. The part must stand upright.
-    fn point(&self, p: [f32; 3]) -> V {
-        let (s, c) = self.turn.y.sin_cos();
-        let (x, y, z) = (p[0] * self.scale.x, p[1] * self.scale.y, p[2] * self.scale.z);
-        self.at + V::new(x * c + z * s, y, -x * s + z * c)
-    }
-}
-
-fn mix(a: [f32; 3], b: [f32; 3], u: f32) -> [f32; 3] {
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u)
-}
-
 /// Body, skirt and ring of pearls of the Water Spirit Mother. She breathes, her skirt rocks on the water, the ring
 /// turns; the more droplets are home, the brighter she is.
-fn mother(enc: &Encounters) -> [Part; 3] {
+fn mother(enc: &Encounters) -> [Posed; 3] {
     let t = enc.timer;
     let risen = smooth(0.0, 1.0, enc.water_mother_rise);
     let surge = (PI * enc.water_mother_rise).sin();
     let breath = (t * TAU / 3.8).sin();
     let tint = mix([0.80, 0.85, 0.88], [1.10, 1.12, 1.12], enc.water_mother_glow);
     // The whole of her, standing on the foot of her skirt. She looks south, where Hero wakes, as her model does.
-    let whole = Part {
-        kind: PropKind::MotherBody,
-        at: V::new(SANCTUARY_POOL.0, WATER_LEVEL - MOTHER_DRAFT, SANCTUARY_POOL.1),
-        turn: V::default(),
-        scale: V::new(1.0, 1.0, 1.0),
-        tint,
-        cull: 3.0,
-    };
+    let whole = Frame::upright(V::new(SANCTUARY_POOL.0, WATER_LEVEL - MOTHER_DRAFT, SANCTUARY_POOL.1), 0.0);
     let lift = V::new(0.0, MOTHER_LIFT * risen + 0.03 * risen * (t * 1.3).sin(), 0.0);
     let (wide, tall) = (1.0 - 0.008 * breath - 0.03 * surge, 1.0 + 0.016 * breath + 0.05 * surge);
-    let body = Part { at: whole.point(BODY_AT) + lift, scale: V::new(wide, tall, wide), ..whole };
+    let body = Posed::new(PropKind::MotherBody, whole.at_point(BODY_AT).moved(lift), 3.0).sized(wide, tall, wide).tinted(tint);
     let swell = 1.0 + 0.010 * (t * 1.1).sin() + 0.05 * surge;
-    let skirt = Part {
-        kind: PropKind::MotherSkirt,
-        at: whole.point(SKIRT_AT),
-        turn: V::new(0.013 * (t * 0.9).sin(), 0.07 * (t * 0.45).sin(), 0.013 * (t * 0.73 + 1.0).sin()),
-        scale: V::new(swell, 1.0, swell),
-        cull: 2.4,
-        ..whole
-    };
-    let ring = Part {
-        kind: PropKind::MotherRing,
-        // She breathes, and the ring with her: it hovers over the crown of her head.
-        at: body.point(std::array::from_fn(|i| RING_AT[i] - BODY_AT[i])) + V::new(0.0, 0.025 * (t * 1.7).sin() + 0.06 * risen, 0.0),
-        turn: V::new(0.05 * (t * 0.8).sin(), enc.water_mother_spin, 0.05 * (t * 0.8).cos()),
-        tint: mix([0.92, 0.95, 0.97], [1.14, 1.15, 1.15], enc.water_mother_glow),
-        cull: 1.2,
-        ..whole
-    };
+    let rocks = whole.at_point(SKIRT_AT).yawed(0.07 * (t * 0.45).sin()).pitched(0.013 * (t * 0.9).sin()).rolled(0.013 * (t * 0.73 + 1.0).sin());
+    let skirt = Posed::new(PropKind::MotherSkirt, rocks, 2.4).sized(swell, 1.0, swell).tinted(tint);
+    // She breathes, and the ring with her: it hovers over the crown of her head.
+    let over_head = body.point(std::array::from_fn(|i| RING_AT[i] - BODY_AT[i])) + V::new(0.0, 0.025 * (t * 1.7).sin() + 0.06 * risen, 0.0);
+    let turns = Frame { at: over_head, ..whole }.pitched(0.05 * (t * 0.8).sin()).rolled(0.05 * (t * 0.8).cos()).yawed(enc.water_mother_spin);
+    let ring = Posed::new(PropKind::MotherRing, turns, 1.2).tinted(mix([0.92, 0.95, 0.97], [1.14, 1.15, 1.15], enc.water_mother_glow));
     [body, skirt, ring]
 }
 
 /// How far a droplet has come up: out of the pool, or out of the grass it crouches in. `None` while it is out of sight.
 fn risen(enc: &Encounters, i: usize) -> Option<f32> {
     let s = &enc.sprites[i];
-    let covered = match i {
-        0 => !enc.bud_bloomed[0],
-        7 => !enc.bud_bloomed[1],
-        8 => !enc.nw_music_completed,
-        _ => false,
-    };
     if s.rescued {
         Some(s.up()).filter(|&up| up > 0.0)
-    } else if covered {
+    } else if let Some(bud) = enc.bud_of(i) {
+        // It leaps out between the petals.
+        Some(smooth(0.5, 1.0, enc.bud_moods[bud].open)).filter(|&up| up > 0.0)
+    } else if i == 8 && !enc.nw_music_completed {
         None
     } else if i == 6 && !enc.nw_wisp.is_caught() {
         Some(enc.nw_wisp.up)
@@ -237,40 +200,27 @@ fn figure(s: &WaterSpriteState, up: f32) -> (f32, f32) {
     ((1.26 - 0.26 * squat) / s.tall.sqrt(), tall)
 }
 
-fn droplet(s: &WaterSpriteState, up: f32) -> Part {
+fn droplet(s: &WaterSpriteState, up: f32) -> Posed {
     let (wide, tall) = figure(s, up);
-    Part {
-        kind: PropKind::WaterSprite,
-        at: V::new(s.x, s.y, s.z),
-        // Its model looks along +z.
-        turn: V::new(0.0, FRAC_PI_2 - s.yaw, 0.0),
-        scale: V::new(wide, tall, wide),
-        tint: [1.0; 3],
-        cull: 0.9,
-    }
+    // Its model looks along +z.
+    Posed::new(PropKind::WaterSprite, Frame::upright(V::new(s.x, s.y, s.z), FRAC_PI_2 - s.yaw), 0.9).sized(wide, tall, wide)
 }
 
 /// Everything about the pool and its droplets that moves or changes its colour.
-pub fn parts(enc: &Encounters) -> impl Iterator<Item = Part> + '_ {
+pub fn parts(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
     let droplets = (0..SPRITE_TOTAL).filter_map(|i| Some((&enc.sprites[i], risen(enc, i)?)));
     let crowned = droplets.flat_map(|(s, up)| {
         let body = droplet(s, up);
         // The crown is pressed and drawn out with the droplet, so it never leaves the head.
-        let turn = body.turn + V::new(0.0, CROWN_TURN, 0.0);
-        let crown = Part { kind: PropKind::SpriteCrown, at: body.point(CROWN_AT), turn, tint: [1.42, 1.30, 1.05], cull: 0.4, ..body };
+        let on_head = Frame { at: body.point(CROWN_AT), ..body.frame }.yawed(CROWN_TURN);
+        let crown = Posed { kind: PropKind::SpriteCrown, frame: on_head, tint: [1.42, 1.30, 1.05], cull: 0.4, ..body };
         std::iter::once(body).chain(s.bonus_crown.then_some(crown))
     });
     let gold = enc.golden_seats();
     let blossoms = (0..3).map(move |i| {
         let (at, turn) = blossom_pose(i);
-        Part {
-            kind: PropKind::PedestalBlossom,
-            at,
-            turn: V::new(0.0, turn, 0.0),
-            scale: V::new(1.0, 1.0, 1.0),
-            tint: mix([1.0; 3], [1.62, 1.20, 0.42], smooth(0.0, 1.0, gold[i])),
-            cull: 0.9,
-        }
+        let tint = mix([1.0; 3], [1.62, 1.20, 0.42], smooth(0.0, 1.0, gold[i]));
+        Posed::new(PropKind::PedestalBlossom, Frame::upright(at, turn), 0.9).tinted(tint)
     });
     mother(enc).into_iter().chain(crowned).chain(blossoms)
 }
@@ -424,15 +374,16 @@ mod tests {
         enc.sprites.iter_mut().for_each(|s| s.rescued = true);
         for tick in 0..240 {
             enc.step_sanctuary(1.0 / 60.0, (0.0, 0.3, 30.0));
-            let all: Vec<Part> = parts(&enc).collect();
+            let all: Vec<Posed> = parts(&enc).collect();
             let crowns = all.iter().enumerate().filter(|(_, p)| p.kind == PropKind::SpriteCrown);
             let mut seen = 0;
             for (i, crown) in crowns {
                 let body = &all[i - 1];
                 assert_eq!(body.kind, PropKind::WaterSprite, "it is drawn right after the one who wears it");
-                let up = (crown.at.y - body.at.y) / body.scale.y;
-                assert!((up - CROWN_AT[1]).abs() < 1e-3 && crown.turn.y == body.turn.y + CROWN_TURN, "tick {tick}: {up}");
-                assert!((crown.at.x - body.at.x).hypot(crown.at.z - body.at.z) < 0.06);
+                let (on, head) = (crown.frame, body.frame);
+                let up = (on.at.y - head.at.y) / body.scale.y;
+                assert!((up - CROWN_AT[1]).abs() < 1e-3 && (on.z.dot(head.z) - CROWN_TURN.cos()).abs() < 1e-4, "tick {tick}: {up}");
+                assert!((on.at.x - head.at.x).hypot(on.at.z - head.at.z) < 0.06);
                 seen += 1;
             }
             assert!(seen == if enc.sprites[4].up() > 0.0 { 3 } else { 0 }, "tick {tick}: {seen} crowns");

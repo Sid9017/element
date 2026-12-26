@@ -4,10 +4,12 @@ mod assets;
 mod atlas;
 mod beat;
 mod boulder;
+mod brook;
 mod chip;
 /// A browser cannot ask for the film, and its scenery would more than double the download.
 #[cfg(not(target_os = "emscripten"))]
 mod cinema;
+mod critters;
 mod crossing;
 mod depot;
 mod encounters;
@@ -29,12 +31,14 @@ mod pace;
 mod page;
 mod physics;
 mod pool;
+mod pose;
 mod prompts;
 mod quality;
 #[allow(dead_code)]
 #[path = "../../save.rs"]
 mod save;
 mod scene;
+mod scenery;
 use physics::Environment;
 mod sim;
 #[path = "../../sound.rs"]
@@ -45,6 +49,7 @@ mod vfx;
 mod view;
 mod water_fx;
 mod wisp;
+mod works;
 mod world_spec;
 mod wpe;
 
@@ -119,6 +124,7 @@ fn draw(
 
         let dir = story.camera_directive(hero);
         let view = View::of(dir.target, dir.zoom, w / h);
+        gouache.place_moving(hero, story);
         let behind = gouache.hero_occlusion_target(hero, view.usual_place());
         let veil_step = if capture.is_some() || hidden { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
         veil.follow(view.veil(behind, *veil), veil_step);
@@ -135,7 +141,7 @@ fn draw(
         pace::lap(Part::Land);
 
         // PASS 1 & 2: Moving 2048x2048 directional shadow map + screen-space G-buffer (normal + linear depth)
-        gouache.prepare_frame(cam.target, hero, story);
+        gouache.prepare_frame(cam.target, story);
         if lite {
             garden.paint(gouache, cam.target, haste);
         } else if paints {
@@ -151,21 +157,24 @@ fn draw(
                 garden.lay_ground_depth(hero, cam.position, cam.target, veil);
             }
             gouache.draw_tripo_props(cam.position, cam.target, hero, veil, hero.time);
-            garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil);
+            garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil, &story.encounters.works);
             story.draw(hero, cam.target, use_tripo);
-            water_fx.draw(hero, cam.position, env.water_flow, use_tripo);
+            water_fx.draw(hero, cam.position, env.water_flow, use_tripo.then_some(&story.encounters.works));
             gouache.draw_living_water(cam.position, cam.target, hero, veil, hero.time);
             // Hero comes after the mist, so that it never veils him however close to the cut he stands.
-            let misty = mist::draw(mist, veil);
-            actor.draw(hero, env, cam.position, misty);
+            let veiled = veil.is_open() && !lite;
+            let sheet = mist::Sheet::new(mist, veil, hero, &view, w / h, veiled);
+            sheet.draw(0);
+            actor.draw(hero, env, cam.position, sheet.before);
             vfx_fx.draw(hero, env, story, cam.position, cam.target);
             garden::petals(hero, env, cam.position);
             // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
-            if veil.is_open() && !lite {
+            if veiled {
                 gouache.draw_veil(hero, cam, veil, |gouache, pass| {
                     garden.draw_cutout_overlay(hero, cam.position, cam.target, veil, pass);
                     gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, veil, pass, hero.time);
                 });
+                sheet.draw(1);
             }
             gouache.end_scene_pass();
         }
@@ -557,6 +566,10 @@ fn main() {
             if std::env::var("HERO_CLOSE").as_deref() == Ok("1") {
                 (hero.close, hero.zoom) = (true, 1.0);
             }
+            // `HERO_SOLVED="wheel spring"`: what he has set going when the first frame begins
+            if let Ok(list) = std::env::var("HERO_SOLVED") {
+                list.split_whitespace().for_each(|what| story.encounters.solve(what));
+            }
             // `HERO_FORM=water`: the form he takes in the first frame. `HERO_FORM=fire,ink`: and in frame 60 the next
             let forms: Vec<Form> = std::env::var("HERO_FORM").map_or_else(|_| vec![], |list| list.split(',').map(|form| match form {
                 "ink" => Form::Ink,
@@ -767,6 +780,8 @@ fn main() {
     }
 }
 
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod play_tests;
 

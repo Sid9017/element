@@ -14,6 +14,7 @@ use std::sync::{
 
 pub const WATER_LEVEL: f32 = 0.08;        // Central Sanctuary Pool
 pub const CREEK_WATER_LEVEL: f32 = -0.35; // West Creek Gorge lower stream
+pub const WHEEL_WATER_LEVEL: f32 = 1.85; // Plunge basin under the West waterwheel
 pub const UPPER_WATER_LEVEL: f32 = 15.10; // North Upper Cliff Spring Pool
 
 pub const POST: f32 = 1.65;
@@ -40,7 +41,7 @@ pub const LANTERN_COUNT: usize = SPEC_LANTERN_COUNT;
 pub const UPPER_POOL_X: f32 = 0.0;
 pub const UPPER_POOL_Z: f32 = -56.0;
 pub const CASCADE_PLUNGE: (f32, f32) = (3.0, -46.0);
-pub const WHEEL_PLUNGE: (f32, f32) = (-112.0, 8.0);
+pub const WHEEL_PLUNGE: (f32, f32) = (-111.6, 7.9);
 
 pub fn lantern_positions() -> [(f32, f32); LANTERN_COUNT] {
     let ws = world_spec();

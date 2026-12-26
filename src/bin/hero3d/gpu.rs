@@ -105,6 +105,19 @@ impl Triangles {
         (self.corners.len() - corners) / 6
     }
 
+    /// The corners of every shared triangle.
+    #[cfg(test)]
+    pub fn faces(&self) -> impl Iterator<Item = [Vector3; 3]> + '_ {
+        self.corners.chunks_exact(3).map(|t| [0, 1, 2].map(|k| self.points[t[k] as usize]))
+    }
+
+    /// The longest side of any triangle.
+    pub fn longest_side(&self) -> f32 {
+        let far = |a: u16, b: u16| (self.points[a as usize] - self.points[b as usize]).length();
+        let sides = self.corners.chunks_exact(3).flat_map(|t| [far(t[0], t[1]), far(t[1], t[2]), far(t[2], t[0])]);
+        sides.fold(0.0, f32::max)
+    }
+
     /// Makes loose triangles share every point that is the same in all of them.
     pub fn weld(self) -> Self {
         assert!(self.corners.is_empty() && (self.roots.is_empty() || self.roots.len() == self.points.len()));
