@@ -162,16 +162,19 @@ fn draw(
             water_fx.draw(hero, cam.position, env.water_flow, use_tripo.then_some(&story.encounters.works));
             gouache.draw_living_water(cam.position, cam.target, hero, veil, hero.time);
             // Hero comes after the mist, so that it never veils him however close to the cut he stands.
-            let misty = mist::draw(mist, veil);
-            actor.draw(hero, env, cam.position, misty);
+            let veiled = veil.is_open() && !lite;
+            let sheet = mist::Sheet::new(mist, veil, hero, &view, w / h, veiled);
+            sheet.draw(0);
+            actor.draw(hero, env, cam.position, sheet.before);
             vfx_fx.draw(hero, env, story, cam.position, cam.target);
             garden::petals(hero, env, cam.position);
             // PASS 3b: Smooth local translucent foreground terrain & prop veil whenever foreground geometry blocks Hero!
-            if veil.is_open() && !lite {
+            if veiled {
                 gouache.draw_veil(hero, cam, veil, |gouache, pass| {
                     garden.draw_cutout_overlay(hero, cam.position, cam.target, veil, pass);
                     gouache.draw_tripo_cutout_overlay(cam.position, cam.target, hero, veil, pass, hero.time);
                 });
+                sheet.draw(1);
             }
             gouache.end_scene_pass();
         }

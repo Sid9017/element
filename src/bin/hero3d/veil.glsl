@@ -81,5 +81,5 @@ vec4 veilPaint(vec3 color, vec3 veil) {
         return vec4(color, 1.0);
     }
     vec3 cloud = mix(vec3(0.80, 0.86, 0.86), vec3(0.97, 0.96, 0.92), smoothstep(0.22, 0.78, veil.z));
-    return vec4(mix(color, cloud, veil.y), mix(1.0, mix(0.24, 0.12, veil.y), veil.x));
+    return vec4(mix(color, cloud, veil.y), mix(1.0, 0.24 * (1.0 - veil.y), veil.x));
 }

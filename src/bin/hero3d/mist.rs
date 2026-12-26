@@ -3,6 +3,9 @@
 //! On the far side of the east mountain everything that rises before Hero's lane is left out (`veil.glsl`). Many
 //! lines of sight then run into the hollow mountain and end nowhere. This module follows a lattice of them, finds
 //! the lost ones, and lays a sheet of mist before those. It thins out over the ground beside.
+//!
+//! The sheet has two layers, together as thick as one: Hero comes between them, and with him the thinned slopes that stand
+//! before him (`draw_veil`). Without the upper layer their rims would lie on the mist like torn paper.
 use super::{
     gouache::Veil,
     gpu::{flush, view_projection},
@@ -38,6 +41,10 @@ const INSIDE: f32 = 0.25;
 /// Hero's size for the mist before him, see `actor.vert`: how far he reaches to either side, and how tall he is.
 const GIRTH: f32 = 0.45;
 const TALL: f32 = 0.82;
+/// How much of the mist belongs to the upper layer at most, and from how many metres beside Hero on. Within the first
+/// distance there is none of it: he stands before the mist.
+const UPPER: f32 = 0.75;
+const BESIDE_HERO: (f32, f32) = (1.3, 2.3);
 
 /// The cut through the mountain at Hero's place, and the camera that looks at it.
 struct Cut {
@@ -292,58 +299,91 @@ pub fn gather(hero: &Hero, view: &View, camera: V, aspect: f32, veil: Veil) -> M
     }))
 }
 
-/// Draws the mist, and tells how thick it is before Hero (`Cut::before_hero`). He comes after it, and before whatever
-/// went under in it.
-pub fn draw(mist: Mist, veil: Veil) -> [f32; 4] {
-    let Some(mist) = mist.0 else { return [0.0; 4] };
-    let (mist, before) = mist.recv().expect("the mist has gathered");
-    // It gathers while the slope before it dissolves.
-    let open = smooth(0.05, 0.9, veil.wide);
-    // From the world into the picture, where the sheet may come before everything else without changing its shape.
-    let m = view_projection();
-    let corner = |p: &Puff| {
-        let [x, y, z] = p.at;
-        let w = m.m3 * x + m.m7 * y + m.m11 * z + m.m15;
-        let depth = (m.m2 * x + m.m6 * y + m.m10 * z + m.m14) / w;
-        let at = [(m.m0 * x + m.m4 * y + m.m8 * z + m.m12) / w, (m.m1 * x + m.m5 * y + m.m9 * z + m.m13) / w, depth - (0.98 + depth) * p.first];
-        let [r, g, b] = [(200., 247.), (216., 245.), (217., 235.)].map(|(dim, bright)| (dim + (bright - dim) * p.light) as u8);
-        (at, [r, g, b, (p.thick * open * 255.0) as u8])
-    };
-    let corners: Vec<[_; ROWS]> = mist.iter().map(|column| column.each_ref().map(corner)).collect();
-    unsafe {
-        flush();
-        // As for the veil: the picture's alpha keeps the share of the scene still seen through it.
-        let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
-        rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);
-        rl::BeginBlendMode(rl::BlendMode::BLEND_CUSTOM_SEPARATE as i32);
-        rl::rlDisableDepthMask();
-        rl::rlDisableBackfaceCulling();
-        let camera = (rl::rlGetMatrixModelview(), rl::rlGetMatrixProjection());
-        rl::rlSetMatrixModelview(rl::Matrix::identity());
-        rl::rlSetMatrixProjection(rl::Matrix::identity());
-        rl::rlBegin(rl::RL_QUADS as i32);
-        for i in 1..COLUMNS {
-            for j in 1..ROWS {
-                let quad = [(i - 1, j - 1), (i - 1, j), (i, j), (i, j - 1)];
-                if quad.iter().all(|&(i, j)| mist[i][j].thick < 0.004) {
-                    continue;
-                }
-                for (i, j) in quad {
-                    let ([x, y, z], [r, g, b, a]) = corners[i][j];
-                    rl::rlColor4ub(r, g, b, a);
-                    rl::rlVertex3f(x, y, z);
+/// A corner of the sheet: its place in the picture, its colour, how thick the lower layer is there and how thick the upper.
+type Corner = ([f32; 3], [u8; 3], [u8; 2]);
+
+/// The mist as it lies in the picture.
+pub struct Sheet {
+    corners: Vec<[Corner; ROWS]>,
+    /// How thick it is before Hero (`Cut::before_hero`).
+    pub before: [f32; 4],
+}
+
+/// How thick the lower and the upper layer are where the mist is `thick` and the upper one has this `share` of it. What lies
+/// under both is as misty as under one that is `thick`.
+fn layers(thick: f32, share: f32) -> [f32; 2] {
+    let clear = 1.0 - thick;
+    [1.0 - clear.powf(1.0 - share), 1.0 - clear.powf(share)]
+}
+
+impl Sheet {
+    /// `upper` is whether anything comes between the two layers besides Hero. If not, all of the mist lies under him.
+    pub fn new(mist: Mist, veil: Veil, hero: &Hero, view: &View, aspect: f32, upper: bool) -> Self {
+        let Some(mist) = mist.0 else { return Self { corners: Vec::new(), before: [0.0; 4] } };
+        let (mist, before) = mist.recv().expect("the mist has gathered");
+        // It gathers while the slope before it dissolves.
+        let open = smooth(0.05, 0.9, veil.wide);
+        // From the world into the picture, where the sheet may come before everything else without changing its shape.
+        let m = view_projection();
+        let project = |[x, y, z]: [f32; 3]| {
+            let w = m.m3 * x + m.m7 * y + m.m11 * z + m.m15;
+            [(m.m0 * x + m.m4 * y + m.m8 * z + m.m12) / w, (m.m1 * x + m.m5 * y + m.m9 * z + m.m13) / w, (m.m2 * x + m.m6 * y + m.m10 * z + m.m14) / w]
+        };
+        let [hero_x, hero_y, _] = project([hero.x, hero.floor() + hero.height + TALL * 0.5, hero.z]);
+        let corner = |p: &Puff| {
+            let [x, y, depth] = project(p.at);
+            let [r, g, b] = [(200., 247.), (216., 245.), (217., 235.)].map(|(dim, bright)| (dim + (bright - dim) * p.light) as u8);
+            let from_hero = ((x - hero_x) * aspect).hypot(y - hero_y) * view.height * 0.5;
+            let share = if upper { UPPER * p.first * smooth(BESIDE_HERO.0, BESIDE_HERO.1, from_hero) } else { 0.0 };
+            ([x, y, depth - (0.98 + depth) * p.first], [r, g, b], layers(p.thick * open, share).map(|thick| (thick * 255.0).round() as u8))
+        };
+        Self { corners: mist.iter().map(|column| column.each_ref().map(corner)).collect(), before: before.map(|thick| thick * open) }
+    }
+
+    /// Draws one of the layers: the lower one (0) before Hero is drawn, so that he stands before the mist, the upper one (1)
+    /// when the slopes before him are done.
+    pub fn draw(&self, layer: usize) {
+        if self.corners.is_empty() {
+            return;
+        }
+        unsafe {
+            flush();
+            // As for the veil: the picture's alpha keeps the share of the scene still seen through it.
+            let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
+            rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);
+            rl::BeginBlendMode(rl::BlendMode::BLEND_CUSTOM_SEPARATE as i32);
+            rl::rlDisableDepthMask();
+            rl::rlDisableBackfaceCulling();
+            if layer == 1 {
+                // The depth in the picture is that of the slopes by now, however thin they are.
+                rl::rlDisableDepthTest();
+            }
+            let camera = (rl::rlGetMatrixModelview(), rl::rlGetMatrixProjection());
+            rl::rlSetMatrixModelview(rl::Matrix::identity());
+            rl::rlSetMatrixProjection(rl::Matrix::identity());
+            rl::rlBegin(rl::RL_QUADS as i32);
+            for i in 1..COLUMNS {
+                for j in 1..ROWS {
+                    let quad = [(i - 1, j - 1), (i - 1, j), (i, j), (i, j - 1)].map(|(i, j)| self.corners[i][j]);
+                    if quad.iter().all(|(_, _, thick)| thick[layer] == 0) {
+                        continue;
+                    }
+                    for ([x, y, z], [r, g, b], thick) in quad {
+                        rl::rlColor4ub(r, g, b, thick[layer]);
+                        rl::rlVertex3f(x, y, z);
+                    }
                 }
             }
+            rl::rlEnd();
+            flush();
+            rl::rlSetMatrixModelview(camera.0);
+            rl::rlSetMatrixProjection(camera.1);
+            rl::rlEnableDepthTest();
+            rl::rlEnableBackfaceCulling();
+            rl::rlEnableDepthMask();
+            rl::EndBlendMode();
         }
-        rl::rlEnd();
-        flush();
-        rl::rlSetMatrixModelview(camera.0);
-        rl::rlSetMatrixProjection(camera.1);
-        rl::rlEnableBackfaceCulling();
-        rl::rlEnableDepthMask();
-        rl::EndBlendMode();
     }
-    before.map(|thick| thick * open)
 }
 
 #[cfg(test)]
@@ -378,6 +418,15 @@ mod tests {
         let hidden = terrain_occludes_hero(hero, view.usual_place()) as u8 as f32;
         veil.follow(view.veil(Veil { strength: hidden, land: hidden, wide: hidden, ground, back: 0.0 }, veil), 1.0);
         (veil.wide > 0.0).then(|| Cut::new(hero, ground, view.camera(veil.back).position))
+    }
+
+    #[test]
+    fn two_layers_of_mist_are_as_thick_as_one() {
+        for (thick, share) in (0..=20).flat_map(|t| (0..=3).map(move |s| (t as f32 / 20.0, s as f32 * 0.25))) {
+            let [lower, upper] = layers(thick, share);
+            assert!(((1.0 - lower) * (1.0 - upper) - (1.0 - thick)).abs() < 1e-5, "{thick} at {share}: {lower}, {upper}");
+            assert!(share > 0.0 || upper == 0.0, "a layer over Hero: {upper}");
+        }
     }
 
     #[test]

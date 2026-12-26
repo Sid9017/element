@@ -68,7 +68,7 @@ impl Actor {
         self.skin.draw(&self.shell);
     }
 
-    /// `misty` tells how thick the mist before him is, see `mist::draw`.
+    /// `misty` tells how thick the mist before him is, see `mist::Sheet::before`.
     pub fn draw(&self, hero: &Hero, env: &super::physics::Environment, cam_pos: V, misty: [f32; 4]) {
         let wave_h = if hero.wet() { env.surface(hero.x, hero.z) } else { 0. };
         let wl = hero.water_level().unwrap_or(WATER_LEVEL);
