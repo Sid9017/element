@@ -1,7 +1,7 @@
 {
   "version": 5,
-  "generator": "Tripo Studio (H3.0 / P2.0) + Blender 5.1 import_prop.py & build_env.py -> Rust GLES 3.0 Matte Gouache Pipeline",
-  "total_assets": 45,
+  "generator": "Tripo Studio (H3.0 / H3.5 / P2.0) + Blender 5.1 import_prop.py & build_env.py -> Rust GLES 3.0 Matte Gouache Pipeline",
+  "total_assets": 53,
   "assets": [
     {
       "id": "tripo_01_arch",
@@ -674,6 +674,198 @@
         "rgba_png_bytes": 916012
       },
       "description": "穿孔回音河石圣物（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_29_water_spirit_mother",
+      "category": "water",
+      "mesh": "props/29_water_spirit_mother.glb",
+      "texture": "props/29_water_spirit_mother_rgba.png",
+      "tris": 2300,
+      "default_material": "actor_water_blue",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        2.069,
+        3.647,
+        2.048
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "08101a7e-025b-4589-9ae0-229c07668434",
+        "concept": "concepts/29_water_spirit_mother.jpg",
+        "glb_bytes": 556608,
+        "rgba_png_bytes": 731520
+      },
+      "description": "水灵之母：身体（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_29_water_spirit_mother_skirt",
+      "category": "water",
+      "mesh": "props/29_water_spirit_mother_skirt.glb",
+      "texture": "props/29_water_spirit_mother_skirt_rgba.png",
+      "tris": 1380,
+      "default_material": "actor_water_blue",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        3.061,
+        0.836,
+        3.048
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "08101a7e-025b-4589-9ae0-229c07668434",
+        "concept": "concepts/29_water_spirit_mother.jpg",
+        "glb_bytes": 803732,
+        "rgba_png_bytes": 1199896
+      },
+      "description": "水灵之母：水裙（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_29_water_spirit_mother_ring",
+      "category": "water",
+      "mesh": "props/29_water_spirit_mother_ring.glb",
+      "texture": "props/29_water_spirit_mother_ring_rgba.png",
+      "tris": 1320,
+      "default_material": "actor_water_blue",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.38,
+        0.162,
+        1.368
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "08101a7e-025b-4589-9ae0-229c07668434",
+        "concept": "concepts/29_water_spirit_mother.jpg",
+        "glb_bytes": 89504,
+        "rgba_png_bytes": 277431
+      },
+      "description": "水灵之母：头顶珠环（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_30_water_sprite",
+      "category": "water",
+      "mesh": "props/30_water_sprite_baby.glb",
+      "texture": "props/30_water_sprite_baby_rgba.png",
+      "tris": 1800,
+      "default_material": "actor_water_blue",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.442,
+        0.779,
+        0.434
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "f215796d-78ff-403d-a64a-da0c57f09b52",
+        "concept": "concepts/30_water_sprite_baby.jpg",
+        "glb_bytes": 628832,
+        "rgba_png_bytes": 921377
+      },
+      "description": "小水灵（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_39_socket_curb",
+      "category": "stone",
+      "mesh": "props/39_sanctuary_socket_curb.glb",
+      "texture": "props/39_sanctuary_socket_curb_rgba.png",
+      "tris": 3400,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.453,
+        0.92,
+        5.246
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "bf968cba-329a-4fac-bd48-d2e2e7319089",
+        "concept": "concepts/39_sanctuary_socket_curb.jpg",
+        "glb_bytes": 1055036,
+        "rgba_png_bytes": 1281407
+      },
+      "description": "圣池池沿：六分之一圈，两个水灵座（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_57_crown_pedestal",
+      "category": "stone",
+      "mesh": "props/57_crown_pedestal.glb",
+      "texture": "props/57_crown_pedestal_rgba.png",
+      "tris": 899,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.646,
+        1.22,
+        0.651
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "9d453720-204f-4e6a-b930-d132e7684b6f",
+        "concept": "concepts/57_crown_pedestal.jpg",
+        "glb_bytes": 807788,
+        "rgba_png_bytes": 1132858
+      },
+      "description": "金冠座：石柱（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_57_crown_pedestal_blossom",
+      "category": "stone",
+      "mesh": "props/57_crown_pedestal_blossom.glb",
+      "texture": "props/57_crown_pedestal_blossom_rgba.png",
+      "tris": 900,
+      "default_material": "stone_slab_grey",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.775,
+        0.239,
+        0.794
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.0",
+        "task_uuid": "9d453720-204f-4e6a-b930-d132e7684b6f",
+        "concept": "concepts/57_crown_pedestal.jpg",
+        "glb_bytes": 304752,
+        "rgba_png_bytes": 406827
+      },
+      "description": "金冠座：花冠，点亮后转金（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "tripo_58_golden_sprite_crown",
+      "category": "props",
+      "mesh": "props/58_golden_sprite_crown.glb",
+      "texture": "props/58_golden_sprite_crown_rgba.png",
+      "tris": 899,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.278,
+        0.104,
+        0.243
+      ],
+      "source": {
+        "provider": "tripo",
+        "model": "H3.5",
+        "task_uuid": "e488c8ef-e4d6-4eff-82c4-6938586d200f",
+        "concept": "concepts/58_golden_sprite_crown.jpg",
+        "glb_bytes": 1143772,
+        "rgba_png_bytes": 1629209
+      },
+      "description": "隐藏水灵的小金冠（Tripo H3.5 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
       "id": "slab_step_a",

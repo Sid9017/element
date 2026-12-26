@@ -89,6 +89,36 @@ fn dome(at: V, wide: f32, tall: f32, reach: f32, color: Color) {
     }
 }
 
+/// A flat drop lying on its side: a circle `wide` metres in radius round `at`, drawn out to a point `long` metres away
+/// in the direction `tip`.
+pub fn teardrop(at: V, tip: (f32, f32), long: f32, wide: f32, color: Color) {
+    if seen_from(at, long.max(wide)).is_none() {
+        return;
+    }
+    let sides = if quality::lite() { 8 } else { 16 };
+    // The straight flanks meet the circle where they touch it.
+    let open = (wide / long.max(wide * 1.01)).acos();
+    let point = |a: f32| {
+        let (s, c) = a.sin_cos();
+        at + V::new((tip.0 * c - tip.1 * s) * wide, 0.0, (tip.1 * c + tip.0 * s) * wide)
+    };
+    let end = at + V::new(tip.0 * long, 0.0, tip.1 * long);
+    let mut last = end;
+    unsafe {
+        rl::rlBegin(rl::RL_TRIANGLES as i32);
+        rl::rlColor4ub(color.r, color.g, color.b, color.a);
+        for k in 0..=sides + 1 {
+            let next = if k > sides { end } else { point(open + (TAU - 2.0 * open) * k as f32 / sides as f32) };
+            // Against the clock as seen from above
+            for p in [at, next, last] {
+                rl::rlVertex3f(p.x, p.y, p.z);
+            }
+            last = next;
+        }
+        rl::rlEnd();
+    }
+}
+
 /// A round peg between two points, as thick there as `from_radius` and `to_radius` say.
 pub fn peg(from: V, to: V, from_radius: f32, to_radius: f32, sides: i32, color: Color) {
     let half = (to - from) * 0.5;

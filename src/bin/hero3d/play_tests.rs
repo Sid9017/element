@@ -8,7 +8,7 @@ use super::{
     input::ActionInput,
     physics::Environment,
     save::Save,
-    scene::{terrain, SANCTUARY_POOL},
+    scene::{terrain, CURB_HALF_WIDTH, CURB_RADIUS, CURB_TOP_Y, SANCTUARY_POOL},
     sim::{Form, Hero},
     sound::Sfx,
     story::Story,
@@ -583,6 +583,87 @@ fn push_bud(
         bot.frame(Some(aim), false);
     }
     Ok(secs)
+}
+
+/// From the meadow Hero gets onto the curb of the sanctuary pool by just walking, all round it and without a jerk. In
+/// the water it holds him back, and one jump takes him out.
+#[test]
+fn the_curb_of_the_pool_lets_hero_in_from_every_side_and_out_with_a_jump() {
+    let sides: Vec<f32> = (0..72).map(|k| (k as f32 + 0.5) * std::f32::consts::TAU / 72.0).collect();
+    let failed = sweep(&sides, |&a| {
+        let at = |r: f32| (SANCTUARY_POOL.0 + a.cos() * r, SANCTUARY_POOL.1 + a.sin() * r);
+        let off = |bot: &Bot| (bot.hero.x - SANCTUARY_POOL.0).hypot(bot.hero.z - SANCTUARY_POOL.1);
+        let tell = |what: &str, bot: &Bot| Err(format!("{:.0} degrees: {what} at r {:.2}, y {:.2}", a.to_degrees(), off(bot), bot.sole()));
+        let mut bot = Bot::at(at(6.3).0, at(6.3).1);
+        let (mut sole, mut topped) = (bot.sole(), false);
+        for _ in 0..240 {
+            bot.frame(Some(at(2.4)), false);
+            // He may drop into the water, but nothing lifts him all at once.
+            if bot.sole() - sole > 0.07 {
+                return tell(&format!("lifted by {:.2} m", bot.sole() - sole), &bot);
+            }
+            sole = bot.sole();
+            topped |= (off(&bot) - CURB_RADIUS).abs() < 0.1 && (sole - CURB_TOP_Y).abs() < 0.03;
+        }
+        if !topped || off(&bot) > 2.6 {
+            return tell("does not get in", &bot);
+        }
+        for _ in 0..120 {
+            bot.frame(Some(at(6.3)), false);
+        }
+        if off(&bot) > CURB_RADIUS - CURB_HALF_WIDTH {
+            return tell("walks through the curb", &bot);
+        }
+        for tick in 0..120 {
+            bot.frame(Some(at(6.3)), tick == 0);
+        }
+        if off(&bot) < 6.0 {
+            return tell("does not get out", &bot);
+        }
+        Ok(())
+    });
+    assert!(failed.is_empty(), "{} of {} failed:\n{}", failed.len(), sides.len(), failed.join("\n"));
+}
+
+/// Hero wades up to the Water Spirit Mother until he touches the hem of her skirt. He can hop onto it, leans against
+/// her there without trembling, and gets down again.
+#[test]
+fn hero_can_sit_on_the_skirt_of_the_mother() {
+    let sides: Vec<f32> = (0..24).map(|k| (k as f32 + 0.5) * std::f32::consts::TAU / 24.0).collect();
+    let failed = sweep(&sides, |&a| {
+        let at = |r: f32| (SANCTUARY_POOL.0 + a.cos() * r, SANCTUARY_POOL.1 + a.sin() * r);
+        let off = |bot: &Bot| (bot.hero.x - SANCTUARY_POOL.0).hypot(bot.hero.z - SANCTUARY_POOL.1);
+        let tell = |what: &str, bot: &Bot| Err(format!("{:.0} degrees: {what} at r {:.3}, y {:.3}", a.to_degrees(), off(bot), bot.sole()));
+        let mut bot = Bot::at(at(2.6).0, at(2.6).1);
+        let wades = bot.sole();
+        for _ in 0..60 {
+            bot.frame(Some(at(0.0)), false);
+        }
+        if !(1.74..1.84).contains(&off(&bot)) || bot.sole() > wades + 0.05 {
+            return tell("does not stop at the hem", &bot);
+        }
+        for tick in 0..90 {
+            bot.frame(Some(at(0.0)), tick == 0);
+        }
+        if !(1.35..1.50).contains(&off(&bot)) || !(0.78..0.86).contains(&bot.sole()) {
+            return tell("does not get onto the skirt", &bot);
+        }
+        for _ in 0..60 {
+            let (x, z, sole) = (bot.hero.x, bot.hero.z, bot.sole());
+            bot.frame(Some(at(0.0)), false);
+            if (bot.hero.x - x).hypot(bot.hero.z - z) > 0.004 || (bot.sole() - sole).abs() > 0.002 {
+                return tell("trembles", &bot);
+            }
+        }
+        for _ in 0..90 {
+            bot.frame(Some(at(3.0)), false);
+        }
+        if off(&bot) < 2.6 || (bot.sole() - wades).abs() > 0.05 {
+            return tell("does not get down", &bot);
+        }
+        Ok(())
+    });
+    assert!(failed.is_empty(), "{} of {} failed:\n{}", failed.len(), sides.len(), failed.join("\n"));
 }
 
 #[test]

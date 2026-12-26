@@ -33,6 +33,7 @@ uniform vec4 uLantern1;
 out vec4 finalColor;
 
 const vec3 SUN_DIR = vec3(-0.56053, 0.74070, -0.37035);
+const float SHADOW_WIDTH = 36.0; // metres the shadow map covers: twice SHADOW_EXTENT in gouache.rs
 
 // Dual-scale anti-tiling planar sampler so hand-painted gouache brushstrokes never repeat visibly!
 vec3 sampleDualPlanar(sampler2D tex, vec2 uv) {
@@ -83,14 +84,14 @@ float unpackDepth(vec4 c) {
     return dot(c.rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
 }
 
-float sampleShadow(vec3 N, vec3 L) {
+// How much of the sun gets here, `0..1`, with soft edges. `aside` = metres by which the shadow is moved in the light's view
+float softShadow(float bias, vec2 aside) {
     vec3 proj = vLightSpace.xyz / vLightSpace.w;
     proj = proj * 0.5 + 0.5;
     if (proj.x < 0.004 || proj.x > 0.996 || proj.y < 0.004 || proj.y > 0.996 || proj.z > 0.999) {
         return 1.0;
     }
-    float ndl = max(dot(N, L), 0.0);
-    float bias = max(0.0026 * (1.0 - ndl), 0.00095);
+    proj.xy += aside / SHADOW_WIDTH;
     vec2 texel = 1.55 / vec2(textureSize(uShadow, 0));
     const vec2 offs[9] = vec2[9](
         vec2( 0.00,  0.00),
@@ -107,13 +108,8 @@ float sampleShadow(vec3 N, vec3 L) {
     return lit / 9.0;
 }
 
-float sampleShadowWater() {
-    vec3 proj = vLightSpace.xyz / vLightSpace.w;
-    proj = proj * 0.5 + 0.5;
-    if (proj.x < 0.004 || proj.x > 0.996 || proj.y < 0.004 || proj.y > 0.996 || proj.z > 0.999) {
-        return 1.0;
-    }
-    return (proj.z - 0.0022 <= unpackDepth(texture(uShadow, proj.xy))) ? 1.0 : 0.0;
+float sampleShadow(vec3 N, vec3 L) {
+    return softShadow(max(0.0026 * (1.0 - max(dot(N, L), 0.0)), 0.00095), vec2(0.0));
 }
 
 vec3 computeLanternGlow(vec3 pos, float t) {
@@ -141,14 +137,15 @@ vec3 computeLanternGlow(vec3 pos, float t) {
 }
 
 vec3 creek(vec2 p, float t, float depth) {
-    float isUpper = step(8.0, world.y);
-    float isSanctuary = step(-0.10, world.y) * (1.0 - step(0.40, world.y));
+    float level = world.y - wave.z; // where the water would stand without its waves
+    float isUpper = step(8.0, level);
+    float isSanctuary = step(-0.10, level) * (1.0 - step(0.40, level));
     float riverFlow = mix(clamp(waterFlow.x, 0.12, 1.0), 0.72, isUpper);
     riverFlow = mix(riverFlow, 0.35, isSanctuary);
-    float sunVis = sampleShadowWater();
 
     float n1 = noise(p * 1.85 + vec2(t * 0.22, -t * 0.16));
     float n2 = noise(p * 3.45 - vec2(t * 0.25, t * 0.20));
+    float sunVis = softShadow(0.0022, vec2(n1 - 0.5, n2 - 0.5) * 0.12); // the edge of a shadow sways on the waves
     vec2 refractP = p + vec2(n1 - 0.5, n2 - 0.5) * 0.14;
 
     vec3 shallowCol = vec3(0.32, 0.85, 0.88);
@@ -415,12 +412,12 @@ void main() {
     }
 
     vec2 delta = p - player.xy;
-    float h = player.z;
+    float h = stream > 0. ? max(0., player.z + grid.w - world.y) : player.z; // over water he may sit on something
     float r = grid.z;
     float contact = (1. - smoothstep(.19, 1.13, length(delta) / r)) * (1. - smoothstep(.0, .53, h));
     vec2 offset = delta - vec2(.41, .24) * (r + h);
     float hShadow = 1. - smoothstep(.57, 1.18 + h * .3, length(offset * vec2(.88, 1.)) / r);
-    float occlude = max(contact * .82, hShadow * .58 / (1. + .65 * h)) * (1. - smoothstep(.35, .7, world.y - grid.w - h));
+    float occlude = max(contact * .82, hShadow * .58 / (1. + .65 * h)) * (1. - smoothstep(.35, .7, world.y - grid.w - player.z));
     occlude *= 1. - smoothstep(.9, 1.8, grid.w - world.y); // nothing of it on what lies deep below a bridge
     if (stream > 0.) {
         occlude *= (1.0 - mergeInfo.x * 0.97);

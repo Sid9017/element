@@ -108,7 +108,8 @@ WPE 在两个层面自动发现并修复穿模：
    - **Step 2（实体去穿模）**：扫描全部非同组 `SolidStatic` 实例对，若水平碰撞圆重叠且垂直区间相交（穿透 `> MAX_SOLID_CLIP_M`），按质量/优先级沿最小分离向量自动推离并重新接地，记录 `clipping_fixed`。
    - **Step 3（测试断言守门）**：单元测试同时验证「修复后零浮空、零穿模」以及「原始人工摆放坐标本身无严重设计穿模或阻断主路径」。
 2. **运行时物理子步（`Hero` 与 `WpeBody`）**：
-   - 主角与所有动态物体每帧子步均调用 `wpe::depenetrate_against_solids(...)`（同时支持**圆柱体**与**旋转 OBB 包围盒**，覆盖 `EarthCliff` 断崖块、`MossVines` 青苔堆、`HollowTrough` 木槽、`WetFissure` 湿石隙、树干、巨岩、立石、石磬、石门柱脚与石洞墙）；对可站立顶面（如 `EarthCliff` 草皮顶面、`VineRaft` 木筏、`SoilTile` 土路砖、`MossyBoulder` 巨岩顶），跳上顶面时自动由 `wpe::static_deck_floor` 承托，侧向接近则严格阻挡防穿模。
+   - 主角与所有动态物体每帧子步均调用 `wpe::depenetrate_against_solids(...)`（同时支持**圆柱体**、**旋转 OBB 包围盒**与**圆环段**，覆盖 `EarthCliff` 断崖块、`MossVines` 青苔堆、`HollowTrough` 木槽、`WetFissure` 湿石隙、树干、巨岩、立石、石磬、石门柱脚与石洞墙）；对可站立顶面（如 `EarthCliff` 草皮顶面、`VineRaft` 木筏、`SoilTile` 土路砖、`MossyBoulder` 巨岩顶），跳上顶面时自动由 `wpe::static_deck_floor` 承托，侧向接近则严格阻挡防穿模。
+   - **圆环段 `SolidShape::Arc`（圣池石环）**：六段拼成一整圈，只沿半径方向推开物体，接缝处绝不卡人。从外侧走近时，地面比环顶低不到 `CURB_CLIMB = 0.30 m` 就顺着一段缓坡自动走上去，不用起跳；从水里（低 `0.64 m`）则被拦住，跳一次即可出来。花苞同样推得过去。
    - **严禁刚体误标为软植被**：任何刚性/实心材质（`Stone`、`WoodBark`、`MeadowSoil`、`VelvetMoss`）且高度 `> 0.35 m` 的道具，严禁声明为 `SoftFoliage`；单元测试会自动遍历全图刚体并用模拟主角从四向直冲验证零穿模。
 
 ---
@@ -129,6 +130,14 @@ WPE 在两个层面自动发现并修复穿模：
 - **轻飘飘质感**：使用 `FloralBud` 材质（`gravity_scale = 0.32`, `air_drag = 0.82`, `restitution = 0.74`），击飞后空中滞空轻盈并带微弱风漂与柔和摇曳。
 - **多次弹跳与碰撞防穿模**：落地按法线/坡度与 `restitution` 连续弹跳，碰撞树干/岩石/石柱等 `SolidStatic` 弹性反弹，遇峡谷边界与峭壁回弹折返，落水则凭借 `density < 1000` 浮于水面轻晃。
 - **逐步停稳永不消失**：随空气阻力与地面摩擦衰减至低于 `SETTLE_SPEED_MPS` 后转为 `Settled`，留在最终落点 `(x, y, z)` 持续渲染；玩家走近可再次击弹挪动位置。
+
+### 6.2b 圣池：母灵、水灵与归巢的光（`pool.rs`）
+- **模型都是刚体，动作由程序按部件摆出来**：母灵拆成身体、水裙、珠环三件，绽台拆成柱身与花苞两件；每一帧的姿态只由 `Encounters` 里的状态算出，同样的状态永远画出同样的画面，存档读回来直接就是最终样子。
+- **母灵**：身体一呼一吸，水裙始终贴着水面轻摆，珠环慢慢转；归巢的水灵越多越亮。唤醒后 `1 s` 内升起 `0.42 m`，之后不再落下。蹚水走近会停在裙边（碰撞圆柱半径 `1.42 m`，顶面在脚底以上 `0.80 m`），跳一下就能坐到裙边上，再往里由身体（`1.00 m`）挡住。
+- **活水材质（`living_water.glsl`）**：母灵和水灵是半透明的水，迎光处亮、背光处透出青光，边缘有亮边，水下的光纹缓缓流动；身体越厚越不透明，眼睛是不反光的墨色。它们在其余实体和水面之后、由远到近绘制，先写深度再上色，所以各部分之间不会互相叠出重影。
+- **水灵**：一蹦一蹦，脚着地时压扁、腾空时拉长，王冠跟着头顶一起压扁拉长。归巢后绕母灵游动，始终待在水裙与石环之间；主角下水时从他身边绕开，被追上就让到一旁（`pool::swim`），既不穿过他也不会瞬间跳开。
+- **归巢的光**：每回来一只，石环上就按顺序多亮一格青光；戴金冠的三只各点亮一座绽台。光从格底漫上来，用时 `0.5 s`；读档后直接是亮的。
+- **花苞 `#1`**：越过石环、落到环内水面上才开花，停在石环顶上不算。
 
 ### 6.3 视觉特效与草地渲染准则（VFX Scheme C+D & Meadow Option 2+7）
 - **严禁原始几何特效**：禁止使用硬边圆环（`draw_ground_ring`）、半透明圆球（`DrawSphereEx` 光晕/光点）或圆柱环（`draw_mushroom_bounce_ring`）充当交互高亮或引导特效。所有交互高亮、灯火余烬、收集物微光、引路风息与蘑菇弹射均由 `src/bin/hero3d/vfx.rs` 的柔边着色器粒子与卷曲烟带（**方案 C 东方金箔青烟 + 方案 D 克制自然微光**）驱动。
@@ -158,7 +167,7 @@ WPE 在两个层面自动发现并修复穿模：
 
 ### 6.6 掌机画质（`quality.rs` / `lite.rs`）
 - Gizlet OS 掌机（R36S、R36Max2 等，Mali-G31）用低配画质，电脑上用 `ELEMENT_QUALITY=lite` 查看。画面应与高配接近，改画面时两档都要截图对比。
-- **地面颜色只写在 `grove.frag`**：低配用同一个着色器把每块地面（连同阴影）预先画成一张图，每帧只叠笔触。道具材质和水面另有一份（`lite_props.*`、`lite_water.*`），改 `grove.*` 时要同步改。
+- **地面颜色只写在 `grove.frag`**：低配用同一个着色器把每块地面（连同阴影）预先画成一张图，每帧只叠笔触。道具材质和水面另有一份（`lite_props.*`、`lite_water.*`），改 `grove.*` 时要同步改；只有水灵的活水材质 `living_water.glsl` 是两档共用一份。
 - 开口形状在低配里由 `lite_vert.glsl` / `lite_frag.glsl` 计算，改 `veil.glsl` 时要同步改。
 - 着色器里 `HALF` 表示 16 位精度就够，用于颜色和权重；世界坐标、贴图坐标和时间不能用。
 - `pace.rs` 决定 3D 画面的清晰度和帧率。掌机系统会告知显卡画完每一帧的时刻（`chip.rs`），由此直接选出能按时画完的最高清晰度：主程序和显卡都来得及才上 60 帧，否则稳定 30 帧，每帧正好停留两次屏幕刷新（`beat.rs`）。其他设备没有这个信息，就按实际帧率一档一档试。
@@ -205,7 +214,7 @@ WPE 在两个层面自动发现并修复穿模：
    ```
    必须确认以下全部测试项通过：
    - `world_spec::tests::east_snow_mountain_meets_36_layer_110m_10min_volume_budget` — 校验东翼雪峰 `>= 36` 层、垂直落差 `>= 110 m`、盘山展长 `>= 1,200 m`、不间断攀爬预算 `>= 10 min`；
-   - `wpe::tests::all_28_tripo_props_have_valid_wpe_specs_and_match_catalog` — 全部 28 资产均已注册且物理参数合法、与 GLB/目录一致；
+   - `wpe::tests::every_tripo_prop_has_a_valid_wpe_spec_and_matches_the_catalog` — 全部 Tripo 模型（拆成几件的，每件各算一个）均已注册且物理参数合法、与 GLB/目录一致；
    - `wpe::tests::chemistry_rules_and_snow_ice_materials_are_consistent` — 校验 `PackedSnow` / `GlazeIce` 与元素化学矩阵常数一致性；
    - `wpe::tests::snow_and_ice_materials_reduce_grip_and_first_jump_impulse_in_hero_sim` — 校验主角在积雪与冰面滑行距离显著更长且一段起跳高度严格低于草地；
    - `wpe::tests::east_mountain_hard_mushroom_gates_exceed_hero_double_jump_yet_clear_with_mushroom` — 校验东翼必经蘑菇高崖严格超出二段跳上限，且借弹性蘑菇可稳定跃上；

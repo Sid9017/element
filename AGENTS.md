@@ -16,7 +16,7 @@ Rules for coding agents working in `Sid9017/element`. See [README.md](README.md)
 ## Locked 3D Rendering & Asset Pipeline
 
 - **Rendering architecture**: Matte Storybook Gouache pipeline (`tools/scene/preview/` -> to be integrated into `src/bin/hero3d/`): 2048px PCF directional shadows, 100% non-reflective matte environment (`RGB = delighted albedo, A = Cycles AO`), G-Buffer depth+normal subtle 2D ink contour, dedicated 2D-style character shaders, and custom GLES 3.0 water/waterfall/normal-transfer grass shaders.
-- **Hero prop workflow**: ImageGen / Nano Banana isolated white-background matte concept (`assets/scene/concepts/`) → Tripo Studio (`H3.0` for solid stones/blocks, `P2.0 Smart Mesh` for open/thin/branching shapes; `Texture 2K ON`, `Remove Lighting ON`, `PBR OFF`, back-side verified) → `tools/scene/import_prop.py` → `assets/scene/props/<id>.{glb,_rgba.png}` → register in `assets/scene/catalog.json` & `assets/scene/scenes/<chapter>.json` → verify with `tools/scene/preview/`.
+- **Hero prop workflow**: ImageGen / Nano Banana isolated white-background matte concept (`assets/scene/concepts/`) → Tripo Studio (`H3.0` for solid stones/blocks, `H3.5` with Ultra off for petals, thin and open shapes, `P2.0 Smart Mesh` only where that fails; `Texture 2K ON`, `Remove Lighting ON`, `PBR OFF`, back-side verified) → `tools/scene/import_prop.py` → `assets/scene/props/<id>.{glb,_rgba.png}` → register in `assets/scene/catalog.json` & `assets/scene/scenes/<chapter>.json` → verify with `tools/scene/preview/`.
 - **Environment base workflow**: Terrain, stepping slabs, 7,200-tuft normal-transfer grass, water/waterfall meshes, and `shore_sdf.png` are generated via `tools/scene/build_env.py` into `target/scene_env/` (gitignored).
 
 ## Non-Negotiable Rules

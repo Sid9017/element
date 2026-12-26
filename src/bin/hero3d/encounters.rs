@@ -24,9 +24,10 @@ use super::{
     flat,
     garden::{rgb, tint},
     physics::Environment,
+    pool::{self, hop, swim, swim_height, turn_between, HOP_HEIGHT, HOP_SECS, MOTHER_RISE_SECS, POOL_HOP_SECS},
     save::Save,
     scene::{
-        sanctuary_crown_pillar_pos, sanctuary_socket_pos, scene, smooth, terrain, CREEK_WATER_LEVEL, SANCTUARY_POOL,
+        scene, smooth, terrain, CREEK_WATER_LEVEL, CURB_HALF_WIDTH, CURB_RADIUS, SANCTUARY_POOL, WATER_LEVEL,
     },
     sim::{Form, Hero, SCALE},
     sound::Sfx,
@@ -75,6 +76,10 @@ pub const MUSIC_SPRITE_DEPTH: f32 = 0.85;
 /// Seconds a collected droplet takes to come home; for the last part of the way it rises from the pool.
 const HOMEWARD: f32 = 1.2;
 const RISES: f32 = 0.6;
+/// By then its head breaks the surface.
+const EMERGES: f32 = 0.76;
+/// Seconds in which its seat lights up once it is home.
+const SEAT_LIGHTS: f32 = 0.5;
 /// The Water Spirit Mother wakes this long after the last droplet she needed was collected, in seconds. By then its
 /// light has reached the counter.
 const MOTHER_STIRS: f32 = 1.2;
@@ -127,14 +132,28 @@ pub struct WaterSpriteState {
     pub y: f32,
     pub z: f32,
     pub yaw: f32,
+    /// Counts its hops.
     pub hop_phase: f32,
+    /// How much taller it is just now than at rest.
+    pub tall: f32,
     /// Collected. From then on it lives in the sanctuary pool.
     pub rescued: bool,
     /// How far it has come home since: in the last part of the way, up to `1`, it rises from the pool.
     pub home: f32,
+    /// How brightly its seat glows, once it is home.
+    pub seat: f32,
+    /// Where it last came down on the water, `(x, z)`, and how far it was out of it by then, `0..1`.
+    pub landed: [f32; 3],
     pub bonus_crown: bool,
     pub condition: SpriteCondition,
     pub wing: SpriteWing,
+}
+
+impl WaterSpriteState {
+    /// How far it has come up out of the pool, `0..1`.
+    pub fn up(&self) -> f32 {
+        smooth(RISES, 1.0, self.home)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -250,6 +269,10 @@ pub struct Encounters {
     pub carried: CarriedProp,
     pub water_mother_awakened: bool,
     pub water_mother_glow: f32,
+    /// How far she has risen since she woke, `0..1`.
+    pub water_mother_rise: f32,
+    /// How far her ring of pearls has turned.
+    pub water_mother_spin: f32,
     /// Seconds since enough droplets are home for her to wake
     mother_stirs: f32,
     pub sprites: [WaterSpriteState; SPRITE_TOTAL],
@@ -332,9 +355,12 @@ impl Encounters {
                 y,
                 z: sp.z,
                 yaw: 0.0,
-                hop_phase: i as f32 * 0.85,
+                hop_phase: i as f32 * 0.19,
+                tall: 1.0,
                 rescued: false,
                 home: 0.0,
+                seat: 0.0,
+                landed: [0.0; 3],
                 bonus_crown: sp.bonus_crown,
                 condition: sp.condition,
                 wing: sp.wing,
@@ -437,6 +463,8 @@ impl Encounters {
             carried: CarriedProp::None,
             water_mother_awakened: false,
             water_mother_glow: 0.25,
+            water_mother_rise: 0.0,
+            water_mother_spin: 0.0,
             mother_stirs: 0.0,
             sprites,
             shrooms,
@@ -1077,10 +1105,7 @@ impl Encounters {
             }
             (self.sprites[6].x, self.sprites[6].z) = (self.nw_wisp.x, self.nw_wisp.z);
         }
-        for b in &mut self.bursts {
-            b.age += dt;
-        }
-        self.bursts.retain(|b| b.age < Burst::SECS);
+        self.age_bursts(dt);
         if let Some(streak) = &mut self.streak {
             streak.age += dt;
         }
@@ -1199,8 +1224,9 @@ impl Encounters {
             // Water bloom triggers!
             if !bloomed {
                 if !ws.burr_buds[bi].is_nw_puzzle {
-                    // Bud #0 (Hub shore) enters Sanctuary Pool -> blooms open & frees Sprite #1!
-                    if (bud.x - SANCTUARY_POOL.0).hypot(bud.z - SANCTUARY_POOL.1) < 5.3 {
+                    // Bud #0 (Hub shore) comes down on the water inside the curb -> blooms open & frees Sprite #1!
+                    let within = (bud.x - SANCTUARY_POOL.0).hypot(bud.z - SANCTUARY_POOL.1) < CURB_RADIUS - CURB_HALF_WIDTH;
+                    if within && bud.y - bud.radius < WATER_LEVEL + 0.30 {
                         self.bud_bloomed[0] = true;
                         let bx = bud.x;
                         let by = bud.y.max(0.18);
@@ -1247,16 +1273,21 @@ impl Encounters {
             if s.rescued {
                 continue;
             }
-            s.hop_phase += dt * 7.2;
+            s.hop_phase += dt / HOP_SECS;
             let unlocked = self.is_sprite_unlocked(s.condition);
             let ground_y = terrain(s.x, s.z).max(ws.sprites[idx].y_hint);
             let bob = if unlocked {
-                (s.hop_phase * 0.7).sin().abs() * 0.20
+                let hop = hop(s.hop_phase);
+                s.tall = hop.tall;
+                hop.height * HOP_HEIGHT
             } else {
-                0.04 * (s.hop_phase * 0.5).sin().abs()
+                // Shut in, it only fidgets.
+                let fidget = (s.hop_phase * 2.2).sin();
+                s.tall = 1.0 + 0.03 * fidget;
+                0.04 * fidget.abs()
             };
             s.y = ground_y + bob;
-            s.yaw = (hero.z - s.z).atan2(hero.x - s.x);
+            s.yaw = turned_towards(s.yaw, (hero.z - s.z).atan2(hero.x - s.x), 1.0 - (-9.0 * dt).exp());
             if idx == 6 && !unlocked {
                 (s.y, s.yaw) = (self.nw_wisp.y, self.nw_wisp.yaw);
             }
@@ -1273,7 +1304,7 @@ impl Encounters {
             }
             self.sprites[idx] = s;
         }
-        self.step_pool(dt);
+        self.step_pool(dt, (hero.x, sole, hero.z));
 
         // 16. Water Spirit Mother Awakening (>= 12 collected AND East/West/NW each >= 3 -> teaches Form::Water!)
         // She waits a moment, so that the last droplet reaches the counter first.
@@ -1303,25 +1334,74 @@ impl Encounters {
     }
 
     /// Only the sanctuary pool goes on; everything else in the valley holds still.
-    pub fn step_sanctuary(&mut self, dt: f32) {
+    pub fn step_sanctuary(&mut self, dt: f32, hero: (f32, f32, f32)) {
         self.timer += dt;
-        self.step_pool(dt);
+        self.age_bursts(dt);
+        self.step_pool(dt, hero);
+    }
+
+    fn age_bursts(&mut self, dt: f32) {
+        for b in &mut self.bursts {
+            b.age += dt;
+        }
+        self.bursts.retain(|b| b.age < Burst::SECS);
     }
 
     /// The collected droplets dance around the Water Spirit Mother, who glows the brighter the more of them are home.
-    fn step_pool(&mut self, dt: f32) {
+    /// They swim round `hero`, `(x, sole height, z)`, when he wades among them.
+    fn step_pool(&mut self, dt: f32, hero: (f32, f32, f32)) {
+        let (hx, hz) = (hero.0 - SANCTUARY_POOL.0, hero.2 - SANCTUARY_POOL.1);
+        let wader = (hx.hypot(hz) < CURB_RADIUS && hero.1 < WATER_LEVEL + 0.75).then_some((hx, hz));
         for (idx, s) in self.sprites.iter_mut().enumerate().filter(|(_, s)| s.rescued) {
+            let was = s.home;
             s.home = (s.home + dt / HOMEWARD).min(1.0);
-            s.hop_phase += dt * 7.2;
-            let ang = self.timer * 0.85 + idx as f32 * (TAU / SPRITE_TOTAL as f32);
-            let orbit_r = 2.65 + 0.35 * (self.timer * 1.4 + idx as f32).sin();
-            s.x = SANCTUARY_POOL.0 + ang.cos() * orbit_r;
-            s.z = SANCTUARY_POOL.1 + ang.sin() * orbit_r;
-            s.y = 0.14 + (self.timer * 4.5 + idx as f32).sin().abs() * 0.18;
-            s.yaw = ang + PI * 0.5;
+            if s.home >= 1.0 {
+                s.seat = (s.seat + dt / SEAT_LIGHTS).min(1.0);
+            }
+            let hops = s.hop_phase.floor();
+            s.hop_phase += dt / POOL_HOP_SECS;
+            let ang = self.timer * 0.50 + idx as f32 * (TAU / SPRITE_TOTAL as f32);
+            let free = 2.65 + 0.35 * (self.timer * 1.1 + idx as f32).sin();
+            let from = (s.x - SANCTUARY_POOL.0, s.z - SANCTUARY_POOL.1);
+            let to = if s.up() > 0.0 && from.0.hypot(from.1) < CURB_RADIUS {
+                let to = swim(from, ang, free, wader, dt);
+                let (dx, dz) = (to.0 - from.0, to.1 - from.1);
+                if dx.hypot(dz) > 0.2 * dt {
+                    s.yaw = turned_towards(s.yaw, dz.atan2(dx), 1.0 - (-8.0 * dt).exp());
+                }
+                to
+            } else {
+                // Nobody sees yet where it is.
+                s.yaw = ang + PI * 0.5;
+                (free * ang.cos(), free * ang.sin())
+            };
+            (s.x, s.z) = (SANCTUARY_POOL.0 + to.0, SANCTUARY_POOL.1 + to.1);
+            let hop = hop(s.hop_phase);
+            s.tall = hop.tall;
+            s.y = swim_height(&hop, s.up());
+            if s.hop_phase.floor() > hops {
+                s.landed = [s.x, s.z, s.up()];
+            }
+            if was < EMERGES && s.home >= EMERGES {
+                self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [s.x, WATER_LEVEL + 0.1, s.z], age: 0.0 });
+            }
         }
         let target_glow = 0.22 + 0.78 * (self.rescued_count() as f32 / SPRITE_GOAL as f32).clamp(0.0, 1.0);
         self.water_mother_glow += (target_glow - self.water_mother_glow) * (1.0 - (-3.5 * dt).exp());
+        if self.water_mother_awakened {
+            self.water_mother_rise = (self.water_mother_rise + dt / MOTHER_RISE_SECS).min(1.0);
+        }
+        self.water_mother_spin = (self.water_mother_spin + dt * (0.30 + 0.75 * self.water_mother_rise)).rem_euclid(TAU);
+    }
+
+    /// How brightly each of the twelve sockets in the curb glows: one for every droplet that is home, whichever it is.
+    pub fn seats(&self) -> [f32; SPRITE_GOAL] {
+        pool::brightest(self.sprites.iter().map(|s| s.seat))
+    }
+
+    /// The same for the three pedestals, which wait for the droplets with a crown.
+    pub fn golden_seats(&self) -> [f32; 3] {
+        pool::brightest(self.sprites.iter().filter(|s| s.bonus_crown).map(|s| s.seat))
     }
 
     pub fn write_to_save(&self, save: &mut Save) {
@@ -1380,11 +1460,13 @@ impl Encounters {
             for (i, s) in self.sprites.iter_mut().enumerate() {
                 s.rescued = (v & (1 << i)) != 0;
                 s.home = if s.rescued { 1.0 } else { 0.0 };
+                s.seat = s.home;
             }
         }
         if save.get_world("v2_mother_awake") == Some("1") {
             self.water_mother_awakened = true;
             self.water_mother_glow = 1.0;
+            self.water_mother_rise = 1.0;
         }
         if let Some(v) = save.get_world("v2_unlocked_plat").and_then(|s| s.parse::<u8>().ok()) {
             self.unlocked_platforms = v;
@@ -1451,58 +1533,8 @@ impl Encounters {
         let ws = world_spec();
         let vis = |x: f32, z: f32, r: f32| (x - focus.x).hypot(z - focus.z) <= r;
 
-        // 1. Water Spirit Mother (#29) + 12 inner curb sockets (#39) + 3 outer golden crown pedestals!
-        if vis(SANCTUARY_POOL.0, SANCTUARY_POOL.1, 45.0) {
-            draw_water_spirit_mother(
-                SANCTUARY_POOL.0,
-                0.08,
-                SANCTUARY_POOL.1,
-                self.water_mother_glow,
-                self.water_mother_awakened,
-                t,
-            );
-            let rescued = self.rescued_count();
-            for i in 0..SPRITE_GOAL {
-                let (sx, sz) = sanctuary_socket_pos(i);
-                let sy = terrain(sx, sz) + 0.14;
-                let lit = i < rescued;
-                let col = if lit { rgb(0x52e8ff) } else { rgb(0x6d7d82) };
-                flat::ball(V::new(sx, sy + if lit { 0.10 } else { 0.03 }, sz), if lit { 0.22 } else { 0.17 }, col);
-            }
-            let crowns = self.sprites.iter().filter(|s| s.bonus_crown && s.rescued).count();
-            for i in 0..3 {
-                let (px, pz) = sanctuary_crown_pillar_pos(i);
-                let py = terrain(px, pz);
-                let lit = i < crowns;
-                flat::peg(V::new(px, py - 0.1, pz), V::new(px, py + 1.15, pz), 0.34, 0.28, 8, rgb(0x888f86));
-                flat::ball(V::new(px, py + 1.32, pz), 0.20, if lit { rgb(0xffd94a) } else { rgb(0x677270) });
-            }
-        }
-
-        // 2. All 15 Water Elemental Sprites (#30) — hide trapped bud sprites until bud blooms!
-        for (i, s) in self.sprites.iter().enumerate() {
-            let covered = match i {
-                0 => !self.bud_bloomed[0],
-                7 => !self.bud_bloomed[1],
-                8 => !self.nw_music_completed,
-                _ => false,
-            };
-            if !s.rescued && covered {
-                continue;
-            }
-            if vis(s.x, s.z, 44.0) {
-                let up = if s.rescued {
-                    smooth(RISES, 1.0, s.home)
-                } else if i == 6 && !self.nw_wisp.is_caught() {
-                    self.nw_wisp.up
-                } else {
-                    1.0
-                };
-                if !s.rescued || up > 0.0 {
-                    draw_water_sprite(s, t, up);
-                }
-            }
-        }
+        // 1. + 2. The sanctuary pool, and all 15 droplets wherever they are
+        pool::draw(self, t, focus, use_tripo_props);
 
         // 3. Bounce & Frost Mushrooms (#20 / #34)
         if !use_tripo_props {
@@ -1647,6 +1679,11 @@ fn kick_log_posts(i: usize) -> [(f32, f32, f32); 5] {
     })
 }
 
+/// `yaw` turned by the share `k` of the way towards `goal`, round the shorter side.
+fn turned_towards(yaw: f32, goal: f32, k: f32) -> f32 {
+    yaw + turn_between(yaw, goal) * k
+}
+
 /// Unit direction from `(x, z)` back into the open lanes.
 fn way_into_lane(x: f32, z: f32, unlocked: u8) -> Option<(f32, f32)> {
     let ws = world_spec();
@@ -1725,61 +1762,6 @@ fn rebound(b: &mut BeetleState, (nx, nz): (f32, f32)) -> bool {
 /// Protagonist-style minimalist vertical-oval eye (solid matte single-tone oval; no pupils, specular dots, mouth, or blush).
 fn draw_hero_oval_eye(center: V, radius: f32, col: Color) {
     flat::pill(center, radius, radius, radius * 0.85, col);
-}
-
-fn draw_water_spirit_mother(x: f32, y: f32, z: f32, glow: f32, awake: bool, t: f32) {
-    let breathe = (t * 1.8).sin() * 0.05;
-    let lift = if awake { 0.42 + (t * 2.2).sin() * 0.12 } else { 0.0 };
-    let base_y = y + 0.04;
-    let c = V::new(x, y + 0.92 + lift + breathe, z);
-    let deep = rgb(0x289fc8).lerp(rgb(0x4ddcf0), glow);
-    let body = rgb(0x5ad4ef).lerp(rgb(0x96f7ff), glow);
-    let crest = rgb(0xc8fbff);
-    let pearl = rgb(0xe8fdff);
-    for i in 0..8 {
-        let a = i as f32 * TAU / 8.0 + t * 0.25;
-        let px = x + a.cos() * 1.35;
-        let pz = z + a.sin() * 1.35;
-        flat::ball(V::new(px, base_y + 0.14 + 0.04 * (t * 2.0 + i as f32).sin(), pz), 0.56, deep);
-    }
-    flat::ball(c, 1.32 + breathe * 0.35, body);
-    flat::ball(c + V::new(0., 0.95, 0.), 0.86, body);
-    flat::ball(c + V::new(0., 1.62, 0.), 0.46, crest);
-    flat::ball(c + V::new(0., 2.04 + breathe * 0.6, 0.), 0.22, pearl);
-    for i in 0..6 {
-        let a = i as f32 * TAU / 6.0 - t * 0.65;
-        let r = 1.08 + 0.08 * (t * 2.4 + i as f32).sin();
-        let hy = c.y + 1.32 + 0.12 * (t * 2.0 + i as f32 * 1.1).sin();
-        flat::ball(V::new(x + a.cos() * r, hy, z + a.sin() * r), 0.12, pearl);
-    }
-    let eye_col = rgb(0x0b263d);
-    for sx in [-0.36_f32, 0.36] {
-        let e = c + V::new(sx, 0.22, 1.22);
-        let er = if awake { 0.115 } else { 0.085 };
-        draw_hero_oval_eye(e, er, eye_col);
-    }
-}
-
-/// `up` squashes the sprite towards the ground: `0` = low as a puddle, `1` = upright.
-fn draw_water_sprite(s: &WaterSpriteState, t: f32, up: f32) {
-    let c = V::new(0., 0.32, 0.);
-    let body = if s.bonus_crown { rgb(0x5ef0ff) } else { rgb(0x3ad5f7) };
-    let (sy, cy) = s.yaw.sin_cos();
-    let fwd = V::new(cy, 0., sy);
-    let right = V::new(-sy, 0., cy);
-    let tall = 0.34 + 0.66 * up;
-    let wide = 1.26 - 0.26 * up;
-    let at = |p: V| V::new(s.x + p.x * wide, s.y + p.y * tall, s.z + p.z * wide);
-    let egg = |p: V, r: f32, col: Color| flat::egg(at(p), r * wide, r * tall, col);
-    egg(c, 0.28, body);
-    egg(c + V::new(0., 0.24, 0.), 0.14, rgb(0x9ff6ff));
-    for side in [-0.09_f32, 0.09] {
-        let eye = c + fwd * 0.24 + right * side + V::new(0., 0.03, 0.);
-        flat::pill(at(eye), 0.040 * wide, 0.040 * tall, 0.034 * tall, rgb(0x0b2a42));
-    }
-    if s.bonus_crown {
-        egg(c + V::new(0., 0.44 + (t * 4.0).sin() * 0.03, 0.), 0.09, rgb(0xffd94a));
-    }
 }
 
 fn draw_bounce_mushroom(x: f32, base_y: f32, z: f32, sxz: f32, sy: f32, frost: bool) {
@@ -1950,7 +1932,11 @@ fn _scale_ref() -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::story::{CutsceneKind, Story};
+    use crate::{
+        scene::CURB_TOP_Y,
+        story::{CutsceneKind, Story},
+        wpe::PropKind,
+    };
 
     #[test]
     fn awakening_requires_12_total_and_3_per_wing() {
@@ -2006,6 +1992,122 @@ mod tests {
         assert_eq!(enc.rescued_count(), 1, "nothing is lost or counted twice");
     }
 
+    /// Everything that is drawn at the pool, `(kind, place)`.
+    fn poses(enc: &Encounters) -> Vec<(PropKind, V)> {
+        pool::parts(enc).map(|p| (p.kind, p.at)).collect()
+    }
+
+    fn height_of(enc: &Encounters, kind: PropKind) -> f32 {
+        poses(enc).iter().find(|(k, _)| *k == kind).expect("it is drawn").1.y
+    }
+
+    #[test]
+    fn every_droplet_that_comes_home_lights_one_more_seat() {
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+        let lit = |enc: &Encounters| enc.seats().iter().filter(|&&s| s >= 1.0).count();
+        for (n, idx) in [3, 0, 7, 10].into_iter().enumerate() {
+            enc.sprites[idx].rescued = true;
+            let (mut before, mut first) = (enc.seats(), None);
+            for tick in 0..120 {
+                enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+                let now = enc.seats();
+                assert!((0..12).all(|i| now[i] >= before[i] && now[i] - before[i] < 0.05), "a light never jumps: {now:?}");
+                if now[n] > 0.0 {
+                    first.get_or_insert(tick);
+                }
+                before = now;
+            }
+            assert!((60..90).contains(&first.unwrap()), "it lights up once the droplet is home, not before: {first:?}");
+            assert_eq!(lit(&enc), n + 1);
+        }
+        assert_eq!(enc.golden_seats(), [0.0; 3], "none of them wears a crown");
+        enc.sprites[4].rescued = true;
+        for _ in 0..120 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        }
+        assert_eq!((lit(&enc), enc.golden_seats()), (5, [1.0, 0.0, 0.0]));
+
+        let mut save = Save::default();
+        enc.write_to_save(&mut save);
+        let mut again = Encounters::new();
+        again.restore_from_save(&save);
+        assert_eq!((lit(&again), again.golden_seats()), (5, [1.0, 0.0, 0.0]), "nothing lights up anew after loading");
+    }
+
+    #[test]
+    fn the_mother_rises_in_a_second_and_stays_up_after_loading() {
+        let mut enc = Encounters::new();
+        let mut hero = Hero::new();
+        for s in &mut enc.sprites[..12] {
+            s.rescued = true;
+        }
+        while !enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {}).water_mother_just_awakened {}
+        let (skirt, low) = (height_of(&enc, PropKind::MotherSkirt), height_of(&enc, PropKind::MotherBody));
+        let mut before = poses(&enc);
+        let swims = |kind| matches!(kind, PropKind::WaterSprite | PropKind::SpriteCrown);
+        for tick in 0..240 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            let now = poses(&enc);
+            for (a, b) in before.iter().zip(&now).filter(|(a, b)| a.0 == b.0 && !swims(a.0)) {
+                assert!((a.1 - b.1).length() < 0.03, "tick {tick}: {:?} leaps", a.0);
+            }
+            assert!((height_of(&enc, PropKind::MotherSkirt) - skirt).abs() < 1e-4, "the skirt stays on the water");
+            before = now;
+            if tick >= 62 {
+                let up = height_of(&enc, PropKind::MotherBody) - low;
+                assert!((up - pool::MOTHER_LIFT).abs() < 0.05, "tick {tick}: she has risen by {up}");
+            }
+        }
+        let mut save = Save::default();
+        enc.write_to_save(&mut save);
+        let mut again = Encounters::new();
+        again.restore_from_save(&save);
+        assert!(height_of(&again, PropKind::MotherBody) - low > pool::MOTHER_LIFT - 0.05);
+    }
+
+    #[test]
+    fn droplets_swim_round_hero_without_leaping() {
+        const DT: f32 = 1. / 60.;
+        // He stands somewhere in the pool, wades round it with them and against them, or straight through it.
+        type Way = Box<dyn Fn(f32) -> (f32, f32)>;
+        let mut ways: Vec<Way> = Vec::new();
+        for r in [1.9_f32, 2.3, 2.7, 3.1, 3.5, 3.9, 4.25] {
+            ways.push(Box::new(move |_| (0.0, r)));
+            for speed in [1.8_f32, -1.8] {
+                ways.push(Box::new(move |t| ((t * speed / r).cos() * r, (t * speed / r).sin() * r)));
+            }
+        }
+        ways.push(Box::new(|t| (1.9, (t * 0.5).sin() * 3.6)));
+        for (w, way) in ways.iter().enumerate() {
+            let mut enc = Encounters::new();
+            enc.sprites.iter_mut().for_each(|s| s.rescued = true);
+            let mut before: Option<Vec<(f32, f32)>> = None;
+            let mut touched = 0;
+            for tick in 0..60 * 25 {
+                let (hx, hz) = way(tick as f32 * DT);
+                enc.step_sanctuary(DT, (SANCTUARY_POOL.0 + hx, -0.14, SANCTUARY_POOL.1 + hz));
+                if enc.sprites[0].home < 1.0 {
+                    continue;
+                }
+                let now: Vec<_> = enc.sprites.iter().map(|s| (s.x - SANCTUARY_POOL.0, s.z - SANCTUARY_POOL.1)).collect();
+                for (i, &(x, z)) in now.iter().enumerate() {
+                    let r = x.hypot(z);
+                    assert!((pool::SWIM_FROM - 0.12..pool::SWIM_TO + 0.01).contains(&r), "way {w}: droplet {i} is {r} m from the middle");
+                    let gap = (x - hx).hypot(z - hz);
+                    assert!(gap > 0.50, "way {w}, tick {tick}: droplet {i} is {gap} m from Hero's middle");
+                    touched += (gap < pool::SWIM_CLEAR - 0.05) as usize;
+                    if let Some(before) = &before {
+                        let step = (x - before[i].0).hypot(z - before[i].1);
+                        assert!(step < 0.105, "way {w}, tick {tick}: droplet {i} leaps {step} m");
+                    }
+                }
+                before = Some(now);
+            }
+            assert!(touched < 60 * 25 * 15 / 100, "way {w}: too close to him for {touched} pictures");
+        }
+    }
+
     /// Until 0.1.0-dev.30 droplets followed Hero until he brought them to the pool.
     #[test]
     fn droplets_that_followed_hero_in_an_old_save_count_as_collected() {
@@ -2041,9 +2143,16 @@ mod tests {
         assert!(enc.bud_near_hero[0] > 0.75, "Proximity must raise bud_near_hero[0] for droplet bubble");
         assert!(!enc.is_sprite_unlocked(SpriteCondition::InsideHubBud));
 
+        // Lying on the stone curb, it is not in the water yet.
+        (enc.burr_buds[0].x, enc.burr_buds[0].z) = (SANCTUARY_POOL.0 + CURB_RADIUS, SANCTUARY_POOL.1);
+        enc.burr_buds[0].y = CURB_TOP_Y + enc.burr_buds[0].radius;
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(!enc.bud_bloomed[0]);
+
         // 2. Push Hub Burr-Bud #0 into Sanctuary Pool -> blooms & unlocks Sprite #1
         enc.burr_buds[0].x = SANCTUARY_POOL.0 + 1.2;
         enc.burr_buds[0].z = SANCTUARY_POOL.1 + 1.0;
+        enc.burr_buds[0].y = WATER_LEVEL + enc.burr_buds[0].radius;
         let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         assert!(enc.bud_bloomed[0]);
         assert!(matches!(ev.bud_just_bloomed, Some((0, _))));

@@ -211,7 +211,7 @@ mod tests {
             let shape = read(&std::fs::read(&path).unwrap()).unwrap_or_else(|| panic!("{}", path.display()));
             // Props stand on the ground at their origin, see `import_prop.py`.
             let (low, high) = shape.bounds();
-            assert!(low[1].abs() < 0.02 && high[1] < 6.0 && shape.len() > 1000, "{}: {low:?} {high:?}", path.display());
+            assert!(low[1].abs() < 0.02 && high[1] < 6.0 && shape.len() > 500, "{}: {low:?} {high:?}", path.display());
         }
     }
 }

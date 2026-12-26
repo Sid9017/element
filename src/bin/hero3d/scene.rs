@@ -29,8 +29,6 @@ pub const WORLD_MAX_Z: f32 = SPEC_MAX_Z;
 /// Hero spawn & Central Hub Sanctuary Plaza (0m foot of valley).
 pub const RING_CENTER: (f32, f32) = (0.0, 5.2);
 pub const SANCTUARY_POOL: (f32, f32) = (0.0, -4.5);
-pub const RING_RADIUS: f32 = 5.2;
-pub const RING_ANGLE_OFFSET: f32 = 0.45;
 
 /// North Water-Curtain Archway Gate (passable only in Water form once awakened!).
 pub const GATE_POS: (f32, f32) = (0.0, -34.0);
@@ -49,15 +47,18 @@ pub fn lantern_positions() -> [(f32, f32); LANTERN_COUNT] {
     std::array::from_fn(|i| (ws.lanterns[i].x, ws.lanterns[i].z))
 }
 
-pub fn standing_stone_pos(idx: usize) -> (f32, f32) {
-    let a = RING_ANGLE_OFFSET + idx as f32 * (TAU / 7.0);
-    (SANCTUARY_POOL.0 + a.cos() * RING_RADIUS, SANCTUARY_POOL.1 + a.sin() * RING_RADIUS)
-}
+/// The stone curb round the sanctuary pool (#39): the middle of the ring, half its width and the height of its top,
+/// a small step above the meadow. As in `tools/scene/parts.py`.
+pub const CURB_RADIUS: f32 = 5.05;
+pub const CURB_HALF_WIDTH: f32 = 0.40;
+pub const CURB_TOP_Y: f32 = 0.50;
+/// Its six equal segments, two sockets on each.
+pub const CURB_SEGMENTS: usize = 6;
 
-/// 12 inner ring Sanctuary Pool teardrop lotus sockets (matching #39 curb segments).
+/// The 12 teardrop sockets in the curb, counted from the east over the south.
 pub fn sanctuary_socket_pos(idx: usize) -> (f32, f32) {
     let a = idx as f32 * (TAU / 12.0);
-    (SANCTUARY_POOL.0 + a.cos() * 5.05, SANCTUARY_POOL.1 + a.sin() * 5.05)
+    (SANCTUARY_POOL.0 + a.cos() * CURB_RADIUS, SANCTUARY_POOL.1 + a.sin() * CURB_RADIUS)
 }
 
 /// 3 outer golden crown pedestals behind Sanctuary Pool for the 3 hidden gold-crown sprites (#5★, #12★, #15★).
@@ -237,14 +238,9 @@ impl Scene {
         });
 
         let mut stones = Vec::new();
-        // 1. Central Sanctuary Pool stone ring rim paving
-        for k in 0..16 {
-            let a = k as f32 * TAU / 16.0;
-            let sx = SANCTUARY_POOL.0 + a.cos() * 5.25;
-            let sz = SANCTUARY_POOL.1 + a.sin() * 5.25;
-            let pose = Placement::from_yaw(sx, sz, a + 1.57);
-            let top = ws.elevation(sx, sz) + 0.07;
-            stones.push(Stone::new(&mut rng, pose, top, [0.85, 0.52], 0.22, true));
+        // 1. The pool's rim was paved before its curb (#39) came. Every other stone keeps the shape it had then.
+        for _ in 0..16 * 12 {
+            rng.next();
         }
         // 2. North staircase flagstones winding from the Sanctuary Pool up through the Water-Curtain Gate
         let stairs = lanes_of(TrailKind::NorthFinale);

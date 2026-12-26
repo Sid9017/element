@@ -46,7 +46,7 @@ void main() {
     float beat = vParam.z;
 
     if (kind < 0.5) {
-        // 0. Soft Gaussian lantern hearth glow (pure warm atmospheric radiance, zero visible edge)
+        // 0. Soft Gaussian lantern hearth glow (pure atmospheric radiance, zero visible edge)
         float r2 = dot(vUv, vUv);
         if (r2 >= 1.0) discard;
         float r = sqrt(r2);
@@ -54,7 +54,9 @@ void main() {
         float core = exp(-r2 * 5.8);
         float halo = exp(-r2 * 2.1) * 0.44;
         float a = clamp((core + halo) * edge * beat, 0.0, 1.0) * vCol.a;
-        vec3 col = mix(vCol.rgb, vec3(1.0, 0.97, 0.84), core * 0.62);
+        // Fire is palest gold at its heart, the light of the water palest cyan.
+        vec3 heart = vCol.r > vCol.b ? vec3(1.0, 0.97, 0.84) : vec3(0.78, 0.97, 1.0);
+        vec3 col = mix(vCol.rgb, heart, core * 0.62);
         if (a < 0.004) discard;
         finalColor = vec4(col, a);
         return;

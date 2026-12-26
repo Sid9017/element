@@ -29,10 +29,11 @@ void main() {
     }
     p.y += wave;
     float t = player.w;
-    drift = creekDrift(p, t, waterFlow.x);
-    float h = player.z;
+    drift = creekDrift(vertexPosition, t, waterFlow.x);
+    float h = max(0.0, player.z + grid.w - p.y); // he may sit on something above the water
     vec2 away = p.xz - player.xy - vec2(0.41, 0.24) * (grid.z * 0.6 + h);
-    shade = vec3(away / (grid.z * 1.28 + 0.3 * h), (1.0 - 0.97 * mergeInfo.x) * (1.0 - smoothstep(0.35, 0.7, p.y - grid.w - h)) / (1.0 + 0.65 * h));
+    float near = (1.0 - smoothstep(0.35, 0.7, p.y - grid.w - player.z)) * (1.0 - smoothstep(0.9, 1.8, grid.w - p.y));
+    shade = vec3(away / (grid.z * 1.28 + 0.3 * h), (1.0 - 0.97 * mergeInfo.x) * near / (1.0 + 0.65 * h));
     fromHero = p.xz - player.xy;
     melt = EACH(vec3(mergeInfo.x, 1.0 / max(0.18, mergeInfo.w), mod(t * 2.8, 6.2831853)));
     world = p;
