@@ -672,29 +672,45 @@ fn bleed_islands(tex: &mut BakedPixels) {
 }
 
 /// `None` unless every prop came along.
-fn load_tripo_assets() -> Option<Vec<LoadedProp>> {
-    // Decoding takes most of the loading time.
+/// CPU-decoded Tripo prop ready for incremental GPU upload without stalling the render loop.
+pub struct DecodedProp {
+    idx: usize,
+    shape: Triangles,
+    baked: Option<BakedPixels>,
+}
+
+/// Pure-CPU parallel decode of all Tripo GLBs and baked RGBA textures (safe on background threads).
+pub fn decode_tripo_assets() -> Option<Vec<DecodedProp>> {
     let read = jobs::all(PROP_COUNT, |i| {
         let file = std::fs::read(assets::find(&format!("scene/props/{}", PROP_SPECS[i].glb))?).ok()?;
-        Some((glb::read(&file)?, read_baked_pixels(&format!("scene/props/{}", PROP_SPECS[i].rgba))))
+        Some(DecodedProp {
+            idx: i,
+            shape: glb::read(&file)?,
+            baked: read_baked_pixels(&format!("scene/props/{}", PROP_SPECS[i].rgba)),
+        })
     });
-    let read: Vec<_> = read.into_iter().collect::<Option<_>>()?;
-    let loaded = PROP_SPECS.iter().zip(read).map(|(spec, (shape, baked))| {
-        let broad = shape.longest_side() > SMALL_SIDE;
-        let mesh = shape.upload();
-        let (low, high) = mesh.bounds;
-        let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
-        LoadedProp {
-            mesh,
-            ball: ((low + high) * 0.5, (high - low).length() * 0.5),
-            rgba_tex: baked.and_then(upload_baked_pixels),
-            mat_class: spec.mat_class,
-            casts_shadow: spec.casts_shadow,
-            writes_gbuf: spec.writes_gbuf,
-            broad,
-        }
-    });
-    Some(loaded.collect())
+    read.into_iter().collect()
+}
+
+fn upload_decoded_prop(decoded: DecodedProp) -> LoadedProp {
+    let spec = &PROP_SPECS[decoded.idx];
+    let broad = decoded.shape.longest_side() > SMALL_SIDE;
+    let mesh = decoded.shape.upload();
+    let (low, high) = mesh.bounds;
+    let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
+    LoadedProp {
+        mesh,
+        ball: ((low + high) * 0.5, (high - low).length() * 0.5),
+        rgba_tex: decoded.baked.and_then(upload_baked_pixels),
+        mat_class: spec.mat_class,
+        casts_shadow: spec.casts_shadow,
+        writes_gbuf: spec.writes_gbuf,
+        broad,
+    }
+}
+
+fn load_tripo_assets() -> Option<Vec<LoadedProp>> {
+    Some(decode_tripo_assets()?.into_iter().map(upload_decoded_prop).collect())
 }
 
 fn upload_baked_pixels(mut pixels: BakedPixels) -> Option<rl::Texture2D> {
@@ -1125,6 +1141,16 @@ pub struct GouachePipeline {
 
 impl GouachePipeline {
     pub fn new() -> Self {
+        let mut s = Self::new_shell();
+        if let Some(props) = load_tripo_assets() {
+            s.props = Some(props);
+            s.instances = build_ch1_instances();
+        }
+        s
+    }
+
+    /// Creates only shaders and render targets (~2 ms) so Tripo props can be uploaded incrementally.
+    pub fn new_shell() -> Self {
         let lite = quality::lite();
         let shadow_size = if lite { CHUNK_SHADOW_SIZE } else { SHADOW_SIZE };
         let rt_shadow = unsafe { rl::LoadRenderTexture(shadow_size, shadow_size) };
@@ -1133,7 +1159,6 @@ impl GouachePipeline {
             rl::SetTextureWrap(rt_shadow.texture, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
         }
         let (rw, rh) = unsafe { (rl::GetRenderWidth().max(1), rl::GetRenderHeight().max(1)) };
-        let props = load_tripo_assets();
         let prop = if lite {
             let vertex = format!("{}{LIVING_WATER}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
             let fragment = format!("{}{PROP_LITE_FS}", include_str!("lite_frag.glsl"));
@@ -1156,13 +1181,31 @@ impl GouachePipeline {
             rt_w: rw,
             rt_h: rh,
             quad: build_screen_quad(),
-            instances: if props.is_some() { build_ch1_instances() } else { Vec::new() },
-            props,
+            instances: Vec::new(),
+            props: None,
             dynamic_instances: Vec::with_capacity(24),
             light_vp: Matrix::identity(),
             lantern0: [0.0; 4],
             lantern1: [0.0; 4],
         }
+    }
+
+    /// Uploads up to `max_count` pre-decoded Tripo props to the GPU; returns `true` once all are uploaded.
+    pub fn upload_props_batch(&mut self, pending: &mut std::collections::VecDeque<DecodedProp>, max_count: usize) -> bool {
+        let list = self.props.get_or_insert_with(|| Vec::with_capacity(PROP_COUNT));
+        for _ in 0..max_count {
+            let Some(decoded) = pending.pop_front() else {
+                break;
+            };
+            list.push(upload_decoded_prop(decoded));
+        }
+        if pending.is_empty() {
+            if self.instances.is_empty() && self.props.as_ref().is_some_and(|p| !p.is_empty()) {
+                self.instances = build_ch1_instances();
+            }
+            return true;
+        }
+        false
     }
 
     pub fn has_tripo_props(&self) -> bool {

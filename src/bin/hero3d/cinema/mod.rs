@@ -426,3 +426,62 @@ pub fn run() {
     }
     unsafe { rl::CloseWindow() }
 }
+
+/// Play the 100-second *一碗春水* story film inside an already-open raylib window (for 「回溯记忆」).
+/// Press B (`fuse_pressed`) to return to the welcome screen; Start/A/X pauses, Select restarts.
+pub fn play_in_window(controls: &mut super::Controls) {
+    let (w, h) = unsafe { (rl::GetRenderWidth().max(320), rl::GetRenderHeight().max(240)) };
+    let aspect = 20.0_f32 / 8.5;
+    let rw = w.min(1200).max(320);
+    let rh = ((rw as f32 / aspect).round() as i32).clamp(160, h);
+    unsafe {
+        rl::rlSetClipPlanes(0.05, 120.);
+    }
+    {
+        let mut r = Renderer::new(rw, rh);
+        let mut paused = false;
+        let mut t = 0.0_f32;
+        let audio = score::Track::new();
+        r.render(0.0);
+        if let Some(track) = &audio {
+            track.start();
+        }
+        let mut last = unsafe { rl::GetTime() };
+        while !unsafe { rl::WindowShouldClose() } {
+            let now = unsafe { rl::GetTime() };
+            let dt = (now - last) as f32;
+            last = now;
+            controls.poll(dt.min(0.08), now);
+            let input = controls.sample_action();
+            if input.fuse_pressed {
+                break;
+            }
+            if !paused {
+                t += dt;
+            }
+            if input.pause_pressed || input.interact_pressed || input.jump_pressed {
+                paused = !paused;
+                if let Some(track) = &audio {
+                    track.pause(paused);
+                }
+            }
+            if input.restart_pressed {
+                t = 0.0;
+                if let Some(track) = &audio {
+                    track.start();
+                    if paused {
+                        track.pause(true);
+                    }
+                }
+            }
+            if t >= LENGTH as f32 {
+                break;
+            }
+            r.render(t);
+            r.display();
+        }
+    }
+    unsafe {
+        rl::rlSetClipPlanes(0.01, 1000.);
+    }
+}

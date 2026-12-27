@@ -135,7 +135,7 @@ mod tests {
     /// the game without a word.
     #[test]
     fn every_picture_the_game_asks_for_is_there() {
-        let code = [include_str!("garden.rs"), include_str!("hud.rs"), include_str!("gouache.rs")].concat();
+        let code = [include_str!("garden.rs"), include_str!("hud.rs"), include_str!("gouache.rs"), include_str!("welcome.rs")].concat();
         let asked: Vec<_> = code.split('"').filter(|text| text.ends_with(".png") && !text.contains(['{', ' ', '\n'])).collect();
         assert!(asked.len() > 50, "{} pictures", asked.len());
         for name in asked {

@@ -50,6 +50,7 @@ mod tread;
 mod vfx;
 mod view;
 mod water_fx;
+mod welcome;
 mod wisp;
 mod works;
 mod world_spec;
@@ -301,6 +302,8 @@ fn main() {
         _ => None,
     });
     let autoplay_flag = std::env::args().any(|arg| arg == "--autoplay");
+    let loading_preview = std::env::args().any(|arg| arg == "--loading-preview");
+    let skip_welcome = std::env::args().any(|arg| arg == "--no-welcome");
     let start_from: Option<String> = {
         let mut args = std::env::args().skip(1);
         let mut found = None;
@@ -371,27 +374,303 @@ fn main() {
         };
     {
         // The sounds are composed on other cores while this one loads the pictures.
-        let score = audio.then(|| jobs::Job::start(sound::compose));
+        let mut score = audio.then(|| jobs::Job::start(sound::compose));
+        let mut sounds: Option<sound::Sounds> = None;
         let mut controls = Controls::new();
         let _gatherer = gpu::Gatherer::new();
         let _depot = depot::Keeper::open();
-        let mut gouache = gouache::GouachePipeline::new();
-        let hud_assets = hud::HudAssets::load();
-        let mut prompts = prompts::Prompts::default();
-        let mut garden = garden::Garden::new(gouache.has_tripo_props());
-        let water_fx = water_fx::WaterFx::new();
-        let mut vfx_fx = vfx::VfxRenderer::new();
         let actor = actor::Actor::new();
+
+        // Fast deterministic capture path for Welcome Screen & 5-form White Loading Screen stills!
+        if let Some(ref path) = capture {
+            if let Some(shot) = capture_shot.as_deref() {
+                if shot == "welcome" {
+                    let wa = welcome::WelcomeAssets::load();
+                    let ws_ui = welcome::WelcomeScreen::new(false);
+                    unsafe {
+                        let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                        rl::BeginDrawing();
+                        ws_ui.draw(&wa, vw, vh);
+                        gpu::flush();
+                        let file = std::ffi::CString::new(path.as_str()).unwrap();
+                        let image = rl::LoadImageFromScreen();
+                        let saved = rl::ExportImage(image, file.as_ptr());
+                        rl::UnloadImage(image);
+                        assert!(saved, "could not export {path}");
+                        rl::EndDrawing();
+                    }
+                    return;
+                }
+                if let Some(idx_str) = shot.strip_prefix("loading_") {
+                    if let Ok(idx) = idx_str.parse::<usize>() {
+                        let mut ls = welcome::LoadingScreen::new();
+                        ls.jump_to_form(idx);
+                        // Step a short beat so any mid-jump / rolling pose looks lively!
+                        for _ in 0..frame.min(120) {
+                            ls.step(1.0 / 60.0);
+                        }
+                        unsafe {
+                            let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                            rl::BeginDrawing();
+                            ls.draw(&actor, vw, vh);
+                            gpu::flush();
+                            let file = std::ffi::CString::new(path.as_str()).unwrap();
+                            let image = rl::LoadImageFromScreen();
+                            let saved = rl::ExportImage(image, file.as_ptr());
+                            rl::UnloadImage(image);
+                            assert!(saved, "could not export {path}");
+                            rl::EndDrawing();
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Dedicated `--loading-preview` mode: continuously showcase the white loading screen & 3s 5-form cycle!
+        if loading_preview {
+            let mut ls = welcome::LoadingScreen::new();
+            while let Some(took) = next_frame(60) {
+                let dt = took.clamp(0.0, 0.05);
+                controls.poll(dt, unsafe { rl::GetTime() });
+                if controls.pressed(input::Button::B) {
+                    break;
+                }
+                ls.step(dt);
+                unsafe {
+                    let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                    rl::BeginDrawing();
+                    ls.draw(&actor, vw, vh);
+                    rl::EndDrawing();
+                }
+            }
+            return;
+        }
+
+        let mut save_data = if autoplay_flag { Save::default() } else { Save::load() };
+        let show_welcome = capture.is_none()
+            && !autoplay_flag
+            && replay.is_none()
+            && !all_forms
+            && start_from.is_none()
+            && !skip_welcome;
+
+        let mut chosen = welcome::Choice::Continue;
+        let mut white_enter_fade = 0.0_f32;
+        let mut gouache_slot: Option<gouache::GouachePipeline> = None;
+        let mut hud_slot: Option<hud::HudAssets> = None;
+        let mut garden_slot: Option<garden::Garden> = None;
+        let mut water_slot: Option<water_fx::WaterFx> = None;
+        let mut vfx_slot: Option<vfx::VfxRenderer> = None;
+
+        if show_welcome {
+            struct CpuPreload {
+                props: Option<Vec<gouache::DecodedProp>>,
+                hud: assets::Pictures,
+                garden: garden::PreloadedGarden,
+            }
+
+            let welcome_assets = welcome::WelcomeAssets::load();
+            let mut welcome_ui = welcome::WelcomeScreen::new(save_data.has_ch1_progress());
+            // Start all CPU-heavy decoding (world_spec, scene, 64 Tripo GLBs/PNGs, HUD & terrain PNGs,
+            // far-horizon heightfield & prop geometry) on background cores right away so the loading
+            // screen NEVER freezes on disk I/O or PNG decoding!
+            let mut cpu_job = Some(jobs::Job::start(|| {
+                let _ = world_spec::world_spec();
+                let _ = scene::scene();
+                let props = gouache::decode_tripo_assets();
+                let hud = hud::HudAssets::decode();
+                let garden = garden::Garden::preload_cpu(props.is_some());
+                CpuPreload { props, hud, garden }
+            }));
+            let mut preloaded: Option<CpuPreload> = None;
+            let mut pending_props: Option<std::collections::VecDeque<gouache::DecodedProp>> = None;
+            #[cfg(target_os = "emscripten")]
+            let mut first_welcome_frame = true;
+
+            'menu_loop: loop {
+                // Phase 1: Welcome Screen (flat ELEMENTS logo + 新的旅程 / 继续冒险 / 回溯记忆 -> fade to white)
+                let mut picked: Option<welcome::Choice> = None;
+                while let Some(took) = next_frame(60) {
+                    let dt = took.clamp(0.0, 0.05);
+                    if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
+                        if let Some(job) = score.take() {
+                            sounds = Some(sound::Sounds::new(job.take(), bgm_path.as_deref()));
+                        }
+                    }
+                    controls.poll(dt, unsafe { rl::GetTime() });
+                    picked = welcome_ui.step(dt, &controls, &mut |effect| {
+                        if let Some(s) = &sounds {
+                            s.play(effect);
+                        }
+                    });
+                    unsafe {
+                        let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                        rl::BeginDrawing();
+                        welcome_ui.draw(&welcome_assets, vw, vh);
+                        rl::EndDrawing();
+                    }
+                    #[cfg(target_os = "emscripten")]
+                    if first_welcome_frame {
+                        first_welcome_frame = false;
+                        page::playing();
+                    }
+                    if picked.is_some() {
+                        break;
+                    }
+                }
+                let Some(choice) = picked else {
+                    return; // Window closed on welcome screen
+                };
+
+                // Phase 2: Pure-White Loading Screen with compact bottom-right 3D Hero walking, jumping & morphing every 3s!
+                let mut loading = welcome::LoadingScreen::new();
+                if choice == welcome::Choice::Memories {
+                    while let Some(took) = next_frame(60) {
+                        let dt = took.clamp(0.0, 0.05);
+                        controls.poll(dt, unsafe { rl::GetTime() });
+                        loading.step(dt);
+                        unsafe {
+                            let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                            rl::BeginDrawing();
+                            loading.draw(&actor, vw, vh);
+                            rl::EndDrawing();
+                        }
+                        if loading.elapsed >= 1.5
+                            || (loading.elapsed >= 0.5 && (controls.pressed(input::Button::A) || controls.pressed(input::Button::Start)))
+                        {
+                            break;
+                        }
+                    }
+                    #[cfg(not(target_os = "emscripten"))]
+                    {
+                        cinema::play_in_window(&mut controls);
+                        if unsafe { rl::WindowShouldClose() } {
+                            return;
+                        }
+                        welcome_ui.reset_after_memories(save_data.has_ch1_progress());
+                        continue 'menu_loop;
+                    }
+                    #[cfg(target_os = "emscripten")]
+                    {
+                        chosen = welcome::Choice::NewJourney;
+                        white_enter_fade = 1.0;
+                        break 'menu_loop;
+                    }
+                }
+
+                // Non-blocking background poll + time-sliced GPU upload (<= 3 props/frame) so Hero runs at a
+                // locked 60 FPS with zero stutters or freezes!
+                let mut upload_stage: u8 = 0;
+                let mut loading_done = false;
+                while let Some(took) = next_frame(60) {
+                    let dt = took.clamp(0.0, 0.05);
+                    controls.poll(dt, unsafe { rl::GetTime() });
+                    loading.step(dt);
+                    unsafe {
+                        let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                        rl::BeginDrawing();
+                        loading.draw(&actor, vw, vh);
+                        rl::EndDrawing();
+                    }
+
+                    // Non-blocking check for background audio + CPU asset decode jobs.
+                    if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
+                        if let Some(job) = score.take() {
+                            sounds = Some(sound::Sounds::new(job.take(), bgm_path.as_deref()));
+                        }
+                    }
+                    if preloaded.is_none() && cpu_job.as_ref().is_some_and(jobs::Job::is_done) {
+                        if let Some(job) = cpu_job.take() {
+                            let mut data = job.take();
+                            pending_props = data.props.take().map(std::collections::VecDeque::from);
+                            preloaded = Some(data);
+                        }
+                    }
+
+                    // Small time-sliced GPU uploads once CPU pre-decoding is finished (~2-4 ms/frame).
+                    if !loading_done && preloaded.is_some() {
+                        match upload_stage {
+                            0 => {
+                                if gouache_slot.is_none() {
+                                    gouache_slot = Some(gouache::GouachePipeline::new_shell());
+                                }
+                                upload_stage = 1;
+                            }
+                            1 => {
+                                let done_props = match (gouache_slot.as_mut(), pending_props.as_mut()) {
+                                    (Some(g), Some(q)) => g.upload_props_batch(q, 3),
+                                    _ => true,
+                                };
+                                if done_props {
+                                    pending_props = None;
+                                    upload_stage = 2;
+                                }
+                            }
+                            2 => {
+                                if hud_slot.is_none() {
+                                    if let Some(pre) = preloaded.as_mut() {
+                                        let pics = std::mem::replace(&mut pre.hud, assets::Pictures::read(&[]));
+                                        hud_slot = Some(hud::HudAssets::from_pictures(pics));
+                                    }
+                                }
+                                upload_stage = 3;
+                            }
+                            3 => {
+                                if water_slot.is_none() {
+                                    water_slot = Some(water_fx::WaterFx::new());
+                                }
+                                if vfx_slot.is_none() {
+                                    vfx_slot = Some(vfx::VfxRenderer::new());
+                                }
+                                upload_stage = 4;
+                            }
+                            4 => {
+                                if garden_slot.is_none() {
+                                    if let Some(pre) = preloaded.take() {
+                                        garden_slot = Some(garden::Garden::from_preloaded(pre.garden));
+                                    }
+                                }
+                                loading_done = true;
+                            }
+                            _ => loading_done = true,
+                        }
+                    }
+
+                    let skip_pressed = loading_done
+                        && loading.elapsed >= 0.8
+                        && (controls.pressed(input::Button::A)
+                            || controls.pressed(input::Button::X)
+                            || controls.pressed(input::Button::Start));
+                    if loading_done && (loading.elapsed >= welcome::MIN_LOADING_SHOWCASE_SECS || skip_pressed) {
+                        chosen = choice;
+                        white_enter_fade = 1.0;
+                        break 'menu_loop;
+                    }
+                }
+                return; // Window closed during loading
+            }
+        }
+
+        let mut gouache = gouache_slot.unwrap_or_else(gouache::GouachePipeline::new);
+        let hud_assets = hud_slot.unwrap_or_else(hud::HudAssets::load);
+        let mut prompts = prompts::Prompts::default();
+        let mut garden = garden_slot.unwrap_or_else(|| garden::Garden::new(gouache.has_tripo_props()));
+        let water_fx = water_slot.unwrap_or_else(water_fx::WaterFx::new);
+        let mut vfx_fx = vfx_slot.unwrap_or_else(vfx::VfxRenderer::new);
         let mut hero = Hero::new();
         if all_forms {
             hero.unlocked_forms = 5;
             hero.hud_brush_span = 5.0;
         }
         let mut env = Environment::new();
-        let mut save_data = if autoplay_flag { Save::default() } else { Save::load() };
         let mut story = Story::new();
         if capture.is_none() && !autoplay_flag {
-            story.restore_from_save(&save_data, Some(&mut hero));
+            if chosen == welcome::Choice::NewJourney {
+                save_data.reset_ch1();
+            } else {
+                story.restore_from_save(&save_data, Some(&mut hero));
+            }
         }
         if all_forms {
             story.skip_opening(&hero);
@@ -403,7 +682,9 @@ fn main() {
             }
         }
 
-        let mut sounds = score.map(|score| sound::Sounds::new(score.take(), bgm_path.as_deref()));
+        if sounds.is_none() {
+            sounds = score.take().map(|job| sound::Sounds::new(job.take(), bgm_path.as_deref()));
+        }
 
         if let Some(path) = capture {
             // Stills show the keyboard's prompts unless told otherwise.
@@ -806,6 +1087,15 @@ fn main() {
                 let settle = if tick == 0 { 1.0 } else { dt };
                 pace::lap(Part::World);
                 let painted = draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, settle, None);
+                if white_enter_fade > 0.0 {
+                    white_enter_fade = (white_enter_fade - dt / welcome::WHITE_FADE_SECS).max(0.0);
+                    let u = white_enter_fade * white_enter_fade * (3.0 - 2.0 * white_enter_fade);
+                    unsafe {
+                        let vw = rl::GetScreenWidth().max(rl::GetRenderWidth());
+                        let vh = rl::GetScreenHeight().max(rl::GetRenderHeight());
+                        rl::DrawRectangle(0, 0, vw, vh, rl::Color::new(255, 255, 255, (u * 255.0).round() as u8));
+                    }
+                }
                 let was_telling = std::mem::replace(&mut telling, painted && story.crossing.cover() == 0.0);
                 if telling && !was_telling {
                     pace.moved();
