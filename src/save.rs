@@ -93,6 +93,22 @@ impl Save {
         stage_idx < 6 && (self.cleared_mask & (1 << stage_idx)) != 0
     }
 
+    pub fn has_ch1_progress(&self) -> bool {
+        self.ch1_lantern_mask != 0
+            || self.ch1_cleared
+            || self.get_world("v2_opening") == Some("1")
+            || self.get_world("v2_hero_pos").is_some()
+    }
+
+    pub fn reset_ch1(&mut self) {
+        self.ch1_lantern_mask = 0;
+        self.ch1_last_lantern = 0;
+        self.ch1_pebbles = 0;
+        self.ch1_cleared = false;
+        self.world_state.clear();
+        self.store();
+    }
+
     #[allow(dead_code)]
     pub fn record_ch1_checkpoint(&mut self, lantern_mask: u8, last_lantern: usize, pebbles: u8, cleared: bool) {
         self.ch1_lantern_mask |= lantern_mask;

@@ -252,6 +252,33 @@ impl MorphFx {
         hero_pos: (f32, f32, f32),
         hero_vel: (f32, f32),
     ) -> MorphImpulse {
+        self.step_inner(dt, time, current_form, weights, hero_pos, hero_vel, None)
+    }
+
+    /// Advance the morph state machine on a flat stage (e.g. white loading screen) without touching `scene()`.
+    pub fn step_flat(
+        &mut self,
+        dt: f32,
+        time: f32,
+        current_form: Form,
+        weights: &mut [f32; 4],
+        hero_pos: (f32, f32, f32),
+        hero_vel: (f32, f32),
+        flat_floor: f32,
+    ) -> MorphImpulse {
+        self.step_inner(dt, time, current_form, weights, hero_pos, hero_vel, Some(flat_floor))
+    }
+
+    fn step_inner(
+        &mut self,
+        dt: f32,
+        time: f32,
+        current_form: Form,
+        weights: &mut [f32; 4],
+        hero_pos: (f32, f32, f32),
+        hero_vel: (f32, f32),
+        flat_floor: Option<f32>,
+    ) -> MorphImpulse {
         let mut imp = MorphImpulse::default();
 
         if self.daze_blink > 0. {
@@ -425,7 +452,10 @@ impl MorphFx {
         }
 
         // Advance 3D morph particles
-        let map = scene();
+        let floor_at = |x: f32, z: f32| match flat_floor {
+            Some(y) => y,
+            None => scene().floor(x, z),
+        };
         for p in &mut self.particles {
             p.age += dt;
             match &mut p.kind {
@@ -436,7 +466,10 @@ impl MorphFx {
                     p.x += p.vx * dt;
                     p.y += p.vy * dt;
                     p.z += p.vz * dt;
-                    let floor = map.floor(p.x, p.z).max(WATER_LEVEL);
+                    let floor = match flat_floor {
+                        Some(y) => y,
+                        None => floor_at(p.x, p.z).max(WATER_LEVEL),
+                    };
                     if p.y < floor + 0.02 {
                         p.y = floor + 0.02;
                         p.age = p.age.max(p.max_age * 0.88);
@@ -468,7 +501,7 @@ impl MorphFx {
                     p.x += p.vx * dt;
                     p.y += p.vy * dt;
                     p.z += p.vz * dt;
-                    let floor = map.floor(p.x, p.z);
+                    let floor = floor_at(p.x, p.z);
                     if p.y < floor + 0.03 {
                         p.y = floor + 0.03;
                     }
@@ -479,7 +512,7 @@ impl MorphFx {
                     p.y += p.vy * dt;
                     p.z += p.vz * dt;
                     *rot += *ang_vel * dt;
-                    let floor = map.floor(p.x, p.z) + p.r0 * 0.5;
+                    let floor = floor_at(p.x, p.z) + p.r0 * 0.5;
                     if p.y < floor {
                         p.y = floor;
                         p.vy = -p.vy * 0.28;

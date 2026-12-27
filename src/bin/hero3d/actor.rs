@@ -161,6 +161,62 @@ impl Actor {
             wind(base, hero);
         }
     }
+
+    /// Draws Hero on the pure-white loading stage without reading `scene()` or `Environment`.
+    pub fn draw_loading(&self, hero: &Hero, cam_pos: V) {
+        let j = hero.morph.jitter;
+        let base = V::new(
+            hero.x + j[0],
+            hero.base_floor_y + hero.height + j[1],
+            hero.z + j[2],
+        );
+        let speed = hero.vx.hypot(hero.vz);
+
+        self.skin.set(c"filmView", [0.; 4]);
+        self.skin.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.]);
+        self.skin.set(c"positionTime", [base.x, base.y, base.z, hero.time]);
+        self.skin.set(c"motion", [hero.vx, hero.vz, hero.lift, hero.height]);
+        self.skin.set(c"forms", hero.weights);
+        self.skin.set(c"waterMerge", [0., -10., 10., speed]);
+        self.skin.set(c"morphFx", hero.morph.shader_uniform());
+        self.skin.set(c"stoneQuat", hero.stone_quat);
+        self.skin.set(c"misty", [0.; 4]);
+        self.skin
+            .set(c"face", [hero.gaze[0], hero.gaze[1], hero.blink, hero.turn]);
+        if quality::lite() {
+            let eye = (cam_pos - base - V::new(0., SCALE * 0.55, 0.)).normalize();
+            let gloss = (eye + V::new(-0.46, 0.80, -0.38).normalize()).normalize();
+            self.skin.set(c"uEye", [eye.x, eye.y, eye.z, 0.]);
+            self.skin.set(c"uGloss", [gloss.x, gloss.y, gloss.z, 0.]);
+            self.skin.set(c"waterFlow", [0.; 4]);
+            self.skin.bind_texture_slot(c"uNoise", 1, grain());
+        }
+
+        unsafe {
+            flush();
+            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            if quality::lite() {
+                rl::rlEnableBackfaceCulling();
+            }
+        }
+        self.skin.set(c"sizeAlpha", [SCALE, 1., 0., 0.]);
+        self.skin.draw(self.ball(hero));
+        unsafe {
+            flush();
+            rl::rlDisableBackfaceCulling();
+            rl::EndBlendMode();
+        }
+        for d in &hero.drops {
+            let p = V::new(d.x, d.y, d.z);
+            let r = d.remaining * 0.52 * SCALE;
+            let color = if d.water { rgb(0x50d9fc) } else { rgb(0x121323) };
+            flat::ball(p, r, color);
+        }
+        hero.morph.draw(cam_pos);
+        if hero.weights[1] > 0.005 {
+            wind(base, hero);
+        }
+    }
 }
 
 fn wind(base: V, hero: &Hero) {

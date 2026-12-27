@@ -166,29 +166,34 @@ pub struct HudAssets {
 }
 
 impl HudAssets {
-    pub fn load() -> Self {
-        const DIGITS: [&str; 10] = [
-            "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
-            "ui/digit_5.png", "ui/digit_6.png", "ui/digit_7.png", "ui/digit_8.png", "ui/digit_9.png",
-        ];
-        const PICTURES: [&str; 14] = [
-            "ui/ch1_fast_travel_map.png",
-            "ui/map_fog_clouds.png",
-            "ui/hud_droplet.png",
-            "ui/hud_droplet_gold.png",
-            "ui/hud_droplet_empty.png",
-            "ui/bud_speech_bubble.png",
-            "ui/map_lantern_lit.png",
-            "ui/map_lantern_unlit.png",
-            "ui/map_lantern_hub.png",
-            "ui/map_cursor_ring.png",
-            "ui/hud_keys.png",
-            "ui/hud_pause_seal.png",
-            "ui/digit_slash.png",
-            "ui/hud_flying_orb.png",
-        ];
-        let mut art = Pictures::read(&[&DIGITS[..], &PICTURES].concat());
-        let digits = DIGITS.map(|name| art.texture(name, false, false));
+    const DIGITS: [&'static str; 10] = [
+        "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
+        "ui/digit_5.png", "ui/digit_6.png", "ui/digit_7.png", "ui/digit_8.png", "ui/digit_9.png",
+    ];
+    const PICTURES: [&'static str; 14] = [
+        "ui/ch1_fast_travel_map.png",
+        "ui/map_fog_clouds.png",
+        "ui/hud_droplet.png",
+        "ui/hud_droplet_gold.png",
+        "ui/hud_droplet_empty.png",
+        "ui/bud_speech_bubble.png",
+        "ui/map_lantern_lit.png",
+        "ui/map_lantern_unlit.png",
+        "ui/map_lantern_hub.png",
+        "ui/map_cursor_ring.png",
+        "ui/hud_keys.png",
+        "ui/hud_pause_seal.png",
+        "ui/digit_slash.png",
+        "ui/hud_flying_orb.png",
+    ];
+
+    /// Pure-CPU PNG decode safe to run on a background thread.
+    pub fn decode() -> Pictures {
+        Pictures::read(&[&Self::DIGITS[..], &Self::PICTURES].concat())
+    }
+
+    pub fn from_pictures(mut art: Pictures) -> Self {
+        let digits = Self::DIGITS.map(|name| art.texture(name, false, false));
         Self {
             map_scroll: art.texture("ui/ch1_fast_travel_map.png", false, false),
             fog_clouds: art.texture("ui/map_fog_clouds.png", true, false),
@@ -211,6 +216,10 @@ impl HudAssets {
             digit_slash: art.texture("ui/digit_slash.png", false, false),
             flying_orb: art.texture("ui/hud_flying_orb.png", false, false),
         }
+    }
+
+    pub fn load() -> Self {
+        Self::from_pictures(Self::decode())
     }
 }
 

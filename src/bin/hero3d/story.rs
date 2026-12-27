@@ -592,7 +592,7 @@ impl Story {
                     play(Sfx::SwitchClick);
                 }
             }
-            if raw.jump_pressed && self.can_travel() {
+            if raw.interact_pressed && self.can_travel() {
                 self.crossing.begin(Leap::Lantern(self.fast_travel_cursor));
                 play(Sfx::StandingStone);
             }
@@ -612,7 +612,7 @@ impl Story {
             return true;
         }
 
-        if raw.jump_pressed {
+        if raw.interact_pressed {
             // 1. Ignite nearby unlit Stone Lantern via A!
             if let Some(idx) = self.near_unlit_lantern {
                 self.lanterns_lit[idx] = true;
@@ -1080,12 +1080,13 @@ mod travel_tests {
 
     const DT: f32 = 1. / 60.;
     const MAP: ActionInput = ActionInput { cycle_shape_pressed: true, ..NOTHING };
-    const A: ActionInput = ActionInput { jump_pressed: true, ..NOTHING };
+    const A: ActionInput = ActionInput { interact_pressed: true, ..NOTHING };
     const NOTHING: ActionInput = ActionInput {
         move_x: 0.0,
         move_y: 0.0,
         jump_held: false,
         jump_pressed: false,
+        interact_pressed: false,
         mold_pressed: false,
         fuse_pressed: false,
         cycle_shape_pressed: false,

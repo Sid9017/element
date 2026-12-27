@@ -172,6 +172,12 @@ impl Autoplay {
             } else {
                 Stage::WestToRingStart
             }
+        } else if !enc.west_bramble_broken {
+            if hero.x < -118.0 && hero.z < -20.0 && sole > 9.5 {
+                Stage::WestBoulderApproach
+            } else {
+                Stage::WestBackToBridgeFoot
+            }
         } else if !story.lanterns_lit[3] {
             if hero.x < -118.0 && hero.z < -20.0 && sole > 9.5 {
                 Stage::WestLightLantern3
@@ -179,11 +185,7 @@ impl Autoplay {
                 Stage::WestBackToBridgeFoot
             }
         } else if !enc.sprites[2].rescued {
-            if enc.west_bramble_broken {
-                Stage::WestBoulderCollect
-            } else {
-                Stage::WestBoulderApproach
-            }
+            Stage::WestBoulderCollect
         } else if !enc.sprites[3].rescued {
             if !enc.west_wheel_debris_cleared {
                 Stage::WestWheelDebris
@@ -431,7 +433,7 @@ impl Autoplay {
         if story.fast_travel_cursor == target {
             if story.can_travel() {
                 return ActionInput {
-                    jump_pressed: true,
+                    interact_pressed: true,
                     ..Default::default()
                 };
             }
@@ -657,7 +659,7 @@ impl Autoplay {
                 let l = ws.lanterns[0];
                 if story.near_unlit_lantern == Some(0) && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, (l.x, l.z), 1.9, dt)
             }
@@ -866,26 +868,41 @@ impl Autoplay {
             }
             Stage::WestCrossBridgeEast => {
                 if Self::dist2d(hero, (-120.2, -21.6)) < 2.0 {
-                    self.set_stage(Stage::WestLightLantern3, hero, story);
+                    let next = if enc.west_bramble_broken {
+                        Stage::WestLightLantern3
+                    } else {
+                        Stage::WestBoulderApproach
+                    };
+                    self.set_stage(next, hero, story);
                     return ActionInput::default();
                 }
                 self.steer_direct(hero, story, (-120.2, -21.6), dt)
             }
             Stage::WestLightLantern3 => {
                 if story.lanterns_lit[3] {
-                    self.set_stage(Stage::WestBoulderApproach, hero, story);
+                    let next = if enc.sprites[2].rescued {
+                        Stage::WestWheelDebris
+                    } else {
+                        Stage::WestBoulderCollect
+                    };
+                    self.set_stage(next, hero, story);
                     return ActionInput::default();
                 }
                 let l = ws.lanterns[3];
                 if story.near_unlit_lantern == Some(3) && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, (l.x, l.z), 1.9, dt)
             }
             Stage::WestBoulderApproach => {
                 if enc.west_bramble_broken {
-                    self.set_stage(Stage::WestBoulderCollect, hero, story);
+                    let next = if story.lanterns_lit[3] {
+                        Stage::WestBoulderCollect
+                    } else {
+                        Stage::WestLightLantern3
+                    };
+                    self.set_stage(next, hero, story);
                     return ActionInput::default();
                 }
                 if Self::dist2d(hero, (-166.4, -45.4)) < 1.6 {
@@ -909,13 +926,18 @@ impl Autoplay {
                 }
                 if enc.near_west_wedge && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_direct(hero, story, ws.west_wedge_pos, dt)
             }
             Stage::WestBoulderWaitBramble => {
                 if enc.west_bramble_broken {
-                    self.set_stage(Stage::WestBoulderCollect, hero, story);
+                    let next = if story.lanterns_lit[3] {
+                        Stage::WestBoulderCollect
+                    } else {
+                        Stage::WestLightLantern3
+                    };
+                    self.set_stage(next, hero, story);
                 }
                 ActionInput::default()
             }
@@ -934,7 +956,7 @@ impl Autoplay {
                 }
                 if enc.near_west_debris && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, ws.west_wheel_debris_pos, 1.9, dt)
             }
@@ -945,7 +967,7 @@ impl Autoplay {
                 }
                 if enc.near_west_sluice && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, ws.west_sluice_pos, 1.9, dt)
             }
@@ -1066,7 +1088,7 @@ impl Autoplay {
                 let l = ws.lanterns[4];
                 if story.near_unlit_lantern == Some(4) && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, (l.x, l.z), 1.9, dt)
             }
@@ -1077,7 +1099,7 @@ impl Autoplay {
                 }
                 if enc.near_nw_sluice && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, ws.nw_sluice_pos, 2.0, dt)
             }
@@ -1239,7 +1261,7 @@ impl Autoplay {
                 let l = ws.lanterns[1];
                 if story.near_unlit_lantern == Some(1) && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, (l.x, l.z), 1.9, dt)
             }
@@ -1314,7 +1336,7 @@ impl Autoplay {
                 let l = ws.lanterns[2];
                 if story.near_unlit_lantern == Some(2) && self.press_cd <= 0.0 {
                     self.press_cd = 0.3;
-                    return ActionInput { jump_pressed: true, ..Default::default() };
+                    return ActionInput { interact_pressed: true, ..Default::default() };
                 }
                 self.steer_route(hero, story, (l.x, l.z), 1.9, dt)
             }
@@ -1560,7 +1582,7 @@ mod tests {
         ap.sync_stage(&hero, &story);
         for _ in 0..(60 * 60 * 20) {
             let raw = ap.next_input(&hero, &story, DT);
-            let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
+            let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed || raw.interact_pressed;
             let action = left_for_hero(DT, raw, &mut hero, &mut story, &mut |_| {});
             go_on(DT, &mut hero, &mut env, &story, action, |_| {});
             story.step(DT, &mut hero, &mut env, any_move, None, &mut |_| {});
@@ -1588,7 +1610,7 @@ mod tests {
         let max_ticks = 60 * 60 * 25; // up to 25 simulated minutes
         for _ in 0..max_ticks {
             let raw = ap.next_input(&hero, &story, DT);
-            let any_move = raw.move_x != 0.0 || raw.move_y != 0.0 || raw.jump_pressed;
+            let any_move = raw.move_x != 0.0 || raw.move_y != 0.0 || raw.jump_pressed || raw.interact_pressed;
             let action = left_for_hero(DT, raw, &mut hero, &mut story, &mut |_| {});
             go_on(DT, &mut hero, &mut env, &story, action, |_| {});
             story.step(DT, &mut hero, &mut env, any_move, None, &mut |_| {});

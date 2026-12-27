@@ -89,20 +89,28 @@ struct TerrainTextures {
 }
 
 impl TerrainTextures {
-    fn load() -> Self {
-        const NAMES: [&str; 5] = [
-            "textures/tex_meadow_gouache.png",
-            "textures/tex_cliff_strata_gouache.png",
-            "textures/tex_snow_ice_gouache.png",
-            "textures/tex_wood_bark_gouache.png",
-            "textures/tex_stone_moss_gouache.png",
-        ];
-        let mut art = Pictures::read(&NAMES);
-        let [meadow, cliff, snow_ice, wood, stone] = NAMES.map(|name| match art.texture(name, true, true) {
+    const NAMES: [&'static str; 5] = [
+        "textures/tex_meadow_gouache.png",
+        "textures/tex_cliff_strata_gouache.png",
+        "textures/tex_snow_ice_gouache.png",
+        "textures/tex_wood_bark_gouache.png",
+        "textures/tex_stone_moss_gouache.png",
+    ];
+
+    fn decode() -> Pictures {
+        Pictures::read(&Self::NAMES)
+    }
+
+    fn from_pictures(mut art: Pictures) -> Self {
+        let [meadow, cliff, snow_ice, wood, stone] = Self::NAMES.map(|name| match art.texture(name, true, true) {
             missing if missing.id == 0 => rl::Texture2D { id: unsafe { rl::rlGetTextureIdDefault() }, ..missing },
             texture => texture,
         });
         Self { meadow, cliff, snow_ice, wood, stone }
+    }
+
+    fn load() -> Self {
+        Self::from_pictures(Self::decode())
     }
 }
 
@@ -303,7 +311,7 @@ fn shape(spots: &mut [Spot], [x0, z0]: [f32; 2]) {
 /// Build the lightweight Path-Scoped Scenic Horizon Mesh (`step = 4.0m`), emitting ONLY cells
 /// within `FAR_HORIZON_MARGIN` of designed paths (plus the visible East Snow Mountain massif cone)
 /// so distant unvisited corners waste zero vertices while every screen vista stays 100% seamless!
-fn build_far_horizon() -> Vec<Mesh> {
+fn build_far_horizon_cpu() -> Vec<Triangles> {
     let ws = world_spec();
     let nx = (576.0 / FAR_STEP) as i32;
     let nz = (512.0 / FAR_STEP) as i32;
@@ -349,11 +357,15 @@ fn build_far_horizon() -> Vec<Mesh> {
             rows[z..z + deep].iter().flat_map(|row| &row[x..x + wide]).for_each(|(spot, _)| spot.lay(&mut tile));
             let near = |i: usize, j: usize| rows[z + j][x + i].1;
             if tile.knit(wide, |i, j| near(i, j) || near(i + 1, j) || near(i, j + 1) || near(i + 1, j + 1)) > 0 {
-                tiles.push(tile.upload());
+                tiles.push(tile);
             }
         }
     }
     tiles
+}
+
+fn build_far_horizon() -> Vec<Mesh> {
+    build_far_horizon_cpu().into_iter().map(Triangles::upload).collect()
 }
 
 /// Emit sculpted 3D solid geometry for a `SolidPlatform` (pillars, bridges, ice ramps, floating docks).
@@ -548,12 +560,39 @@ fn distance_to_chunk(at: V, kx: i32, kz: i32) -> f32 {
     off(at.x, kx).hypot(off(at.z, kz))
 }
 
+/// Pure-CPU preloaded garden data (safe to build on a background thread while loading animates at 60 FPS).
+pub struct PreloadedGarden {
+    far_tiles: Vec<Triangles>,
+    props_tri: Triangles,
+    textures: Pictures,
+    use_tripo_props: bool,
+}
+
 impl Garden {
+    /// Performs all CPU-heavy terrain/prop triangle building and texture decoding off the main thread.
+    pub fn preload_cpu(use_tripo_props: bool) -> PreloadedGarden {
+        let far_tiles = build_far_horizon_cpu();
+        let mut props_tri = Triangles::default();
+        shrine::build_props(&mut props_tri, use_tripo_props);
+        let textures = TerrainTextures::decode();
+        PreloadedGarden { far_tiles, props_tri, textures, use_tripo_props }
+    }
+
+    pub fn from_preloaded(pre: PreloadedGarden) -> Self {
+        let far_horizon = pre.far_tiles.into_iter().map(Triangles::upload).collect();
+        let (meadow, textures) = (Meadow::new(), TerrainTextures::from_pictures(pre.textures));
+        Self::finish(far_horizon, pre.props_tri, meadow, textures, pre.use_tripo_props)
+    }
+
     pub fn new(use_tripo_props: bool) -> Self {
         let far_horizon = build_far_horizon();
         let mut props_tri = Triangles::default();
         shrine::build_props(&mut props_tri, use_tripo_props);
         let (meadow, textures) = (Meadow::new(), TerrainTextures::load());
+        Self::finish(far_horizon, props_tri, meadow, textures, use_tripo_props)
+    }
+
+    fn finish(far_horizon: Vec<Mesh>, props_tri: Triangles, meadow: Meadow, textures: TerrainTextures, use_tripo_props: bool) -> Self {
         let look = if quality::lite() {
             Look::Lite(lite::Lite::new(&meadow, &textures))
         } else {

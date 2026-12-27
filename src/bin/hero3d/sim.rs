@@ -1072,7 +1072,7 @@ mod tests {
         assert!(story.opening_done);
 
         // 2. Press A to ignite Hub Mother Lantern #0 and East Snow Summit Lantern #2 -> warp straight back to Hub Foot!
-        let press_a = ActionInput { jump_pressed: true, ..Default::default() };
+        let press_a = ActionInput { interact_pressed: true, ..Default::default() };
         hero.teleport_to(lpos[0].0 + 0.5, lpos[0].1 + 0.4);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
