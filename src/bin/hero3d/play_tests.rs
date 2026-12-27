@@ -67,17 +67,8 @@ impl Bot {
         bot
     }
 
-    /// One frame of the game loop in still air, pushing the stick towards `goal`.
-    fn frame(&mut self, goal: Option<(f32, f32)>, jump: bool) {
-        let mut input = ActionInput {
-            jump_pressed: jump,
-            ..Default::default()
-        };
-        if let Some((x, z)) = goal {
-            let (dx, dz) = (x - self.hero.x, z - self.hero.z);
-            let d = dx.hypot(dz).max(0.001);
-            (input.move_x, input.move_y) = (dx / d, dz / d);
-        }
+    fn step_input(&mut self, mut input: ActionInput) {
+        let any_move = input.move_x != 0.0 || input.move_y != 0.0 || input.jump_pressed || input.interact_pressed;
         let heard = &mut self.heard;
         if self
             .story
@@ -92,10 +83,24 @@ impl Bot {
             DT,
             &mut self.hero,
             &mut self.env,
-            goal.is_some() || jump,
+            any_move,
             None,
             &mut |s| heard.push(s),
         );
+    }
+
+    /// One frame of the game loop in still air, pushing the stick towards `goal`.
+    fn frame(&mut self, goal: Option<(f32, f32)>, jump: bool) {
+        let mut input = ActionInput {
+            jump_pressed: jump,
+            ..Default::default()
+        };
+        if let Some((x, z)) = goal {
+            let (dx, dz) = (x - self.hero.x, z - self.hero.z);
+            let d = dx.hypot(dz).max(0.001);
+            (input.move_x, input.move_y) = (dx / d, dz / d);
+        }
+        self.step_input(input);
     }
 
     fn wait(&mut self, secs: f32) {
@@ -224,9 +229,12 @@ impl Bot {
         self.walk(goal, reach)
     }
 
-    /// Press A, standing still.
+    /// Press A (interact), standing still.
     fn press(&mut self) {
-        self.frame(None, true);
+        self.step_input(ActionInput {
+            interact_pressed: true,
+            ..Default::default()
+        });
     }
 
     /// The game quit now and started again.

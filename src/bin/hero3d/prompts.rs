@@ -53,6 +53,7 @@ const A: &[Button] = &[Button::A];
 const B: &[Button] = &[Button::B];
 const X: &[Button] = &[Button::X];
 const Y: &[Button] = &[Button::Y];
+const L1: &[Button] = &[Button::L1];
 const PAD: &[Button] = &[Button::Up, Button::Left, Button::Down, Button::Right];
 const SHOULDERS: &[Button] = &[Button::L2, Button::R2];
 const START: &[Button] = &[Button::Start];
@@ -63,8 +64,8 @@ fn in_menu(hero: &Hero, story: &Story) -> bool {
     story.fast_travel_open || hero.paused
 }
 
-/// What the buttons do right now, from left to right. While something within reach answers to A, the slip
-/// above it says so and A is left out here.
+/// What the buttons do right now, from left to right. Interactables show their own slip on A above them,
+/// while jumping stays on X so standing near a lantern or lever never hides Jump.
 pub fn offered(hero: &Hero, story: &Story) -> Vec<Prompt> {
     let plain = |buttons, act| Prompt { buttons, act, tone: Tone::Plain };
     let mut row = Vec::with_capacity(4);
@@ -90,18 +91,15 @@ pub fn offered(hero: &Hero, story: &Story) -> Vec<Prompt> {
     if hero.form != Form::Ink {
         row.push(plain(B, Act::BackToInk));
     }
-    row.push(plain(X, if hero.close { Act::LookWide } else { Act::LookCloser }));
+    row.push(plain(L1, if hero.close { Act::LookWide } else { Act::LookCloser }));
     if story.can_open_map() {
         row.push(plain(Y, Act::OpenMap));
     }
-    if story.usables().iter().any(|u| u.near) {
-        return row;
-    }
     row.push(match hero.jumps {
-        _ if hero.form == Form::Wind => plain(A, Act::Rise),
-        2.. => plain(A, Act::Jump),
-        1 => Prompt { buttons: A, act: Act::JumpAgain, tone: Tone::Gold },
-        0 => Prompt { buttons: A, act: Act::JumpAgain, tone: Tone::Faint },
+        _ if hero.form == Form::Wind => plain(X, Act::Rise),
+        2.. => plain(X, Act::Jump),
+        1 => Prompt { buttons: X, act: Act::JumpAgain, tone: Tone::Gold },
+        0 => Prompt { buttons: X, act: Act::JumpAgain, tone: Tone::Faint },
     });
     row
 }
@@ -359,21 +357,25 @@ mod tests {
     }
 
     #[test]
-    fn a_slip_takes_over_the_button_that_it_shows() {
+    fn a_slip_uses_a_while_jump_stays_on_x() {
         let (mut hero, mut story, mut env) = on_the_meadow();
         let mut walk = |story: &mut Story, hero: &mut Hero, frames: usize| {
             for _ in 0..frames {
                 story.step(1.0 / 60.0, hero, &mut env, false, None, &mut |_| {});
             }
         };
-        let press = ActionInput { jump_pressed: true, ..Default::default() };
+        let jump = ActionInput { jump_pressed: true, ..Default::default() };
+        let interact = ActionInput { interact_pressed: true, ..Default::default() };
         let lantern = world_spec().lanterns[0];
         hero.teleport_to(lantern.x + 0.9, lantern.z + 0.9);
         walk(&mut story, &mut hero, 40);
         assert!(story.prompt.alpha > 0.9 && story.prompt.act == Act::Light);
-        assert_eq!(acts(&hero, &story), [Act::LookCloser], "A lights the lantern, it does not jump");
+        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::Jump], "X stays Jump while A lights the lantern");
+        assert_eq!(offered(&hero, &story).last().unwrap().buttons, X);
+        assert!(!story.handle_ui_input(1.0 / 60.0, jump, &mut hero, &mut |_| {}), "X jumps instead of lighting");
+        assert!(!story.lanterns_lit[0]);
 
-        assert!(story.handle_ui_input(1.0 / 60.0, press, &mut hero, &mut |_| {}));
+        assert!(story.handle_ui_input(1.0 / 60.0, interact, &mut hero, &mut |_| {}), "A lights the lantern");
         assert!(offered(&hero, &story).is_empty(), "the lantern's cutscene");
         story.cutscene = None;
         walk(&mut story, &mut hero, 40);
@@ -381,10 +383,10 @@ mod tests {
 
         story.lanterns_lit[1] = true;
         walk(&mut story, &mut hero, 40);
-        // Beside an already-lit lantern, A remains Jump (never hijacks jumping); Y opens the map.
+        // Beside an already-lit lantern, A has no slip and X remains Jump; Y opens the map.
         assert!(story.prompt.alpha < 0.1);
         assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap, Act::Jump]);
-        assert!(!story.handle_ui_input(1.0 / 60.0, press, &mut hero, &mut |_| {}));
+        assert!(!story.handle_ui_input(1.0 / 60.0, interact, &mut hero, &mut |_| {}));
         let map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
         assert!(story.handle_ui_input(1.0 / 60.0, map, &mut hero, &mut |_| {}));
         assert_eq!(acts(&hero, &story), [Act::Choose, Act::Travel, Act::Close]);
@@ -443,8 +445,10 @@ mod tests {
                 story.step(1.0 / 60.0, &mut hero, &mut env, false, None, &mut |_| {});
             }
             assert_eq!(story.prompt.act, wanted);
-            assert!(!acts(&hero, &story).contains(&Act::Jump));
-            let press = ActionInput { jump_pressed: true, ..Default::default() };
+            assert!(acts(&hero, &story).contains(&Act::Jump), "Jump on X remains offered beside {wanted:?}");
+            let jump = ActionInput { jump_pressed: true, ..Default::default() };
+            assert!(!story.handle_ui_input(1.0 / 60.0, jump, &mut hero, &mut |_| {}), "X does not consume {wanted:?}");
+            let press = ActionInput { interact_pressed: true, ..Default::default() };
             assert!(story.handle_ui_input(1.0 / 60.0, press, &mut hero, &mut |_| {}), "{wanted:?}");
             assert_eq!(story.usables().len(), before - 1, "{wanted:?} is used up");
         }

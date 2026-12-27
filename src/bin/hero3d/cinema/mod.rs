@@ -401,7 +401,7 @@ pub fn run() {
                 if !paused {
                     t += dt
                 }
-                if input.pause_pressed || input.jump_pressed {
+                if input.pause_pressed || input.interact_pressed || input.jump_pressed {
                     paused = !paused;
                     if let Some(track) = &audio {
                         track.pause(paused)

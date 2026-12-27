@@ -44,6 +44,7 @@ pub struct ActionInput {
     pub move_y: f32,
     pub jump_pressed: bool,
     pub jump_held: bool,
+    pub interact_pressed: bool,
     pub fuse_pressed: bool,
     pub mold_pressed: bool,
     pub cycle_shape_pressed: bool,
@@ -251,10 +252,11 @@ impl Controls {
         ActionInput {
             move_x: self.move_x(),
             move_y: self.move_y(),
-            jump_pressed: self.pressed(Button::A),
-            jump_held: self.down(Button::A),
+            jump_pressed: self.pressed(Button::X),
+            jump_held: self.down(Button::X),
+            interact_pressed: self.pressed(Button::A),
             fuse_pressed: self.pressed(Button::B),
-            mold_pressed: self.pressed(Button::X),
+            mold_pressed: self.pressed(Button::L1),
             cycle_shape_pressed: self.pressed(Button::Y),
             prev_elem_pressed: self.pressed(Button::L2),
             next_elem_pressed: self.pressed(Button::R2),
@@ -329,5 +331,26 @@ mod tests {
         c.pretend(Device::Keyboard);
         assert_eq!(c.face(Button::A), Some(Face::Key(device::key_index("KeyZ").unwrap())));
         assert_eq!(c.face(Button::X), None, "a button without a key has nothing to show");
+    }
+
+    #[test]
+    fn jump_interact_and_camera_use_distinct_buttons() {
+        let mut c = controls(InputConfig::default());
+        let at = |name: &str| device::position_index(name).unwrap();
+
+        let press_x = frame(&c, None, Some(at("north")));
+        c.update(&press_x, 1.0 / 60.0);
+        let act = c.sample_action();
+        assert!(act.jump_pressed && act.jump_held && !act.interact_pressed && !act.mold_pressed);
+
+        let press_a = frame(&c, None, Some(at("east")));
+        c.update(&press_a, 1.0 / 60.0);
+        let act = c.sample_action();
+        assert!(act.interact_pressed && !act.jump_pressed && !act.jump_held && !act.mold_pressed);
+
+        let press_l1 = frame(&c, None, Some(at("left_shoulder")));
+        c.update(&press_l1, 1.0 / 60.0);
+        let act = c.sample_action();
+        assert!(act.mold_pressed && !act.jump_pressed && !act.interact_pressed);
     }
 }

@@ -632,7 +632,7 @@ fn main() {
                     hero.switch_form(form, false);
                 }
                 let raw = replay.map_or_else(Default::default, |f| f(i));
-                let mut any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
+                let mut any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed || raw.interact_pressed;
                 let mut action = if story.is_input_locked() {
                     Default::default()
                 } else {
@@ -731,6 +731,7 @@ fn main() {
                 let user_active = input.move_x != 0.
                     || input.move_y != 0.
                     || input.jump_pressed
+                    || input.interact_pressed
                     || input.sprint_held
                     || input.mold_pressed
                     || input.fuse_pressed
@@ -768,7 +769,7 @@ fn main() {
                     } else {
                         replay.map_or(input, |f| f(tick))
                     };
-                    let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
+                    let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed || raw.interact_pressed;
                     let action = left_for_hero(step_dt, raw, &mut hero, &mut story, &mut |effect| {
                         if let Some(sound) = &sounds {
                             sound.play(effect);

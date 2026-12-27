@@ -70,7 +70,7 @@ impl AutoPlayer {
     }
 
     fn step_input(&mut self, mut input: ActionInput) {
-        let any_move = input.move_x.hypot(input.move_y) > 0.05 || input.jump_pressed;
+        let any_move = input.move_x.hypot(input.move_y) > 0.05 || input.jump_pressed || input.interact_pressed;
         let heard = &mut self.heard;
         if self
             .story
@@ -134,7 +134,10 @@ impl AutoPlayer {
     }
 
     fn press_a(&mut self) {
-        self.frame(None, true);
+        self.step_input(ActionInput {
+            interact_pressed: true,
+            ..Default::default()
+        });
     }
 
     /// Real player map fast travel: press Y (`cycle_shape_pressed`), steer cursor to `target`, press A.
