@@ -34,12 +34,13 @@ from mathutils import Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from parts import BENDS, EYES, HEWN, SPLITS, WATERY, draw_eyes, move_points, points_of, seat, watery  # noqa: E402
+from parts import BENDS, EYES, HEWN, INK, HULLS, OTHER_INK, SPLITS, WATERY, draw_eyes, move_points, points_of, seat, stretch, turned, watery  # noqa: E402
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_PROPS_DIR = os.path.join(REPO_ROOT, "assets", "scene", "props")
 
-# Chapter 1 batch specs (33 models): (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg)
+# Chapter 1 batch specs: (id, raw_filename_candidates, target_tris, scale_axis, target_meters, rot_y_deg). Models that come apart or are
+# bent say in `parts.py` how many triangles each part gets, or how large they become.
 CH1_BATCH_SPECS = [
     ("01_dolmen_stone_arch", ["01_dolmen_stone_arch.glb"], 4500, "x", 3.80, 0.0),
     ("02_stone_lantern_cairn", ["02_stone_lantern_cairn.glb"], 4000, "y", 1.60, 0.0),
@@ -48,7 +49,7 @@ CH1_BATCH_SPECS = [
     ("05_vine_wooden_raft", ["05_vine_wooden_raft.glb"], 4500, "max_xz", 2.15, 0.0),
     ("06_gnarled_cliff_tree", ["06_gnarled_cliff_tree.glb"], 5000, "y", 3.45, 0.0),
     ("07_mossy_boulder_hero", ["07_mossy_boulder_hero_h3_clean.glb", "07_mossy_boulder_hero.glb"], 2500, "max_xz", 1.55, 0.0),
-    ("08_dew_stone_basin", ["08_dew_stone_basin.glb"], 3000, "max_xz", 1.65, 0.0),
+    ("08_dew_stone_basin", ["08_dew_stone_basin.glb", "08_dew_stone_basin_raw.glb"], 3000, "bend", 0.0, 0.0),
     ("09_standing_monolith", ["09_standing_monolith.glb"], 2600, "y", 1.40, 0.0),
     ("10_flagstone_slab", ["10_flagstone_slab.glb"], 1600, "max_xz", 1.25, 0.0),
     ("11_river_pebble_cluster", ["11_river_pebble_cluster.glb"], 1800, "max_xz", 0.68, 0.0),
@@ -71,10 +72,52 @@ CH1_BATCH_SPECS = [
     ("28_resonant_stone_key", ["28_resonant_stone_key.glb"], 2000, "max_xz", 0.68, 0.0),
     ("29_water_spirit_mother", ["29_water_spirit_mother_raw.glb"], 3000, "y", 3.45, 0.0),
     ("30_water_sprite_baby", ["30_water_sprite_baby_raw.glb"], 1800, "y", 0.78, 0.0),
+    ("31_mossy_shell_beetle", ["31_mossy_shell_beetle_raw.glb"], 0, "x", 0.90, 0.0),
+    ("32_airy_spore_bouncer", ["32_airy_spore_bouncer_raw.glb"], 2200, "y", 1.24, 0.0),
+    ("33_floaty_burr_bud", ["33_floaty_burr_bud_raw.glb"], 0, "y", 0.74, 0.0),
+    ("34_frost_bounce_mushroom", ["34_frost_bounce_mushroom_raw.glb"], 1900, "box", (1.65, 0.88, 1.65), 0.0),
+    ("35_alpine_snow_pine", ["35_alpine_snow_pine_raw.glb"], 2200, "y", 5.20, 0.0),
+    ("36_bramble_vine_barrier", ["36_bramble_vine_barrier_raw.glb"], 4200, "x", 4.20, 0.0),
+    ("37_cracked_stone_cage", ["37_cracked_stone_cage_raw.glb"], 2600, "max_xz", 2.95, 0.0),
+    ("38_full_snow_summit_pine", ["38_full_snow_summit_pine_raw.glb"], 2000, "y", 5.35, 0.0),
     ("39_sanctuary_socket_curb", ["39_sanctuary_socket_curb_raw.glb"], 3400, "bend", 0.0, 0.0),
+    ("40_dry_stone_stair_flight", ["40_dry_stone_stair_flight_raw.glb"], 1800, "box", (4.80, 1.72, 2.60), 0.0),
+    ("41_evergreen_alpine_pine", ["41_evergreen_alpine_pine_raw.glb"], 1800, "y", 5.20, 0.0),
+    ("42_layered_cliff_buttress", ["42_layered_cliff_buttress_raw.glb"], 2400, "max_xz", 3.80, 0.0),
+    ("43_shortcut_mossy_log", ["43_shortcut_mossy_log_raw.glb"], 1800, "box", (2.30, 1.66, 10.90), 0.0),
+    ("44_saddle_timber_bridge", ["44_saddle_timber_bridge_raw.glb"], 3200, "box", (3.40, 1.60, 11.00), 0.0),
+    ("45_fragile_moss_pillar", ["45_fragile_moss_pillar_raw.glb"], 1300, "bend", 0.0, 0.0),
+    ("46_snowy_summit_stone_wall", ["46_snowy_summit_stone_wall_raw.glb"], 1700, "x", 4.20, -90.0),
+    ("47_ice_slalom_pine_gate", ["47_ice_slalom_pine_gate_raw.glb"], 0, "x", 3.60, 0.0),
+    ("48_woven_root_skybridge", ["48_woven_root_skybridge_raw.glb"], 2600, "bend", 0.0, 0.0),
+    ("49_mossy_timber_dock", ["49_mossy_timber_dock_raw.glb"], 2000, "box", (5.00, 1.25, 6.40), 0.0),
+    ("50_creek_cattail_reeds", ["50_creek_cattail_reeds_raw.glb"], 1300, "y", 2.15, 0.0),
+    ("51_stone_sluice_gate", ["51_stone_sluice_gate_raw.glb"], 0, "x", 2.60, 0.0),
+    ("52_dewdrop_ring_blossom", ["52_dewdrop_ring_blossom_raw.glb"], 0, "y", 2.40, 0.0),
+    ("53_silvergrass_plume_clump", ["53_silvergrass_plume_clump_raw.glb"], 2400, "y", 2.30, 0.0),
+    ("54_ruin_curved_wall_segment", ["54_ruin_curved_wall_segment_raw.glb"], 1300, "bend", 0.0, 0.0),
+    ("55_dense_hedge_shrub_border", ["55_dense_hedge_shrub_border_raw.glb"], 1000, "box", (2.80, 1.10, 1.70), 0.0),
+    ("56_pentatonic_chime_pad", ["56_pentatonic_chime_pad_raw.glb"], 1300, "max_xz", 2.10, 0.0),
     ("57_crown_pedestal", ["57_crown_pedestal_raw.glb"], 1000, "y", 1.45, 0.0),
     ("58_golden_sprite_crown", ["58_golden_sprite_crown_raw.glb"], 900, "max_xz", 0.28, 0.0),
+    ("59_hollow_root_citadel", ["59_hollow_root_citadel_raw.glb"], 5000, "bend", 0.0, 0.0),
+    ("60_waterwheel_twig_jam", ["60_waterwheel_twig_jam_raw.glb"], 1500, "x", 1.40, 0.0),
+    ("61_ice_start_crystal", ["61_ice_start_crystal_raw.glb"], 1000, "y", 1.00, 0.0),
+    ("62_chime_capstone", ["62_chime_capstone_raw.glb"], 1000, "bend", 0.0, 0.0),
+    ("63_trailside_stump", ["63_trailside_stump_raw.glb"], 900, "box", (1.40, 0.72, 1.34), 0.0),
+    ("65_snowdrift_boulder", ["65_snowdrift_boulder_raw.glb"], 800, "max_xz", 2.40, 0.0),
 ]
+# These are small on the screen or plain: half as many dots along their texture do.
+SMALL = {
+    "61_ice_start_crystal", "60_waterwheel_twig_jam", "63_trailside_stump", "65_snowdrift_boulder", "50_creek_cattail_reeds",
+    "53_silvergrass_plume_clump",
+}
+# A whole building: twice as many.
+LARGE = {"59_hollow_root_citadel"}
+
+
+def dots_along(asset_id, usual):
+    return usual // 2 if asset_id in SMALL else usual * 2 if asset_id in LARGE else usual
 
 
 def configure_cycles_metal():
@@ -120,13 +163,16 @@ def load_raw(in_glb, rot_y_deg):
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
     if abs(rot_y_deg) > 1e-3:
-        high.rotation_euler = (0.0, 0.0, math.radians(rot_y_deg))
-        bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+        move_points(high, turned(points_of(high), rot_y_deg))
     return high
 
 
 def settle(high, target_axis, target_len):
-    """Scales the model to metres and stands it on the origin, the middle of its base there."""
+    """Scales the model to metres and stands it on the origin, the middle of its base there. On the axis `box` the length
+    is a triple `(x, up, z)`: every measure is given, and the model stretched to them."""
+    if target_axis == "box":
+        stretch(high, *target_len)
+        return
     pts = points_of(high)
     mn, mx = pts.min(axis=0), pts.max(axis=0)
     sz = mx - mn
@@ -160,13 +206,13 @@ def process_one(asset_id, in_glb, out_dir, target_tris, target_axis, target_len,
     else:
         settle(high, target_axis, target_len)
     if asset_id in EYES:
-        draw_eyes(high, EYES[asset_id])
+        draw_eyes(high, EYES[asset_id], OTHER_INK.get(asset_id, INK))
     make_matte(high)
     if asset_id not in SPLITS:
         return [make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size)]
     made = []
     for part in SPLITS[asset_id](high):
-        at = seat(part["mesh"], part.get("middle"))
+        at = (0.0, 0.0, 0.0) if part.get("stays") else seat(part["mesh"], part.get("middle"))
         info = make_game_mesh(scene, part["id"], part["mesh"], out_dir, part["tris"], part.get("tex", tex_size))
         made.append({**info, "at_m": [round(v, 4) for v in at]})
     return made
@@ -178,49 +224,18 @@ def show_only(scene, *shown):
         obj.hide_render = obj.hide_viewport = obj not in shown
 
 
-def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
-    """Reduces `high`, bakes its colours and nooks into one texture, and writes both files."""
-    pts = points_of(high)
-    diag = max(float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))), 0.5)
-    low = high.copy()
-    low.data = high.data.copy()
-    low.name = asset_id
-    scene.collection.objects.link(low)
-    show_only(scene, high, low)
-
+def is_sound(obj):
+    """Whether the mesh is closed and all of it looks outward, as Tripo's newer models do. Reducing it keeps that."""
     bm = bmesh.new()
-    bm.from_mesh(low.data)
-    # Weld exact UV-seam duplicate vertices only; preserve Tripo's outward face winding
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=max(1e-5, diag * 0.00005))
-    bm.to_mesh(low.data)
+    bm.from_mesh(obj.data)
+    torn = sum(not edge.is_contiguous for edge in bm.edges)
+    sound = torn <= len(bm.edges) * 1e-4 and bm.calc_volume(signed=True) > 0.0
     bm.free()
-    low.data.update()
+    return sound
 
-    welded_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
-    bpy.ops.object.select_all(action="DESELECT")
-    low.select_set(True)
-    bpy.context.view_layer.objects.active = low
 
-    if welded_tris > target_tris:
-        # On a model of a few centimetres the modifier runs out of digits and stops early: it works on one metre.
-        size = float(np.ptp(points_of(low), axis=0).max())
-        move_points(low, points_of(low) / size)
-        mod = low.modifiers.new("Decimate", "DECIMATE")
-        mod.decimate_type = "COLLAPSE"
-        mod.ratio = max(0.0001, min(1.0, target_tris / float(welded_tris)))
-        mod.use_collapse_triangulate = True
-        bpy.ops.object.modifier_apply(modifier=mod.name)
-        move_points(low, points_of(low) * size)
-
-    # Clean degenerate/loose geometry and ensure every connected mesh island has outward-facing normals
-    low.data.validate(verbose=False)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.delete_loose()
-    bpy.ops.object.mode_set(mode="OBJECT")
-    low.data.validate(verbose=False)
-
-    # Orient face normals consistently outward per connected face island using ray-parity check
+def look_outward(low, diag):
+    """Turns every connected piece of the mesh so that its faces look outward."""
     bm_n = bmesh.new()
     bm_n.from_mesh(low.data)
     bm_n.faces.ensure_lookup_table()
@@ -278,6 +293,61 @@ def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
         bm_v.to_mesh(low.data)
     bm_v.free()
     low.data.update()
+
+
+def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
+    """Reduces `high`, bakes its colours and nooks into one texture, and writes both files."""
+    pts = points_of(high)
+    diag = max(float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))), 0.5)
+    low = high.copy()
+    low.data = high.data.copy()
+    low.name = asset_id
+    scene.collection.objects.link(low)
+    show_only(scene, high, low)
+
+    bm = bmesh.new()
+    bm.from_mesh(low.data)
+    # Weld exact UV-seam duplicate vertices only; preserve Tripo's outward face winding
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=max(1e-5, diag * 0.00005))
+    bm.to_mesh(low.data)
+    bm.free()
+    low.data.update()
+
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    if asset_id in HULLS:
+        hull = low.modifiers.new("Hull", "REMESH")
+        cell, rounds = HULLS[asset_id]
+        hull.mode, hull.voxel_size = "VOXEL", cell
+        bpy.ops.object.modifier_apply(modifier=hull.name)
+        even = low.modifiers.new("Even", "SMOOTH")
+        even.factor, even.iterations = 0.5, rounds
+        bpy.ops.object.modifier_apply(modifier=even.name)
+    sound = is_sound(low)
+    welded_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
+
+    if welded_tris > target_tris:
+        # On a model of a few centimetres the modifier runs out of digits and stops early: it works on one metre.
+        size = float(np.ptp(points_of(low), axis=0).max())
+        move_points(low, points_of(low) / size)
+        mod = low.modifiers.new("Decimate", "DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = max(0.0001, min(1.0, target_tris / float(welded_tris)))
+        mod.use_collapse_triangulate = True
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        move_points(low, points_of(low) * size)
+
+    # Clean degenerate/loose geometry and ensure every connected mesh island has outward-facing normals
+    low.data.validate(verbose=False)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.delete_loose()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    low.data.validate(verbose=False)
+
+    if not sound:
+        look_outward(low, diag)
 
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
@@ -419,7 +489,7 @@ def main():
                 continue
             src = next((p for p in (os.path.join(args.batch_dir, c) for c in candidates) if os.path.exists(p)), None)
             if src:
-                jobs.append((asset_id, src, args.out_dir, tris, axis, length, rot_y, args.tex_size))
+                jobs.append((asset_id, src, args.out_dir, tris, axis, length, rot_y, dots_along(asset_id, args.tex_size)))
             else:
                 print(f"SKIP {asset_id}: not found in {args.batch_dir}", flush=True)
     elif args.id and args.input:

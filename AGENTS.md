@@ -26,7 +26,7 @@ Rules for coding agents working in `Sid9017/element`. See [README.md](README.md)
 3. **Responsive screen layout**: Open Gizlet OS with `InitWindow(0, 0, ...)`, desktop with resizable high-DPI flags, and compute viewport scaling from `GetScreenWidth`/`GetScreenHeight` every frame.
 4. **Pure logic tests**: Keep simulation, morph, physics, and story tests in `src/bin/hero3d/sim.rs` completely decoupled from raylib window creation so `./scripts/dev.sh test` runs headlessly.
 5. **Strict asset hygiene**:
-   - Never commit raw multi-hundred-thousand-tri Tripo `.glb` exports or JPEG-embedded `.glb`s (`raylib-sys` expects PNG; always process through `tools/scene/import_prop.py` to 2,500–5,000 tris + PNG + Cycles AO RGBA).
+   - Never commit raw multi-hundred-thousand-tri Tripo `.glb` exports or JPEG-embedded `.glb`s (`raylib-sys` expects PNG; always process through `tools/scene/import_prop.py` to PNG + Cycles AO RGBA and 2,500–5,000 tris, or 800–2,400 for scenery that stands in many places).
    - Never use AI 3D generators for water surfaces, waterfalls, grass carpets, or terrain.
    - `assets/scene/catalog.json` is the single source of truth for all scene assets and Tripo provenance; never create parallel inventory ledgers.
    - Never hardcode machine-local or session paths inside `tools/`.

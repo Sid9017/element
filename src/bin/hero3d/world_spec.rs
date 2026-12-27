@@ -11,6 +11,7 @@
 //! - 12 Water Elemental Sprites (rescue >= 8 to awaken Water Spirit Mother & learn Water Morph);
 //! - 5 Strategic Stone Lanterns (Hub Foot Anchor + Mid-Mountain Camp + 3 Wing Summit/End Teleport Lanterns).
 use std::f32::consts::TAU;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 #[path = "valley_paths.rs"]
@@ -287,6 +288,8 @@ pub struct SolidPlatform {
     pub yaw: f32,
     pub kind: PlatformKind,
     pub surface: SurfaceKind,
+    /// Radius of a round upper side, like that of a log; `0` = flat.
+    pub round: f32,
     /// Optional unlock ID (`0` = always active; `1` = East log bridge 1; `2` = East log bridge 2; `3` = West rising dock).
     pub unlock_id: u8,
 }
@@ -303,6 +306,84 @@ impl SolidPlatform {
             PlatformKind::RockPillar => (lx / (self.rx + margin)).hypot(lz / (self.rz + margin)) <= 1.0,
             _ => lx.abs() <= self.rx + margin && lz.abs() <= self.rz + margin,
         }
+    }
+
+    /// Height of its upper side at `(x, z)`.
+    pub fn top_at(&self, x: f32, z: f32) -> f32 {
+        if self.round == 0.0 {
+            return self.top_y;
+        }
+        let (s, c) = self.yaw.sin_cos();
+        let aside = ((z - self.z) * c - (x - self.x) * s).clamp(-self.round, self.round);
+        self.top_y - self.round + (self.round * self.round - aside * aside).sqrt()
+    }
+}
+
+/// A flight of dry-stone steps (#40) between two low walls.
+#[derive(Clone, Copy, Debug)]
+pub struct Flight {
+    /// The middle of its front edge, at the foot of its lowest step.
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// The way up, counted like the heading of a platform.
+    pub yaw: f32,
+    pub run: f32,
+    pub rise: f32,
+    /// The lowest one of its run: open ground lies before it.
+    first: bool,
+}
+
+impl Flight {
+    /// How far up its steps `(x, z)` lies, counted from their front edge, and how far beside their middle.
+    pub fn place(&self, x: f32, z: f32) -> (f32, f32) {
+        let ((s, c), (dx, dz)) = (self.yaw.sin_cos(), (x - self.x, z - self.z));
+        (dx * c + dz * s, (dz * c - dx * s).abs())
+    }
+}
+
+/// Half the width of a flight between its walls, and with them.
+pub const FLIGHT_FREE: f32 = 1.60;
+pub const FLIGHT_HALF: f32 = 2.40;
+
+/// Something built into a slope. The ground is cut away under it, so that it never comes through.
+#[derive(Clone, Copy, Debug)]
+enum Cut {
+    Deck(SolidPlatform),
+    Flight(Flight),
+}
+
+impl Cut {
+    /// How high the ground may lie at `(x, z)`, a point `clear` metres outside the nearest lane.
+    fn lid(&self, x: f32, z: f32, clear: f32) -> Option<f32> {
+        /// How much further than its edge it can matter.
+        const BEYOND: f32 = 4.0;
+        /// How steeply the ground may rise again behind it.
+        const BANK: f32 = 1.5;
+        let (at, yaw, half) = match self {
+            Self::Deck(p) => ((p.x, p.z), p.yaw, p.rx),
+            Self::Flight(f) => ((f.x, f.z), f.yaw, f.run),
+        };
+        let (dx, dz) = (x - at.0, z - at.1);
+        if dx * dx + dz * dz > (half + FLIGHT_HALF + BEYOND).powi(2) {
+            return None;
+        }
+        let (s, c) = yaw.sin_cos();
+        let (along, aside) = (dx * c + dz * s, (dz * c - dx * s).abs());
+        Some(match self {
+            // A lane that ends on a deck comes up to its planks.
+            Self::Deck(p) => {
+                let off = (along.abs() - p.rx).max(0.0).hypot((aside - p.rz).max(0.0));
+                p.top_y - 0.08 - 0.50 * smooth(0.0, 0.6, clear) + BANK * (off - 0.4).max(0.0)
+            }
+            Self::Flight(f) => {
+                let up = along.clamp(0.0, f.run);
+                let off = (along - up).hypot((aside - FLIGHT_HALF).max(0.0));
+                // Under the steps, and a hand's breadth up the outside of the walls
+                let under = -0.14 * if f.first { smooth(0.0, 0.6, along) } else { 1.0 };
+                f.y + f.rise / f.run * up + under + (0.10 - under) * smooth(FLIGHT_FREE, FLIGHT_FREE + 0.3, aside) + BANK * off
+            }
+        })
     }
 }
 
@@ -500,6 +581,8 @@ pub struct WorldSpec {
     pub west_bramble_pos: (f32, f32),
     pub west_waterwheel_pos: (f32, f32),
     pub west_wheel_debris_pos: (f32, f32),
+    /// Two stone drums on each other in the wheel's basin: the droplet on them is within reach of the risen dock only.
+    pub west_drums: (f32, f32),
     pub west_sluice_pos: (f32, f32),
     pub west_ring_start: (f32, f32, f32),
     pub west_rings: [(f32, f32, f32); 8],
@@ -526,6 +609,9 @@ pub struct WorldSpec {
     pub lookouts: Vec<(f32, f32)>,
     /// Crags that hide the far side of a fork.
     pub rock_screens: Vec<RockScreen>,
+    /// The steps up to the spring, from below.
+    pub flights: Vec<Flight>,
+    cuts: Vec<Cut>,
     pads: Vec<Pad>,
 
     // 4m cells listing only what can matter inside each cell, for fast O(1) queries across 560m × 520m
@@ -669,6 +755,25 @@ fn corridor_item(
         return Some((qx.max(0.0).hypot(qz.max(0.0)) + qx.max(qz).min(0.0) - 0.35, p.unlock_id));
     }
     Some((water[code - platforms.len()].sdf(x, z) + SHORE_INSET, 0))
+}
+
+/// A trunk that Hero can kick over the edge (#43): it then lies in the direction `yaw` from a point, over those metres
+/// `along` it, its upper side as high as the point.
+fn trunk_bridge((x, y, z): (f32, f32, f32), yaw: f32, along: Range<f32>, unlock_id: u8) -> SolidPlatform {
+    let middle = (along.start + along.end) * 0.5;
+    SolidPlatform {
+        x: x + yaw.cos() * middle,
+        z: z + yaw.sin() * middle,
+        top_y: y,
+        thickness: 1.55,
+        rx: (along.end - along.start) * 0.5,
+        rz: 0.72,
+        yaw,
+        kind: PlatformKind::LogBridge,
+        surface: SurfaceKind::WoodBark,
+        round: 0.78,
+        unlock_id,
+    }
 }
 
 /// Splits a straight run into a winding lane: a bend every ~10 m, swinging to alternate sides.
@@ -1006,6 +1111,7 @@ impl WorldSpec {
                         yaw: 0.0,
                         kind: PlatformKind::RockPillar,
                         surface: SurfaceKind::Stone,
+                        round: 0.0,
                         unlock_id: 0,
                     });
                     mushrooms.push(MushroomSpec {
@@ -1080,16 +1186,24 @@ impl WorldSpec {
 
             if is_saddle_dip {
                 let yaw = (next_z - mid_z).atan2(next_x - mid_x);
+                // The lane runs on beneath it: at its upper end Hero still has room to walk under.
+                const HALF: f32 = 5.5;
+                const ROOM: f32 = 1.41;
+                let top_y = cur_y + 0.85;
+                let lane = |u: f32| mid_y + (next_y - mid_y) * smooth(0.0, 1.0, u) - 2.6 * (u * std::f32::consts::PI).sin().powi(2);
+                let end = (0..=50).map(|k| 1.0 - k as f32 * 0.01).find(|&u| lane(u) < top_y - ROOM).unwrap_or(0.5);
+                let (x, z) = along_b(end - HALF / b_len);
                 platforms.push(SolidPlatform {
-                    x: (mid_x + next_x) * 0.5,
-                    z: (mid_z + next_z) * 0.5,
-                    top_y: cur_y + 0.85,
+                    x,
+                    z,
+                    top_y,
                     thickness: 0.45,
-                    rx: 5.5,
+                    rx: HALF,
                     rz: 1.45,
                     yaw,
                     kind: PlatformKind::LogBridge,
                     surface: SurfaceKind::WoodBark,
+                    round: 0.0,
                     unlock_id: 0,
                 });
                 if layer_idx == 12 {
@@ -1115,6 +1229,7 @@ impl WorldSpec {
                     yaw,
                     kind: PlatformKind::IceRamp,
                     surface: SurfaceKind::GlazeIce,
+                    round: 0.0,
                     unlock_id: 0,
                 });
                 mushrooms.push(MushroomSpec {
@@ -1138,19 +1253,9 @@ impl WorldSpec {
                     sprite1_pos = (sp_x, next_y + 0.35, sp_z);
                 }
                 8 => {
-                    shortcut_log1 = (next_x + out_dx * 3.2, next_y, next_z + out_dz * 3.2);
-                    platforms.push(SolidPlatform {
-                        x: next_x + out_dx * 7.5,
-                        z: next_z + out_dz * 7.5,
-                        top_y: next_y - 1.2,
-                        thickness: 0.5,
-                        rx: 6.5,
-                        rz: 1.4,
-                        yaw: ang_1,
-                        kind: PlatformKind::LogBridge,
-                        surface: SurfaceKind::WoodBark,
-                        unlock_id: 1,
-                    });
+                    // A dead trunk at the outer edge. Kicked over, it lies on the rim and reaches out over the cliff.
+                    shortcut_log1 = (next_x + out_dx * 1.7, next_y, next_z + out_dz * 1.7);
+                    platforms.push(trunk_bridge((next_x, next_y + 0.24, next_z), ang_1, 2.0..14.0, 1));
                 }
                 18 => {
                     // Mid-Mountain Cloud-View Rest Camp (+56m): Sprite #2 + Mid-Mountain Lantern!
@@ -1159,19 +1264,11 @@ impl WorldSpec {
                     lane.push(trail(end, (camp_x, camp_z, next_y + 0.08), 3.8, TrailKind::MountainTrail));
                     mid_lantern_pos = (camp_x, next_y + 0.08, camp_z);
                     sprite2_pos = (camp_x - out_dz * 3.2, next_y + 0.08, camp_z + out_dx * 3.2);
-                    shortcut_log2 = (next_x + out_dx * 4.0, next_y, next_z + out_dz * 4.0);
-                    platforms.push(SolidPlatform {
-                        x: next_x + out_dx * 9.0,
-                        z: next_z + out_dz * 9.0,
-                        top_y: next_y - 1.4,
-                        thickness: 0.5,
-                        rx: 6.8,
-                        rz: 1.4,
-                        yaw: ang_1,
-                        kind: PlatformKind::LogBridge,
-                        surface: SurfaceKind::WoodBark,
-                        unlock_id: 2,
-                    });
+                    // It falls aside from the camera's way of looking, over a lane 25 m farther down.
+                    let way = ang_1 + std::f32::consts::FRAC_PI_4;
+                    // Hero kicks it from beyond the reach of the lantern in the middle of the camp.
+                    shortcut_log2 = (camp_x + way.cos() * 2.35, next_y, camp_z + way.sin() * 2.35);
+                    platforms.push(trunk_bridge((camp_x, next_y + 0.35, camp_z), way, 2.35..10.45, 2));
                 }
                 24 => {
                     let sp_x = next_x + out_dx * 7.5;
@@ -1227,13 +1324,14 @@ impl WorldSpec {
             yaw: -0.38,
             kind: PlatformKind::RootBridge,
             surface: SurfaceKind::WoodBark,
+            round: 0.0,
             unlock_id: 0,
         });
         // Alcove behind the bramble where the spent boulder comes to rest, clear of the lane.
         trails.push(TrailSeg { walkable: false, dirt: 0.0, ..TrailSeg::new((-113.6, -10.4, 1.9), (-111.3, -12.8, 1.9), 1.7, TrailKind::MainPath) });
         // Waterwheel Rising Moss Floating Dock (unlock_id = 3)
         platforms.push(SolidPlatform {
-            x: -116.0,
+            x: -116.2,
             z: 8.0,
             top_y: 4.2,
             thickness: 0.55,
@@ -1242,6 +1340,7 @@ impl WorldSpec {
             yaw: 0.2,
             kind: PlatformKind::FloatingDock,
             surface: SurfaceKind::VelvetMoss,
+            round: 0.0,
             unlock_id: 3,
         });
 
@@ -1252,8 +1351,9 @@ impl WorldSpec {
         let west_wedge_pos = (-164.4, -40.2);
         let west_bramble_pos = BOULDER_RUN[BOULDER_RUN_BRAMBLE];
         let west_boulder_target = BOULDER_RUN[BOULDER_RUN.len() - 1];
-        let west_waterwheel_pos = (-112.0, 8.0);
-        let west_wheel_debris_pos = (-115.5, 5.2);
+        let west_waterwheel_pos = crate::scene::WHEEL_PLUNGE;
+        let west_wheel_debris_pos = (-115.5, 4.9);
+        let west_drums = (-120.95, 8.3);
         let west_sluice_pos = (-122.0, 12.0);
         // West #5★ 24s Timed 8-Ring Dewdrop Dash: root bridge -> chute -> ledge -> basin -> creek landing.
         let west_ring_start = (-134.0, 11.4, -16.0);
@@ -1262,7 +1362,7 @@ impl WorldSpec {
             (-130.4, 6.4, -14.2),
             (-120.4, 3.1, -10.2),
             (-118.8, 2.8, -1.2),
-            (-119.6, 2.9, 9.0),
+            (-118.2, 2.9, 12.5), // in the open water between dock and shore
             (-113.4, 2.8, 19.4),
             (-104.6, 2.3, 29.0),
             (-92.8, 1.3, 29.4),
@@ -1327,7 +1427,7 @@ impl WorldSpec {
             // #3 West 2/3 (60m rolling boulder smashes Bramble Vine Barrier #36)
             WaterSpriteSpec { id: 2, x: -110.2, y_hint: 1.95, z: -9.2, bonus_crown: false, condition: SpriteCondition::BehindWestBramble, wing: SpriteWing::West },
             // #4 West 3/3 (Dual-gate waterwheel raises Floating Moss Dock to canopy alcove)
-            WaterSpriteSpec { id: 3, x: -116.0, y_hint: 4.35, z: 8.0, bonus_crown: false, condition: SpriteCondition::WestWaterwheelLift, wing: SpriteWing::West },
+            WaterSpriteSpec { id: 3, x: west_drums.0, y_hint: 4.18, z: west_drums.1, bonus_crown: false, condition: SpriteCondition::WestWaterwheelLift, wing: SpriteWing::West },
             // #5★ West Hidden Gold Crown (24s timed dash through 8 floating dewdrop rings #52)
             WaterSpriteSpec { id: 4, x: west_rings[7].0, y_hint: west_rings[7].1, z: west_rings[7].2, bonus_crown: true, condition: SpriteCondition::WestTimedRings, wing: SpriteWing::West },
             // #6 NW 1/4 (Sunken Bowl billiard shell -> double chimes -> shatters Cracked Stone Cage #37)
@@ -1362,6 +1462,19 @@ impl WorldSpec {
 
         let rock_screens: Vec<RockScreen> =
             valley_paths::ROCK_SCREENS.iter().map(|&(x, z, r, h)| RockScreen { x, z, r, h }).collect();
+
+        let mut flights = Vec::new();
+        for [from, to] in valley_paths::STAIRS {
+            let n = valley_paths::FLIGHTS as f32;
+            let (dx, dy, dz) = ((to.0 - from.0) / n, (to.2 - from.2) / n, (to.1 - from.1) / n);
+            flights.extend((0..valley_paths::FLIGHTS).map(|k| {
+                let up = k as f32;
+                let at = (from.0 + dx * up, from.2 + dy * up, from.1 + dz * up);
+                Flight { x: at.0, y: at.1, z: at.2, yaw: dz.atan2(dx), run: dx.hypot(dz), rise: dy, first: k == 0 }
+            }));
+        }
+        let hanging = platforms.iter().filter(|p| p.kind == PlatformKind::RootBridge).map(|&p| Cut::Deck(p));
+        let cuts = hanging.chain(flights.iter().map(|&f| Cut::Flight(f))).collect();
 
         // Pockets around puzzle nodes that stand beside their lane.
         let mut pads: Vec<Pad> = Vec::with_capacity(64);
@@ -1423,6 +1536,7 @@ impl WorldSpec {
             west_bramble_pos,
             west_waterwheel_pos,
             west_wheel_debris_pos,
+            west_drums,
             west_sluice_pos,
             west_ring_start,
             west_rings,
@@ -1445,6 +1559,8 @@ impl WorldSpec {
             one_way_drops,
             lookouts,
             rock_screens,
+            flights,
+            cuts,
             pads,
             ground_cells,
             corridor_cells,
@@ -1637,6 +1753,8 @@ impl WorldSpec {
             }
         }
 
+        h = self.cuts.iter().filter_map(|cut| cut.lid(x, z, g.clear)).fold(h, f32::min);
+
         // Flatten Central Sanctuary Hub gently around (0, 0) & carve shallow Sanctuary Pool at (0, -4.5)
         let pool_carve = self.water_bodies[0].carve(x, z, -0.6, 0.55);
         h = h * (1.0 - pool_carve) + (0.08 - 0.34) * pool_carve;
@@ -1691,8 +1809,9 @@ impl WorldSpec {
             if p.unlock_id != 0 && (unlocked_mask & (1 << p.unlock_id)) == 0 {
                 continue;
             }
-            if p.contains_xz(x, z, 0.16) && p.top_y <= foot_y + 0.62 && p.top_y > best_y {
-                best_y = p.top_y;
+            let top = p.top_at(x, z);
+            if top > best_y && top <= foot_y + 0.62 && p.contains_xz(x, z, 0.16) {
+                best_y = top;
                 best_surf = p.surface;
             }
         }
@@ -1743,8 +1862,12 @@ impl WorldSpec {
     /// Hero, and nothing of it is drawn there (`gpu::only_upper_sides`): the camera would look under whatever
     /// stands on it.
     pub fn camera_sees_ground(&self, x: f32, z: f32, radius: f32) -> bool {
-        /// How deep roots reach, and how far in front of them the ground may lie that covers them.
-        const ROOTS: f32 = 0.25;
+        self.covers_roots(x, z, radius, 0.25)
+    }
+
+    /// The same for roots that reach `deep` metres into the ground.
+    pub fn covers_roots(&self, x: f32, z: f32, radius: f32, deep: f32) -> bool {
+        /// How far in front of them the ground may lie that covers them.
         const REACH: f32 = 3.0;
         const STEP: f32 = 0.2;
         [(0.0, 0.0), (0.0, 1.0), (0.7, 0.7), (-0.7, 0.7), (1.0, 0.0), (-1.0, 0.0)].iter().all(|&(across, near)| {
@@ -1753,7 +1876,7 @@ impl WorldSpec {
                 self.elevation(x + CAMERA_SIDE.1 * across + CAMERA_SIDE.0 * near, z - CAMERA_SIDE.0 * across + CAMERA_SIDE.1 * near)
             };
             // Up the sight line from the roots until it comes out of the ground
-            let root = height(0.0) - ROOTS;
+            let root = height(0.0) - deep;
             (1..=(REACH / STEP) as usize).map(|k| k as f32 * STEP).any(|away| height(away) <= root + away * SIGHT_RISE)
         })
     }
@@ -1878,20 +2001,28 @@ pub(crate) mod tests {
                 open[j * GRID_X + i] = ws.playable_corridor_clearance(x, z, mask) <= AIRWALL;
             }
         }
-        let mut close = |x: f32, z: f32, r: f32| {
-            let (i0, j0) = grid_cell(x - r, z - r);
-            let (i1, j1) = grid_cell(x + r, z + r);
+        // `reach` is how far what stands at `(x, z)` can matter, `apart` how far a point is from it.
+        let mut close = |x: f32, z: f32, reach: f32, apart: &dyn Fn(f32, f32) -> f32| {
+            let (i0, j0) = grid_cell(x - reach, z - reach);
+            let (i1, j1) = grid_cell(x + reach, z + reach);
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let (cx, cz) = at(i, j);
-                    if (cx - x).hypot(cz - z) < r {
+                    if apart(cx, cz) < 0.38 {
                         open[j * GRID_X + i] = false;
                     }
                 }
             }
         };
         for &(x, z, r) in &ws.verge_posts {
-            close(x, z, r + 0.38);
+            close(x, z, r + 0.38, &|cx, cz| (cx - x).hypot(cz - z) - r);
+        }
+        // Models that are too high to step onto and too low to walk under
+        for c in crate::wpe::ch1_layout().solids.iter().filter(|c| !c.step_up) {
+            let ground = ws.elevation(c.x, c.z);
+            if c.top_y > ground + 0.62 && c.base_y < ground + 0.65 {
+                close(c.x, c.z, c.approx_radius() + 0.38, &|cx, cz| c.signed_dist_xz(cx, cz));
+            }
         }
         let ground: Vec<f32> = (0..GRID_X * GRID_Z)
             .map(|c| {

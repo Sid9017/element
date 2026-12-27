@@ -6,13 +6,14 @@
 //! with the very same blades (`carpet`): wherever they stand thinner or end, no flat green shows through.
 //! The light tier looks all of that up only once, see `sward.rs`.
 use super::{
+    brook,
     garden::{noise, Haste, CHUNK_SIZE, CHUNK_STEP},
     gouache::sun_dir,
     gpu::{begin, flush, half, smoothly, view_projection, Frustum, Material, Texels},
     quality,
     scene::{scene, smooth, terrain, Rng, SANCTUARY_POOL},
     tread::{self, Tread},
-    world_spec::{world_spec, TrailKind, BIOME_FOOTHILL_MAX_Y, BIOME_MIST_FOREST_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE},
+    world_spec::{world_spec, TrailKind, BIOME_FOOTHILL_MAX_Y, BIOME_MIST_FOREST_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, FLIGHT_HALF},
 };
 use raylib_sys::{self as rl, Matrix};
 use std::f32::consts::TAU;
@@ -149,7 +150,13 @@ impl PlotMap {
         // Blades never pierce the slabs laid into the lanes or a deck close above the ground.
         let slabs: Vec<_> = scene().stones.iter().filter(|s| near(s.pose.x, s.pose.z, 1.5)).collect();
         let decks: Vec<_> = world_spec().platforms.iter().filter(|p| near(p.x, p.z, p.rx.max(p.rz) + 1.0)).collect();
-        // Nor do they swallow what stands beside the lanes.
+        // Nor do they grow through the low walls beside the steps …
+        let flights: Vec<_> = world_spec().flights.iter().filter(|f| near(f.x, f.z, f.run + FLIGHT_HALF)).collect();
+        let on_steps = |x: f32, z: f32| {
+            let within = |(up, aside): (f32, f32), run: f32| up > -0.35 && up < run + 0.35 && aside < FLIGHT_HALF + 0.12;
+            flights.iter().any(|f| within(f.place(x, z), f.run))
+        };
+        // … or swallow what stands beside the lanes.
         let verges: Vec<_> = world_spec().verges.iter().filter(|v| near(v.x, v.z, v.reach + 1.0)).collect();
         let mut spots = Vec::with_capacity(SAMPLES * SAMPLES);
         for j in 0..SAMPLES {
@@ -161,6 +168,9 @@ impl PlotMap {
                     spot.length = spot.length.min(0.05);
                 }
                 spot.length = verges.iter().fold(spot.length, |length, v| length.min(v.trims(x, z)));
+                if on_steps(x, z) || brook::wets(x, z) {
+                    spot.length = 0.0;
+                }
                 for deck in decks.iter().filter(|p| p.contains_xz(x, z, 0.4)) {
                     spot.length = spot.length.min((deck.top_y - deck.thickness - y - 0.1).max(0.0));
                 }

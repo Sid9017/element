@@ -19,7 +19,8 @@ use super::{
         CURB_SEGMENTS, CURB_TOP_Y, LAMP_BASE, POST, POST_BASE, SANCTUARY_POOL, WORLD_MAX_X, WORLD_MAX_Z, WORLD_MIN_X,
         WORLD_MIN_Z,
     },
-    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, SIGHT_RISE},
+    scenery,
+    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, FLIGHT_HALF, SIGHT_RISE},
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
@@ -370,6 +371,8 @@ pub enum CollisionLayer {
 pub enum GroundingRule {
     /// Sample center + 8 radial foot points at `radius * scale_xz`; never float above terrain.
     FootprintGrounded { radius: f32, embed: f32 },
+    /// The same for something long: its whole ground plan of `2 hx` by `2 hz`, stretched as it is.
+    BoxGrounded { hx: f32, hz: f32, embed: f32 },
     /// Asymmetric cliff-gripping tree whose trunk collar & upper roots sit at `collar_local_y`
     /// while front `+z` cliff roots drape down to `0.0`.
     CliffDrapedRoot {
@@ -434,16 +437,65 @@ pub enum PropKind {
     /// The blossom on the pedestal, which turns to gold.
     PedestalBlossom = 34,
     SpriteCrown = 35,
+    /// The Mossy Shell-Beetle: head and legs draw back into the shell.
+    BeetleShell = 36,
+    BeetleHead = 37,
+    /// Front left, middle right and rear left; the other three step while these stand.
+    BeetleLegsA = 38,
+    BeetleLegsB = 39,
+    SporeBouncer = 40,
+    BurrBud = 41,
+    /// One petal, hinged at its root; the bud has five.
+    BudPetal = 42,
+    /// What the petals and the ball of pollen stand on once they come apart.
+    BudSepals = 43,
+    BudPollen = 44,
+    FrostMushroom = 45,
+    /// Three pines for three heights: green, dusted, and snowed in.
+    DustedPine = 46,
+    Bramble = 47,
+    StoneCage = 48,
+    SnowPine = 49,
+    StairFlight = 50,
+    GreenPine = 51,
+    CliffButtress = 52,
+    ShortcutLog = 53,
+    SaddleBridge = 54,
+    MossPillar = 55,
+    SnowWall = 56,
+    SlalomGate = 57,
+    SlalomIcicles = 58,
+    RootBridge = 59,
+    MossDock = 60,
+    Cattails = 61,
+    SluiceGate = 62,
+    SluiceDisc = 63,
+    DewRing = 64,
+    DewRingDrops = 65,
+    Silvergrass = 66,
+    RuinWall = 67,
+    HedgeShrub = 68,
+    ChimePad = 69,
+    RootCitadel = 70,
+    TwigJam = 71,
+    IceCrystal = 72,
+    ChimeCapstone = 73,
+    TrailStump = 74,
+    SnowBoulder = 75,
+    WheelForks = 76,
 }
 
-/// 33 Tripo models; two of them are taken apart into several files.
-pub const PROP_COUNT: usize = 36;
+/// 64 Tripo models; some are taken apart into several files.
+pub const PROP_COUNT: usize = 77;
 
 impl PropKind {
-    /// Leaves its place or never holds still, so that its shadow must not be painted onto the ground for good.
+    /// Leaves its place, comes and goes, or never holds still. Some of these kinds stand elsewhere as scenery, too.
     pub fn moves(self) -> bool {
         use PropKind::*;
-        matches!(self, VineRaft | SeesawLog | RollingBoulder | MotherBody | MotherSkirt | MotherRing | WaterSprite | SpriteCrown)
+        let critter = matches!(self, BeetleShell | BeetleHead | BeetleLegsA | BeetleLegsB | SporeBouncer | BurrBud | BudPetal | BudSepals | BudPollen);
+        let water = matches!(self, MotherBody | MotherSkirt | MotherRing | WaterSprite | SpriteCrown | DewRing | DewRingDrops);
+        let wood = matches!(self, VineRaft | SeesawLog | Waterwheel | Bramble | ShortcutLog | MossDock | TwigJam);
+        critter || water || wood || matches!(self, RollingBoulder | StoneCage | MossPillar | SlalomIcicles | SluiceDisc)
     }
 }
 
@@ -553,7 +605,7 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         kind: PropKind::DewBasin,
         catalog_id: "tripo_08_basin",
         glb: "08_dew_stone_basin.glb",
-        bounds_m: [1.648, 0.385, 1.650],
+        bounds_m: [1.649, 0.384, 1.646],
         material: WpeMaterialId::Stone,
         layer: CollisionLayer::WalkableDeck,
         grounding: GroundingRule::FootprintGrounded { radius: 0.78, embed: 0.08 },
@@ -770,11 +822,11 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         kind: PropKind::Waterwheel,
         catalog_id: "tripo_27_waterwheel",
         glb: "27_wooden_waterwheel_mill.glb",
-        bounds_m: [1.571, 1.552, 1.650],
+        bounds_m: [1.575, 1.552, 1.650],
         material: WpeMaterialId::WoodBark,
         layer: CollisionLayer::SolidStatic,
-        grounding: GroundingRule::BridgeSpan { embed: 0.10 },
-        solid_radius: 0.62,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
         solid_height: 1.55,
     },
     PropPhysicsSpec {
@@ -876,6 +928,457 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         solid_radius: 0.0,
         solid_height: 0.0,
     },
+    PropPhysicsSpec {
+        kind: PropKind::BeetleShell,
+        catalog_id: "tripo_31_mossy_shell_beetle",
+        glb: "31_mossy_shell_beetle.glb",
+        bounds_m: [0.896, 0.667, 0.922],
+        material: WpeMaterialId::ChitinShell,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BeetleHead,
+        catalog_id: "tripo_31_mossy_shell_beetle_head",
+        glb: "31_mossy_shell_beetle_head.glb",
+        bounds_m: [0.282, 0.316, 0.216],
+        material: WpeMaterialId::ChitinShell,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BeetleLegsA,
+        catalog_id: "tripo_31_mossy_shell_beetle_legs_a",
+        glb: "31_mossy_shell_beetle_legs_a.glb",
+        bounds_m: [0.683, 0.219, 0.739],
+        material: WpeMaterialId::ChitinShell,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BeetleLegsB,
+        catalog_id: "tripo_31_mossy_shell_beetle_legs_b",
+        glb: "31_mossy_shell_beetle_legs_b.glb",
+        bounds_m: [0.684, 0.218, 0.738],
+        material: WpeMaterialId::ChitinShell,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SporeBouncer,
+        catalog_id: "tripo_32_airy_spore_bouncer",
+        glb: "32_airy_spore_bouncer.glb",
+        bounds_m: [0.974, 1.244, 0.938],
+        material: WpeMaterialId::SporePuff,
+        layer: CollisionLayer::ElasticBouncer,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BurrBud,
+        catalog_id: "tripo_33_floaty_burr_bud",
+        glb: "33_floaty_burr_bud.glb",
+        bounds_m: [0.798, 0.739, 0.675],
+        material: WpeMaterialId::FloralBud,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BudPetal,
+        catalog_id: "tripo_33_floaty_burr_bud_petal",
+        glb: "33_floaty_burr_bud_petal.glb",
+        bounds_m: [0.340, 0.383, 0.129],
+        material: WpeMaterialId::FloralBud,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BudSepals,
+        catalog_id: "tripo_33_floaty_burr_bud_sepals",
+        glb: "33_floaty_burr_bud_sepals.glb",
+        bounds_m: [0.798, 0.217, 0.675],
+        material: WpeMaterialId::FloralBud,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::BudPollen,
+        catalog_id: "tripo_33_floaty_burr_bud_pollen",
+        glb: "33_floaty_burr_bud_pollen.glb",
+        bounds_m: [0.294, 0.172, 0.298],
+        material: WpeMaterialId::FloralBud,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::FrostMushroom,
+        catalog_id: "tripo_34_frost_bounce_mushroom",
+        glb: "34_frost_bounce_mushroom.glb",
+        bounds_m: [1.654, 0.880, 1.654],
+        material: WpeMaterialId::BounceMushroom,
+        layer: CollisionLayer::ElasticBouncer,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.64, embed: 0.08 },
+        solid_radius: 0.0,
+        solid_height: 1.18,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::DustedPine,
+        catalog_id: "tripo_35_alpine_snow_pine",
+        glb: "35_alpine_snow_pine.glb",
+        bounds_m: [4.067, 5.216, 4.080],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.42, embed: 0.16 },
+        solid_radius: 0.32,
+        solid_height: 4.9,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::Bramble,
+        catalog_id: "tripo_36_bramble_vine_barrier",
+        glb: "36_bramble_vine_barrier.glb",
+        bounds_m: [4.190, 2.108, 1.039],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 1.50, embed: 0.14 },
+        solid_radius: 0.0,
+        solid_height: 2.15,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::StoneCage,
+        catalog_id: "tripo_37_cracked_stone_cage",
+        glb: "37_cracked_stone_cage.glb",
+        bounds_m: [2.951, 2.027, 2.941],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 1.35, embed: 0.14 },
+        solid_radius: 0.0,
+        solid_height: 2.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SnowPine,
+        catalog_id: "tripo_38_full_snow_summit_pine",
+        glb: "38_full_snow_summit_pine.glb",
+        bounds_m: [3.719, 5.339, 3.695],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.42, embed: 0.16 },
+        solid_radius: 0.32,
+        solid_height: 5.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::StairFlight,
+        catalog_id: "tripo_40_dry_stone_stair_flight",
+        glb: "40_dry_stone_stair_flight.glb",
+        bounds_m: [4.799, 1.712, 2.601],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::BridgeSpan { embed: 0.10 },
+        solid_radius: 0.0,
+        solid_height: 1.55,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::GreenPine,
+        catalog_id: "tripo_41_evergreen_alpine_pine",
+        glb: "41_evergreen_alpine_pine.glb",
+        bounds_m: [3.915, 5.194, 3.639],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.42, embed: 0.16 },
+        solid_radius: 0.32,
+        solid_height: 4.9,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::CliffButtress,
+        catalog_id: "tripo_42_layered_cliff_buttress",
+        glb: "42_layered_cliff_buttress.glb",
+        bounds_m: [3.755, 2.827, 3.806],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 1.70, embed: 0.12 },
+        solid_radius: 1.35,
+        solid_height: 2.75,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::ShortcutLog,
+        catalog_id: "tripo_43_shortcut_mossy_log",
+        glb: "43_shortcut_mossy_log.glb",
+        bounds_m: [2.307, 1.674, 10.917],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 1.5,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SaddleBridge,
+        catalog_id: "tripo_44_saddle_timber_bridge",
+        glb: "44_saddle_timber_bridge.glb",
+        bounds_m: [3.430, 1.600, 11.001],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::BridgeSpan { embed: 0.10 },
+        solid_radius: 0.0,
+        solid_height: 1.1,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::MossPillar,
+        catalog_id: "tripo_45_fragile_moss_pillar",
+        glb: "45_fragile_moss_pillar.glb",
+        bounds_m: [2.705, 1.904, 2.705],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::BridgeSpan { embed: 0.20 },
+        solid_radius: 0.0,
+        solid_height: 3.8,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SnowWall,
+        catalog_id: "tripo_46_snowy_summit_stone_wall",
+        glb: "46_snowy_summit_stone_wall.glb",
+        bounds_m: [4.214, 1.363, 2.229],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::BoxGrounded { hx: 1.55, hz: 0.75, embed: 0.12 },
+        solid_radius: 0.0,
+        solid_height: 1.35,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SlalomGate,
+        catalog_id: "tripo_47_ice_slalom_pine_gate",
+        glb: "47_ice_slalom_pine_gate.glb",
+        bounds_m: [3.599, 2.656, 1.288],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::ArchTwoFoot { foot_x: 1.40, foot_z: 0.0, back_z: 0.0, embed: 0.06 },
+        solid_radius: 0.0,
+        solid_height: 2.6,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SlalomIcicles,
+        catalog_id: "tripo_47_ice_slalom_pine_gate_icicles",
+        glb: "47_ice_slalom_pine_gate_icicles.glb",
+        bounds_m: [0.423, 0.617, 0.133],
+        material: WpeMaterialId::GlazeIce,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::RootBridge,
+        catalog_id: "tripo_48_woven_root_skybridge",
+        glb: "48_woven_root_skybridge.glb",
+        bounds_m: [4.365, 1.442, 4.998],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::BridgeSpan { embed: 0.10 },
+        solid_radius: 0.0,
+        solid_height: 1.2,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::MossDock,
+        catalog_id: "tripo_49_mossy_timber_dock",
+        glb: "49_mossy_timber_dock.glb",
+        bounds_m: [4.995, 1.248, 6.403],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.75,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::Cattails,
+        catalog_id: "tripo_50_creek_cattail_reeds",
+        glb: "50_creek_cattail_reeds.glb",
+        bounds_m: [1.725, 2.160, 1.768],
+        material: WpeMaterialId::SoftFoliage,
+        layer: CollisionLayer::SoftFoliage,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.40, embed: 0.14 },
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SluiceGate,
+        catalog_id: "tripo_51_stone_sluice_gate",
+        glb: "51_stone_sluice_gate.glb",
+        bounds_m: [2.601, 0.874, 1.035],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::ArchTwoFoot { foot_x: 0.90, foot_z: 0.0, back_z: 0.0, embed: 0.04 },
+        solid_radius: 0.0,
+        solid_height: 0.87,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SluiceDisc,
+        catalog_id: "tripo_51_stone_sluice_gate_disc",
+        glb: "51_stone_sluice_gate_disc.glb",
+        bounds_m: [0.378, 1.291, 1.377],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::DewRing,
+        catalog_id: "tripo_52_dewdrop_ring_blossom",
+        glb: "52_dewdrop_ring_blossom.glb",
+        bounds_m: [2.291, 2.153, 0.457],
+        material: WpeMaterialId::SoftFoliage,
+        layer: CollisionLayer::SoftFoliage,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::DewRingDrops,
+        catalog_id: "tripo_52_dewdrop_ring_blossom_drops",
+        glb: "52_dewdrop_ring_blossom_drops.glb",
+        bounds_m: [2.176, 1.153, 0.242],
+        material: WpeMaterialId::SpringWater,
+        layer: CollisionLayer::WaterSurface,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::Silvergrass,
+        catalog_id: "tripo_53_silvergrass_plume_clump",
+        glb: "53_silvergrass_plume_clump.glb",
+        bounds_m: [2.093, 2.255, 1.899],
+        material: WpeMaterialId::SoftFoliage,
+        layer: CollisionLayer::SoftFoliage,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.45, embed: 0.12 },
+        solid_radius: 0.0,
+        solid_height: 0.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::RuinWall,
+        catalog_id: "tripo_54_ruin_curved_wall_segment",
+        glb: "54_ruin_curved_wall_segment.glb",
+        bounds_m: [4.435, 1.247, 0.969],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::BoxGrounded { hx: 2.05, hz: 0.28, embed: 0.12 },
+        solid_radius: 0.0,
+        solid_height: 1.25,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::HedgeShrub,
+        catalog_id: "tripo_55_dense_hedge_shrub_border",
+        glb: "55_dense_hedge_shrub_border.glb",
+        bounds_m: [2.759, 1.072, 1.637],
+        material: WpeMaterialId::VelvetMoss,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::BoxGrounded { hx: 1.05, hz: 0.48, embed: 0.12 },
+        solid_radius: 0.0,
+        solid_height: 1.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::ChimePad,
+        catalog_id: "tripo_56_pentatonic_chime_pad",
+        glb: "56_pentatonic_chime_pad.glb",
+        bounds_m: [2.102, 0.271, 2.100],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.98, embed: 0.08 },
+        solid_radius: 0.0,
+        solid_height: 0.34,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::RootCitadel,
+        catalog_id: "tripo_59_hollow_root_citadel",
+        glb: "59_hollow_root_citadel.glb",
+        bounds_m: [17.735, 14.230, 10.319],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::BridgeSpan { embed: 0.40 },
+        solid_radius: 0.0,
+        solid_height: 14.2,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::TwigJam,
+        catalog_id: "tripo_60_waterwheel_twig_jam",
+        glb: "60_waterwheel_twig_jam.glb",
+        bounds_m: [1.405, 0.713, 0.998],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::WaterFloating { draft: 0.22 },
+        solid_radius: 0.0,
+        solid_height: 0.8,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::IceCrystal,
+        catalog_id: "tripo_61_ice_start_crystal",
+        glb: "61_ice_start_crystal.glb",
+        bounds_m: [0.797, 1.001, 0.778],
+        material: WpeMaterialId::GlazeIce,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.36, embed: 0.04 },
+        solid_radius: 0.34,
+        solid_height: 1.0,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::ChimeCapstone,
+        catalog_id: "tripo_62_chime_capstone",
+        glb: "62_chime_capstone.glb",
+        bounds_m: [2.104, 0.243, 2.098],
+        material: WpeMaterialId::Stone,
+        layer: CollisionLayer::WalkableDeck,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.98, embed: 0.06 },
+        solid_radius: 0.0,
+        solid_height: 0.24,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::TrailStump,
+        catalog_id: "tripo_63_trailside_stump",
+        glb: "63_trailside_stump.glb",
+        bounds_m: [1.409, 0.720, 1.342],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.50, embed: 0.12 },
+        solid_radius: 0.0,
+        solid_height: 0.6,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::SnowBoulder,
+        catalog_id: "tripo_65_snowdrift_boulder",
+        glb: "65_snowdrift_boulder.glb",
+        bounds_m: [2.402, 1.144, 2.406],
+        material: WpeMaterialId::PackedSnow,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::FootprintGrounded { radius: 0.80, embed: 0.20 },
+        solid_radius: 0.0,
+        solid_height: 1.2,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::WheelForks,
+        catalog_id: "tripo_27_waterwheel_forks",
+        glb: "27_wooden_waterwheel_mill_forks.glb",
+        bounds_m: [0.378, 0.926, 1.485],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::SolidStatic,
+        grounding: GroundingRule::BridgeSpan { embed: 0.10 },
+        solid_radius: 0.0,
+        solid_height: 0.93,
+    },
 ];
 
 pub fn prop_spec(kind: PropKind) -> &'static PropPhysicsSpec {
@@ -920,6 +1423,8 @@ pub struct PropPlacement {
     pub y: f32,
     pub z: f32,
     pub rot: [f32; 3],
+    /// Metres that its foot rises per metre towards x and towards z. What grows from it still stands upright.
+    pub leans: [f32; 2],
     pub scale: [f32; 3],
     pub tint: [f32; 3],
     pub moss: f32,
@@ -939,6 +1444,9 @@ pub enum SolidShape {
     /// begins; so nothing catches on the joints. From outside, bodies get onto it by themselves where the ground is
     /// less than `CURB_CLIMB` below its top.
     Arc { radius: f32, half_width: f32, half_angle: f32, yaw: f32 },
+    /// A flight of steps: `(x, z)` is the middle of its front edge, its way up is counted like the heading of a
+    /// platform. It carries whoever comes from below or above, and never pushes.
+    Flight { run: f32, rise: f32, yaw: f32 },
 }
 
 /// The highest edge of a curb that a walking or rolling body gets over without a jump.
@@ -947,6 +1455,8 @@ pub const CURB_CLIMB: f32 = 0.30;
 const CURB_RAMP: f32 = 0.50;
 /// How far its middle may lean out over the inner edge.
 const CURB_LEAN: f32 = 0.08;
+/// No solid is larger than that, together with whatever bumps into it.
+pub const SOLID_REACH: f32 = 9.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SolidCollider {
@@ -970,7 +1480,19 @@ impl SolidCollider {
             SolidShape::Cylinder { radius } => radius,
             SolidShape::Obb { hx, hz, .. } => hx.hypot(hz),
             SolidShape::Arc { radius, half_width, half_angle, .. } => radius * half_angle.sin() + half_width,
+            SolidShape::Flight { run, .. } => run.hypot(FLIGHT_HALF),
         }
+    }
+
+    /// Whether it can matter to a body at `(px, pz)`: most of them are far away.
+    fn is_near(&self, px: f32, pz: f32) -> bool {
+        (px - self.x).abs() < SOLID_REACH && (pz - self.z).abs() < SOLID_REACH
+    }
+
+    /// For a flight of steps: how far up it `(px, pz)` lies, and how far beside its middle.
+    fn on_flight(&self, px: f32, pz: f32, yaw: f32) -> (f32, f32) {
+        let ((s, c), (dx, dz)) = (yaw.sin_cos(), (px - self.x, pz - self.z));
+        (dx * c + dz * s, (dz * c - dx * s).abs())
     }
 
     /// For a piece of a ring: the direction from the centre of the ring to `(px, pz)` and how far beyond the middle
@@ -997,6 +1519,10 @@ impl SolidCollider {
             SolidShape::Arc { half_width, .. } => {
                 self.across_arc(px, pz).is_some_and(|(_, off)| off.abs() <= half_width + margin)
             }
+            SolidShape::Flight { run, yaw, .. } => {
+                let (up, aside) = self.on_flight(px, pz, yaw);
+                (-margin..=run + margin).contains(&up) && aside <= FLIGHT_HALF + margin
+            }
         }
     }
 
@@ -1014,6 +1540,10 @@ impl SolidCollider {
             SolidShape::Arc { half_width, .. } => {
                 self.across_arc(px, pz).map_or(f32::INFINITY, |(_, off)| off.abs() - half_width)
             }
+            SolidShape::Flight { run, yaw, .. } => {
+                let (up, aside) = self.on_flight(px, pz, yaw);
+                (-up).max(up - run).max(aside - FLIGHT_HALF)
+            }
         }
     }
 
@@ -1027,6 +1557,10 @@ impl SolidCollider {
             }
             let ground = terrain(px, pz);
             return Some(ground + (self.top_y - ground).max(0.0) * (1.0 - smooth(0.0, CURB_RAMP, off - half_width)));
+        }
+        if let SolidShape::Flight { run, rise, yaw } = self.shape {
+            let (up, aside) = self.on_flight(px, pz, yaw);
+            return scenery::ramp(run, rise, up, aside).map(|h| self.base_y + h).filter(|&top| foot_y >= top - 0.5);
         }
         let margin = if self.step_up { 0.14 } else { 0.06 };
         (self.contains_xz(px, pz, margin) && (self.step_up || foot_y >= self.top_y - 0.26)).then_some(self.top_y)
@@ -1076,17 +1610,16 @@ pub fn floating_gap(p: &PropPlacement) -> f32 {
     let spec = prop_spec(p.kind);
     let scale_xz = p.scale[0].max(p.scale[2]);
     let yaw = p.rot[1];
+    let above_ground = |(wx, wz): (f32, f32)| p.y + p.leans[0] * wx + p.leans[1] * wz - terrain(p.x + wx, p.z + wz);
     match spec.grounding {
         GroundingRule::FootprintGrounded { radius, .. } => {
             let r = radius * scale_xz;
-            let mut max_gap = p.y - terrain(p.x, p.z);
-            for k in 0..8 {
-                let a = k as f32 * TAU / 8.0;
-                let (wx, wz) = rotate_y(a.cos() * r, a.sin() * r, yaw);
-                let t = terrain(p.x + wx, p.z + wz);
-                max_gap = max_gap.max(p.y - t);
-            }
-            max_gap
+            let around = (0..8).map(|k| k as f32 * TAU / 8.0).map(|a| rotate_y(a.cos() * r, a.sin() * r, yaw));
+            around.map(above_ground).fold(above_ground((0.0, 0.0)), f32::max)
+        }
+        GroundingRule::BoxGrounded { hx, hz, .. } => {
+            let points = (0..15).map(|k| ((k % 5) as f32 * 0.5 - 1.0, (k / 5) as f32 - 1.0));
+            points.map(|(u, v)| rotate_y(u * hx * p.scale[0], v * hz * p.scale[2], yaw)).map(above_ground).fold(f32::NEG_INFINITY, f32::max)
         }
         GroundingRule::CliffDrapedRoot {
             collar_radius,
@@ -1165,6 +1698,7 @@ pub fn ground_placement(p: &mut PropPlacement) -> bool {
     let gap = floating_gap(p);
     let embed = match spec.grounding {
         GroundingRule::FootprintGrounded { embed, .. }
+        | GroundingRule::BoxGrounded { embed, .. }
         | GroundingRule::CliffDrapedRoot { embed, .. }
         | GroundingRule::ArchTwoFoot { embed, .. } => {
             let (_, _, slope) = terrain_gradient(p.x, p.z);
@@ -1327,10 +1861,15 @@ pub fn validate_and_fix_placements(placements: &mut [PropPlacement]) -> WpeAudit
 
 /// Build the unified runtime solid collider + walkable deck list from resolved static placements.
 /// Every rigid prop (EarthCliff, MossVines, HollowTrough, VineRaft, SoilTile, WetFissure, GrottoArch,
-/// MossyBoulder, Monolith, StoneChime, CliffTree, CanopyTree, Waterwheel) gets an accurate 3D collider!
+/// MossyBoulder, Monolith, StoneChime, CliffTree, CanopyTree) gets an accurate 3D collider!
 fn extract_runtime_solids(placements: &[PropPlacement]) -> Vec<SolidCollider> {
     let mut solids = Vec::with_capacity(placements.len() + 24);
+    solids.extend(scenery::stair_solids());
     for p in placements {
+        if let Some(own) = scenery::solids(p) {
+            solids.extend(own);
+            continue;
+        }
         let spec = prop_spec(p.kind);
         let yaw = p.rot[1];
         let s_xz = p.scale[0].max(p.scale[2]);
@@ -1522,6 +2061,7 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
             y: pos[1],
             z: pos[2],
             rot,
+            leans: [0.0; 2],
             scale,
             tint,
             moss,
@@ -1721,7 +2261,7 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
             false,
         );
     }
-    for &(tx, tz) in &[(-154.0, 16.0), (-148.0, 2.0), (-158.0, -24.0), (-174.0, -48.0), (-74.0, 36.0)] {
+    for &(tx, tz) in &[(-154.0, 16.0), (-140.5, -1.5), (-158.0, -24.0), (-174.0, -48.0), (-74.0, 36.0)] {
         push(
             PropKind::CliffTree,
             [tx, terrain(tx, tz) - 0.3, tz],
@@ -1747,19 +2287,6 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
             true,
         );
     }
-    // West Waterwheel Mill at `west_waterwheel_pos`
-    let (wwx, wwz) = ws.west_waterwheel_pos;
-    push(
-        PropKind::Waterwheel,
-        [wwx, terrain(wwx, wwz) + 0.15, wwz],
-        [0.0, 0.35, 0.0],
-        [1.45, 1.45, 1.45],
-        [1.0, 1.0, 1.0],
-        0.0,
-        4.5,
-        true,
-    );
-
     // 7. Northwest Wing ("银芒古迹群山"): High Arch, Dry Dew Basin, 2 Chime Pillars, Standing Monoliths & Ruins!
     let nw_l = ws.lanterns[4];
     push(
@@ -1847,7 +2374,7 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         let by = terrain(bx, bz);
         push(PropKind::MossyBoulder, [bx, by - 0.14, bz], [0.0, 0.0, 0.0], [1.0, 0.96, 1.0], [1.0, 1.0, 1.0], 0.45, 2.8, false);
     }
-    for &(mx, mz) in &[(-140.0, 10.0), (-150.0, -2.0), (-92.0, -96.0), (-110.0, -162.0)] {
+    for &(mx, mz) in &[(-140.0, 10.0), (-156.5, -9.0), (-92.0, -96.0), (-110.0, -162.0)] {
         let my = terrain(mx, mz);
         push(PropKind::MossVines, [mx, my - 0.08, mz], [0.0, 0.0, 0.0], [1.05, 1.0, 1.05], [1.0, 1.0, 1.0], 0.30, 2.2, false);
     }
@@ -1863,6 +2390,7 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
                 y: terrain(x, z) - 0.12,
                 z,
                 rot: [0.0; 3],
+                leans: [0.0; 2],
                 scale: [wide * k, tall, wide * k],
                 tint: [1.0; 3],
                 moss,
@@ -1884,6 +2412,7 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
             y: CURB_TOP_Y - prop_spec(PropKind::SocketCurb).solid_height,
             z: SANCTUARY_POOL.1 + a.sin() * CURB_RADIUS,
             rot: [0.0, -a, 0.0],
+            leans: [0.0; 2],
             scale: [1.0; 3],
             tint: [1.0; 3],
             moss: 0.0,
@@ -1899,6 +2428,8 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         (p.x, p.z) = off_lane_spot(p.x, p.z, foot, crown);
         p.y = terrain(p.x, p.z) + sunk;
     }
+    let more = scenery::placements(&list);
+    list.extend(more);
     list
 }
 
@@ -1931,6 +2462,21 @@ impl Crown {
 /// beside it and every crag free, on ground the camera sees. The ground its crown covers, seen from the camera, stays free of lanes too, so a tree
 /// does not hang over the lane it stands beside.
 pub fn off_lane_spot(x: f32, z: f32, foot: f32, crown: Crown) -> (f32, f32) {
+    // Where lanes crowd together a wide crown may have to settle for less.
+    [0.85, 0.55, 0.25].into_iter().find_map(|share| off_lane_spot_among(x, z, foot, crown, share, &[], |_, _| true)).unwrap_or((x, z))
+}
+
+/// The same with `share` of its crown free of lanes, apart from all that is `taken` already, as `(x, z, radius)`, and on
+/// ground that `suits`. `None` if there is no room within 16 m.
+pub fn off_lane_spot_among(
+    x: f32,
+    z: f32,
+    foot: f32,
+    crown: Crown,
+    share: f32,
+    taken: &[(f32, f32, f32)],
+    suits: impl Fn(f32, f32) -> bool,
+) -> Option<(f32, f32)> {
     /// Half of Hero, who walks down the middle of a lane and may brush its edge.
     const HERO: f32 = 0.36;
     let ws = world_spec();
@@ -1941,8 +2487,9 @@ pub fn off_lane_spot(x: f32, z: f32, foot: f32, crown: Crown) -> (f32, f32) {
             && ws.camera_sees_ground(px, pz, foot)
             && ws.verges.iter().all(|v| apart(px, pz, v.x, v.z, v.reach * 0.85))
             && ws.rock_screens.iter().all(|s| apart(px, pz, s.x, s.z, s.r))
+            && taken.iter().all(|&(tx, tz, r)| apart(px, pz, tx, tz, r))
     };
-    let clears = |px: f32, pz: f32, share: f32| {
+    let clears = |px: f32, pz: f32| {
         if crown.radius == 0.0 {
             return true;
         }
@@ -1957,21 +2504,12 @@ pub fn off_lane_spot(x: f32, z: f32, foot: f32, crown: Crown) -> (f32, f32) {
             ws.route_render_clearance(px - CAMERA_SIDE.0 * back, pz - CAMERA_SIDE.1 * back) >= crown.radius * share + HERO
         })
     };
-    // Where lanes crowd together a wide crown may have to settle for less.
-    for share in [0.85, 0.55, 0.25] {
-        for ring in 0..32 {
-            let r = ring as f32 * 0.5;
-            let around = if ring == 0 { 1 } else { 8 + ring * 2 };
-            for k in 0..around {
-                let (s, c) = (k as f32 * TAU / around as f32).sin_cos();
-                let (px, pz) = (x + c * r, z + s * r);
-                if clears(px, pz, share) && stands(px, pz) {
-                    return (px, pz);
-                }
-            }
-        }
-    }
-    (x, z)
+    let spots = (0..32).flat_map(|ring| {
+        let r = ring as f32 * 0.5;
+        let around = if ring == 0 { 1 } else { 8 + ring * 2 };
+        (0..around).map(move |k| (k as f32 * TAU / around as f32).sin_cos()).map(move |(s, c)| (x + c * r, z + s * r))
+    });
+    spots.into_iter().find(|&(px, pz)| clears(px, pz) && stands(px, pz) && suits(px, pz))
 }
 
 /// Smallest unsigned angular distance between two radian angles on the circle (`[0..PI]`).
@@ -2128,7 +2666,7 @@ pub fn ch1_layout() -> &'static ResolvedLayout {
 /// HollowTrough, MossVines, MossyBoulder, the curb of the pool) when `foot_y` clears the step lip (`>= top_y - 0.26`)
 /// or the deck is a low step-up pad (`top_y - terrain <= 0.34`).
 pub fn static_deck_floor(x: f32, z: f32, foot_y: f32) -> Option<f32> {
-    let decks = ch1_layout().solids.iter().filter(|c| c.walkable_top);
+    let decks = ch1_layout().solids.iter().filter(|c| c.walkable_top && c.is_near(x, z));
     decks.filter_map(|c| c.deck_at(x, z, foot_y)).reduce(f32::max)
 }
 
@@ -2224,7 +2762,7 @@ pub fn depenetrate_against_solids(
 
     for c in &ch1_layout().solids {
         // Low step-up walkable decks (VineRaft / SoilTile) let player board cleanly onto the top.
-        if c.step_up {
+        if c.step_up || !c.is_near(*x, *z) {
             continue;
         }
         // If entity clears the walkable top lip, don't push it off sideways!
@@ -2245,6 +2783,7 @@ pub fn depenetrate_against_solids(
             SolidShape::Cylinder { radius: cr } => resolve_circle(x, z, vx, vz, c.x, c.z, cr, surface_e),
             SolidShape::Obb { hx, hz, yaw } => resolve_obb(x, z, vx, vz, c.x, c.z, hx, hz, yaw, surface_e),
             SolidShape::Arc { half_width, .. } => resolve_arc(x, z, vx, vz, c, half_width, surface_e),
+            SolidShape::Flight { .. } => false,
         };
         if collided {
             hit = true;
@@ -2937,6 +3476,7 @@ mod tests {
             y: terrain(tx, tz) - 0.16,
             z: tz,
             rot: [0.0, 0.48, 0.0],
+            leans: [0.0; 2],
             scale: [1.08, 1.08, 1.08],
             tint: [1.0, 1.0, 1.0],
             moss: 0.0,
@@ -2951,6 +3491,7 @@ mod tests {
             y: terrain(RING_CENTER.0 - 3.2, RING_CENTER.1) + 0.50,
             z: RING_CENTER.1,
             rot: [0.0, 0.0, 0.0],
+            leans: [0.0; 2],
             scale: [1.0, 1.0, 1.0],
             tint: [1.0, 1.0, 1.0],
             moss: 0.0,
@@ -2963,6 +3504,7 @@ mod tests {
             y: terrain(RING_CENTER.0 - 3.0, RING_CENTER.1) - 0.10,
             z: RING_CENTER.1,
             rot: [0.0, 0.0, 0.0],
+            leans: [0.0; 2],
             scale: [1.0, 1.0, 1.0],
             tint: [1.0, 1.0, 1.0],
             moss: 0.0,

@@ -27,7 +27,7 @@ HALF float opening() {
         open = max(open, max(mass * clamp(1.434 * (1.0 - dot(wide, wide)), 0.0, 1.0), 0.09 * mist));
     }
     float grain = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-    HALF float strewn = open * uVeilHero.w * 1.30 - 0.15;
+    HALF float strewn = open * uVeilHero.w * 1.90 - 0.22; // half open leaves only a sprinkle: Hero must show even close behind a wall
     if (strewn > grain) {
         discard;
     }

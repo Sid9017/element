@@ -33,6 +33,6 @@ void main() {
     spot = world.xz / CARPET;
     gl_Position = mvp * vec4(world, 1.0);
 #ifdef CUT
-    cut(world, world.y);
+    cut(world, world.y, true);
 #endif
 }

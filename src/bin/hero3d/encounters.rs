@@ -1,4 +1,4 @@
-//! Chapter 1 ("水灵之谷") Interactive World Simulation (LDD Vertical Slice Greybox):
+//! Chapter 1 ("水灵之谷") Interactive World Simulation:
 //! - Central Water Spirit Mother & 15 Water Elemental Sprites (12 mainline + 3 gold-crown hidden): a touch collects
 //!   a droplet, it swims home to her pool by itself, and she wakes wherever Hero is (>= 12 collected AND >= 3 from
 //!   each of East, West, and NW wings -> Form::Water!)
@@ -21,6 +21,7 @@
 //! - Full WPE persistence (`write_to_save` / `restore_from_save`).
 use super::{
     boulder::{lever_posts, BoulderPhase, ChuteBoulder, BOULDER_FLAT, BOULDER_RADIUS, LEVER_HEIGHT},
+    critters::{self, BudMood, SHELL_RADIUS},
     flat,
     garden::{rgb, tint},
     physics::Environment,
@@ -38,16 +39,12 @@ use super::{
         world_spec, SpriteCondition, SpriteWing, EAST_WIND_START_Y, SPRITE_GOAL, SPRITE_TOTAL, WING_MIN_GOAL,
     },
     wisp::Wisp,
-    wpe::{
-        ElasticPadState, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, MUSHROOM_LOCAL_CAP_Y,
-    },
+    works::{self, Works, PILLAR_GONE, PILLAR_RADIUS, PILLAR_TREMBLES},
+    wpe::{ElasticPadState, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_LOCAL_CAP_Y},
 };
 use raylib_sys::{Color, Vector3 as V};
 use std::f32::consts::{PI, TAU};
 
-/// Half width of a tucked-in beetle shell.
-const SHELL_RADIUS: f32 = 0.55;
-const SHELL_HEIGHT: f32 = 0.90;
 /// How fast a kicked shell slows down, per second.
 const SHELL_DRAG: f32 = 0.30;
 /// Share of its speed into a wall that a shell keeps on the rebound.
@@ -167,13 +164,6 @@ pub struct ShroomState {
     pub ring_age: f32,
 }
 
-impl ShroomState {
-    pub fn cap_top_y(&self) -> f32 {
-        let (_, sy) = self.pad.scale_factors();
-        self.base_y - MUSHROOM_EMBED_M + MUSHROOM_BASE_SCALE_Y * sy * MUSHROOM_LOCAL_CAP_Y
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct SporeState {
     pub home_x: f32,
@@ -181,7 +171,8 @@ pub struct SporeState {
     pub home_z: f32,
     pub bob_amp: f32,
     pub phase: f32,
-    pub squish: f32,
+    /// Seconds since Hero last stepped on it.
+    pub stepped_on: f32,
     pub cooldown: f32,
 }
 
@@ -230,6 +221,13 @@ pub struct BeetleState {
     pub phase: f32,
     pub mode: BeetleMode,
     pub cooldown: f32,
+    /// How far it is into the round of its steps, `0..1`, and how far one step takes it: ahead, and round.
+    pub stride: f32,
+    pub reach: [f32; 2],
+    /// How far head and legs are drawn into the shell, `0..1`.
+    pub tucked: f32,
+    /// Seconds its shell has lain still.
+    pub still: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -258,6 +256,8 @@ pub struct EncounterEvents {
     pub west_rings_just_completed: bool,
     pub nw_wall_just_smashed: bool,
     pub nw_cage_just_smashed: bool,
+    /// The water has come down to the stone bowl and begins to rise in it.
+    pub nw_basin_fills: bool,
     pub nw_basin_just_filled: bool,
     pub nw_music_just_solved: bool,
     pub east_slalom_just_completed: bool,
@@ -280,6 +280,7 @@ pub struct Encounters {
     pub spores: Vec<SporeState>,
     pub beetles: Vec<BeetleState>,
     pub burr_buds: Vec<WpeBody>,
+    pub bud_moods: [BudMood; 2],
     pub bud_bloomed: [bool; 2],
     pub bud_near_hero: [f32; 2],
     pub rafts: [RaftState; 2],
@@ -331,6 +332,8 @@ pub struct Encounters {
     // Unlock mask for 3D SolidPlatforms (bit 1 = East Log 1, bit 2 = East Log 2, bit 3 = West Rising Dock)
     pub unlocked_platforms: u8,
     pub east_log_kicked: [bool; 2],
+    /// How far all that Hero has set going has got.
+    pub works: Works,
 
     pub bursts: Vec<Burst>,
     pub streak: Option<Streak>,
@@ -390,7 +393,7 @@ impl Encounters {
                 home_z: s.home_z,
                 bob_amp: s.bob_amp,
                 phase: s.phase,
-                squish: 0.0,
+                stepped_on: 9.0,
                 cooldown: 0.0,
             })
             .collect();
@@ -425,6 +428,10 @@ impl Encounters {
                 phase: i as f32 * 1.4,
                 mode: BeetleMode::Patrol,
                 cooldown: 0.0,
+                stride: 0.0,
+                reach: [0.0; 2],
+                tucked: 0.0,
+                still: 0.0,
             })
             .collect();
 
@@ -459,7 +466,7 @@ impl Encounters {
             },
         ];
 
-        Self {
+        let mut enc = Self {
             carried: CarriedProp::None,
             water_mother_awakened: false,
             water_mother_glow: 0.25,
@@ -471,6 +478,7 @@ impl Encounters {
             spores,
             beetles,
             burr_buds,
+            bud_moods: [BudMood::new(false); 2],
             bud_bloomed: [false; 2],
             bud_near_hero: [0.0; 2],
             rafts,
@@ -511,6 +519,7 @@ impl Encounters {
             nw_music_last_pad: None,
             unlocked_platforms: 0,
             east_log_kicked: [false; 2],
+            works: Works::default(),
             bursts: Vec::new(),
             streak: None,
             timer: 0.0,
@@ -519,7 +528,9 @@ impl Encounters {
             near_west_debris: false,
             near_west_sluice: false,
             near_nw_sluice: false,
-        }
+        };
+        enc.works = Works::settled(&enc);
+        enc
     }
 
     pub fn rescued_count(&self) -> usize {
@@ -541,12 +552,13 @@ impl Encounters {
             && nw >= WING_MIN_GOAL
     }
 
-    /// Keep the unlock mask in step with the story: decks and lanes open the moment their puzzle is solved.
+    /// Keep the unlock mask in step with the story: lanes open the moment their puzzle is solved, decks once they have
+    /// come to rest.
     pub fn refresh_unlocks(&mut self) {
         for (bit, open) in [
-            (1, self.east_log_kicked[0]),
-            (2, self.east_log_kicked[1]),
-            (3, self.west_waterwheel_active),
+            (1, self.works.logs[0] >= 1.0),
+            (2, self.works.logs[1] >= 1.0),
+            (3, self.works.dock >= 1.0),
             (UNLOCK_BRAMBLE, self.west_bramble_broken),
             (UNLOCK_CRACKED_WALL, self.nw_wall_broken),
         ] {
@@ -606,6 +618,15 @@ impl Encounters {
         }
     }
 
+    /// The bud in which droplet `i` waits.
+    pub fn bud_of(&self, i: usize) -> Option<usize> {
+        match self.sprites[i].condition {
+            SpriteCondition::InsideHubBud => Some(0),
+            SpriteCondition::InsideNwBudBasin => Some(1),
+            _ => None,
+        }
+    }
+
     pub fn is_sprite_unlocked(&self, cond: SpriteCondition) -> bool {
         match cond {
             SpriteCondition::InsideHubBud => self.bud_bloomed[0],
@@ -636,12 +657,8 @@ impl Encounters {
                 }
             }
         }
-        for fp in &self.fragile_pillars {
-            if fp.phase != FragilePhase::Dropped && (x - fp.x).hypot(z - fp.z) < 1.35 {
-                if sole >= fp.top_y - 1.2 && fp.top_y <= sole + 0.72 {
-                    best = Some(best.map_or(fp.top_y, |cur| cur.max(fp.top_y)));
-                }
-            }
+        if let Some(top) = self.works_floor(x, z, sole) {
+            best = Some(best.map_or(top, |cur| cur.max(top)));
         }
         for raft in &self.rafts {
             if (x - raft.x).abs() < 1.95 && (z - raft.z).abs() < 1.45 {
@@ -652,13 +669,6 @@ impl Encounters {
         if let Some(top) = self.west_boulder.standing_top(x, z).filter(|&top| sole >= top - 0.35) {
             best = Some(best.map_or(top, |cur| cur.max(top)));
         }
-        let stones = &world_spec().nw_music_pads;
-        if let Some(&(px, pz)) = stones.iter().find(|&&(px, pz)| (x - px).hypot(z - pz) < 1.08) {
-            let top = terrain(px, pz) + PAD_TOP;
-            if (top - sole).abs() < 0.6 {
-                best = Some(best.map_or(top, |cur| cur.max(top)));
-            }
-        }
         best
     }
 
@@ -667,7 +677,6 @@ impl Encounters {
         if let Some(li) = self.near_kick_log {
             if !self.east_log_kicked[li] {
                 self.east_log_kicked[li] = true;
-                self.unlocked_platforms |= 1 << (li as u8 + 1);
                 play(Sfx::LogSeesaw);
                 return true;
             }
@@ -696,6 +705,38 @@ impl Encounters {
         false
     }
 
+    fn smash_bramble(&mut self) {
+        self.west_bramble_broken = true;
+        self.goes_to_pieces(world_spec().west_bramble_pos, 0.8, BurstKind::Splinters);
+    }
+
+    fn smash_cage(&mut self) {
+        self.nw_cage_broken = true;
+        self.goes_to_pieces(world_spec().nw_cage_pos, 1.0, BurstKind::Rubble);
+    }
+
+    /// Pieces fly from a point that high above the ground, and dust rises.
+    fn goes_to_pieces(&mut self, (x, z): (f32, f32), up: f32, pieces: BurstKind) {
+        for (kind, up) in [(pieces, up), (BurstKind::Dust, 0.4 * up)] {
+            self.bursts.push(Burst { kind, pos: [x, terrain(x, z) + up, z], age: 0.0 });
+        }
+    }
+
+    /// As if Hero had just done his part of it: for pictures of what follows.
+    pub fn solve(&mut self, what: &str) {
+        match what {
+            "logs" => self.east_log_kicked = [true; 2],
+            "wheel" => (self.west_wheel_debris_cleared, self.west_sluice_opened) = (true, true),
+            "spring" => self.nw_sluice_opened = true,
+            "bramble" => self.smash_bramble(),
+            "cage" => self.smash_cage(),
+            "rings" => (self.west_rings_active, self.west_rings_timer) = (true, 24.0),
+            "slalom" => (self.east_slalom_active, self.east_slalom_timer) = (true, 26.0),
+            "chimes" => self.nw_music_completed = true,
+            _ => panic!("logs, wheel, spring, bramble, cage, rings, slalom or chimes expected, got {what}"),
+        }
+    }
+
     pub fn step(
         &mut self,
         dt: f32,
@@ -718,6 +759,7 @@ impl Encounters {
 
         let mut ev = EncounterEvents::default();
         let ws = world_spec();
+        works::step(self, dt, play);
         self.refresh_unlocks();
         hero.unlocked_platforms = self.unlocked_platforms;
         let sole = hero.floor() + hero.height;
@@ -727,11 +769,8 @@ impl Encounters {
         let verges = ws.verge_posts.iter().map(|&(x, z, r)| (x, z, r + body));
         let lever_top = terrain(ws.west_wedge_pos.0, ws.west_wedge_pos.1) + LEVER_HEIGHT;
         let lever = lever_posts().into_iter().filter(|_| sole < lever_top).map(|(x, z, r)| (x, z, r + body));
-        let logs = (0..ws.east_shortcut_logs.len())
-            .filter(|&i| !self.east_log_kicked[i] && (sole - ws.east_shortcut_logs[i].1).abs() < 0.9)
-            .flat_map(kick_log_posts)
-            .map(|(x, z, r)| (x, z, r + body));
-        for (hx, hz, min_d) in verges.chain(lever).chain(logs) {
+        let works = self.works_posts(sole).map(|(x, z, r)| (x, z, r + body));
+        for (hx, hz, min_d) in verges.chain(lever).chain(works) {
             let dx = hero.x - hx;
             let dz = hero.z - hz;
             let dist = dx.hypot(dz);
@@ -772,14 +811,15 @@ impl Encounters {
 
         // 2. East Pure Platforming Fragile Mossy Cliff Pillars (#10: Solid -> 1.2s Trembling -> 3.0s Dropped -> Solid!)
         for fp in &mut self.fragile_pillars {
+            let mut crumbs = |kind: BurstKind| self.bursts.push(Burst { kind, pos: [fp.x, fp.top_y - 0.2, fp.z], age: 0.0 });
             match fp.phase {
                 FragilePhase::Solid => {
-                    let on_top = (hero.x - fp.x).hypot(hero.z - fp.z) < 1.32
+                    let on_top = (hero.x - fp.x).hypot(hero.z - fp.z) < PILLAR_RADIUS
                         && (sole - fp.top_y).abs() < 0.42
                         && hero.vy <= 0.6;
                     if on_top {
                         fp.phase = FragilePhase::Trembling;
-                        fp.timer = 1.2;
+                        fp.timer = PILLAR_TREMBLES;
                         play(Sfx::Land);
                     }
                 }
@@ -787,7 +827,8 @@ impl Encounters {
                     fp.timer -= dt;
                     if fp.timer <= 0.0 {
                         fp.phase = FragilePhase::Dropped;
-                        fp.timer = 3.0;
+                        fp.timer = PILLAR_GONE;
+                        crumbs(BurstKind::Rubble);
                         play(Sfx::EarthThud);
                     }
                 }
@@ -803,12 +844,12 @@ impl Encounters {
 
         // 3. East Mountain Airy Spore-Bouncers (#11: friendly non-hostile mid-air spring pad + jump refresh!)
         for sp in &mut self.spores {
-            sp.squish = (sp.squish - dt * 4.5).max(0.0);
+            sp.stepped_on += dt;
             sp.cooldown = (sp.cooldown - dt).max(0.0);
             let (sx, sy, sz) = sp.pos(self.timer);
             let dist = (hero.x - sx).hypot(hero.z - sz);
-            if sp.cooldown <= 0.0 && dist < 1.25 && sole >= sy - 0.55 && sole <= sy + 1.15 && hero.vy <= 2.6 {
-                sp.squish = 1.0;
+            if sp.cooldown <= 0.0 && sp.is_under(dist, sole - sy, hero.radius()) && hero.vy <= 2.6 {
+                sp.stepped_on = 0.0;
                 sp.cooldown = 0.35;
                 hero.bump_rebound(10.2);
                 hero.jumps = 2;
@@ -918,10 +959,8 @@ impl Encounters {
             }
         }
         if roll.smashed_bramble {
-            self.west_bramble_broken = true;
+            self.smash_bramble();
             ev.west_bramble_just_smashed = true;
-            let (x, z) = ws.west_bramble_pos;
-            self.bursts.push(Burst { kind: BurstKind::Splinters, pos: [x, terrain(x, z) + 0.8, z], age: 0.0 });
             play(Sfx::EarthThud);
         }
         if self.west_boulder.shove(hero, sole) {
@@ -930,13 +969,12 @@ impl Encounters {
         // Dual-gate waterwheel activation (#4): debris cleared + sluice opened!
         if !self.west_waterwheel_active && self.west_wheel_debris_cleared && self.west_sluice_opened {
             self.west_waterwheel_active = true;
-            self.unlocked_platforms |= 1 << 3;
             ev.west_waterwheel_just_activated = true;
             ev.shortcut_unlocked = true;
             play(Sfx::WaterDrop);
         }
         if self.west_waterwheel_active {
-            self.west_waterwheel_spin += dt * 2.4;
+            self.west_waterwheel_spin += dt * works::WHEEL_SPEED * self.works.wheel;
         }
 
         // 9. West 24s Timed 8-Ring Dewdrop Dash (#5★)
@@ -977,19 +1015,17 @@ impl Encounters {
         for idx in 0..self.beetles.len() {
             let mut b = self.beetles[idx];
             b.cooldown = (b.cooldown - dt).max(0.0);
-            b.phase += dt * 1.15;
-            let by = terrain(b.x, b.z);
+            if b.mode == BeetleMode::Patrol {
+                critters::patrol(&mut b, dt);
+            }
             let dist = (hero.x - b.x).hypot(hero.z - b.z);
+            let over = sole - terrain(b.x, b.z);
+            let (under, beside) = (b.is_under(dist, over), b.is_beside(dist, over, hero.radius()));
 
             match b.mode {
                 BeetleMode::Patrol => {
-                    let tx = b.home_x + b.patrol_dx * b.phase.sin();
-                    let tz = b.home_z + b.patrol_dz * b.phase.sin();
-                    b.yaw = (tz - b.z).atan2(tx - b.x);
-                    b.x = tx;
-                    b.z = tz;
-                    if b.cooldown <= 0.0 && dist < 1.12 {
-                        if sole > by + 0.16 && hero.vy <= 1.6 {
+                    if b.cooldown <= 0.0 && (under || beside) {
+                        if under && over > 0.16 && hero.vy <= 1.6 {
                             b.mode = BeetleMode::ShellIdle;
                             b.vx = 0.0;
                             b.vz = 0.0;
@@ -1008,7 +1044,7 @@ impl Encounters {
                 }
                 BeetleMode::ShellIdle => {
                     // Only a touch kicks it: Hero, thrown up by his stomp, may still fly over it.
-                    if b.cooldown <= 0.0 && dist < 1.15 && sole < by + SHELL_HEIGHT {
+                    if b.cooldown <= 0.0 && (under || beside) {
                         let dx = b.x - hero.x;
                         let dz = b.z - hero.z;
                         let len = dx.hypot(dz).max(0.01);
@@ -1020,8 +1056,7 @@ impl Encounters {
                     }
                 }
                 BeetleMode::ShellSliding => {
-                    b.x += b.vx * dt;
-                    b.z += b.vz * dt;
+                    critters::slide(&mut b, dt);
                     b.vx *= (-SHELL_DRAG * dt).exp();
                     b.vz *= (-SHELL_DRAG * dt).exp();
                     if b.arena_id == 1 {
@@ -1064,10 +1099,8 @@ impl Encounters {
                             play(Sfx::StandingStone);
                             // Resonant double-chime shockwave shatters Cracked Stone Cage (#37)!
                             if self.nw_chimes_rung[0] && self.nw_chimes_rung[1] && !self.nw_cage_broken {
-                                self.nw_cage_broken = true;
+                                self.smash_cage();
                                 ev.nw_cage_just_smashed = true;
-                                let (x, z) = ws.nw_cage_pos;
-                                self.bursts.push(Burst { kind: BurstKind::Rubble, pos: [x, terrain(x, z) + 1.0, z], age: 0.0 });
                                 play(Sfx::EarthThud);
                             }
                         }
@@ -1079,6 +1112,7 @@ impl Encounters {
                     }
                 }
             }
+            critters::tuck(&mut b, dist, dt);
             self.beetles[idx] = b;
         }
         if !self.nw_cage_broken {
@@ -1167,23 +1201,52 @@ impl Encounters {
         }
 
         // 12b. Opening NW Aqueduct Stone Sluice (#51) visibly fills the Dry Dew Basin FIRST!
-        if self.nw_sluice_opened && !self.nw_basin_filled {
-            self.nw_basin_filled = true;
-            ev.nw_basin_just_filled = true;
-            play(Sfx::WaterDrop);
+        if !self.nw_basin_filled {
+            let full = self.works.basin;
+            ev.nw_basin_fills = full > 0.0 && full <= dt / works::BASIN_FILLS;
+            if full >= 1.0 {
+                self.nw_basin_filled = true;
+                ev.nw_basin_just_filled = true;
+                play(Sfx::WaterDrop);
+            }
         }
 
         // 13. Strictly 2 Purposeful Floaty Burr-Buds (#1 Hub Teaching + #8 NW Sluice+Mushroom Lob)
         //     ZERO wasted props! When Hero < 3.0m -> tremble + pure-graphic water-droplet speech bubble!
         for bi in 0..self.burr_buds.len().min(2) {
             let bloomed = self.bud_bloomed[bi];
-            let bud = &mut self.burr_buds[bi];
+            let is_nw = ws.burr_buds[bi].is_nw_puzzle;
+            let (bud, mood) = (&mut self.burr_buds[bi], &mut self.bud_moods[bi]);
             let d_hero = (hero.x - bud.x).hypot(hero.z - bud.z);
-            let want_bubble = !bloomed && d_hero < 3.2 && (sole - bud.y).abs() < 2.2;
+            let want_bubble = !bloomed && !mood.is_hopping() && d_hero < 3.2 && (sole - bud.y).abs() < 2.2;
             let k = 1.0 - (-8.0 * dt).exp();
             self.bud_near_hero[bi] += ((if want_bubble { 1.0 } else { 0.0 }) - self.bud_near_hero[bi]) * k;
+            mood.step(bud, (hero.x - bud.x, hero.z - bud.z), self.bud_near_hero[bi], bloomed, dt);
 
-            if d_hero < 1.05 && (sole - bud.y).abs() < 1.1 && (!bud.in_flight || bud.vy < 0.5) {
+            let (basin_x, basin_z) = ws.nw_dry_basin_pos;
+            let basin_water = works::basin_water(self.works.basin);
+            if bloomed {
+                // Open, it stays on its water for good.
+                if is_nw {
+                    critters::float_on(bud, basin_water, self.timer);
+                } else {
+                    critters::moor(bud, (sole < WATER_LEVEL + 0.6).then_some((hero.x, hero.z)), dt);
+                    critters::float_on(bud, WATER_LEVEL, self.timer);
+                }
+                continue;
+            }
+            if is_nw && self.nw_basin_filled && (mood.is_hopping() || (bud.x - basin_x).hypot(bud.z - basin_z) < 2.8) {
+                // Bud #1 (NW upper terrace) hops into the water-filled Dry Dew Basin -> blooms open & frees Sprite #8!
+                if mood.hop_to(bud, [basin_x, basin_water + 0.30 * bud.radius, basin_z], dt) {
+                    self.bud_bloomed[1] = true;
+                    ev.bud_just_bloomed = Some((1, [bud.x, bud.y + 0.4, bud.z]));
+                    self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [bud.x, basin_water, bud.z], age: 0.0 });
+                    play(Sfx::WaterDrop);
+                }
+                continue;
+            }
+
+            if d_hero < hero.radius() + bud.radius + 0.08 && (sole - bud.y).abs() < 1.1 && (!bud.in_flight || bud.vy < 0.5) {
                 let dx = bud.x - hero.x;
                 let dz = bud.z - hero.z;
                 let len = dx.hypot(dz).max(0.01);
@@ -1202,11 +1265,11 @@ impl Encounters {
                 play(Sfx::SquishBoing);
             }
             // Allow NW Burr-Bud #1 to bounce off any red bounce mushroom across the gully toward the basin!
-            if !bloomed && ws.burr_buds[bi].is_nw_puzzle {
+            if is_nw {
                 for sh in &self.shrooms {
                     if !sh.frost && (bud.x - sh.x).hypot(bud.z - sh.z) < 1.15 && (bud.y - sh.cap_top_y()).abs() < 0.75 {
-                        let tx = ws.nw_dry_basin_pos.0 - bud.x;
-                        let tz = ws.nw_dry_basin_pos.1 - bud.z;
+                        let tx = basin_x - bud.x;
+                        let tz = basin_z - bud.z;
                         let tlen = tx.hypot(tz).max(0.01);
                         bud.launch((bud.x, bud.y + 0.25, bud.z), (tx / tlen * 7.8, 7.6, tz / tlen * 7.8));
                         play(Sfx::SquishBoing);
@@ -1215,41 +1278,18 @@ impl Encounters {
                 }
             }
             bud.step(dt, wind_at_hero);
-            if !bloomed {
-                let spec = &ws.burr_buds[bi];
-                let goal = if spec.is_nw_puzzle { ws.nw_dry_basin_pos } else { SANCTUARY_POOL };
-                keep_bud_in_reach(bud, (spec.x, spec.z), goal, (hero.x, hero.z), dt);
-            }
+            let spec = &ws.burr_buds[bi];
+            let goal = if is_nw { ws.nw_dry_basin_pos } else { SANCTUARY_POOL };
+            keep_bud_in_reach(bud, (spec.x, spec.z), goal, (hero.x, hero.z), dt);
 
-            // Water bloom triggers!
-            if !bloomed {
-                if !ws.burr_buds[bi].is_nw_puzzle {
-                    // Bud #0 (Hub shore) comes down on the water inside the curb -> blooms open & frees Sprite #1!
-                    let within = (bud.x - SANCTUARY_POOL.0).hypot(bud.z - SANCTUARY_POOL.1) < CURB_RADIUS - CURB_HALF_WIDTH;
-                    if within && bud.y - bud.radius < WATER_LEVEL + 0.30 {
-                        self.bud_bloomed[0] = true;
-                        let bx = bud.x;
-                        let by = bud.y.max(0.18);
-                        let bz = bud.z;
-                        self.sprites[0].x = bx;
-                        self.sprites[0].y = by + 0.35;
-                        self.sprites[0].z = bz;
-                        ev.bud_just_bloomed = Some((0, [bx, by + 0.4, bz]));
-                        play(Sfx::WaterDrop);
-                    }
-                } else if self.nw_basin_filled {
-                    // Bud #1 (NW upper terrace) enters water-filled Dry Dew Basin -> blooms open & frees Sprite #8!
-                    if (bud.x - ws.nw_dry_basin_pos.0).hypot(bud.z - ws.nw_dry_basin_pos.1) < 2.8 {
-                        self.bud_bloomed[1] = true;
-                        let bx = ws.nw_dry_basin_pos.0;
-                        let by = terrain(bx, ws.nw_dry_basin_pos.1) + 0.45;
-                        let bz = ws.nw_dry_basin_pos.1;
-                        self.sprites[7].x = bx;
-                        self.sprites[7].y = by + 0.35;
-                        self.sprites[7].z = bz;
-                        ev.bud_just_bloomed = Some((1, [bx, by + 0.4, bz]));
-                        play(Sfx::WaterDrop);
-                    }
+            if !is_nw {
+                // Bud #0 (Hub shore) comes down on the water inside the curb -> blooms open & frees Sprite #1!
+                let within = (bud.x - SANCTUARY_POOL.0).hypot(bud.z - SANCTUARY_POOL.1) < CURB_RADIUS - CURB_HALF_WIDTH;
+                if within && bud.y - bud.radius < WATER_LEVEL + 0.30 {
+                    self.bud_bloomed[0] = true;
+                    ev.bud_just_bloomed = Some((0, [bud.x, bud.y.max(0.18) + 0.4, bud.z]));
+                    self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [bud.x, WATER_LEVEL, bud.z], age: 0.0 });
+                    play(Sfx::WaterDrop);
                 }
             }
         }
@@ -1274,8 +1314,15 @@ impl Encounters {
                 continue;
             }
             s.hop_phase += dt / HOP_SECS;
-            let unlocked = self.is_sprite_unlocked(s.condition);
-            let ground_y = terrain(s.x, s.z).max(ws.sprites[idx].y_hint);
+            let mut unlocked = self.is_sprite_unlocked(s.condition);
+            let mut ground_y = terrain(s.x, s.z).max(ws.sprites[idx].y_hint);
+            if let Some(bi) = self.bud_of(idx) {
+                // It rides in its bud, and leaps out once that is open.
+                let bud = &self.burr_buds[bi];
+                (s.x, s.z) = (bud.x, bud.z);
+                ground_y = critters::cushion(bud);
+                unlocked &= self.bud_moods[bi].open >= 1.0;
+            }
             let bob = if unlocked {
                 let hop = hop(s.hop_phase);
                 s.tall = hop.tall;
@@ -1413,7 +1460,9 @@ impl Encounters {
         }
         save.set_world("v2_sprites_rescued", res_mask.to_string());
         save.set_world("v2_mother_awake", if self.water_mother_awakened { "1" } else { "0" });
-        save.set_world("v2_unlocked_plat", self.unlocked_platforms.to_string());
+        // A log on its way down has fallen by the time the game is loaded.
+        let falling = (0..2).map(|i| (self.east_log_kicked[i] as u8) << (i + 1)).sum::<u8>();
+        save.set_world("v2_unlocked_plat", (self.unlocked_platforms | falling).to_string());
         save.set_world(
             "v2_west_flags",
             format!(
@@ -1519,6 +1568,11 @@ impl Encounters {
                 self.east_slalom_completed = p[2] == "1";
             }
         }
+        // What had been set going when the game was saved has come to its end meanwhile.
+        self.nw_basin_filled |= self.nw_sluice_opened;
+        self.west_waterwheel_active |= self.west_wheel_debris_cleared && self.west_sluice_opened;
+        self.bud_moods = self.bud_bloomed.map(BudMood::new);
+        self.works = Works::settled(self);
         let same_map = save.get_world("v2_layout") == Some(LAYOUT);
         for (i, bud) in self.burr_buds.iter_mut().enumerate() {
             // A bud saved on an older map starts again from home, unless it has already bloomed.
@@ -1528,7 +1582,8 @@ impl Encounters {
         }
     }
 
-    /// Render all dynamic Chapter 1 creatures, spirits, mushrooms, and Greybox placeholders for #29..#56.
+    /// Draws the pool and all droplets, and, where the Tripo models are missing, plain shapes for everything that
+    /// `critters` and `works` would move.
     pub fn draw(&self, t: f32, focus: V, use_tripo_props: bool) {
         let ws = world_spec();
         let vis = |x: f32, z: f32, r: f32| (x - focus.x).hypot(z - focus.z) <= r;
@@ -1536,25 +1591,27 @@ impl Encounters {
         // 1. + 2. The sanctuary pool, and all 15 droplets wherever they are
         pool::draw(self, t, focus, use_tripo_props);
 
+        if use_tripo_props {
+            return; // all the rest are models: `critters::parts`, `works::parts`
+        }
+
         // 3. Bounce & Frost Mushrooms (#20 / #34)
-        if !use_tripo_props {
-            for sh in &self.shrooms {
-                if vis(sh.x, sh.z, 46.0) {
-                    let (sxz, sy) = sh.pad.scale_factors();
-                    draw_bounce_mushroom(sh.x, sh.base_y, sh.z, sxz, sy, sh.frost);
-                }
+        for sh in &self.shrooms {
+            if vis(sh.x, sh.z, 46.0) {
+                let (sxz, sy) = sh.pad.scale_factors();
+                draw_bounce_mushroom(sh.x, sh.base_y, sh.z, sxz, sy, sh.frost);
             }
         }
 
         // 4. East Fragile Mossy Cliff Pillars (#45 — trembles visibly before dropping!)
         for fp in &self.fragile_pillars {
-            if fp.phase != FragilePhase::Dropped && vis(fp.x, fp.z, 46.0) {
+            if vis(fp.x, fp.z, 46.0) {
                 let jitter = if fp.phase == FragilePhase::Trembling {
                     (t * 48.0).sin() * 0.08
                 } else {
                     0.0
                 };
-                draw_fragile_pillar(fp.x + jitter, fp.top_y, fp.z, fp.phase == FragilePhase::Trembling);
+                draw_fragile_pillar(fp.x + jitter, fp.top(), fp.z, fp.phase == FragilePhase::Trembling);
             }
         }
 
@@ -1562,7 +1619,7 @@ impl Encounters {
         for sp in &self.spores {
             let (sx, sy, sz) = sp.pos(t);
             if vis(sx, sz, 46.0) {
-                draw_spore_bouncer(sx, sy, sz, sp.squish, t + sp.phase);
+                draw_spore_bouncer(sx, sy, sz, critters::pressed(sp.stepped_on), t + sp.phase);
             }
         }
 
@@ -1598,20 +1655,18 @@ impl Encounters {
         }
 
         // 9. West Creek Vine Rafts, Rolling Boulder, Bramble (#36), Dual-Gate Sluice (#51) & 8 Dewdrop Rings (#52)
-        if !use_tripo_props {
-            for raft in &self.rafts {
-                if vis(raft.x, raft.z, 46.0) {
-                    draw_vine_raft(raft.x, CREEK_WATER_LEVEL + 0.08, raft.z);
-                }
+        for raft in &self.rafts {
+            if vis(raft.x, raft.z, 46.0) {
+                draw_vine_raft(raft.x, CREEK_WATER_LEVEL + 0.08, raft.z);
             }
-            if vis(self.west_boulder.x, self.west_boulder.z, 55.0) {
-                flat::ball(V::new(self.west_boulder.x, self.west_boulder.y, self.west_boulder.z), BOULDER_RADIUS, rgb(0x889184));
-            }
-            if vis(ws.west_wedge_pos.0, ws.west_wedge_pos.1, 42.0) {
-                let wy = terrain(ws.west_wedge_pos.0, ws.west_wedge_pos.1);
-                let tilt = self.west_wedge_tilt * 1.45;
-                flat::peg(V::new(ws.west_wedge_pos.0 - 1.3, wy + 0.3 - tilt, ws.west_wedge_pos.1), V::new(ws.west_wedge_pos.0 + 1.3, wy + 0.3 + tilt, ws.west_wedge_pos.1), 0.22, 0.22, 8, rgb(0x8c5e35));
-            }
+        }
+        if vis(self.west_boulder.x, self.west_boulder.z, 55.0) {
+            flat::ball(V::new(self.west_boulder.x, self.west_boulder.y, self.west_boulder.z), BOULDER_RADIUS, rgb(0x889184));
+        }
+        if vis(ws.west_wedge_pos.0, ws.west_wedge_pos.1, 42.0) {
+            let wy = terrain(ws.west_wedge_pos.0, ws.west_wedge_pos.1);
+            let tilt = self.west_wedge_tilt * 1.45;
+            flat::peg(V::new(ws.west_wedge_pos.0 - 1.3, wy + 0.3 - tilt, ws.west_wedge_pos.1), V::new(ws.west_wedge_pos.0 + 1.3, wy + 0.3 + tilt, ws.west_wedge_pos.1), 0.22, 0.22, 8, rgb(0x8c5e35));
         }
         if !self.west_wheel_debris_cleared && vis(ws.west_wheel_debris_pos.0, ws.west_wheel_debris_pos.1, 44.0) {
             let (dx, dz) = ws.west_wheel_debris_pos;
@@ -1659,26 +1714,6 @@ impl Encounters {
     }
 }
 
-/// Unit direction of a shortcut log that still rests on its wedge: across the way it will fall.
-pub fn kick_log_heading(i: usize) -> (f32, f32) {
-    let ws = world_spec();
-    let (x, _, z) = ws.east_shortcut_logs[i];
-    let bridge = ws.platforms.iter().find(|p| p.unlock_id == i as u8 + 1).expect("every kick log becomes a bridge");
-    let (dx, dz) = (bridge.x - x, bridge.z - z);
-    let d = dx.hypot(dz);
-    (-dz / d, dx / d)
-}
-
-/// That log as a row of upright posts `(x, z, radius)`.
-fn kick_log_posts(i: usize) -> [(f32, f32, f32); 5] {
-    let (x, _, z) = world_spec().east_shortcut_logs[i];
-    let (hx, hz) = kick_log_heading(i);
-    std::array::from_fn(|k| {
-        let along = (k as f32 - 2.0) * 0.62;
-        (x + hx * along, z + hz * along, 0.26)
-    })
-}
-
 /// `yaw` turned by the share `k` of the way towards `goal`, round the shorter side.
 fn turned_towards(yaw: f32, goal: f32, k: f32) -> f32 {
     yaw + turn_between(yaw, goal) * k
@@ -1696,10 +1731,13 @@ fn way_into_lane(x: f32, z: f32, unlocked: u8) -> Option<(f32, f32)> {
 }
 
 /// Keep a loose bud where Hero can follow it. Near the ground the edge of the open lanes turns it back;
-/// one stranded far from both its home and its goal floats down at home again once Hero has left it.
+/// one stranded far from both its home and its goal is at home again as soon as Hero sees neither place.
 fn keep_bud_in_reach(bud: &mut WpeBody, home: (f32, f32), goal: (f32, f32), hero: (f32, f32), dt: f32) {
+    /// Metres from Hero beyond which nothing is in the picture, not even on a broad screen.
+    const OUT_OF_SIGHT: f32 = 13.0;
     let from = |p: (f32, f32)| (bud.x - p.0).hypot(bud.z - p.1);
-    if bud.settled && from(home) > 14.0 && from(goal) > 6.0 && from(hero) > 12.0 {
+    let unseen = from(hero).min((home.0 - hero.0).hypot(home.1 - hero.1)) > OUT_OF_SIGHT;
+    if bud.settled && from(home) > 14.0 && from(goal) > 6.0 && unseen {
         bud.launch((home.0, terrain(home.0, home.1) + 3.4, home.1), (0.0, 0.0, 0.0));
         return;
     }
@@ -1882,9 +1920,9 @@ fn draw_dewdrop_ring(x: f32, y: f32, z: f32, active_next: bool, t: f32) {
 }
 
 /// Height of a chime pad above the ground it lies on.
-const PAD_TOP: f32 = 0.24;
+pub const PAD_TOP: f32 = 0.24;
 /// Moss of the five chime pads: each note has its own green.
-const PAD_MOSS: [u32; 5] = [0x5f8443, 0x5b8a78, 0x98985a, 0xa58b5c, 0x827d92];
+pub const PAD_MOSS: [u32; 5] = [0x5f8443, 0x5b8a78, 0x98985a, 0xa58b5c, 0x827d92];
 
 fn draw_pentatonic_pad(x: f32, y: f32, z: f32, note: usize, glow: f32, solved: bool) {
     let moss = rgb(PAD_MOSS[note]);
@@ -1994,7 +2032,7 @@ mod tests {
 
     /// Everything that is drawn at the pool, `(kind, place)`.
     fn poses(enc: &Encounters) -> Vec<(PropKind, V)> {
-        pool::parts(enc).map(|p| (p.kind, p.at)).collect()
+        pool::parts(enc).map(|p| (p.kind, p.frame.at)).collect()
     }
 
     fn height_of(enc: &Encounters, kind: PropKind) -> f32 {
@@ -2172,11 +2210,17 @@ mod tests {
         enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         assert!(enc.near_nw_sluice);
         assert!(enc.try_interact_a(&mut |_| {}));
-        let ev_nw = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
-        assert!(enc.nw_basin_filled);
-        assert!(ev_nw.nw_basin_just_filled);
-        assert!(enc.bud_bloomed[1]);
-        assert!(matches!(ev_nw.bud_just_bloomed, Some((1, _))));
+        // One after the other: the water arrives, the bowl fills, the bud hops in and blooms.
+        let mut order = Vec::new();
+        for tick in 0..60 * 5 {
+            let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            assert!(!enc.bud_bloomed[1] || enc.nw_basin_filled, "it blooms on water only");
+            order.extend(ev.nw_basin_fills.then_some(("fills", tick)));
+            order.extend(ev.nw_basin_just_filled.then_some(("full", tick)));
+            order.extend(matches!(ev.bud_just_bloomed, Some((1, _))).then_some(("blooms", tick)));
+        }
+        assert_eq!(order.iter().map(|o| o.0).collect::<Vec<_>>(), ["fills", "full", "blooms"], "{order:?}");
+        assert!(order[2].1 < 60 * 4, "{order:?}");
         assert!(enc.is_sprite_unlocked(SpriteCondition::InsideNwBudBasin));
     }
 
@@ -2204,7 +2248,19 @@ mod tests {
         let ev_w = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         assert!(enc.west_waterwheel_active);
         assert!(ev_w.west_waterwheel_just_activated);
-        assert_ne!(enc.unlocked_platforms & (1 << 3), 0);
+        // First the water has to reach the wheel. Then the dock rises, and carries Hero up if he stands on it.
+        let (deck, low) = (works::dock_deck(), works::dock_top(0.0));
+        assert_eq!(enc.unlocked_platforms & (1 << 3), 0);
+        assert_eq!(enc.dynamic_floor(deck.x, deck.z, low), Some(low));
+        let (mut top, mut ticks) = (low, 0);
+        while enc.unlocked_platforms & (1 << 3) == 0 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            let now = enc.dynamic_floor(deck.x, deck.z, top).expect("it never slips away from under him");
+            assert!((0.0..0.05).contains(&(now - top)), "it rises smoothly, not by {} m at once", now - top);
+            (top, ticks) = (now, ticks + 1);
+            assert!(ticks < 60 * 5, "the dock never arrives");
+        }
+        assert_eq!(top, deck.top_y);
         assert!(enc.is_sprite_unlocked(SpriteCondition::WestWaterwheelLift));
 
         // 2. 24s Timed 8-Ring Dewdrop Dash (#5★)
@@ -2287,10 +2343,11 @@ mod tests {
         assert!(hero.extra_floor.is_some());
         enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Trembling);
-        for _ in 0..80 {
+        for _ in 0..110 {
             enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         }
         assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Dropped);
+        assert!(enc.fragile_pillars[0].top() < terrain(fp0.x, fp0.z), "the ground has closed over it");
         assert!(enc.dynamic_floor(fp0.x, fp0.z, fp0.top_y).is_none());
         // Step Hero off the dropped gap so the pillar respawns undisturbed back to Solid
         hero.extra_floor = None;
@@ -2393,6 +2450,18 @@ mod tests {
         story.encounters.burr_buds[0].z = SANCTUARY_POOL.1;
         story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         assert!(matches!(story.cutscene.map(|c| c.kind), Some(CutsceneKind::PuzzleFocus(1))));
+    }
+
+    #[test]
+    fn a_stranded_bud_goes_home_while_hero_sees_neither_place() {
+        let (home, goal) = ((0.0, 0.0), (0.0, -20.0));
+        // It lies 40 m from home; Hero stands beside it, at home, and half way.
+        for (hero, goes) in [(39.0, false), (1.0, false), (20.0, true)] {
+            let mut bud = Encounters::new().burr_buds[0];
+            (bud.x, bud.z, bud.settled) = (40.0, 0.0, true);
+            keep_bud_in_reach(&mut bud, home, goal, (hero, 0.0), 1. / 60.);
+            assert_eq!(bud.x.hypot(bud.z) < 1.0, goes, "Hero {hero} m from its home");
+        }
     }
 
     #[test]

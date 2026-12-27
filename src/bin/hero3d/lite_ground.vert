@@ -54,6 +54,6 @@ void main() {
     gl_Position = mvp * vec4(world, 1.0);
     metre = fineness(vertexNormal);
 #ifdef CUT
-    cut(world, world.y);
+    cut(world, world.y, true);
 #endif
 }

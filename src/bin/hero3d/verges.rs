@@ -5,7 +5,7 @@ use super::{
     valley_paths::{Verge, BOULDER_RUN},
     WorldSpec, BIOME_MIST_FOREST_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, SIGHT_RISE,
 };
-use crate::scene::Rng;
+use crate::{scene::Rng, scenery::{in_citadel_wall, STAGE_AT}};
 use std::f32::consts::TAU;
 use std::ops::Range;
 
@@ -29,23 +29,25 @@ pub enum VergeKind {
     Reeds,
     /// Crooked old tree, half bare.
     Tree,
+    /// `Rocks` above the snow line: one boulder in a drift.
+    Snowed,
 }
 use VergeKind::*;
 
-pub const KINDS: [VergeKind; 9] = [Rocks, Log, Stump, Ferns, Thicket, Ruin, Stones, Reeds, Tree];
+pub const KINDS: [VergeKind; 10] = [Rocks, Log, Stump, Ferns, Thicket, Ruin, Stones, Reeds, Tree, Snowed];
 
 impl VergeKind {
     /// Radius of the ground it takes up, its height, and the least height at which it is worth planting.
     fn sizes(self) -> (Range<f32>, Range<f32>, f32) {
         match self {
-            Rocks => (0.75..1.45, 0.60..1.25, 0.40),
+            Rocks | Snowed => (0.75..1.45, 0.60..1.25, 0.40),
             Log => (1.10..1.90, 0.36..0.60, 0.32),
             Stump => (0.55..0.80, 0.40..0.66, 0.34),
             Ferns => (0.60..1.00, 0.48..0.78, 0.36),
             Thicket => (0.80..1.35, 0.80..1.40, 0.58),
             Ruin => (1.15..1.90, 0.80..1.70, 0.50),
             Stones => (0.60..0.95, 0.90..1.55, 0.62),
-            Reeds => (0.50..0.90, 0.95..1.45, 0.70),
+            Reeds => (0.50..0.90, 1.25..1.90, 0.90),
             Tree => (1.00..1.25, 3.00..3.90, 2.90),
         }
     }
@@ -54,7 +56,7 @@ impl VergeKind {
     fn steepest(self) -> f32 {
         match self {
             Reeds => 1.40,
-            Rocks | Ferns => 1.15,
+            Rocks | Ferns | Snowed => 1.15,
             Thicket => 0.95,
             Tree => 0.70,
             Log | Stones => 0.55,
@@ -62,7 +64,8 @@ impl VergeKind {
         }
     }
 
-    /// How often it is chosen beside a lane that lies at height `y`. Reeds have their own places, see `shores`.
+    /// How often it is chosen beside a lane that lies at height `y`. Reeds have their own places, see `shores`, and
+    /// what is snowed in was chosen as something else.
     fn share(self, verge: Verge, y: f32) -> f32 {
         if y > BIOME_SNOW_START_Y - 6.0 {
             return if self == Rocks { 1.0 } else { 0.0 };
@@ -84,7 +87,7 @@ impl VergeKind {
             Ruin if old => 2.6,
             Ruin => 0.0,
             Stones => if old { 1.8 } else { 0.4 },
-            Reeds => 0.0,
+            Reeds | Snowed => 0.0,
             Tree => 1.6,
         }
     }
@@ -135,6 +138,7 @@ impl VergePiece {
         };
         let (reach, height) = (self.reach, self.height);
         match self.kind {
+            Snowed => vec![part(0.0, 0.0, reach * rng.range(0.52, 0.64), height)],
             Rocks => {
                 let big = reach * rng.range(0.52, 0.64);
                 let mut parts = vec![part(0.0, 0.0, big, height)];
@@ -148,17 +152,9 @@ impl VergePiece {
                 parts
             }
             Log => [0.0, -0.80, -0.40, 0.40, 0.80].map(|u| part(u * reach, 0.0, height * 0.52, height)).to_vec(),
-            Stump => vec![part(0.0, 0.0, reach * 0.48, height)],
-            Thicket => {
-                let mut parts = vec![part(0.0, 0.0, reach * 0.60, height)];
-                let turn = rng.range(0.0, TAU);
-                for k in 0..1 + (rng.next() * 2.0) as usize {
-                    let r = reach * rng.range(0.34, 0.48);
-                    let (s, c) = (turn + k as f32 * rng.range(1.7, 3.0)).sin_cos();
-                    parts.push(part(c * (reach - r), s * (reach - r), r, height * rng.range(0.50, 0.78)));
-                }
-                parts
-            }
+            Stump => vec![part(0.0, 0.0, reach * 0.60, height)],
+            // Three bushes in a row, the middle one the tallest
+            Thicket => [(0.0, 0.58, 1.0), (-0.52, 0.45, 0.92), (0.52, 0.45, 0.92)].map(|(u, r, h)| part(u * reach, 0.0, r * reach, h * height)).to_vec(),
             Ruin => {
                 let [corner, long, short] = self.arms();
                 let mut parts = Vec::new();
@@ -203,7 +199,7 @@ impl VergePiece {
 }
 
 /// Lets nothing grow over what Hero has to find, step on or roll: `(x, z, radius)`.
-fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
+pub fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
     let mut open = Vec::with_capacity(220);
     open.extend(ws.mushrooms.iter().map(|m| (m.x, m.z, 1.4)));
     open.extend(ws.sprites.iter().map(|s| (s.x, s.z, 1.2)));
@@ -223,6 +219,7 @@ fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
         (ws.west_wheel_debris_pos, 1.6),
         (ws.west_sluice_pos, 1.6),
         (ws.west_waterwheel_pos, 2.4),
+        (STAGE_AT, 2.3),
         (ws.nw_sluice_pos, 1.6),
         (ws.nw_cage_pos, 2.2),
         (ws.nw_dry_basin_pos, 2.6),
@@ -328,6 +325,12 @@ pub fn plant(ws: &WorldSpec) -> Vec<VergePiece> {
         }
     }
     shores(ws, &mut rng, &mut pieces, &open);
+    pieces.retain(|p| !in_citadel_wall(p.x, p.z, p.reach) && !(p.kind == Tree && open.iter().any(|spot| screens(ws, p, *spot))));
+    for piece in pieces.iter_mut().filter(|p| p.kind == Rocks) {
+        if ws.elevation(piece.x, piece.z) >= BIOME_SNOW_START_Y {
+            piece.kind = Snowed;
+        }
+    }
     pieces
 }
 
@@ -407,6 +410,15 @@ fn sow(ws: &WorldSpec, rng: &mut Rng, pieces: &[VergePiece], open: &[(f32, f32, 
     None
 }
 
+/// Whether a tree stands between the camera and the place `(x, z, radius)`.
+fn screens(ws: &WorldSpec, tree: &VergePiece, (x, z, r): (f32, f32, f32)) -> bool {
+    let (dx, dz) = (tree.x - x, tree.z - z);
+    let (ahead, aside) = (dx * CAMERA_SIDE.0 + dz * CAMERA_SIDE.1, (dx * CAMERA_SIDE.1 - dz * CAMERA_SIDE.0).abs());
+    // How high the line from there to the camera passes over the foot of the tree
+    let over = ws.elevation(x, z) + 0.7 + ahead * SIGHT_RISE - ws.elevation(tree.x, tree.z);
+    ahead > 0.0 && aside < 0.6 * r + tree.reach && (0.0..tree.height + 0.4).contains(&over)
+}
+
 /// Whether the ground is free, dry and even enough for `piece`.
 fn stands(ws: &WorldSpec, piece: &VergePiece, open: &[(f32, f32, f32)]) -> bool {
     let (x, z, reach) = (piece.x, piece.z, piece.reach);
@@ -438,7 +450,9 @@ fn stands(ws: &WorldSpec, piece: &VergePiece, open: &[(f32, f32, f32)]) -> bool 
 
 /// Whether the ground that hides its roots is ground the camera sees.
 fn takes_root(ws: &WorldSpec, piece: &VergePiece) -> bool {
-    ws.camera_sees_ground(piece.x, piece.z, piece.reach) && piece.parts().iter().all(|p| ws.camera_sees_ground(p.x, p.z, p.r + 0.1))
+    // A stump on a slope is cut level, so its uphill side lies deep.
+    let deep = if piece.kind == Stump { 0.45 } else { 0.25 };
+    ws.covers_roots(piece.x, piece.z, piece.reach, deep) && piece.parts().iter().all(|p| ws.covers_roots(p.x, p.z, p.r + 0.1, deep))
 }
 
 /// How much of a sight line's climb over a lane may be blocked: of Hero, a ball 0.72 m high, a third.
@@ -446,7 +460,7 @@ const COVER: f32 = 0.24;
 
 /// How far below a point at `(x, z)` the camera's sight line through it passes over the lanes behind, or
 /// rather how high that point may lie at most.
-fn sight_limit(ws: &WorldSpec, x: f32, z: f32, deep: f32, mut most: f32) -> f32 {
+pub fn sight_limit(ws: &WorldSpec, x: f32, z: f32, deep: f32, mut most: f32) -> f32 {
     for step in 1..=18 {
         let back = step as f32 * 0.5;
         let (lx, lz) = (x - CAMERA_SIDE.0 * back, z - CAMERA_SIDE.1 * back);
@@ -535,7 +549,7 @@ mod tests {
         let (count, foothill) = kinds(&|p| p.x > 34.0 && ws.elevation(p.x, p.z) < 50.0);
         assert!(count > 60 && foothill.len() >= 5, "foothill: {count} {foothill:?}");
         let (count, snow) = kinds(&|p| ws.elevation(p.x, p.z) > BIOME_SNOW_START_Y);
-        assert!(count > 5 && snow == [Rocks], "snow: {count} {snow:?}");
+        assert!(count > 5 && snow == [Snowed], "snow: {count} {snow:?}");
     }
 
     #[test]

@@ -65,6 +65,6 @@ void main() {
     gl_Position = mvp * vec4(p, 1.0);
     metre = fineness(vertexNormal);
 #ifdef CUT
-    cut(p, foot);
+    cut(p, foot, true);
 #endif
 }

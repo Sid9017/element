@@ -9,20 +9,21 @@
 use super::{
     assets,
     boulder::{lever_heading, BOULDER_FLAT, BOULDER_RADIUS},
-    encounters::kick_log_heading,
-    flat,
+    critters, flat,
     garden::Garden,
     glb,
     gpu::{flush, forget_depth, Frustum, Material, Mesh, Triangles},
-    jobs, pool, quality,
+    jobs, pool,
+    pose::Posed,
+    quality,
     scene::{rough_terrain, terrain, LANTERN_COUNT},
+    scenery,
     sim::{Hero, SCALE},
     story::Story,
     view::{drawn_back, set_clip_planes},
+    works,
     world_spec::{world_spec, HIGHEST_GROUND, MOUNTAIN_AXIS},
-    wpe::{
-        ch1_layout, PropKind, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, PROP_COUNT,
-    },
+    wpe::{ch1_layout, PropKind, PropPlacement, PROP_COUNT},
 };
 use raylib_sys::{self as rl, Camera3D, Matrix, Vector3 as V};
 use std::ffi::CStr;
@@ -314,7 +315,7 @@ in vec2 vertexTexCoord;
 in vec3 vertexNormal;
 uniform mat4 matModel;
 uniform vec4 uBaseCol; // rgb = tint, a = size of living water
-uniform vec4 uParams;  // x = 0 stone, 1 wood, 2 leaves, 3 living water
+uniform vec4 uParams;  // x = 0 stone, 1 wood, 2 leaves, 3 living water; y = 2: some triangles are broad
 #ifndef CUT
 uniform vec4 camPos;
 #endif
@@ -352,7 +353,7 @@ void main() {
     color = uBaseCol.rgb * light * gain;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 #ifdef CUT
-    cut(world, uVeilPass.z);
+    cut(world, uVeilPass.z, uParams.y < 1.5);
 #endif
 }
 "#;
@@ -485,6 +486,47 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
     PropAssetSpec { glb: "57_crown_pedestal.glb", rgba: "57_crown_pedestal_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "57_crown_pedestal_blossom.glb", rgba: "57_crown_pedestal_blossom_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "58_golden_sprite_crown.glb", rgba: "58_golden_sprite_crown_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "31_mossy_shell_beetle.glb", rgba: "31_mossy_shell_beetle_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "31_mossy_shell_beetle_head.glb", rgba: "31_mossy_shell_beetle_head_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "31_mossy_shell_beetle_legs_a.glb", rgba: "31_mossy_shell_beetle_legs_a_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "31_mossy_shell_beetle_legs_b.glb", rgba: "31_mossy_shell_beetle_legs_b_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "32_airy_spore_bouncer.glb", rgba: "32_airy_spore_bouncer_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "33_floaty_burr_bud.glb", rgba: "33_floaty_burr_bud_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "33_floaty_burr_bud_petal.glb", rgba: "33_floaty_burr_bud_petal_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "33_floaty_burr_bud_sepals.glb", rgba: "33_floaty_burr_bud_sepals_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "33_floaty_burr_bud_pollen.glb", rgba: "33_floaty_burr_bud_pollen_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "34_frost_bounce_mushroom.glb", rgba: "34_frost_bounce_mushroom_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "35_alpine_snow_pine.glb", rgba: "35_alpine_snow_pine_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "36_bramble_vine_barrier.glb", rgba: "36_bramble_vine_barrier_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "37_cracked_stone_cage.glb", rgba: "37_cracked_stone_cage_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "38_full_snow_summit_pine.glb", rgba: "38_full_snow_summit_pine_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "40_dry_stone_stair_flight.glb", rgba: "40_dry_stone_stair_flight_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "41_evergreen_alpine_pine.glb", rgba: "41_evergreen_alpine_pine_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "42_layered_cliff_buttress.glb", rgba: "42_layered_cliff_buttress_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "43_shortcut_mossy_log.glb", rgba: "43_shortcut_mossy_log_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "44_saddle_timber_bridge.glb", rgba: "44_saddle_timber_bridge_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "45_fragile_moss_pillar.glb", rgba: "45_fragile_moss_pillar_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "46_snowy_summit_stone_wall.glb", rgba: "46_snowy_summit_stone_wall_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "47_ice_slalom_pine_gate.glb", rgba: "47_ice_slalom_pine_gate_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "47_ice_slalom_pine_gate_icicles.glb", rgba: "47_ice_slalom_pine_gate_icicles_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "48_woven_root_skybridge.glb", rgba: "48_woven_root_skybridge_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "49_mossy_timber_dock.glb", rgba: "49_mossy_timber_dock_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "50_creek_cattail_reeds.glb", rgba: "50_creek_cattail_reeds_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "51_stone_sluice_gate.glb", rgba: "51_stone_sluice_gate_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "51_stone_sluice_gate_disc.glb", rgba: "51_stone_sluice_gate_disc_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "52_dewdrop_ring_blossom.glb", rgba: "52_dewdrop_ring_blossom_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "52_dewdrop_ring_blossom_drops.glb", rgba: "52_dewdrop_ring_blossom_drops_rgba.png", mat_class: 3.0, casts_shadow: true, writes_gbuf: false },
+    PropAssetSpec { glb: "53_silvergrass_plume_clump.glb", rgba: "53_silvergrass_plume_clump_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "54_ruin_curved_wall_segment.glb", rgba: "54_ruin_curved_wall_segment_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "55_dense_hedge_shrub_border.glb", rgba: "55_dense_hedge_shrub_border_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "56_pentatonic_chime_pad.glb", rgba: "56_pentatonic_chime_pad_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "59_hollow_root_citadel.glb", rgba: "59_hollow_root_citadel_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "60_waterwheel_twig_jam.glb", rgba: "60_waterwheel_twig_jam_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "61_ice_start_crystal.glb", rgba: "61_ice_start_crystal_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "62_chime_capstone.glb", rgba: "62_chime_capstone_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "63_trailside_stump.glb", rgba: "63_trailside_stump_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "65_snowdrift_boulder.glb", rgba: "65_snowdrift_boulder_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "27_wooden_waterwheel_mill_forks.glb", rgba: "27_wooden_waterwheel_mill_forks_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
 ];
 
 struct LoadedProp {
@@ -495,7 +537,12 @@ struct LoadedProp {
     mat_class: f32,
     casts_shadow: bool,
     writes_gbuf: bool,
+    /// Some of its triangles are not much smaller than the opening before Hero.
+    broad: bool,
 }
+
+/// Longest side, in metres, of triangles that count as small against the opening.
+const SMALL_SIDE: f32 = 0.6;
 
 impl LoadedProp {
     /// Made of living water, which lets shine through what lies behind it.
@@ -511,6 +558,8 @@ pub struct PropInstance {
     tint: [f32; 3],
     moss: f32,
     cull_radius: f32,
+    /// It may leave its place: its shadow must not be painted onto the ground for good.
+    loose: bool,
 }
 
 impl PropInstance {
@@ -526,6 +575,18 @@ impl PropInstance {
         let (x, y, z) = (V::new(m.m0, m.m1, m.m2), V::new(m.m4, m.m5, m.m6), V::new(m.m8, m.m9, m.m10));
         let grown = x.length().max(y.length()).max(z.length());
         (x * at.x + y * at.y + z * at.z + V::new(m.m12, m.m13, m.m14), radius * grown)
+    }
+}
+
+impl From<&PropPlacement> for PropInstance {
+    fn from(p: &PropPlacement) -> Self {
+        Self { kind: p.kind, pos: V::new(p.x, p.y, p.z), xform: p.matrix(), tint: p.tint, moss: p.moss, cull_radius: p.cull_radius, loose: false }
+    }
+}
+
+impl From<Posed> for PropInstance {
+    fn from(p: Posed) -> Self {
+        Self { kind: p.kind, pos: p.frame.at, xform: p.matrix(), tint: p.tint, moss: 0.0, cull_radius: p.cull, loose: p.kind.moves() }
     }
 }
 
@@ -619,6 +680,7 @@ fn load_tripo_assets() -> Option<Vec<LoadedProp>> {
     });
     let read: Vec<_> = read.into_iter().collect::<Option<_>>()?;
     let loaded = PROP_SPECS.iter().zip(read).map(|(spec, (shape, baked))| {
+        let broad = shape.longest_side() > SMALL_SIDE;
         let mesh = shape.upload();
         let (low, high) = mesh.bounds;
         let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
@@ -629,6 +691,7 @@ fn load_tripo_assets() -> Option<Vec<LoadedProp>> {
             mat_class: spec.mat_class,
             casts_shadow: spec.casts_shadow,
             writes_gbuf: spec.writes_gbuf,
+            broad,
         }
     });
     Some(loaded.collect())
@@ -665,26 +728,21 @@ fn build_ch1_instances() -> Vec<PropInstance> {
     ch1_layout()
         .placements
         .iter()
-        // The waterwheel turns and the Water Spirit Mother breathes: `populate_dynamic_instances` draws them.
-        .filter(|p| !matches!(p.kind, PropKind::Waterwheel | PropKind::MotherBody))
-        .map(|p| {
-            let pos = V::new(p.x, p.y, p.z);
-            let rot = V::new(p.rot[0], p.rot[1], p.rot[2]);
-            let scale = V::new(p.scale[0], p.scale[1], p.scale[2]);
-            PropInstance {
-                kind: p.kind,
-                pos,
-                xform: build_transform(pos, rot, scale),
-                tint: p.tint,
-                moss: p.moss,
-                cull_radius: p.cull_radius,
-            }
-        })
+        // The Water Spirit Mother breathes and the crystal lights up: they are in `populate_dynamic_instances`.
+        .filter(|p| !matches!(p.kind, PropKind::MotherBody | PropKind::IceCrystal))
+        .map(PropInstance::from)
         .collect()
 }
+
 fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: &Story) {
     out.clear();
     let enc = &story.encounters;
+    // The Water Spirit Mother, all droplets with their crowns, and the blossoms on the pedestals
+    out.extend(pool::parts(enc).map(PropInstance::from));
+    // Beetles, spores, buds and mushrooms, and all that Hero sets going
+    out.extend(critters::parts(enc).map(PropInstance::from));
+    out.extend(works::parts(enc).map(PropInstance::from));
+
     let mut push = |kind: PropKind, pos: V, rot_rad: V, scale: V, tint: [f32; 3], cull: f32| {
         out.push(PropInstance {
             kind,
@@ -693,33 +751,9 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
             tint,
             moss: 0.0,
             cull_radius: cull,
+            loose: kind.moves(),
         });
     };
-
-    // The Water Spirit Mother, all droplets with their crowns, and the blossoms on the pedestals
-    for p in pool::parts(enc) {
-        push(p.kind, p.at, p.turn, p.scale, p.tint, p.cull);
-    }
-
-    // Dynamic Bounce-Cap Mushrooms (golden-angle diverse yaw + subtle organic tilt & scale!)
-    for (i, sh) in enc.shrooms.iter().enumerate() {
-        let (sxz_m, sy_m) = sh.pad.scale_factors();
-        let var = 0.93 + (((i as f32 * 1.73).sin() * 0.5 + 0.5) * 0.14);
-        let sy = MUSHROOM_BASE_SCALE_Y * sy_m * var;
-        let sxz = MUSHROOM_BASE_SCALE_XZ * sxz_m * var;
-        let yaw = (i as f32 * 2.3999632 + 0.45).rem_euclid(std::f32::consts::TAU);
-        let pitch = (i as f32 * 2.1).sin() * 0.045;
-        let roll = (i as f32 * 1.7).cos() * 0.045;
-        let tint_col = if sh.frost { [0.52, 0.96, 1.38] } else { [1.0, 1.0, 1.0] };
-        push(
-            PropKind::Mushroom,
-            V::new(sh.x, sh.base_y - MUSHROOM_EMBED_M, sh.z),
-            V::new(pitch, yaw, roll),
-            V::new(sxz, sy, sxz),
-            tint_col,
-            2.4,
-        );
-    }
 
     // West Creek Ridable Vine Wooden Rafts (`05_vine_wooden_raft.glb`)
     for (i, raft) in enc.rafts.iter().enumerate() {
@@ -734,35 +768,9 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         );
     }
 
-    // West Gorge Seesaw Wedge (`26_seesaw_log_wedge.glb`) & Live Spinning Waterwheel Mill (`27_wooden_waterwheel_mill.glb`)
-    let ws = world_spec();
-    let (mx, mz) = ws.west_waterwheel_pos;
-    push(
-        PropKind::Waterwheel,
-        V::new(mx, terrain(mx, mz) - 0.12, mz),
-        V::new(enc.west_waterwheel_spin, 0.42, 0.0),
-        V::new(1.38, 1.38, 1.38),
-        [1.0, 1.0, 1.0],
-        4.5,
-    );
-
-    // Shortcut logs of the east mountain: each rests on its wedge at the edge until it is kicked over
-    for (i, &(x, _, z)) in ws.east_shortcut_logs.iter().enumerate() {
-        if !enc.east_log_kicked[i] {
-            let (hx, hz) = kick_log_heading(i);
-            push(
-                PropKind::SeesawLog,
-                V::new(x, terrain(x, z) - 0.08, z),
-                V::new(0.0, (-hz).atan2(hx), 0.0),
-                V::new(0.96, 0.96, 0.96),
-                [1.0, 1.0, 1.0],
-                3.0,
-            );
-        }
-    }
-
-    // The lever log lies with one end under the downhill foot of the boulder it holds.
-    let (wx, wz) = ws.west_wedge_pos;
+    // West Gorge Seesaw Wedge (`26_seesaw_log_wedge.glb`): the lever log lies with one end under the downhill foot of the
+    // boulder it holds.
+    let (wx, wz) = world_spec().west_wedge_pos;
     let (fx, fz) = lever_heading();
     let foot = V::new(wx, terrain(wx, wz) - 0.10, wz);
     out.push(PropInstance {
@@ -776,6 +784,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         tint: [1.0, 1.0, 1.0],
         moss: 0.0,
         cull_radius: 3.5,
+        loose: true,
     });
 
     // West Gorge Boulder (`12_rolling_counterweight_stone`): tumbles about its own centre along its heading
@@ -794,6 +803,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         tint: [1.0, 1.0, 1.0],
         moss: 0.0,
         cull_radius: 3.2,
+        loose: true,
     });
 }
 
@@ -804,6 +814,9 @@ const HERO_RADIUS: f32 = 0.81 * SCALE;
 pub struct Veil {
     /// The opening around Hero, `0..1`.
     pub strength: f32,
+    /// How far the ground and its grass open with it: only when it is the ground that hides him, `0..1`. A bank behind a
+    /// wall that hides him stays whole, or the wall would show its cut edge.
+    pub land: f32,
     /// Behind the east mountain it widens to the lane before and after Hero, `0..1`.
     pub wide: f32,
     /// Height of the ground Hero walks on; a hop does not move it.
@@ -823,9 +836,14 @@ impl Veil {
         self.strength > 0.004
     }
 
+    /// The same for the ground and its grass.
+    pub fn of_land(self) -> Self {
+        Self { strength: self.land, ..self }
+    }
+
     /// Eases towards `target` by the share `step`, and closes half as fast as it opens.
     pub fn follow(&mut self, target: Self, step: f32) {
-        for (now, target) in [(&mut self.strength, target.strength), (&mut self.wide, target.wide)] {
+        for (now, target) in [(&mut self.strength, target.strength), (&mut self.land, target.land), (&mut self.wide, target.wide)] {
             *now += (target - *now) * if target < *now { 1.0 - (1.0 - step).sqrt() } else { step };
             if *now < 0.002 && target == 0.0 {
                 *now = 0.0;
@@ -883,6 +901,7 @@ impl Veil {
         let pixel = 2.0 * (cam.fovy.to_radians() * 0.5).tan() * to_hero.dot(forward) / height as f32;
         Opening {
             open: self.is_open(),
+            land: self.of_land().is_open(),
             wide: self.wide > 0.0,
             ground: self.ground,
             hero: centre,
@@ -915,6 +934,8 @@ impl Veil {
 #[derive(Clone, Copy, Default)]
 pub struct Opening {
     open: bool,
+    /// Whether the ground opens as well.
+    land: bool,
     /// Behind the mountain it spans the whole picture.
     wide: bool,
     ground: f32,
@@ -930,6 +951,11 @@ pub struct Opening {
 }
 
 impl Opening {
+    /// The same for the ground and its grass.
+    pub fn of_land(self) -> Self {
+        Self { open: self.land, ..self }
+    }
+
     pub fn is_wide(&self) -> bool {
         self.open && self.wide
     }
@@ -1006,12 +1032,44 @@ impl Opening {
     }
 }
 
+/// Whether the way `ray` from `from` leads through the box of a model that stands at `m`: its middle and half sizes in
+/// the model's own metres.
+fn crosses(m: &Matrix, (middle, half): &([f32; 3], [f32; 3]), from: V, ray: V) -> bool {
+    let (x, y, z) = (V::new(m.m0, m.m1, m.m2), V::new(m.m4, m.m5, m.m6), V::new(m.m8, m.m9, m.m10));
+    let across = [y.cross(z), z.cross(x), x.cross(y)];
+    let size = x.dot(across[0]);
+    let start = from - V::new(m.m12, m.m13, m.m14);
+    let (mut enters, mut leaves) = (0.0_f32, 1.0_f32);
+    for i in 0..3 {
+        let (at, step) = (start.dot(across[i]) / size - middle[i], ray.dot(across[i]) / size);
+        let step = if step.abs() < 1e-6 { 1e-6 } else { step };
+        let (a, b) = ((-half[i] - at) / step, (half[i] - at) / step);
+        enters = enters.max(a.min(b));
+        leaves = leaves.min(a.max(b));
+    }
+    enters < leaves
+}
+
+impl PropInstance {
+    /// Whether it stands on the sight line `to_hero` from the camera to Hero, whose feet are that high.
+    pub fn hides_hero(&self, hero_feet: f32, cam_pos: V, to_hero: V) -> bool {
+        let m = &self.xform;
+        if let Some(screens) = scenery::screens(self.kind) {
+            return screens.iter().any(|screen| crosses(m, screen, cam_pos, to_hero));
+        }
+        let length = |x: f32, y: f32, z: f32| V::new(x, y, z).length();
+        let scale = V::new(length(m.m0, m.m1, m.m2), length(m.m4, m.m5, m.m6), length(m.m8, m.m9, m.m10));
+        prop_hides_hero(self.kind, self.pos, scale, self.cull_radius, hero_feet, cam_pos, to_hero)
+    }
+}
+
 /// Whether a prop at `pos` stands on the sight line `to_hero` from the camera.
-pub fn prop_hides_hero(kind: PropKind, pos: V, scale: V, cull_radius: f32, hero_feet: f32, cam_pos: V, to_hero: V) -> bool {
+fn prop_hides_hero(kind: PropKind, pos: V, scale: V, cull_radius: f32, hero_feet: f32, cam_pos: V, to_hero: V) -> bool {
     // Tree crowns are far wider than the ball used for the rest: `(height of the middle, radius, half height)`.
     let crown = match kind {
         PropKind::CanopyTree => Some((2.85, 2.55, 2.05)),
         PropKind::CliffTree => Some((1.70, 1.90, 1.75)),
+        PropKind::GreenPine | PropKind::DustedPine | PropKind::SnowPine => Some((2.40, 1.45, 2.30)),
         _ => None,
     };
     if let Some((middle, radius, half)) = crown {
@@ -1163,15 +1221,18 @@ impl GouachePipeline {
         }
     }
 
-    /// Computes texel-snapped directional shadow matrix, picks 2 nearest lit lanterns, and updates dynamic Tripo props.
-    pub fn prepare_frame(&mut self, focus: V, hero: &Hero, story: &Story) {
-        self.ensure_targets();
-        let sun = sun_dir();
-        self.light_vp = build_snapped_light_vp(focus, sun);
-
+    /// Puts every model that moves where it is just now: before anything asks what hides Hero.
+    pub fn place_moving(&mut self, hero: &Hero, story: &Story) {
         if self.props.is_some() {
             populate_dynamic_instances(&mut self.dynamic_instances, hero, story);
         }
+    }
+
+    /// Computes texel-snapped directional shadow matrix and picks 2 nearest lit lanterns.
+    pub fn prepare_frame(&mut self, focus: V, story: &Story) {
+        self.ensure_targets();
+        let sun = sun_dir();
+        self.light_vp = build_snapped_light_vp(focus, sun);
 
         let ws = world_spec();
         let mut best: [(f32, [f32; 4]); 2] = [(f32::INFINITY, [0.0; 4]), (f32::INFINITY, [0.0; 4])];
@@ -1225,7 +1286,7 @@ impl GouachePipeline {
             self.shadow.set_mat(c"lightVP", light_vp);
             others(&self.shadow, &sight);
             for (ins, asset) in self.props_near(middle, reach, sight) {
-                if asset.casts_shadow && !(stay && ins.kind.moves()) {
+                if asset.casts_shadow && !(stay && ins.loose) {
                     self.shadow.draw_at(&asset.mesh, ins.xform, 0);
                 }
             }
@@ -1242,7 +1303,7 @@ impl GouachePipeline {
         let hero_center = V::new(hero.x, hero_feet + 0.36, hero.z);
         if terrain_occludes_hero(hero_center, cam_pos) {
             let on_mountain = (hero.x - MOUNTAIN_AXIS.0).hypot(hero.z - MOUNTAIN_AXIS.1) < 125.0;
-            return Veil { strength: 1.0, wide: if on_mountain { 1.0 } else { 0.0 }, ground, ..Default::default() };
+            return Veil { strength: 1.0, land: 1.0, wide: if on_mountain { 1.0 } else { 0.0 }, ground, ..Default::default() };
         }
         let to_hero = hero_center - cam_pos;
         let hero_dist = to_hero.length();
@@ -1257,10 +1318,7 @@ impl GouachePipeline {
             if (ins.pos.x - middle.x).powi(2) + (ins.pos.z - middle.z).powi(2) > far * far {
                 return false;
             }
-            let m = &ins.xform;
-            let length = |x: f32, y: f32, z: f32| V::new(x, y, z).length();
-            let scale = V::new(length(m.m0, m.m1, m.m2), length(m.m4, m.m5, m.m6), length(m.m8, m.m9, m.m10));
-            prop_hides_hero(ins.kind, ins.pos, scale, ins.cull_radius, hero_feet, cam_pos, to_hero)
+            ins.hides_hero(hero_feet, cam_pos, to_hero)
         });
         Veil { strength: if hidden { 1.0 } else { 0.0 }, ground, ..Default::default() }
     }
@@ -1284,10 +1342,13 @@ impl GouachePipeline {
             rl::rlDisableColorBlend();
             let sight = Frustum::current();
             gbuf.set(c"uCamPos", [cam.position.x, cam.position.y, cam.position.z, drawn_back(&cam)]);
-            for (name, value) in veil.uniforms(hero, 1.0) {
+            for (name, value) in veil.of_land().uniforms(hero, 1.0) {
                 gbuf.set(name, value);
             }
             garden.draw_ground_for_gbuf(gbuf, &sight, focus);
+            for (name, value) in veil.uniforms(hero, 1.0) {
+                gbuf.set(name, value);
+            }
             garden.draw_props_with(gbuf, &sight, focus, SHADOW_EXTENT);
             for (ins, asset) in self.props_near((focus.x, focus.z), 44.0, sight) {
                 if asset.writes_gbuf {
@@ -1447,7 +1508,8 @@ impl GouachePipeline {
         let more = if asset.is_water() { asset.ball.1 } else { ins.moss };
         prop.set(c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], more]);
         let paint = asset.rgba_tex.map(|t| t.id);
-        prop.set(c"uParams", [asset.mat_class, paint.is_some() as u8 as f32, cam_target.x, cam_target.z]);
+        let painted = if asset.broad { 2.0 } else { 1.0 };
+        prop.set(c"uParams", [asset.mat_class, if paint.is_some() { painted } else { 0.0 }, cam_target.x, cam_target.z]);
         prop.draw_at(&asset.mesh, ins.xform, paint.unwrap_or_else(|| unsafe { rl::rlGetTextureIdDefault() }));
     }
 
@@ -1708,7 +1770,7 @@ mod tests {
                 continue;
             }
             for wide in [0.0, 1.0] {
-                let veil = Veil { strength: 1.0, wide, ground: hero.floor(), back: 0.0 };
+                let veil = Veil { strength: 1.0, land: 1.0, wide, ground: hero.floor(), back: 0.0 };
                 let opening = veil.opening(&hero, cam, 640, 480);
                 const STEP: f32 = 0.8;
                 let corner = |i: i32, j: i32| {

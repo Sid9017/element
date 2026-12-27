@@ -677,19 +677,19 @@ fn emit_burst(out: &mut VfxFrame, kind: BurstKind, at: V, u: f32, seed_base: f32
 }
 
 fn emit_collectible_aura(out: &mut VfxFrame, base: V, seed_base: f32, t: f32, with_mist: bool, fade: f32) {
-    // Scheme D: 3 restrained pulsing sunlit crystalline diamond glints dancing above the river stones
+    // Scheme D: 3 restrained pulsing sunlit crystalline diamond glints, as the camera sees it on either side of the sprite and
+    // over its head: none of them covers its face
     // (Paired alpha crisp star + soft additive radiance so morning-dew glints pop cleanly in daylight!)
+    let right = V::new(CAM_DIR_Z, 0.0, -CAM_DIR_X).normalize();
     for k in 0..3 {
         let fk = k as f32;
         let seed = seed_base + fk * 3.17;
         let phase = (t * 0.52 + fk * 0.33 + hash1(seed)).fract();
         let pulse = (0.25 + 0.75 * smooth(0.0, 0.24, phase) * (1.0 - smooth(0.58, 1.0, phase))) * fade;
-        let ang = fk * 2.1 + (t * 0.35 + seed).sin() * 0.45;
-        let rad = 0.16 + 0.22 * hash1(seed + 1.4);
-        let px = base.x + ang.cos() * rad;
-        let pz = base.z + ang.sin() * rad;
-        let py = base.y + 0.32 + 0.32 * hash1(seed + 2.8) + phase * 0.18;
-        let pos = V::new(px, py, pz);
+        let (aside, over) = [(0.50, 0.32), (-0.50, 0.32), (0.0, 0.95)][k];
+        let aside = aside + 0.07 * (t * 0.35 + seed).sin();
+        let over = over + 0.28 * hash1(seed + 2.8) * (1.0 - k as f32 * 0.5) + phase * 0.18;
+        let pos = base + right * aside + V::new(0.0, over, 0.0);
         out.push_billboard(VfxBillboard {
             pos,
             radius: 0.155 + 0.085 * pulse,
@@ -786,24 +786,15 @@ impl DynamicBatch {
         self.points.clear();
     }
 
-    fn push_quad(
-        &mut self,
-        p00: V,
-        p10: V,
-        p11: V,
-        p01: V,
-        uv00: [f32; 2],
-        uv10: [f32; 2],
-        uv11: [f32; 2],
-        uv01: [f32; 2],
-        param: V,
-        color: Color,
-    ) {
+    /// Its corners one after the other: where they are, where in the quad, their colours. `param` holds for all of it.
+    fn push_quad(&mut self, at: [V; 4], uv: [[f32; 2]; 4], param: V, color: [Color; 4]) {
         if self.points.len() + 4 > 4 * MAX_BATCH_QUADS {
             return;
         }
-        let corner = |p: V, uv: [f32; 2]| Corner([p.x, p.y, p.z], uv, [param.x, param.y, param.z], [color.r, color.g, color.b, color.a]);
-        self.points.extend([corner(p00, uv00), corner(p10, uv10), corner(p11, uv11), corner(p01, uv01)]);
+        self.points.extend((0..4).map(|k| {
+            let (p, c) = (at[k], color[k]);
+            Corner([p.x, p.y, p.z], uv[k], [param.x, param.y, param.z], [c.r, c.g, c.b, c.a])
+        }));
     }
 
     fn draw(&self, mat: &Material) {
@@ -815,11 +806,50 @@ impl DynamicBatch {
     }
 }
 
+/// For each point of a ribbon the way from there to its edge in the picture that `eye` sees, and how much of it shows, `0..1`.
+/// A bend must not be tighter than the ribbon is wide, or its inner edge folds over into a hard shard: there it narrows and
+/// thins out, and widens again little by little. So it does where it runs straight at the eye, which looks like the tightest
+/// of bends.
+fn lay_flat(points: &[(V, f32)], eye: V, sides: &mut Vec<(V, f32)>) {
+    let last = points.len() - 1;
+    let seen = |p: V, way: V| {
+        let out = (eye - p).normalize();
+        way - out * way.dot(out)
+    };
+    let step = |k: usize| seen(points[k].0, points[k + 1].0 - points[k].0);
+    sides.clear();
+    let mut before = V::zero();
+    for (i, &(p, half)) in points.iter().enumerate() {
+        let side = seen(p, points[(i + 1).min(last)].0 - points[i.saturating_sub(1)].0).cross((eye - p).normalize());
+        let side = side * (1.0 / side.length().max(1e-6));
+        before = if side.dot(before) < 0.0 { side * -1.0 } else { side };
+        // How much of its width there is room for
+        let share = if last < 2 {
+            1.0
+        } else {
+            // Its ends turn as fast as what lies beside them.
+            let bend = i.clamp(1, last - 1);
+            let (come, go) = (step(bend - 1), step(bend));
+            let turn = (come.dot(go) / (come.length() * go.length()).max(1e-9)).clamp(-1.0, 1.0).acos();
+            0.30 * (come.length() + go.length()) / (turn * half).max(1e-4)
+        };
+        sides.push((before * half, share.min(1.0)));
+    }
+    for (i, from) in (1..=last).map(|i| (i, i - 1)).chain((0..last).rev().map(|i| (i, i + 1))) {
+        sides[i].1 = sides[i].1.min(sides[from].1 + 0.5 * step(i.min(from)).length() / points[i].1.max(1e-4));
+    }
+    for side in sides {
+        *side = (side.0 * side.1, smooth(0.10, 0.60, side.1));
+    }
+}
+
 pub struct VfxRenderer {
     mat: Material,
     alpha_batch: DynamicBatch,
     add_batch: DynamicBatch,
     frame: VfxFrame,
+    /// Of the ribbon in hand, see `lay_flat`
+    sides: Vec<(V, f32)>,
 }
 
 impl VfxRenderer {
@@ -829,6 +859,7 @@ impl VfxRenderer {
             alpha_batch: DynamicBatch::new(),
             add_batch: DynamicBatch::new(),
             frame: VfxFrame::default(),
+            sides: Vec::new(),
         }
     }
 
@@ -856,24 +887,10 @@ impl VfxRenderer {
             }
             let rx = cam_right * b.radius;
             let ry = cam_up * b.radius;
-            let p00 = b.pos - rx - ry;
-            let p10 = b.pos + rx - ry;
-            let p11 = b.pos + rx + ry;
-            let p01 = b.pos - rx + ry;
             let param = V::new(b.kind, b.seed, b.rot);
             let batch = if b.additive { &mut self.add_batch } else { &mut self.alpha_batch };
-            batch.push_quad(
-                p00,
-                p10,
-                p11,
-                p01,
-                [-1.0, -1.0],
-                [1.0, -1.0],
-                [1.0, 1.0],
-                [-1.0, 1.0],
-                param,
-                b.color,
-            );
+            let corners = [b.pos - rx - ry, b.pos + rx - ry, b.pos + rx + ry, b.pos - rx + ry];
+            batch.push_quad(corners, [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]], param, [b.color; 4]);
         }
 
         // 2. Expand camera-facing smooth curling spirit-mist ribbons
@@ -884,43 +901,13 @@ impl VfxRenderer {
             let n = r.points.len();
             let param = V::new(VFX_KIND_MIST_RIBBON, r.seed, r.scroll_speed);
             let batch = if r.additive { &mut self.add_batch } else { &mut self.alpha_batch };
-            for i in 0..(n - 1) {
-                let (p0, w0) = r.points[i];
-                let (p1, w1) = r.points[i + 1];
-                let t0 = if i == 0 {
-                    p1 - p0
-                } else {
-                    p1 - r.points[i - 1].0
-                };
-                let t1 = if i + 2 < n {
-                    r.points[i + 2].0 - p0
-                } else {
-                    p1 - p0
-                };
-                let v0 = (cam_pos - p0).normalize();
-                let v1 = (cam_pos - p1).normalize();
-                let side0 = {
-                    let s = t0.cross(v0);
-                    if s.length() > 1e-4 { s.normalize() } else { cam_right }
-                };
-                let side1 = {
-                    let s = t1.cross(v1);
-                    if s.length() > 1e-4 { s.normalize() } else { cam_right }
-                };
-                let u0 = i as f32 / (n - 1) as f32;
-                let u1 = (i + 1) as f32 / (n - 1) as f32;
-                batch.push_quad(
-                    p0 - side0 * w0,
-                    p0 + side0 * w0,
-                    p1 + side1 * w1,
-                    p1 - side1 * w1,
-                    [u0, 0.0],
-                    [u0, 1.0],
-                    [u1, 1.0],
-                    [u1, 0.0],
-                    param,
-                    r.color,
-                );
+            lay_flat(&r.points, cam_pos, &mut self.sides);
+            for i in 1..n {
+                let [from, to] = [i - 1, i].map(|k| {
+                    let ((p, _), (side, shows)) = (r.points[k], self.sides[k]);
+                    (p - side, p + side, k as f32 / (n - 1) as f32, Color { a: (r.color.a as f32 * shows) as u8, ..r.color })
+                });
+                batch.push_quad([from.0, from.1, to.1, to.0], [[from.2, 0.0], [from.2, 1.0], [to.2, 1.0], [to.2, 0.0]], param, [from.3, from.3, to.3, to.3]);
             }
         }
 
@@ -992,5 +979,33 @@ mod tests {
         assert!(frame.billboards.iter().filter(|b| b.kind == VFX_KIND_POLLEN).count() >= 15);
         assert!(frame.ribbons.len() >= 3);
         assert!(frame.billboards.len() < 1200 && frame.ribbons.len() < 96);
+    }
+
+    /// Seen from where the camera is, no piece of a sprite's mist is folded over where it shows: its two triangles face the
+    /// same way.
+    #[test]
+    fn no_mist_folds_into_a_shard() {
+        let away = V::new(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
+        let right = V::new(CAM_DIR_Z, 0.0, -CAM_DIR_X).normalize();
+        let up = away.cross(right);
+        let (mut frame, mut sides, mut broad) = (VfxFrame::default(), Vec::new(), 0);
+        for k in 0..600 {
+            let t = k as f32 * 0.37;
+            frame.clear();
+            emit_collectible_aura(&mut frame, V::zero(), (k % 9) as f32 * 5.7 + 1.0, t, true, 1.0);
+            for ribbon in &frame.ribbons {
+                lay_flat(&ribbon.points, away * 18.0, &mut sides);
+                let edges = |i: usize| [-1.0, 1.0].map(|s| ribbon.points[i].0 + sides[i].0 * s).map(|p| (p.dot(right), p.dot(up)));
+                let area = |(ax, ay): (f32, f32), (bx, by): (f32, f32), (cx, cy): (f32, f32)| ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * 0.5;
+                for i in 1..sides.len() {
+                    let ([a, b], [d, c]) = (edges(i - 1), edges(i));
+                    let (one, other) = (area(a, b, c), area(a, c, d));
+                    let shows = sides[i - 1].1.max(sides[i].1);
+                    assert!(one * other > 0.0 || one.abs().min(other.abs()) * shows < 2e-4, "at {t:.2} s it is folded {i} points up: {one:.4} and {other:.4} m², {shows:.2} of it show");
+                    broad += (sides[i].1 > 0.9) as u32;
+                }
+            }
+        }
+        assert!(broad > 6_000, "hardly any mist is left: {broad} pieces of 12,000");
     }
 }

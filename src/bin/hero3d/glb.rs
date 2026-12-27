@@ -149,6 +149,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wpe;
 
     /// A GLB with one triangle that hangs on `node`.
     fn triangle(node: &str) -> Vec<u8> {
@@ -204,14 +205,15 @@ mod tests {
     #[test]
     fn every_prop_of_the_game_can_be_read() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/scene/props");
-        let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
-        let shapes: Vec<_> = files.filter(|path| path.extension().is_some_and(|e| e == "glb")).collect();
-        assert_eq!(shapes.len(), super::super::wpe::PROP_COUNT);
-        for path in shapes {
-            let shape = read(&std::fs::read(&path).unwrap()).unwrap_or_else(|| panic!("{}", path.display()));
-            // Props stand on the ground at their origin, see `import_prop.py`.
-            let (low, high) = shape.bounds();
-            assert!(low[1].abs() < 0.02 && high[1] < 6.0 && shape.len() > 500, "{}: {low:?} {high:?}", path.display());
+        let files = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path());
+        assert_eq!(files.filter(|path| path.extension().is_some_and(|e| e == "glb")).count(), wpe::PROP_COUNT);
+        for spec in &wpe::PROP_PHYSICS {
+            let shape = read(&std::fs::read(folder.join(spec.glb)).unwrap()).unwrap_or_else(|| panic!("{}", spec.glb));
+            // Props stand on the ground at their origin, see `import_prop.py`; what the program poses may hang elsewhere.
+            // The hollow tree is a building, its foot a few roots.
+            let (tall, off) = if spec.kind == wpe::PropKind::RootCitadel { (15.0, 0.05) } else { (6.0, 0.02) };
+            let ((low, high), posed) = (shape.bounds(), matches!(spec.grounding, wpe::GroundingRule::DynamicSimulated));
+            assert!((posed || low[1].abs() < off) && high[1] < tall && shape.len() > 150, "{}: {low:?} {high:?}, {} points", spec.glb, shape.len());
         }
     }
 }

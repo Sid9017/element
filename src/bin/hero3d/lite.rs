@@ -311,7 +311,18 @@ impl Garden {
     }
 
     /// The whole valley in the picture, but for what hides Hero. He is at `player`: x, z, how high above the ground.
-    pub(super) fn draw_lite(&self, lite: &Lite, uniforms: &[(&'static CStr, [f32; 4])], focus: V, player: [f32; 3], opening: &Opening) {
+    /// `uniforms` are those of the ground, `standing` differ for what stands on it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_lite(
+        &self,
+        lite: &Lite,
+        uniforms: &[(&'static CStr, [f32; 4])],
+        standing: &[(&'static CStr, [f32; 4])],
+        focus: V,
+        player: [f32; 3],
+        opening: &Opening,
+        works: &Works,
+    ) {
         let t = &self.textures;
         let paints = [
             (c"uPainting", 0),
@@ -330,31 +341,32 @@ impl Garden {
             uniforms.iter().for_each(|&(name, value)| material.set(name, value));
         };
         // What the opening may cut comes first: it stands before all the rest and hides most of it.
-        let paint = |pair: &[Material; 2], meshes: &[&Mesh], prepare: &dyn Fn(&Material, &Mesh)| {
+        let land = opening.of_land();
+        let paint = |pair: &[Material; 2], meshes: &[&Mesh], opening: &Opening, own: &[(&'static CStr, [f32; 4])]| {
             for cut in [true, false] {
                 let mut meshes = meshes.iter().filter(|mesh| opening.touches(mesh.bounds.0, mesh.bounds.1) == cut).peekable();
                 let material = &pair[cut as usize];
                 if meshes.peek().is_some() {
                     ready(material);
+                    own.iter().for_each(|&(name, value)| material.set(name, value));
                 }
-                for mesh in meshes {
-                    prepare(material, mesh);
-                    material.draw(mesh);
-                }
+                meshes.for_each(|mesh| material.draw(mesh));
             }
         };
         let sight = Frustum::current();
-        let standing: Vec<&Mesh> = self.props.iter().chain(self.verges_near(focus, VERGE_VIEW)).filter(|mesh| sight.sees(mesh, WAVES)).collect();
-        paint(&lite.props, &standing, &|_, _| ());
+        let props: Vec<&Mesh> = self.props.iter().chain(self.verges_near(focus, VERGE_VIEW)).filter(|mesh| sight.sees(mesh, WAVES)).collect();
+        paint(&lite.props, &props, opening, standing);
 
         let mut chunks: Vec<_> = self.chunks_near(focus, GROUND_VIEW).filter(|chunk| sight.sees(&chunk.ground, 0.0)).collect();
         let depth = |chunk: &TerrainChunk| chunk.ground.bounds.1[2] + chunk.ground.bounds.1[0] * 0.33;
         // Nearest first, and the creeks before their beds: what is hidden is never painted.
         chunks.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
         let waters: Vec<&Mesh> = chunks.iter().filter_map(|chunk| chunk.water.as_ref()).filter(|water| sight.sees(water, WAVES)).collect();
-        if !waters.is_empty() {
+        let brook: Vec<_> = self.brook.in_sight(works).collect();
+        if !(waters.is_empty() && brook.is_empty()) {
             ready(&lite.water);
             waters.iter().for_each(|water| lite.water.draw(water));
+            brook.into_iter().for_each(|(mesh, at)| lite.water.draw_at(mesh, at, 0));
         }
         only_upper_sides(true);
         // The opening touches a chunk or two, but few of their cells. To cut costs the chip more than all else about the
@@ -366,9 +378,9 @@ impl Garden {
             let (kind, (low, high)) = (Kind::of(chunk.ground.bounds, player), chunk.ground.bounds);
             let mut add = |kind: Kind, some: Option<Range<usize>>| painted.push((kind, &chunk.ground, painting.id, some));
             match &chunk.sheet {
-                Some(sheet) if opening.touches(low, high) => {
+                Some(sheet) if land.touches(low, high) => {
                     let (first, second) = (cut.len(), rest.len());
-                    sheet.pick(|at| opening.marks(at), Opening::cuts, &mut cut, &mut rest);
+                    sheet.pick(|at| land.marks(at), Opening::cuts, &mut cut, &mut rest);
                     add(Kind::Cut, Some(first..cut.len()));
                     add(kind, Some(second..rest.len()));
                 }
@@ -399,7 +411,7 @@ impl Garden {
         // The horizon runs on below the chunks. Where a chunk has chunks all around it nobody can look under it,
         // except through the wide opening: there the tile would only stand before the slope Hero walks on.
         let buried = |tile: &Mesh| {
-            if !opening.is_wide() {
+            if !land.is_wide() {
                 return false;
             }
             let (low, _) = tile.bounds;
@@ -409,7 +421,7 @@ impl Garden {
         };
         let horizon = self.far_horizon.iter().filter(|tile| sight.sees(tile, 0.0) && !buried(tile));
         let far: Vec<&Mesh> = unpainted.chain(horizon).collect();
-        paint(&lite.far, &far, &|_, _| ());
+        paint(&lite.far, &far, &land, &[]);
         only_upper_sides(false);
     }
 }
