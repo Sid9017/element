@@ -118,8 +118,8 @@ pub const PATHS: &[PathSpec] = &[
     path(WestCreekBank, 1.75, Main, Wild, &[(-7.8, 4.8, 0.25), (-13.0, 7.2, 0.24), (-17.4, 12.4, 0.20), (-24.4, 13.6, 0.16), (-29.0, 9.6, 0.14), (-35.6, 11.0, 0.08), (-41.4, 15.4, -0.05), (-45.6, 16.8, -0.30)]),
     path(WestCreekBank, 1.45, Loop, Wild, &[(-17.4, 12.4, 0.20), (-19.6, 19.4, 0.22), (-26.8, 22.4, 0.20), (-34.2, 21.0, 0.10), (-41.4, 15.4, -0.05)]),
 
-    // Stepping-stone ford to the reed island (#2)
-    path(WestCreekBank, 1.5, Main, Wild, &[(-64.6, 25.6, -0.45), (-63.2, 32.0, 0.35), (-65.8, 38.2, 0.45), (-65.4, 43.6, 0.60), (-69.4, 44.8, 0.65)]),
+    // Stepping-stone ford from the Mid-Creek Transfer Reef to the South Reed Island (#2)
+    path(WestCreekBank, 1.5, Main, Wild, &[(-64.6, 25.6, -0.18), (-63.2, 32.0, 0.35), (-65.8, 38.2, 0.45), (-65.4, 43.6, 0.60), (-69.4, 44.8, 0.65)]),
 
     // ---------------------------------------------------------------------
     // West canyon: creek landing -> wheel basin fork -> root citadel spiral

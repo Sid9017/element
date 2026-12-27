@@ -178,19 +178,8 @@ fn mother(enc: &Encounters) -> [Posed; 3] {
 
 /// How far a droplet has come up: out of the pool, or out of the grass it crouches in. `None` while it is out of sight.
 fn risen(enc: &Encounters, i: usize) -> Option<f32> {
-    let s = &enc.sprites[i];
-    if s.rescued {
-        Some(s.up()).filter(|&up| up > 0.0)
-    } else if let Some(bud) = enc.bud_of(i) {
-        // It leaps out between the petals.
-        Some(smooth(0.5, 1.0, enc.bud_moods[bud].open)).filter(|&up| up > 0.0)
-    } else if i == 8 && !enc.nw_music_completed {
-        None
-    } else if i == 6 && !enc.nw_wisp.is_caught() {
-        Some(enc.nw_wisp.up)
-    } else {
-        Some(1.0)
-    }
+    let up = enc.sprite_reveal(i);
+    (up > 0.0).then_some(up)
 }
 
 /// How wide and how tall a droplet is just now.

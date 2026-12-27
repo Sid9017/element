@@ -28,6 +28,7 @@ pub const VFX_KIND_GOLD_LEAF: f32 = 1.0;
 pub const VFX_KIND_GLINT: f32 = 2.0;
 pub const VFX_KIND_POLLEN: f32 = 3.0;
 pub const VFX_KIND_MIST_RIBBON: f32 = 4.0;
+pub const VFX_KIND_MOTE: f32 = 5.0;
 
 /// Maximum vertices per dynamic GPU batch (2 batches: alpha-blended + additive).
 const MAX_BATCH_QUADS: usize = 2_000;
@@ -397,9 +398,14 @@ pub fn emit_ch1_vfx(
         if sp.rescued || !in_range(sp.x, sp.z) {
             continue;
         }
-        // The hide-and-seek wisp only sparkles while it peeks out, so every giggle shows where it is.
-        let wisp = &story.encounters.nw_wisp;
-        let fade = if i == 6 && !wisp.is_caught() { 0.92 * wisp.up } else { 0.92 };
+        // Hidden timed-trial droplets (#5★, #13) stay completely hidden until earned; the wisp sparkles only when peeking.
+        let vis_factor = match sp.condition {
+            crate::world_spec::SpriteCondition::WestTimedRings => story.encounters.west_rings_reveal,
+            crate::world_spec::SpriteCondition::EastIceSlalom => story.encounters.east_slalom_reveal,
+            crate::world_spec::SpriteCondition::NwChaseSpirit if !story.encounters.nw_wisp.is_caught() => story.encounters.nw_wisp.up,
+            _ => 1.0,
+        };
+        let fade = 0.92 * vis_factor;
         if fade > 0.03 {
             // The last music sprite waits under its cover stone: the glints play on the stone.
             let cover = if i == 8 { MUSIC_SPRITE_DEPTH * (1.0 - story.encounters.nw_music_sink) } else { 0.0 };
@@ -613,6 +619,95 @@ pub fn emit_ch1_vfx(
                 kind: VFX_KIND_POLLEN,
                 seed,
                 rot: 0.0,
+                additive: true,
+            });
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Collectible Roadside Spirit Light Motes ("游萤灵露") + R1 Sprint Wisps
+    // -------------------------------------------------------------------------
+    let mote_cull = VFX_CULL_DIST + 6.0;
+    for m in &story.motes.motes {
+        let (is_mag, mag_start) = match m.state {
+            crate::motes::MoteState::Collected => continue,
+            crate::motes::MoteState::Idle => (false, m.pos),
+            crate::motes::MoteState::Magnet { start, .. } => (true, start),
+        };
+        let d = (m.pos[0] - focus.x).hypot(m.pos[2] - focus.z);
+        if d > mote_cull {
+            continue;
+        }
+        let fade = 1.0 - smooth(mote_cull - 5.0, mote_cull, d);
+        let (alpha_col, add_col) = match m.tint {
+            crate::motes::MoteTint::AquaGold => (
+                Color::new(72, 232, 198, (242.0 * fade) as u8),
+                Color::new(255, 224, 118, (185.0 * fade) as u8),
+            ),
+            crate::motes::MoteTint::AmberGold => (
+                Color::new(255, 192, 74, (242.0 * fade) as u8),
+                Color::new(255, 236, 152, (185.0 * fade) as u8),
+            ),
+            crate::motes::MoteTint::IceStar => (
+                Color::new(88, 206, 255, (242.0 * fade) as u8),
+                Color::new(196, 240, 255, (190.0 * fade) as u8),
+            ),
+        };
+        let pulse = 1.0 + 0.14 * (t * 2.9 + m.seed).sin();
+        let rad = (if is_mag { 0.34 } else { 0.28 }) * pulse;
+        let p = V::new(m.pos[0], m.pos[1], m.pos[2]);
+        out.push_billboard(VfxBillboard {
+            pos: p,
+            radius: rad,
+            color: alpha_col,
+            kind: VFX_KIND_MOTE,
+            seed: m.seed,
+            rot: t * 0.55 + m.seed,
+            additive: false,
+        });
+        out.push_billboard(VfxBillboard {
+            pos: p,
+            radius: rad * 1.42,
+            color: add_col,
+            kind: VFX_KIND_MOTE,
+            seed: m.seed,
+            rot: -t * 0.42 + m.seed,
+            additive: true,
+        });
+        if is_mag {
+            let s0 = V::new(mag_start[0], mag_start[1], mag_start[2]);
+            let mid = (s0 + p) * 0.5 + V::new(0.0, 0.22, 0.0);
+            out.push_ribbon(VfxRibbon {
+                points: vec![(s0, 0.03), (mid, 0.085), (p, 0.045)],
+                color: Color::new(255, 242, 186, (195.0 * fade) as u8),
+                seed: m.seed,
+                scroll_speed: 1.4,
+                additive: true,
+            });
+        }
+    }
+
+    // Subtle luminous ink-gold breeze flecks trailing behind Hero while sprinting with R1
+    if hero.sprinting {
+        let speed = hero.vx.hypot(hero.vz).max(0.1);
+        let bx = -hero.vx / speed;
+        let bz = -hero.vz / speed;
+        let h_base = V::new(hero.x, hero.floor() + hero.height + 0.30, hero.z);
+        for k in 0..5 {
+            let fk = k as f32;
+            let u = (t * 2.8 + fk * 0.21).fract();
+            let side = ((fk * 2.7 + t * 5.0).sin()) * 0.28;
+            let px = h_base.x + bx * (0.28 + u * 1.35) - bz * side;
+            let pz = h_base.z + bz * (0.28 + u * 1.35) + bx * side;
+            let py = h_base.y + u * 0.32 + (u * PI).sin() * 0.14;
+            let a = (smooth(0.0, 0.15, u) * (1.0 - smooth(0.55, 1.0, u)) * 205.0) as u8;
+            out.push_billboard(VfxBillboard {
+                pos: V::new(px, py, pz),
+                radius: 0.065 + 0.03 * (1.0 - u),
+                color: Color::new(178, 248, 224, a),
+                kind: VFX_KIND_MOTE,
+                seed: fk * 4.1,
+                rot: t * 2.2 + fk,
                 additive: true,
             });
         }

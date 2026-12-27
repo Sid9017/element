@@ -25,6 +25,9 @@ void main() {
     } else if (kind < 2.5) {
         vUv = mat2(cos(aux), sin(aux), -sin(aux), cos(aux)) * vUv;
         beat = (kind < 1.5) ? sin(t * 2.7 + seed * 13.7) : 0.62 + 0.38 * sin(t * 3.6 + seed * 19.3);
+    } else if (kind > 4.5) {
+        vUv = mat2(cos(aux), sin(aux), -sin(aux), cos(aux)) * vUv;
+        beat = 0.78 + 0.22 * sin(t * 3.2 + seed * 7.3);
     } else if (kind > 3.5) {
         beat = t * aux;
     }

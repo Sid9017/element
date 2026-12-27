@@ -2,6 +2,7 @@
 mod actor;
 mod assets;
 mod atlas;
+mod autoplay;
 mod beat;
 mod boulder;
 mod brook;
@@ -26,6 +27,7 @@ mod jobs;
 mod meadow;
 mod mist;
 mod morph;
+mod motes;
 mod pace;
 #[cfg(target_os = "emscripten")]
 mod page;
@@ -298,6 +300,36 @@ fn main() {
         "--tour" => Some(tour as fn(usize) -> ActionInput),
         _ => None,
     });
+    let autoplay_flag = std::env::args().any(|arg| arg == "--autoplay");
+    let start_from: Option<String> = {
+        let mut args = std::env::args().skip(1);
+        let mut found = None;
+        while let Some(arg) = args.next() {
+            if arg == "--start-from" {
+                found = args.next();
+            } else if let Some(v) = arg.strip_prefix("--start-from=") {
+                found = Some(v.to_string());
+            }
+        }
+        found
+    };
+    let autoplay_speed: usize = {
+        let mut args = std::env::args().skip(1);
+        let mut s = 1usize;
+        while let Some(arg) = args.next() {
+            if arg == "--speed" {
+                if let Some(v) = args.next().and_then(|v| v.parse::<usize>().ok()) {
+                    s = v.clamp(1, 6);
+                }
+            } else if let Some(v) = arg.strip_prefix("--speed=").and_then(|v| v.parse::<usize>().ok()) {
+                s = v.clamp(1, 6);
+            }
+        }
+        s
+    };
+    let mut autoplay = autoplay_flag.then(autoplay::Autoplay::new);
+    let mut autoplay_paused = false;
+    let mut autoplay_idle = 0.0_f32;
     let kms = cfg!(feature = "gizlet-os");
     let mut flags = F::FLAG_VSYNC_HINT as u32;
     if !kms && !cfg!(target_os = "emscripten") {
@@ -356,13 +388,19 @@ fn main() {
             hero.hud_brush_span = 5.0;
         }
         let mut env = Environment::new();
-        let mut save_data = Save::load();
+        let mut save_data = if autoplay_flag { Save::default() } else { Save::load() };
         let mut story = Story::new();
-        if capture.is_none() {
+        if capture.is_none() && !autoplay_flag {
             story.restore_from_save(&save_data, Some(&mut hero));
         }
         if all_forms {
             story.skip_opening(&hero);
+        }
+        if let Some(stage_seed) = start_from.as_deref() {
+            autoplay::seed_start_from(stage_seed, &mut hero, &mut story);
+            if let Some(ap) = autoplay.as_mut() {
+                ap.sync_stage(&hero, &story);
+            }
         }
 
         let mut sounds = score.map(|score| sound::Sounds::new(score.take(), bgm_path.as_deref()));
@@ -400,9 +438,10 @@ fn main() {
                     }
                     "west_rings" => {
                         let (rx, ry, rz) = ws.west_ring_start;
-                        hero.teleport_to_xyz(rx - 1.2, ry + 0.4, rz - 1.0);
+                        hero.teleport_to_xyz(rx + 0.4, ry + 0.4, rz - 1.2);
                         story.encounters.west_rings_active = true;
-                        story.encounters.west_rings_timer = 22.0;
+                        story.encounters.west_rings_timer = encounters::WEST_RINGS_DURATION - 1.5;
+                        story.encounters.hud_trial_alpha = 1.0;
                         story.encounters.water_mother_awakened = true;
                         for i in 0..world_spec::SPRITE_TOTAL {
                             story.encounters.sprites[i].rescued = true;
@@ -689,45 +728,72 @@ fn main() {
                 let dt = took.clamp(0., 0.05);
                 controls.poll(dt, unsafe { rl::GetTime() });
                 let input = controls.sample_action();
-                let any_move = input.move_x != 0. || input.move_y != 0. || input.jump_pressed;
-                if tick >= 1110
-                    || any_move
+                let user_active = input.move_x != 0.
+                    || input.move_y != 0.
+                    || input.jump_pressed
+                    || input.sprint_held
                     || input.mold_pressed
                     || input.fuse_pressed
                     || input.cycle_shape_pressed
                     || input.pause_pressed
-                    || input.restart_pressed
-                {
+                    || input.restart_pressed;
+                if tick >= 1110 || user_active {
                     replay = None;
+                }
+                if user_active {
+                    autoplay_idle = 0.0;
+                    if autoplay.is_some() && !autoplay_paused {
+                        println!("[autoplay] player took control (idle 4s to resume autopilot)");
+                        autoplay_paused = true;
+                    }
+                } else if autoplay.is_some() && autoplay_paused && !hero.paused && !story.fast_travel_open {
+                    autoplay_idle += dt;
+                    if autoplay_idle >= 4.0 {
+                        autoplay_paused = false;
+                        autoplay_idle = 0.0;
+                        if let Some(ap) = autoplay.as_mut() {
+                            ap.sync_stage(&hero, &story);
+                        }
+                    }
                 }
                 if input.restart_pressed {
                     story.return_to_checkpoint();
                 }
-                let raw = replay.map_or(input, |f| f(tick));
-                let dt = if replay.is_some() { 1. / 60. } else { dt };
-
-                let action = left_for_hero(dt, raw, &mut hero, &mut story, &mut |effect| {
-                    if let Some(sound) = &sounds {
-                        sound.play(effect);
-                    }
-                });
-                go_on(dt, &mut hero, &mut env, &story, action, |effect| {
-                    if let Some(sound) = &sounds {
-                        sound.play(effect);
-                    }
-                });
-                story.step(
-                    dt,
-                    &mut hero,
-                    &mut env,
-                    any_move,
-                    Some(&mut save_data),
-                    &mut |effect| {
+                let ap_active = autoplay.is_some() && !autoplay_paused;
+                let substeps = if ap_active { autoplay_speed } else { 1 };
+                let step_dt = if replay.is_some() || ap_active { 1. / 60. } else { dt };
+                for _ in 0..substeps {
+                    let raw = if ap_active {
+                        autoplay.as_mut().unwrap().next_input(&hero, &story, step_dt)
+                    } else {
+                        replay.map_or(input, |f| f(tick))
+                    };
+                    let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed;
+                    let action = left_for_hero(step_dt, raw, &mut hero, &mut story, &mut |effect| {
                         if let Some(sound) = &sounds {
                             sound.play(effect);
                         }
-                    },
-                );
+                    });
+                    go_on(step_dt, &mut hero, &mut env, &story, action, |effect| {
+                        if let Some(sound) = &sounds {
+                            sound.play(effect);
+                        }
+                    });
+                    let save_slot = (!autoplay_flag).then_some(&mut save_data);
+                    story.step(
+                        step_dt,
+                        &mut hero,
+                        &mut env,
+                        any_move,
+                        save_slot,
+                        &mut |effect| {
+                            if let Some(sound) = &sounds {
+                                sound.play(effect);
+                            }
+                        },
+                    );
+                }
+                let dt = step_dt;
                 if let Some(sound) = &mut sounds {
                     sound.update_ambience(!hero.paused, story.ambient_level, dt);
                     if env.take_breeze_started() {
@@ -767,9 +833,11 @@ fn main() {
                 depot::Keeper::next_picture();
                 tick += 1;
             }
-            // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
-            story.write_to_save(&hero, &mut save_data);
-            save_data.store();
+            // Persist final modified world state (including resting buds, puzzles, motes, and hero pos) cleanly on exit!
+            if !autoplay_flag {
+                story.write_to_save(&hero, &mut save_data);
+                save_data.store();
+            }
         }
     }
     unsafe {
@@ -784,6 +852,8 @@ fn main() {
 mod model_tests;
 #[cfg(test)]
 mod play_tests;
+#[cfg(test)]
+mod ch1_audit_tests;
 
 #[cfg(test)]
 mod camera_tests {

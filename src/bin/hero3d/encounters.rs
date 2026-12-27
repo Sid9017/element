@@ -21,7 +21,7 @@
 //! - Full WPE persistence (`write_to_save` / `restore_from_save`).
 use super::{
     boulder::{lever_posts, BoulderPhase, ChuteBoulder, BOULDER_FLAT, BOULDER_RADIUS, LEVER_HEIGHT},
-    critters::{self, BudMood, SHELL_RADIUS},
+    critters::{self, BudMood, SHELL_RADIUS, SHELL_TOP},
     flat,
     garden::{rgb, tint},
     physics::Environment,
@@ -49,11 +49,30 @@ use std::f32::consts::{PI, TAU};
 const SHELL_DRAG: f32 = 0.30;
 /// Share of its speed into a wall that a shell keeps on the rebound.
 const SHELL_BOUNCE: f32 = 0.95;
+/// Mossy Shell-Beetle chase, airborne-stun, and direct trail carry-back tuning.
+pub const BEETLE_AGGRO_RANGE: f32 = 8.5;
+const BEETLE_AGGRO_DY: f32 = 2.4;
+const BEETLE_ESCAPE_RANGE: f32 = 13.5;
+const BEETLE_LEASH: f32 = 18.0;
+const BEETLE_CHASE_SPEED: f32 = 3.6;
+const BEETLE_RETURN_SPEED: f32 = 3.2;
+const BEETLE_CARRY_SPEED_MIN: f32 = 7.5;
+const BEETLE_CARRY_SPEED_MAX: f32 = 13.5;
+const BEETLE_CARRY_TARGET_SECS: f32 = 1.85;
+const BEETLE_CARRY_MAX_SECS: f32 = 3.5;
+pub const BEETLE_STUN_SECS: f32 = 4.5;
+const BEETLE_SLIDE_REST_STUN: f32 = BEETLE_STUN_SECS;
+const BEETLE_GRAB_GRACE: f32 = 2.0;
+/// Fixed countdown durations (seconds) for West 8-Ring Dewdrop Dash (#5★) and East 6-Gate Ice Slalom (#13).
+pub const WEST_RINGS_DURATION: f32 = 20.0;
+pub const EAST_SLALOM_DURATION: f32 = 26.0;
+/// Seconds for a timed-trial reward droplet (#5★, #13) to spring up into view after completion.
+const REWARD_REVEAL_SECS: f32 = 0.45;
 /// A shell passing this close sets a chime ringing.
 const CHIME_REACH: f32 = 2.0;
 const CHIME_POST: f32 = 0.40;
-/// The second chime has to answer the first within this many seconds.
-pub const CHIME_WINDOW: f32 = 4.0;
+/// The second chime has to answer the first within this many seconds (generous 45s resonance window!).
+pub const CHIME_WINDOW: f32 = 45.0;
 const CAGE_RADIUS: f32 = 1.45;
 
 const NW_MUSIC_ROUND0: [u8; 3] = [0, 2, 4];
@@ -202,8 +221,11 @@ pub struct FragilePillarState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BeetleMode {
     Patrol,
+    Chase,
+    Returning,
     ShellIdle,
     ShellSliding,
+    Carrying,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -228,19 +250,30 @@ pub struct BeetleState {
     pub tucked: f32,
     /// Seconds its shell has lain still.
     pub still: f32,
+    /// Seconds remaining belly-up in `ShellIdle` before flipping upright and resuming chase.
+    pub stun_timer: f32,
+    /// Belly-up roll progress: `0.0` = upright, `1.0` = flipped upside-down (`肚子朝上`).
+    pub flip: f32,
+    /// Elapsed seconds while carrying Hero off in `Carrying`.
+    pub carry_timer: f32,
+    /// Direction the beetle scurries while visibly carrying Hero away.
+    pub carry_dir: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct RaftState {
     pub x: f32,
     pub z: f32,
-    pub home_x: f32,
-    pub home_z: f32,
-    pub min_x: f32,
-    pub max_x: f32,
-    pub min_z: f32,
-    pub max_z: f32,
-    pub drift_phase: f32,
+    pub start: (f32, f32),
+    pub end: (f32, f32),
+    /// `0.0` = docked at `start`, `1.0` = docked at `end`.
+    pub u: f32,
+    /// `+1.0` gliding `start -> end`, `-1.0` gliding `end -> start`.
+    pub dir: f32,
+    /// Remaining dock wait seconds at either pier.
+    pub pause: f32,
+    /// Whether Hero was already riding on the previous tick (so arriving keeps full dock disembark pause).
+    pub had_rider: bool,
 }
 
 #[derive(Default)]
@@ -284,6 +317,10 @@ pub struct Encounters {
     pub bud_bloomed: [bool; 2],
     pub bud_near_hero: [f32; 2],
     pub rafts: [RaftState; 2],
+    /// Last dry dock/reef/shore spot near West Creek where Hero stood (buoyant deep-water return target).
+    last_creek_safe: [f32; 3],
+    /// Continuous seconds Hero has been immersed in the deep West Creek channel (prevents 1-tick edge snaps).
+    creek_sink_secs: f32,
 
     // East Wing new mechanics (#10 fragile pillars, #13 ice slalom, #14 periodic snow gusts)
     pub fragile_pillars: [FragilePillarState; 3],
@@ -291,6 +328,11 @@ pub struct Encounters {
     pub east_slalom_gates_passed: u8,
     pub east_slalom_timer: f32,
     pub east_slalom_completed: bool,
+    /// Smooth `0..1` reveal for #13 once the slalom is completed (hidden beforehand).
+    pub east_slalom_reveal: f32,
+    pub east_slalom_fail_flash: f32,
+    pub east_slalom_win_flash: f32,
+    pub east_slalom_pass_pulse: f32,
     pub east_wind_cycle_t: f32,
 
     // West Wing progression (#3 boulder/bramble, #4 dual-gate waterwheel, #5★ timed 8 dewdrop rings)
@@ -308,6 +350,24 @@ pub struct Encounters {
     pub west_rings_timer: f32,
     pub west_rings_passed: u8,
     pub west_rings_completed: bool,
+    /// Smooth `0..1` reveal for #5★ once the 8-ring dash is completed (hidden beforehand).
+    pub west_rings_reveal: f32,
+    pub west_rings_fail_flash: f32,
+    pub west_rings_win_flash: f32,
+    pub west_rings_pass_pulse: f32,
+    /// Smooth `0..1` visibility alpha for the top-center timed-trial countdown HUD.
+    pub hud_trial_alpha: f32,
+    /// Index of the beetle currently carrying Hero back along the trail (`None` during normal play).
+    pub grabbed_by: Option<usize>,
+    /// Brief invulnerability after a beetle drops Hero back at the local segment start.
+    pub grab_grace: f32,
+    /// Active walkable waypoints for the beetle carrying Hero back (zero fog transition!).
+    carry_route: Vec<(f32, f32)>,
+    carry_route_at: usize,
+    carry_speed: f32,
+    carry_dust_cd: f32,
+    /// Per-beetle return waypoints after dropping Hero off so it trots smoothly around bends back home.
+    return_routes: Vec<Vec<(f32, f32)>>,
 
     // NW Wing progression (#6 bowl chimes/cage, #7 hide-and-seek chase, #8 sluice + bud basin, #9 pentatonic pads)
     pub nw_wall_broken: bool,
@@ -410,7 +470,7 @@ impl Encounters {
             }
         });
 
-        let beetles = ws
+        let beetles: Vec<BeetleState> = ws
             .beetles
             .iter()
             .enumerate()
@@ -432,6 +492,10 @@ impl Encounters {
                 reach: [0.0; 2],
                 tucked: 0.0,
                 still: 0.0,
+                stun_timer: BEETLE_STUN_SECS,
+                flip: 0.0,
+                carry_timer: 0.0,
+                carry_dir: [0.0, 0.0],
             })
             .collect();
 
@@ -442,29 +506,31 @@ impl Encounters {
             .collect();
 
         let rafts = [
+            // Raft 0: East Wooden Dock (-47.6, 17.4) <-> Mid-Creek Transfer Reef (-63.8, 21.5)
             RaftState {
-                x: ws.west_raft_starts[0].0,
-                z: ws.west_raft_starts[0].1,
-                home_x: ws.west_raft_starts[0].0,
-                home_z: ws.west_raft_starts[0].1,
-                min_x: -62.0,
-                max_x: -48.0,
-                min_z: 16.0,
-                max_z: 20.5,
-                drift_phase: 0.0,
+                x: -47.6,
+                z: 17.4,
+                start: (-47.6, 17.4),
+                end: (-63.8, 21.5),
+                u: 0.0,
+                dir: 1.0,
+                pause: 1.85,
+                had_rider: false,
             },
+            // Raft 1: Mid-Creek Transfer Reef (-69.0, 22.9) <-> West Bank Landing (-86.4, 27.2)
             RaftState {
-                x: ws.west_raft_starts[1].0,
-                z: ws.west_raft_starts[1].1,
-                home_x: ws.west_raft_starts[1].0,
-                home_z: ws.west_raft_starts[1].1,
-                min_x: -85.0,
-                max_x: -66.0,
-                min_z: 21.75,
-                max_z: 25.5,
-                drift_phase: PI,
+                x: -86.4,
+                z: 27.2,
+                start: (-69.0, 22.9),
+                end: (-86.4, 27.2),
+                u: 1.0,
+                dir: -1.0,
+                pause: 1.85,
+                had_rider: false,
             },
         ];
+
+        let return_routes = vec![Vec::new(); beetles.len()];
 
         let mut enc = Self {
             carried: CarriedProp::None,
@@ -482,11 +548,17 @@ impl Encounters {
             bud_bloomed: [false; 2],
             bud_near_hero: [0.0; 2],
             rafts,
+            last_creek_safe: [-44.8, 0.05, 16.6],
+            creek_sink_secs: 0.0,
             fragile_pillars,
             east_slalom_active: false,
             east_slalom_gates_passed: 0,
             east_slalom_timer: 0.0,
             east_slalom_completed: false,
+            east_slalom_reveal: 0.0,
+            east_slalom_fail_flash: 0.0,
+            east_slalom_win_flash: 0.0,
+            east_slalom_pass_pulse: 0.0,
             east_wind_cycle_t: 0.0,
             west_wedge_flipped: false,
             west_wedge_tilt: -LEVER_TILT,
@@ -501,6 +573,18 @@ impl Encounters {
             west_rings_timer: 0.0,
             west_rings_passed: 0,
             west_rings_completed: false,
+            west_rings_reveal: 0.0,
+            west_rings_fail_flash: 0.0,
+            west_rings_win_flash: 0.0,
+            west_rings_pass_pulse: 0.0,
+            hud_trial_alpha: 0.0,
+            grabbed_by: None,
+            grab_grace: 0.0,
+            carry_route: Vec::new(),
+            carry_route_at: 0,
+            carry_speed: BEETLE_CARRY_SPEED_MIN,
+            carry_dust_cd: 0.0,
+            return_routes,
             nw_wall_broken: false,
             nw_chimes_rung: [false; 2],
             nw_chime_window: 0.0,
@@ -587,11 +671,25 @@ impl Encounters {
             .any(|&(sx, sy, sz)| (x - sx).hypot(z - sz) < 2.8 && (y - sy).abs() < 3.2)
     }
 
-    /// Exact live world position for West Timed Dewdrop Ring `idx` (always hovering +1.15m above playable floor/bridge!).
+    /// Exact live world center of the starting Dewdrop Ring (Ring 0), matching `works::ring`.
+    pub fn west_ring_start_world_pos(&self) -> (f32, f32, f32) {
+        let (rx, ry, rz) = world_spec().west_ring_start;
+        let floor_y = scene().floor_below(rx, rz, ry + 2.5, self.unlocked_platforms).0;
+        (rx, floor_y + works::RING_HOVERS + works::RING_MIDDLE, rz)
+    }
+
+    /// Exact live world center of West Timed Dewdrop Ring `idx` (`0..8`), matching `works::ring`.
     pub fn west_ring_world_pos(&self, idx: usize) -> (f32, f32, f32) {
         let (rx, ry, rz) = world_spec().west_rings[idx];
         let floor_y = scene().floor_below(rx, rz, ry + 2.5, self.unlocked_platforms).0;
-        (rx, floor_y + 1.15, rz)
+        (rx, floor_y + works::RING_HOVERS + works::RING_MIDDLE, rz)
+    }
+
+    /// True only when Hero genuinely jumps through the floating garland aperture (walking flat underneath does NOT count).
+    fn hero_jumped_through_ring(hero: &Hero, sole: f32, ring_center: (f32, f32, f32)) -> bool {
+        let d_xz = (hero.x - ring_center.0).hypot(hero.z - ring_center.2);
+        let hero_mid_y = sole + 0.38;
+        hero.height >= 0.22 && d_xz < 1.85 && (hero_mid_y - ring_center.1).abs() < 1.35
     }
 
     /// Everything here that moves through the grass parts it, and every burst sweeps it aside.
@@ -604,7 +702,13 @@ impl Encounters {
         env.bodies.clear();
         env.bodies.extend(self.beetles.iter().filter_map(|b| body(b.x, terrain(b.x, b.z), b.z, SHELL_RADIUS, (b.vx, b.vz))));
         env.bodies.extend(self.burr_buds.iter().filter_map(|b| body(b.x, b.y - b.radius, b.z, b.radius, (b.vx, b.vz))));
-        env.bodies.extend(self.sprites.iter().filter(|s| !s.rescued).filter_map(|s| body(s.x, s.y, s.z, 0.26, (0.0, 0.0))));
+        env.bodies.extend(
+            self.sprites
+                .iter()
+                .enumerate()
+                .filter(|&(i, s)| !s.rescued && self.sprite_reveal(i) > 0.05)
+                .filter_map(|(_, s)| body(s.x, s.y, s.z, 0.26, (0.0, 0.0))),
+        );
         let stone = &self.west_boulder;
         let way = (stone.heading.0 * stone.speed, stone.heading.1 * stone.speed);
         env.bodies.extend(body(stone.x, stone.y - BOULDER_FLAT, stone.z, BOULDER_RADIUS * 0.8, way));
@@ -624,6 +728,25 @@ impl Encounters {
             SpriteCondition::InsideHubBud => Some(0),
             SpriteCondition::InsideNwBudBasin => Some(1),
             _ => None,
+        }
+    }
+
+    /// How far an unrescued sprite `i` has emerged into view (`0.0` = hidden until its timed trial or
+    /// bud/capstone unlocks it; `1.0` = fully visible). Shared by `pool`, `vfx`, and `stir`.
+    pub fn sprite_reveal(&self, i: usize) -> f32 {
+        let s = &self.sprites[i];
+        if s.rescued {
+            return s.up();
+        }
+        if let Some(bud) = self.bud_of(i) {
+            return smooth(0.5, 1.0, self.bud_moods[bud].open);
+        }
+        match s.condition {
+            SpriteCondition::WestTimedRings => self.west_rings_reveal,
+            SpriteCondition::EastIceSlalom => self.east_slalom_reveal,
+            SpriteCondition::NwMusicalPads => if self.nw_music_completed { 1.0 } else { 0.0 },
+            SpriteCondition::NwChaseSpirit => if self.nw_wisp.is_caught() { 1.0 } else { self.nw_wisp.up },
+            _ => 1.0,
         }
     }
 
@@ -661,7 +784,7 @@ impl Encounters {
             best = Some(best.map_or(top, |cur| cur.max(top)));
         }
         for raft in &self.rafts {
-            if (x - raft.x).abs() < 1.95 && (z - raft.z).abs() < 1.45 {
+            if (x - raft.x).abs() < 1.75 && (z - raft.z).abs() < 1.40 {
                 let top = CREEK_WATER_LEVEL + 0.18;
                 best = Some(best.map_or(top, |cur| cur.max(top)));
             }
@@ -730,8 +853,8 @@ impl Encounters {
             "spring" => self.nw_sluice_opened = true,
             "bramble" => self.smash_bramble(),
             "cage" => self.smash_cage(),
-            "rings" => (self.west_rings_active, self.west_rings_timer) = (true, 24.0),
-            "slalom" => (self.east_slalom_active, self.east_slalom_timer) = (true, 26.0),
+            "rings" => (self.west_rings_active, self.west_rings_timer) = (true, WEST_RINGS_DURATION),
+            "slalom" => (self.east_slalom_active, self.east_slalom_timer) = (true, EAST_SLALOM_DURATION),
             "chimes" => self.nw_music_completed = true,
             _ => panic!("logs, wheel, spring, bramble, cage, rings, slalom or chimes expected, got {what}"),
         }
@@ -747,6 +870,30 @@ impl Encounters {
         self.timer += dt;
         self.east_wind_cycle_t += dt;
         self.nw_chase_cooldown = (self.nw_chase_cooldown - dt).max(0.0);
+        if self.grab_grace > 0.0 {
+            self.grab_grace = (self.grab_grace - dt).max(0.0);
+        }
+        if self.west_rings_completed {
+            self.west_rings_reveal = (self.west_rings_reveal + dt / REWARD_REVEAL_SECS).min(1.0);
+        }
+        if self.east_slalom_completed {
+            self.east_slalom_reveal = (self.east_slalom_reveal + dt / REWARD_REVEAL_SECS).min(1.0);
+        }
+        self.west_rings_fail_flash = (self.west_rings_fail_flash - dt).max(0.0);
+        self.west_rings_win_flash = (self.west_rings_win_flash - dt).max(0.0);
+        self.west_rings_pass_pulse = (self.west_rings_pass_pulse - dt * 3.5).max(0.0);
+        self.east_slalom_fail_flash = (self.east_slalom_fail_flash - dt).max(0.0);
+        self.east_slalom_win_flash = (self.east_slalom_win_flash - dt).max(0.0);
+        self.east_slalom_pass_pulse = (self.east_slalom_pass_pulse - dt * 3.5).max(0.0);
+        let want_trial_hud = self.west_rings_active
+            || self.west_rings_fail_flash > 0.0
+            || self.west_rings_win_flash > 0.0
+            || self.east_slalom_active
+            || self.east_slalom_fail_flash > 0.0
+            || self.east_slalom_win_flash > 0.0;
+        let hud_rate = if want_trial_hud { 9.0 } else { 4.2 };
+        let hud_target = if want_trial_hud { 1.0 } else { 0.0 };
+        self.hud_trial_alpha += (hud_target - self.hud_trial_alpha) * (1.0 - (-hud_rate * dt).exp());
         if self.nw_chime_window > 0.0 {
             self.nw_chime_window = (self.nw_chime_window - dt).max(0.0);
             if self.nw_chime_window == 0.0 && !self.nw_cage_broken {
@@ -863,29 +1010,38 @@ impl Encounters {
             if !self.east_slalom_active && (hero.x - sx).hypot(hero.z - sz) < 2.8 && (sole - sy).abs() < 2.6 {
                 self.east_slalom_active = true;
                 self.east_slalom_gates_passed = 0;
-                self.east_slalom_timer = 26.0;
+                self.east_slalom_timer = EAST_SLALOM_DURATION;
+                self.east_slalom_fail_flash = 0.0;
+                self.east_slalom_win_flash = 0.0;
+                self.east_slalom_pass_pulse = 1.0;
                 play(Sfx::StandingStone);
             }
             if self.east_slalom_active {
-                self.east_slalom_timer -= dt;
+                self.east_slalom_timer = (self.east_slalom_timer - dt).max(0.0);
                 let gidx = self.east_slalom_gates_passed as usize;
-                if gidx < ws.east_slalom_gates.len() {
+                if gidx < ws.east_slalom_gates.len() && self.east_slalom_timer > 0.0 {
                     let (gx, gy, gz, _) = ws.east_slalom_gates[gidx];
                     if (hero.x - gx).hypot(hero.z - gz) < 2.8 && (sole - gy).abs() < 3.0 {
                         self.east_slalom_gates_passed += 1;
-                        self.east_slalom_timer = (self.east_slalom_timer + 2.0).min(26.0);
-                        play(Sfx::StandingStone);
+                        self.east_slalom_pass_pulse = 1.0;
+                        play(Sfx::Droplet((gidx as u8).min(14)));
                         if self.east_slalom_gates_passed as usize >= ws.east_slalom_gates.len() {
                             self.east_slalom_completed = true;
                             self.east_slalom_active = false;
+                            self.east_slalom_win_flash = 0.95;
                             ev.east_slalom_just_completed = true;
-                            play(Sfx::NpcCheer);
+                            let sp = ws.sprites[12];
+                            self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [sp.x, sp.y_hint + 0.4, sp.z], age: 0.0 });
+                            play(Sfx::LearnChord);
                         }
                     }
                 }
                 if self.east_slalom_timer <= 0.0 && !self.east_slalom_completed {
                     self.east_slalom_active = false;
                     self.east_slalom_gates_passed = 0;
+                    self.east_slalom_timer = 0.0;
+                    self.east_slalom_fail_flash = 0.95;
+                    play(Sfx::SwitchElem);
                 }
             }
         }
@@ -915,27 +1071,82 @@ impl Encounters {
         self.near_nw_sluice = !self.nw_sluice_opened
             && (hero.x - ws.nw_sluice_pos.0).hypot(hero.z - ws.nw_sluice_pos.1) < 2.6;
 
-        // 7. West Creek Dual Alternating Vine Rafts (#2)
+        // 7. West Creek Dual Alternating Ferry Vine Rafts (#2) + Deep-Water Buoyant Return
+        //    Raft 0 shuttles East Wooden Dock <-> Mid-Creek Transfer Reef;
+        //    Raft 1 shuttles Mid-Creek Transfer Reef <-> West Bank Landing Stone.
+        const RAFT_SPEED: f32 = 4.8;
+        const RAFT_DOCK_PAUSE: f32 = 1.85;
+        let mut on_any_raft = false;
         for raft in &mut self.rafts {
-            raft.drift_phase += dt * 0.75;
-            let hero_riding = (hero.x - raft.x).abs() < 1.85 && (hero.z - raft.z).abs() < 1.35 && hero.height < 0.15;
+            let hero_riding = (hero.x - raft.x).abs() < 1.75 && (hero.z - raft.z).abs() < 1.40 && hero.height < 0.22;
             if hero_riding {
-                let dx = hero.vx * 0.45 * dt;
-                let dz = hero.vz * 0.45 * dt;
-                let nx = (raft.x + dx).clamp(raft.min_x, raft.max_x);
-                let nz = (raft.z + dz).clamp(raft.min_z, raft.max_z);
-                hero.x += nx - raft.x;
-                hero.z += nz - raft.z;
-                raft.x = nx;
-                raft.z = nz;
-            } else {
-                // Gentle creek current alternating drift so the 2 rafts naturally phase-shift!
-                let target_x = (raft.home_x + (raft.drift_phase * 0.65).cos() * 0.42).clamp(raft.min_x, raft.max_x);
-                let target_z = (raft.home_z + raft.drift_phase.sin() * 3.0).clamp(raft.min_z, raft.max_z);
-                let k = 1.0 - (-1.4 * dt).exp();
-                raft.x += (target_x - raft.x) * k;
-                raft.z += (target_z - raft.z) * k;
+                on_any_raft = true;
+                // Only shorten dock wait when Hero FRESHLY boards a waiting ferry — never when just arriving!
+                if !raft.had_rider && raft.pause > 0.35 {
+                    raft.pause = 0.35;
+                }
             }
+            raft.had_rider = hero_riding;
+            let prev_x = raft.x;
+            let prev_z = raft.z;
+            if raft.pause > 0.0 {
+                raft.pause = (raft.pause - dt).max(0.0);
+            } else {
+                let seg_len = (raft.end.0 - raft.start.0).hypot(raft.end.1 - raft.start.1).max(0.1);
+                // Smooth ease near either pier so boarding & stepping off feels calm and natural.
+                let edge_ease = (0.45 + 0.55 * (raft.u * PI).sin().max(0.0).sqrt()).clamp(0.45, 1.0);
+                let du = (RAFT_SPEED * edge_ease / seg_len) * dt * raft.dir;
+                raft.u = (raft.u + du).clamp(0.0, 1.0);
+                if raft.u <= 0.0 {
+                    raft.u = 0.0;
+                    raft.dir = 1.0;
+                    raft.pause = RAFT_DOCK_PAUSE;
+                } else if raft.u >= 1.0 {
+                    raft.u = 1.0;
+                    raft.dir = -1.0;
+                    raft.pause = RAFT_DOCK_PAUSE;
+                }
+            }
+            raft.x = raft.start.0 + (raft.end.0 - raft.start.0) * raft.u;
+            raft.z = raft.start.1 + (raft.end.1 - raft.start.1) * raft.u;
+            if hero_riding {
+                hero.x += raft.x - prev_x;
+                hero.z += raft.z - prev_z;
+            }
+        }
+        // Track last safe dry dock/reef/bank near West Creek; splash into deep channel gently buoys Origin Ink back!
+        let creek_sdf = ws.water_bodies[1].sdf(hero.x, hero.z);
+        if !on_any_raft && hero.height <= 0.08 && creek_sdf < 6.5 && sole >= CREEK_WATER_LEVEL + 0.06 {
+            self.last_creek_safe = [hero.x, sole, hero.z];
+        }
+        let on_dry_shore = (hero.x > -46.1 && hero.z < 19.2)
+            || (hero.x < -89.2 && hero.z > 26.2)
+            || (hero.x + 64.6).hypot(hero.z - 25.6) < 1.35;
+        if hero.form != Form::Water
+            && !on_any_raft
+            && !on_dry_shore
+            && creek_sdf < -0.25
+            && sole <= CREEK_WATER_LEVEL + 0.04
+        {
+            self.creek_sink_secs += dt;
+            if self.creek_sink_secs >= 0.28 {
+                self.creek_sink_secs = 0.0;
+                self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [hero.x, CREEK_WATER_LEVEL + 0.15, hero.z], age: 0.0 });
+                let [sx, sy, sz] = self.last_creek_safe;
+                hero.x = sx;
+                hero.z = sz;
+                hero.vx = 0.0;
+                hero.vz = 0.0;
+                hero.base_floor_y = scene().floor_below(sx, sz, sy + 0.8, self.unlocked_platforms).0;
+                hero.deck_floor = crate::wpe::static_deck_floor(sx, sz, hero.base_floor_y);
+                hero.height = 0.24;
+                hero.vy = 4.4;
+                hero.jumps = 2;
+                hero.splash = 1.0;
+                play(Sfx::WaterDrop);
+            }
+        } else {
+            self.creek_sink_secs = 0.0;
         }
 
         // 8. West Lever Log -> 60m Boulder Run -> Bramble (#3) & Dual-Gate Waterwheel (#4)
@@ -977,74 +1188,316 @@ impl Encounters {
             self.west_waterwheel_spin += dt * works::WHEEL_SPEED * self.works.wheel;
         }
 
-        // 9. West 24s Timed 8-Ring Dewdrop Dash (#5★)
+        // 9. West 20s Timed 8-Ring Dewdrop Dash (#5★):
+        //    Jumping through Ring 0 starts the top-center countdown and blooms Rings 1..=8 along the South Loop
+        //    straight to the Scenic Lookout Nook. All 8 rings must be jumped before time runs out, or the rings
+        //    reset and Crown Sprite #5★ stays locked and hidden.
         if !self.west_rings_completed {
-            let (rx, ry, rz) = ws.west_ring_start;
-            if !self.west_rings_active && (hero.x - rx).hypot(hero.z - rz) < 2.2 && (sole - ry).abs() < 2.2 {
+            let start_pos = self.west_ring_start_world_pos();
+            if !self.west_rings_active
+                && self.west_rings_fail_flash <= 0.0
+                && Self::hero_jumped_through_ring(hero, sole, start_pos)
+            {
                 self.west_rings_active = true;
-                self.west_rings_timer = 24.0;
+                self.west_rings_timer = WEST_RINGS_DURATION;
                 self.west_rings_passed = 0;
+                self.west_rings_fail_flash = 0.0;
+                self.west_rings_win_flash = 0.0;
+                self.west_rings_pass_pulse = 1.0;
                 play(Sfx::StandingStone);
             }
             if self.west_rings_active {
-                self.west_rings_timer -= dt;
+                self.west_rings_timer = (self.west_rings_timer - dt).max(0.0);
                 let ridx = self.west_rings_passed as usize;
-                if ridx < ws.west_rings.len() {
-                    let (gx, gy, gz) = self.west_ring_world_pos(ridx);
-                    let d3 = ((hero.x - gx).powi(2) + (sole + 0.4 - gy).powi(2) + (hero.z - gz).powi(2)).sqrt();
-                    if d3 < 2.45 {
+                if ridx < ws.west_rings.len() && self.west_rings_timer > 0.0 {
+                    let ring_pos = self.west_ring_world_pos(ridx);
+                    if Self::hero_jumped_through_ring(hero, sole, ring_pos) {
                         self.west_rings_passed += 1;
-                        self.west_rings_timer = (self.west_rings_timer + 1.5).min(24.0);
-                        play(Sfx::WaterDrop);
+                        self.west_rings_pass_pulse = 1.0;
+                        play(Sfx::Droplet((ridx as u8).min(14)));
                         if self.west_rings_passed as usize >= ws.west_rings.len() {
                             self.west_rings_completed = true;
                             self.west_rings_active = false;
+                            self.west_rings_win_flash = 0.95;
                             ev.west_rings_just_completed = true;
-                            play(Sfx::NpcCheer);
+                            let sp = ws.sprites[4];
+                            self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [sp.x, sp.y_hint + 0.45, sp.z], age: 0.0 });
+                            play(Sfx::LearnChord);
                         }
                     }
                 }
                 if self.west_rings_timer <= 0.0 && !self.west_rings_completed {
+                    // Countdown expired before all rings were jumped: reset all rings & keep #5★ locked!
                     self.west_rings_active = false;
                     self.west_rings_passed = 0;
+                    self.west_rings_timer = 0.0;
+                    self.west_rings_fail_flash = 0.95;
+                    play(Sfx::SwitchElem);
                 }
             }
         }
 
-        // 10. NW Mossy Shell-Beetles (#6: non-damaging billiard shell -> double chime resonance -> shatter cage!)
+        // 10. Mossy Shell-Beetles (#31, all wings including East Mountain):
+        //     - Actively chase Hero when in sight; if Hero fails to jump-bump/headbutt them, they grab
+        //       Hero onto their back and physically scurry Hero back along the trail (NO fog transition!)
+        //       to the local segment entrance, pop Hero gently onto their feet, and trot back home.
+        //     - Airborne stomp, downward dive, or upward jump headbutt stuns them belly-up (`flip -> 1`)
+        //       for 4.5s before they flip back upright and resume chasing; while stunned Hero can safely
+        //       pass or kick the shell (billiard chimes / cracked wall / clear narrow mountain lanes).
         for idx in 0..self.beetles.len() {
             let mut b = self.beetles[idx];
             b.cooldown = (b.cooldown - dt).max(0.0);
-            if b.mode == BeetleMode::Patrol {
-                critters::patrol(&mut b, dt);
-            }
-            let dist = (hero.x - b.x).hypot(hero.z - b.z);
-            let over = sole - terrain(b.x, b.z);
-            let (under, beside) = (b.is_under(dist, over), b.is_beside(dist, over, hero.radius()));
+            let unlocked = self.unlocked_platforms;
+            let cage_blocks = !self.nw_cage_broken;
+            let (arena_id, home, cur_y) = (b.arena_id, (b.home_x, b.home_z), terrain(b.x, b.z));
+            let cur_home_d = (b.x - home.0).hypot(b.z - home.1);
+            let clamp_beetle = |nx: f32, nz: f32| -> Option<(f32, f32)> {
+                if arena_id == 1 {
+                    let rim = BOWL_RADIUS - SHELL_RADIUS;
+                    let (rx, rz) = (nx - BOWL_CENTER.0, nz - BOWL_CENTER.1);
+                    let r = rx.hypot(rz);
+                    let (mut cx, mut cz) = if r > rim {
+                        (BOWL_CENTER.0 + rx / r * rim, BOWL_CENTER.1 + rz / r * rim)
+                    } else {
+                        (nx, nz)
+                    };
+                    if cage_blocks {
+                        let (dx, dz) = (cx - ws.nw_cage_pos.0, cz - ws.nw_cage_pos.1);
+                        let d = dx.hypot(dz).max(0.001);
+                        let keep = CAGE_RADIUS + SHELL_RADIUS;
+                        if d < keep {
+                            (cx, cz) = (ws.nw_cage_pos.0 + dx / d * keep, ws.nw_cage_pos.1 + dz / d * keep);
+                        }
+                    }
+                    Some((cx, cz))
+                } else {
+                    let next_home_d = (nx - home.0).hypot(nz - home.1);
+                    // Never block a beetle that is walking back closer to home from beyond its leash.
+                    if next_home_d > BEETLE_LEASH && next_home_d >= cur_home_d {
+                        return None;
+                    }
+                    if ws.playable_corridor_clearance(nx, nz, unlocked) > 0.18 {
+                        return None;
+                    }
+                    if (terrain(nx, nz) - cur_y).abs() > 0.75 {
+                        return None;
+                    }
+                    Some((nx, nz))
+                }
+            };
+
+            let by = cur_y;
+            let dist_before = (hero.x - b.x).hypot(hero.z - b.z);
+            let dy_before = (sole - by).abs();
+            let hero_targetable = self.grabbed_by.is_none() && self.grab_grace <= 0.0;
 
             match b.mode {
                 BeetleMode::Patrol => {
-                    if b.cooldown <= 0.0 && (under || beside) {
-                        if under && over > 0.16 && hero.vy <= 1.6 {
+                    if hero_targetable && dist_before < BEETLE_AGGRO_RANGE && dy_before < BEETLE_AGGRO_DY {
+                        b.mode = BeetleMode::Chase;
+                    } else {
+                        critters::patrol(&mut b, dt);
+                    }
+                }
+                BeetleMode::Chase => {
+                    if !hero_targetable
+                        || dist_before > BEETLE_ESCAPE_RANGE
+                        || dy_before > 4.0
+                        || (b.x - home.0).hypot(b.z - home.1) > BEETLE_LEASH - 0.3
+                    {
+                        b.mode = BeetleMode::Returning;
+                    } else {
+                        critters::move_towards(&mut b, (hero.x, hero.z), BEETLE_CHASE_SPEED, dt, &clamp_beetle);
+                    }
+                }
+                BeetleMode::Returning => {
+                    if b.cooldown <= 0.0
+                        && hero_targetable
+                        && dist_before < BEETLE_AGGRO_RANGE * 0.85
+                        && dy_before < BEETLE_AGGRO_DY
+                    {
+                        self.return_routes[idx].clear();
+                        b.mode = BeetleMode::Chase;
+                    } else if !self.return_routes[idx].is_empty() {
+                        while let Some(&wp) = self.return_routes[idx].last() {
+                            if (b.x - wp.0).hypot(b.z - wp.1) < 0.85 {
+                                self.return_routes[idx].pop();
+                            } else {
+                                break;
+                            }
+                        }
+                        if let Some(&wp) = self.return_routes[idx].last() {
+                            critters::move_towards(&mut b, wp, BEETLE_RETURN_SPEED * 1.45, dt, &|nx, nz| Some((nx, nz)));
+                        } else {
+                            b.mode = BeetleMode::Patrol;
+                        }
+                    } else if (b.x - home.0).hypot(b.z - home.1) < 0.75 {
+                        (b.x, b.z, b.vx, b.vz) = (home.0, home.1, 0.0, 0.0);
+                        b.mode = BeetleMode::Patrol;
+                    } else if !critters::move_towards(&mut b, home, BEETLE_RETURN_SPEED, dt, &clamp_beetle) {
+                        b.mode = BeetleMode::Patrol;
+                    }
+                }
+                BeetleMode::Carrying => {
+                    b.carry_timer += dt;
+                    self.carry_dust_cd = (self.carry_dust_cd - dt).max(0.0);
+                    let mut arrived = false;
+                    if !self.carry_route.is_empty() {
+                        while self.carry_route_at + 1 < self.carry_route.len()
+                            && (b.x - self.carry_route[self.carry_route_at].0)
+                                .hypot(b.z - self.carry_route[self.carry_route_at].1)
+                                < 0.85
+                        {
+                            self.carry_route_at += 1;
+                        }
+                        let goal = self.carry_route[self.carry_route_at];
+                        critters::move_towards(&mut b, goal, self.carry_speed, dt, &|nx, nz| Some((nx, nz)));
+                        let last = *self.carry_route.last().unwrap();
+                        if (b.x - last.0).hypot(b.z - last.1) < 0.90 {
+                            arrived = true;
+                        }
+                    } else {
+                        let goal = (b.x + b.carry_dir[0] * 3.0, b.z + b.carry_dir[1] * 3.0);
+                        critters::move_towards(&mut b, goal, BEETLE_CARRY_SPEED_MIN, dt, &clamp_beetle);
+                        if b.carry_timer >= 1.25 {
+                            arrived = true;
+                        }
+                    }
+                    if self.carry_dust_cd <= 0.0 {
+                        self.carry_dust_cd = 0.24;
+                        self.bursts.push(Burst {
+                            kind: BurstKind::Dust,
+                            pos: [b.x, terrain(b.x, b.z) + 0.15, b.z],
+                            age: 0.0,
+                        });
+                    }
+                    // Hoist Hero visibly onto the beetle's back while it scurries along the trail!
+                    let ground = terrain(b.x, b.z);
+                    hero.x = b.x;
+                    hero.z = b.z;
+                    hero.vx = 0.0;
+                    hero.vz = 0.0;
+                    hero.vy = 0.0;
+                    hero.base_floor_y = ground;
+                    hero.deck_floor = crate::wpe::static_deck_floor(b.x, b.z, ground);
+                    hero.height = (ground + SHELL_TOP + 0.08 - hero.floor()).max(0.55);
+                    hero.squish = 0.35 * (b.carry_timer * 18.0).sin().abs();
+
+                    if arrived || b.carry_timer >= BEETLE_CARRY_MAX_SECS {
+                        // Drop Hero right here cleanly — ZERO fog/cloud transition!
+                        hero.height = 0.18;
+                        hero.vy = 4.2;
+                        hero.vx = 0.0;
+                        hero.vz = 0.0;
+                        hero.jumps = 2;
+                        hero.squish = 0.45;
+                        self.grabbed_by = None;
+                        self.grab_grace = BEETLE_GRAB_GRACE;
+                        b.cooldown = 1.8;
+                        b.mode = BeetleMode::Returning;
+                        // Save reversed trail waypoints (stack: pop from back) so beetle trots back home cleanly.
+                        let mut ret = Vec::with_capacity(self.carry_route_at + 2);
+                        ret.push(home);
+                        for &pt in self.carry_route.iter().take(self.carry_route_at + 1) {
+                            ret.push(pt);
+                        }
+                        self.return_routes[idx] = ret;
+                        self.carry_route.clear();
+                        self.carry_route_at = 0;
+                        self.bursts.push(Burst {
+                            kind: BurstKind::Dust,
+                            pos: [hero.x, ground + 0.28, hero.z],
+                            age: 0.0,
+                        });
+                        play(Sfx::SquishBoing);
+                    }
+                }
+                BeetleMode::ShellIdle | BeetleMode::ShellSliding => {}
+            }
+
+            let dist = (hero.x - b.x).hypot(hero.z - b.z);
+            let over = sole - terrain(b.x, b.z);
+            let (under, beside) = (b.is_under(dist, over), b.is_beside(dist, over, hero.radius()));
+            // Stun trigger: airborne stomp, downward dive/jump-bump, OR rising jump headbutt from below/side!
+            let headbutt = dist < SHELL_RADIUS + hero.radius() + 0.12
+                && over < SHELL_TOP + 0.18
+                && hero.height > 0.03
+                && hero.vy > 0.15;
+            let airborne_bump = (under && over > 0.14 && hero.vy <= 2.4)
+                || headbutt
+                || ((under || beside) && hero.is_jump_bumping());
+
+            match b.mode {
+                BeetleMode::Patrol | BeetleMode::Chase | BeetleMode::Returning => {
+                    if b.cooldown <= 0.0 && (under || beside || headbutt) {
+                        if airborne_bump {
                             b.mode = BeetleMode::ShellIdle;
                             b.vx = 0.0;
                             b.vz = 0.0;
                             b.cooldown = 0.35;
+                            b.stun_timer = BEETLE_STUN_SECS;
+                            self.return_routes[idx].clear();
                             hero.bump_rebound(6.4);
+                            hero.jumps = 2;
+                            self.bursts.push(Burst {
+                                kind: BurstKind::Dust,
+                                pos: [b.x, terrain(b.x, b.z) + 0.4, b.z],
+                                age: 0.0,
+                            });
                             play(Sfx::SquishBoing);
-                        } else {
-                            let nx = (hero.x - b.x) / dist.max(0.01);
-                            let nz = (hero.z - b.z) / dist.max(0.01);
-                            hero.vx = nx * 4.5;
-                            hero.vz = nz * 4.5;
-                            b.cooldown = 0.40;
-                            play(Sfx::Land);
+                        } else if hero_targetable && beside {
+                            // Grounded Hero failed to bump the beetle -> grabbed and physically carried back!
+                            b.mode = BeetleMode::Carrying;
+                            b.carry_timer = 0.0;
+                            b.vx = 0.0;
+                            b.vz = 0.0;
+                            self.return_routes[idx].clear();
+                            let dest = local_capture_checkpoint(&b);
+                            let (cdx, cdz) = (dest[0] - b.x, dest[2] - b.z);
+                            let clen = cdx.hypot(cdz).max(0.001);
+                            b.carry_dir = [cdx / clen, cdz / clen];
+                            let route = crate::world_spec::nav::walk_route(
+                                (b.x, b.z),
+                                (dest[0], dest[2]),
+                                unlocked,
+                                1.4,
+                            )
+                            .unwrap_or_default();
+                            let path_len: f32 = route
+                                .windows(2)
+                                .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                                .sum();
+                            self.carry_speed = (path_len / BEETLE_CARRY_TARGET_SECS)
+                                .clamp(BEETLE_CARRY_SPEED_MIN, BEETLE_CARRY_SPEED_MAX);
+                            self.carry_route = route;
+                            self.carry_route_at = 0;
+                            self.carry_dust_cd = 0.0;
+                            self.grabbed_by = Some(idx);
+                            self.bursts.push(Burst {
+                                kind: BurstKind::Dust,
+                                pos: [hero.x, sole + 0.3, hero.z],
+                                age: 0.0,
+                            });
+                            play(Sfx::EarthThud);
                         }
                     }
                 }
                 BeetleMode::ShellIdle => {
-                    // Only a touch kicks it: Hero, thrown up by his stomp, may still fly over it.
-                    if b.cooldown <= 0.0 && (under || beside) {
+                    b.stun_timer = (b.stun_timer - dt).max(0.0);
+                    if b.stun_timer <= 0.0 {
+                        // Flips back upright first, then immediately resumes chasing if Hero is nearby!
+                        if b.flip <= 0.08 {
+                            b.flip = 0.0;
+                            b.cooldown = 0.25;
+                            b.mode = if hero_targetable && dist < BEETLE_AGGRO_RANGE && over.abs() < BEETLE_AGGRO_DY {
+                                BeetleMode::Chase
+                            } else {
+                                BeetleMode::Returning
+                            };
+                            play(Sfx::SquishBoing);
+                        }
+                    } else if b.cooldown <= 0.0 && (under || beside) {
+                        // Safe while stunned: touching it kicks the upside-down shell away!
                         let dx = b.x - hero.x;
                         let dz = b.z - hero.z;
                         let len = dx.hypot(dz).max(0.01);
@@ -1107,10 +1560,12 @@ impl Encounters {
                     }
                     if b.vx.hypot(b.vz) < 1.2 {
                         b.mode = BeetleMode::ShellIdle;
+                        b.stun_timer = BEETLE_SLIDE_REST_STUN;
                         b.vx = 0.0;
                         b.vz = 0.0;
                     }
                 }
+                BeetleMode::Carrying => {}
             }
             critters::tuck(&mut b, dist, dt);
             self.beetles[idx] = b;
@@ -1342,7 +1797,9 @@ impl Encounters {
                 // Rises out of the ground as the centre stone sinks away.
                 s.y -= MUSIC_SPRITE_DEPTH * (1.0 - self.nw_music_sink);
             }
-            let can_touch = unlocked && (s.condition != SpriteCondition::NorthWaterfallDive || hero.form == Form::Water);
+            let can_touch = unlocked
+                && self.sprite_reveal(idx) >= 0.35
+                && (s.condition != SpriteCondition::NorthWaterfallDive || hero.form == Form::Water);
             if can_touch && (hero.x - s.x).hypot(hero.z - s.z) < 1.65 && (sole - ground_y).abs() < 1.8 {
                 s.rescued = true;
                 ev.sprite_rescued = Some((idx, [s.x, s.y + 0.45, s.z]));
@@ -1571,6 +2028,8 @@ impl Encounters {
         // What had been set going when the game was saved has come to its end meanwhile.
         self.nw_basin_filled |= self.nw_sluice_opened;
         self.west_waterwheel_active |= self.west_wheel_debris_cleared && self.west_sluice_opened;
+        self.west_rings_reveal = if self.west_rings_completed { 1.0 } else { 0.0 };
+        self.east_slalom_reveal = if self.east_slalom_completed { 1.0 } else { 0.0 };
         self.bud_moods = self.bud_bloomed.map(BudMood::new);
         self.works = Works::settled(self);
         let same_map = save.get_world("v2_layout") == Some(LAYOUT);
@@ -1677,9 +2136,11 @@ impl Encounters {
         }
         // West 8 Floating Dewdrop Rings (#52)
         if !self.west_rings_completed {
-            let (sx, sy, sz) = ws.west_ring_start;
-            if vis(sx, sz, 48.0) {
-                draw_dewdrop_ring(sx, sy, sz, true, t);
+            if !self.west_rings_active {
+                let (sx, sy, sz) = self.west_ring_start_world_pos();
+                if vis(sx, sz, 48.0) {
+                    draw_dewdrop_ring(sx, sy, sz, true, t);
+                }
             }
             if self.west_rings_active {
                 for ri in 0..ws.west_rings.len() {
@@ -1856,18 +2317,53 @@ fn draw_slalom_pine_gate(x: f32, y: f32, z: f32, yaw: f32, passed: bool, next: b
     flat::ball(crest - V::new(0., 0.35, 0.), 0.22, ice);
 }
 
+fn local_capture_checkpoint(b: &BeetleState) -> [f32; 3] {
+    let ws = world_spec();
+    match b.arena_id {
+        0 => [-27.2, terrain(-27.2, -23.6) + 0.25, -23.6],
+        1 => [-117.0, terrain(-117.0, -129.6) + 0.25, -129.6],
+        2 => [-120.2, terrain(-120.2, -21.6) + 0.25, -21.6],
+        _ => {
+            // East Mountain: start of this beetle's own layer (or previous layer if too close),
+            // ~10-22m back along the continuous walkable trail so the beetle physically carries Hero back!
+            let by = terrain(b.home_x, b.home_z);
+            let mut best_layer = 0usize;
+            let mut best_d = f32::INFINITY;
+            for (i, l) in ws.mountain_layers.iter().enumerate() {
+                let mx = (l.start[0] + l.end[0]) * 0.5;
+                let mz = (l.start[2] + l.end[2]) * 0.5;
+                let my = (l.start[1] + l.end[1]) * 0.5;
+                let d = (b.home_x - mx).hypot(b.home_z - mz) + (by - my).abs() * 3.0;
+                if d < best_d {
+                    best_d = d;
+                    best_layer = i;
+                }
+            }
+            let target = ws.mountain_layers[best_layer].start;
+            let chosen = if (b.x - target[0]).hypot(b.z - target[2]) < 7.0 && best_layer > 0 {
+                ws.mountain_layers[best_layer - 1].start
+            } else {
+                target
+            };
+            [chosen[0], chosen[1] + 0.25, chosen[2]]
+        }
+    }
+}
+
 fn draw_mossy_beetle(b: &BeetleState, t: f32) {
     let y = terrain(b.x, b.z);
     let c = V::new(b.x, y + 0.36, b.z);
     let shell_col = match b.mode {
-        BeetleMode::Patrol => rgb(0x3b8f55),
+        BeetleMode::Patrol | BeetleMode::Returning => rgb(0x3b8f55),
+        BeetleMode::Chase | BeetleMode::Carrying => rgb(0x52a85c),
         BeetleMode::ShellIdle => rgb(0x2e7d47),
         BeetleMode::ShellSliding => rgb(0x46b868),
     };
     let spin_bob = if b.mode == BeetleMode::ShellSliding { (t * 18.0).sin().abs() * 0.06 } else { 0.0 };
     flat::ball(c + V::new(0., spin_bob, 0.), 0.44, shell_col);
-    flat::ball(c + V::new(0., 0.18 + spin_bob, 0.), 0.30, rgb(0x76c96e));
-    if b.mode == BeetleMode::Patrol {
+    let dome_off = if b.flip > 0.5 { -0.14 } else { 0.18 };
+    flat::ball(c + V::new(0., dome_off + spin_bob, 0.), 0.30, rgb(0x76c96e));
+    if matches!(b.mode, BeetleMode::Patrol | BeetleMode::Chase | BeetleMode::Returning | BeetleMode::Carrying) {
         let (sy, cy) = b.yaw.sin_cos();
         let fwd = V::new(cy, 0., sy);
         let right = V::new(-sy, 0., cy);
@@ -2263,16 +2759,33 @@ mod tests {
         assert_eq!(top, deck.top_y);
         assert!(enc.is_sprite_unlocked(SpriteCondition::WestWaterwheelLift));
 
-        // 2. 24s Timed 8-Ring Dewdrop Dash (#5★)
-        let (rx, ry, rz) = ws.west_ring_start;
+        // 2. 20s Timed 8-Ring Dewdrop Dash (#5★): walking underneath does NOT start it; jumping through Ring 0 does!
+        let (rx, ry, rz) = enc.west_ring_start_world_pos();
         hero.teleport_to_xyz(rx, ry, rz);
         enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(!enc.west_rings_active, "walking flat under Ring 0 must NOT start the ring countdown");
+        hero.height = 0.95;
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         assert!(enc.west_rings_active);
-        assert!(enc.west_rings_timer > 23.0);
+        assert!(enc.west_rings_timer > WEST_RINGS_DURATION - 1.0);
+        // Letting the timer expire resets the rings and keeps Crown Sprite #5★ locked!
+        enc.west_rings_timer = 0.005;
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(!enc.west_rings_active && enc.west_rings_passed == 0 && !enc.west_rings_completed);
+        assert!(!enc.is_sprite_unlocked(SpriteCondition::WestTimedRings));
+        // Wait for the brief reset flash to clear, then retry by jumping through Ring 0 and all 8 rings!
+        for _ in 0..60 {
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        }
+        hero.teleport_to_xyz(rx, ry, rz);
+        hero.height = 0.95;
+        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+        assert!(enc.west_rings_active);
         let mut completed_ev = false;
         for ri in 0..ws.west_rings.len() {
             let (gx, gy, gz) = enc.west_ring_world_pos(ri);
-            hero.teleport_to_xyz(gx, gy + 0.5, gz);
+            hero.teleport_to_xyz(gx, gy, gz);
+            hero.height = 0.95;
             let ev_r = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
             if ev_r.west_rings_just_completed {
                 completed_ev = true;

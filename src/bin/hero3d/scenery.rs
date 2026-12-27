@@ -111,7 +111,7 @@ fn room(p: &PropPlacement) -> f32 {
         SaddleBridge | MossDock | RootBridge => 2.4,
         RootCitadel => 9.0,
         HedgeShrub => 2.4,
-        DustedPine | SnowPine | GreenPine => 1.1,
+        DustedPine | SnowPine | GreenPine => 1.5,
         _ => 0.7,
     }
 }
@@ -615,8 +615,12 @@ fn pines(taken: &Taken) -> Vec<PropPlacement> {
     let mut found: Vec<PropPlacement> = Vec::new();
     let mut plant = |x: f32, z: f32, tall: f32, beside_lanterns: bool| {
         let among: Vec<_> = taken.iter().copied().chain(found.iter().map(|p| (p.x, p.z, room(p)))).collect();
-        // Not on the edge of a ledge
-        let suits = |x, z| lies((x, z), 0.0, 1.0, &[([0.0; 2], [0.42; 2])]).0 < 0.6;
+        // Not on the edge of a ledge, and keep wide branches clear of nearby pines & buttresses.
+        let suits = |x, z| {
+            lies((x, z), 0.0, 1.0, &[([0.0; 2], [0.42; 2])]).0 < 0.6
+                && found.iter().all(|p| (x - p.x).hypot(z - p.z) >= 4.2)
+                && taken.iter().all(|&(tx, tz, tr)| (x - tx).hypot(z - tz) >= tr + 1.25)
+        };
         let Some((x, z)) = off_lane_spot_among(x, z, 0.9, CROWN, 0.7, &among, suits) else { return };
         if !beside_lanterns && ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 9.5) {
             return;

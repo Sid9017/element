@@ -116,7 +116,12 @@ impl Bot {
     fn walk(&mut self, goal: (f32, f32), reach: f32) -> Result<(), String> {
         let (mut best, mut idle) = (f32::INFINITY, 0.0_f32);
         while self.distance(goal) > reach {
-            self.frame(Some(goal), false);
+            let threat = self.enc().beetles.iter().any(|b| {
+                matches!(b.mode, BeetleMode::Patrol | BeetleMode::Chase | BeetleMode::Returning)
+                    && (self.hero.x - b.x).hypot(self.hero.z - b.z) < 2.7
+                    && (self.sole() - terrain(b.x, b.z)).abs() < 2.2
+            });
+            self.frame(Some(goal), threat && self.hero.height < 0.05);
             let d = self.distance(goal);
             if d < best - 0.02 {
                 (best, idle) = (d, 0.0);
@@ -138,14 +143,75 @@ impl Bot {
         Ok(())
     }
 
-    /// Walk the shortest open way to within `reach` of `goal`, jumping up a bank that is too steep.
+    /// Board West Creek ferry raft `idx` at `dock`, ride it across deep water, and step off onto `exit`.
+    fn ride_creek_raft(&mut self, idx: usize, dock: (f32, f32), exit: (f32, f32), forward: bool) -> Result<(), String> {
+        self.walk(dock, 1.4)?;
+        let (want_board_u, want_exit_u) = if forward { (0.06, 0.94) } else { (0.94, 0.06) };
+        let mut secs = 0.0;
+        while self.distance(exit) > 1.5 {
+            if secs > 16.0 {
+                return Err(format!("timed out riding raft {idx} to {exit:?}"));
+            }
+            secs += DT;
+            let r = self.enc().rafts[idx];
+            let on_raft = (self.hero.x - r.x).abs() < 1.55 && (self.hero.z - r.z).abs() < 1.25;
+            let boarded_ready = if forward { r.u <= want_board_u } else { r.u >= want_board_u };
+            let exit_ready = if forward { r.u >= want_exit_u } else { r.u <= want_exit_u };
+            let aim = if on_raft {
+                if exit_ready {
+                    Some(exit)
+                } else if self.distance((r.x, r.z)) > 0.45 {
+                    Some((r.x, r.z))
+                } else {
+                    None
+                }
+            } else if boarded_ready {
+                Some((r.x, r.z))
+            } else if self.distance(dock) > 0.6 {
+                Some(dock)
+            } else {
+                None
+            };
+            self.frame(aim, false);
+        }
+        Ok(())
+    }
+
+    /// Walk the shortest open way to within `reach` of `goal`, riding the West Creek ferries when crossing deep water.
     fn travel(&mut self, goal: (f32, f32), reach: f32) -> Result<(), String> {
         let from = (self.hero.x, self.hero.z);
         let route = walk_route(from, goal, self.hero.unlocked_platforms, reach)
             .ok_or_else(|| format!("no open way from {from:?} to {goal:?}"))?;
-        for &p in &route {
+        let mut i = 0;
+        while i < route.len() {
+            let p = route[i];
             if self.distance(goal) <= reach {
                 break;
+            }
+            // Detect crossing West Creek deep channel (west-to-east or east-to-west) and board the ferry rafts!
+            if self.hero.form != Form::Water && (-88.2..-46.4).contains(&p.0) && (15.5..29.5).contains(&p.1) {
+                let ahead_x = route[(i + 8).min(route.len() - 1)].0;
+                if self.hero.x < -86.5 && ahead_x > p.0 {
+                    self.ride_creek_raft(1, (-89.0, 27.9), (-66.4, 22.2), false)?;
+                    self.ride_creek_raft(0, (-66.4, 22.2), (-45.2, 16.8), false)?;
+                    while i < route.len() && route[i].0 < -45.5 {
+                        i += 1;
+                    }
+                    continue;
+                } else if self.hero.x > -47.0 && ahead_x < p.0 {
+                    self.ride_creek_raft(0, (-45.2, 16.8), (-66.4, 22.2), true)?;
+                    if route.iter().skip(i).any(|q| q.0 < -82.0) {
+                        self.ride_creek_raft(1, (-66.4, 22.2), (-89.0, 27.9), true)?;
+                        while i < route.len() && route[i].0 > -88.5 {
+                            i += 1;
+                        }
+                    } else {
+                        while i < route.len() && route[i].0 > -65.5 {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
             }
             if self.walk(p, 0.4).is_err() {
                 for tick in 0..60 {
@@ -153,6 +219,7 @@ impl Bot {
                 }
                 self.walk(p, 0.6)?;
             }
+            i += 1;
         }
         self.walk(goal, reach)
     }
@@ -804,9 +871,12 @@ fn play_shell(
         }
         secs += DT;
         match b.mode {
-            BeetleMode::Patrol => {
+            BeetleMode::Patrol | BeetleMode::Chase | BeetleMode::Returning => {
                 let near = bot.distance((b.x, b.z));
-                bot.frame(Some((b.x, b.z)), near < 2.4 && bot.hero.height < 0.01);
+                bot.frame(Some((b.x, b.z)), near < 2.6 && bot.hero.height < 0.01);
+            }
+            BeetleMode::Carrying => {
+                bot.frame(None, false);
             }
             BeetleMode::ShellIdle => {
                 let (dz, dx) = plan.get_or_insert_with(|| aim((b.x, b.z))).sin_cos();

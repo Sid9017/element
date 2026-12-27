@@ -21,11 +21,12 @@ The oblique 3/4 perspective camera follows the hero through a **560m × 520m val
 | Desktop | Gizlet control | Action |
 | --- | --- | --- |
 | WASD or arrow keys | D-pad / left stick | Move across the valley / pick a lit lantern on the map |
-| Space, Enter or K | A | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form; next to them light a Stone Lantern, open the map at a lit one, tip levers and kick logs; travel to the lantern picked on the map |
+| Space, Enter or K | A | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form; next to them light a Stone Lantern, tip levers and kick logs; travel to the lantern picked on the map |
 | J or Backspace | B | Return to Origin black ink / close the map |
 | U | Y | Open the map, once a Stone Lantern burns / close it |
 | I | X | Toggle close-up camera |
-| Q / E | L1 / R1 | Cycle unlocked forms in either direction |
+| E | R1 | Hold to sprint (drains ring stamina; every 100 roadside light motes permanently expands stamina) |
+| Z / C | L2 / R2 | Cycle unlocked forms in either direction |
 | P / O | Start / Select | Pause or resume / respawn at latest Stone Lantern checkpoint |
 
 Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a deterministic still, set `ELEMENT_CAPTURE` to a PNG path, optionally `HERO_SHOT` to a staged shot (the names are listed in `src/bin/hero3d/main.rs`; `at:x,z` or `at:x,z,y` puts the hero anywhere), `HERO_WALK` to spots he then walks to one after the other (`"0,-1.6 -2.9,-4.5 0,-7.4!"`, with a jump where a `!` stands), `HERO_CLOSE=1` for the close-up camera, `HERO_SOLVED` to the puzzles he has just set going (`"wheel spring"`, see `Encounters::solve`), and `HERO_FRAME` to the desired 60 Hz tick. A literal `{frame}` in the path exports a numbered sequence at 30 fps through that tick. `HERO_KEYS=handheld` or `controller` shows the prompts of that device in the still.
