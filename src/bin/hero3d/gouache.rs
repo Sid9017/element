@@ -755,16 +755,16 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         });
     };
 
-    // West Creek Ridable Vine Wooden Rafts (`05_vine_wooden_raft.glb`)
+    // West Creek Ridable Ferry Vine Rafts (`05_vine_wooden_raft.glb`), aligned lengthwise along the stream!
     for (i, raft) in enc.rafts.iter().enumerate() {
-        let yaw = if i == 0 { 0.12 } else { std::f32::consts::PI - 0.16 };
+        let yaw = if i == 0 { 1.32 } else { 1.32 + std::f32::consts::PI };
         push(
             PropKind::VineRaft,
             V::new(raft.x, crate::scene::CREEK_WATER_LEVEL - 0.14, raft.z),
             V::new(0.0, yaw, 0.0),
-            V::new(1.12, 1.05, 1.12),
+            V::new(1.25, 1.08, 1.25),
             [1.0, 1.0, 1.0],
-            3.2,
+            3.5,
         );
     }
 

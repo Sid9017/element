@@ -38,7 +38,9 @@ const HEAD_BOWS: f32 = 0.95;
 /// Radius of the shell, and the height of its edge and of its top over the ground.
 pub const SHELL_RADIUS: f32 = 0.46;
 const SHELL_EDGE: f32 = 0.22;
-const SHELL_TOP: f32 = 0.75;
+pub const SHELL_TOP: f32 = 0.75;
+/// Vertical pivot when flipping belly-up so the rounded shell dome rests on the ground.
+const SHELL_MID: f32 = SHELL_TOP * 0.5;
 
 impl BeetleState {
     /// Whether Hero, `away` metres from its middle and with his sole `over` the ground, comes down on its shell.
@@ -98,18 +100,80 @@ pub fn patrol(b: &mut BeetleState, dt: f32) {
     }
 }
 
-/// Draws head and legs in or lets them out, for a beetle that Hero is `away` metres from.
-pub fn tuck(b: &mut BeetleState, away: f32, dt: f32) {
-    b.still = if b.mode == BeetleMode::ShellIdle { b.still + dt } else { 0.0 };
-    // Left alone for a while, it peeks out again.
-    let peeks = b.still > 2.2 && away > if b.tucked < 0.98 { 2.6 } else { 3.0 };
-    let (goal, pace) = match b.mode {
-        BeetleMode::Patrol if b.cooldown > 0.0 => (0.45, 14.0), // startled
-        BeetleMode::Patrol => (0.0, 6.0),
-        _ if peeks => (0.40, 3.0),
-        _ => (1.0, 20.0),
+/// Walks or rushes a beetle towards `goal` at `speed` m/s, keeping its feet in step without sliding.
+/// `clamp` constrains the candidate `(x, z)` to valid ground; returns whether it could move.
+pub fn move_towards(
+    b: &mut BeetleState,
+    goal: (f32, f32),
+    speed: f32,
+    dt: f32,
+    clamp: impl Fn(f32, f32) -> Option<(f32, f32)>,
+) -> bool {
+    let (dx, dz) = (goal.0 - b.x, goal.1 - b.z);
+    let dist = dx.hypot(dz);
+    if dist < 0.02 || dt <= 0.0 {
+        b.vx = 0.0;
+        b.vz = 0.0;
+        return false;
+    }
+    let want_yaw = dz.atan2(dx);
+    let diff = turn_between(b.yaw, want_yaw);
+    let max_turn = 7.5 * dt;
+    let turn = diff.clamp(-max_turn, max_turn);
+    let spin = turn / dt;
+    b.yaw = (b.yaw + turn).rem_euclid(TAU);
+
+    let step_len = (speed * dt).min(dist);
+    let (nx, nz) = (b.x + dx / dist * step_len, b.z + dz / dist * step_len);
+    let moved = if let Some((cx, cz)) = clamp(nx, nz) {
+        let actual = (cx - b.x).hypot(cz - b.z);
+        b.vx = (cx - b.x) / dt;
+        b.vz = (cz - b.z) / dt;
+        (b.x, b.z) = (cx, cz);
+        actual
+    } else {
+        b.vx = 0.0;
+        b.vz = 0.0;
+        0.0
     };
-    b.tucked += (goal - b.tucked) * (1.0 - (-pace * dt).exp());
+    let actual_speed = moved / dt;
+    let steps = actual_speed / (2.0 * STEP) + spin.abs() / (2.0 * STEP_ROUND);
+    b.stride = (b.stride + steps * dt).rem_euclid(1.0);
+    if steps > 0.05 {
+        let k = 1.0 - (-16.0 * dt).exp();
+        for (now, target) in b.reach.iter_mut().zip([actual_speed / (2.0 * steps), -spin / (2.0 * steps)]) {
+            *now += (target - *now) * k;
+        }
+    }
+    moved > 1e-4
+}
+
+/// Draws head and legs in or lets them out, and smoothly flips the shell belly-up while stunned.
+pub fn tuck(b: &mut BeetleState, _away: f32, dt: f32) {
+    let stunned = matches!(b.mode, BeetleMode::ShellIdle | BeetleMode::ShellSliding);
+    b.still = if b.mode == BeetleMode::ShellIdle { b.still + dt } else { 0.0 };
+    // Waking up from stun: first flip upright while limbs stay tucked, then pop head & legs back out.
+    let waking = b.mode == BeetleMode::ShellIdle && b.stun_timer <= 0.0;
+    let (goal_tuck, pace_tuck) = if stunned {
+        (1.0, 20.0)
+    } else if b.mode == BeetleMode::Patrol && b.cooldown > 0.0 {
+        (0.45, 14.0)
+    } else {
+        (0.0, 8.0)
+    };
+    b.tucked += (goal_tuck - b.tucked) * (1.0 - (-pace_tuck * dt).exp());
+
+    // Only begin flipping upside-down once limbs have drawn inside the shell (keeps tucking completely clean).
+    let want_flip = if b.mode == BeetleMode::ShellSliding || (b.mode == BeetleMode::ShellIdle && !waking && b.tucked >= 0.97) {
+        1.0
+    } else {
+        0.0
+    };
+    let flip_pace = if want_flip > b.flip { 11.0 } else { 9.5 };
+    b.flip += (want_flip - b.flip) * (1.0 - (-flip_pace * dt).exp());
+    if (b.flip - want_flip).abs() < 0.005 {
+        b.flip = want_flip;
+    }
 }
 
 /// A shell spins as it slides, the quicker the faster it is.
@@ -132,10 +196,25 @@ fn foot(stride: f32) -> (f32, f32) {
 
 fn beetle(b: &BeetleState, t: f32) -> impl Iterator<Item = Posed> {
     let shut = smooth(0.0, 1.0, b.tucked);
+    let flipped = smooth(0.0, 1.0, b.flip);
     let (nx, ny, nz) = terrain_normal(b.x, b.z);
     // Its model looks along +z.
     let stand = Frame::on_slope(V::new(b.x, terrain(b.x, b.z), b.z), V::new(nx, ny, nz), FRAC_PI_2 - b.yaw);
-    let sunk = stand.at_point([0.0, -BELLY * shut, 0.0]);
+    // While stunned, roll 180° around its horizontal midpoint so its belly faces upward, with a wake-up wobble warning.
+    let wake_warn = if b.mode == BeetleMode::ShellIdle && b.stun_timer > 0.0 && b.stun_timer < 1.25 && flipped > 0.8 {
+        (1.0 - b.stun_timer / 1.25) * 0.30 * (t * 26.0).sin()
+    } else {
+        0.0
+    };
+    let flip_hop = 0.22 * (PI * flipped).sin();
+    let sunk = if flipped > 0.001 {
+        stand
+            .at_point([0.0, SHELL_MID + flip_hop - BELLY * shut * (1.0 - flipped), 0.0])
+            .rolled(PI * flipped + wake_warn)
+            .at_point([0.0, -SHELL_MID, 0.0])
+    } else {
+        stand.at_point([0.0, -BELLY * shut, 0.0])
+    };
     let walks = ((b.reach[0] / STEP).abs() + (b.reach[1] / STEP_ROUND).abs()).min(1.0) * (1.0 - shut);
     let (sway, bob) = ((TAU * b.stride).sin() * walks, (2.0 * TAU * b.stride).cos() * walks);
     let skids = (b.vx.hypot(b.vz) / 13.5).min(1.0) * shut;

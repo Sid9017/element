@@ -21,7 +21,7 @@ The oblique 3/4 perspective camera follows the hero through a **560m × 520m val
 | Desktop | Gizlet control | Action |
 | --- | --- | --- |
 | WASD or arrow keys | D-pad / left stick | Move across the valley / pick a lit lantern on the map |
-| Space, Enter or K | A | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form; next to them light a Stone Lantern, open the map at a lit one, tip levers and kick logs; travel to the lantern picked on the map |
+| Space, Enter or K | A | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form; next to them light a Stone Lantern, tip levers and kick logs; travel to the lantern picked on the map |
 | J or Backspace | B | Return to Origin black ink / close the map |
 | U | Y | Open the map, once a Stone Lantern burns / close it |
 | I | X | Toggle close-up camera |

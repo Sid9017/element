@@ -980,8 +980,11 @@ mod tests {
         assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(story.lanterns_lit[2]);
         story.cutscene = None;
-        // Press A at Snow Summit Lantern -> fast-travel back to Hub Foot Lantern #0!
-        assert!(story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
+        // Beside an already-lit lantern, A does not hijack Jump; press Y to open the map and A to travel!
+        assert!(!story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
+        assert!(!story.fast_travel_open);
+        let press_map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
+        assert!(story.handle_ui_input(1. / 60., press_map, &mut hero, &mut |_| {}));
         assert!(story.fast_travel_open);
         story.fast_travel_cursor = 0;
         story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {});

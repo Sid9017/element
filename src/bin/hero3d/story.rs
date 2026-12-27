@@ -323,7 +323,7 @@ impl Story {
     }
 
     pub fn is_input_locked(&self) -> bool {
-        self.cutscene.is_some() || self.holds_still()
+        self.cutscene.is_some() || self.holds_still() || self.encounters.grabbed_by.is_some()
     }
 
     /// Hero and all that lives in the valley stand still: over the open map, behind the clouds, and as long as the
@@ -632,13 +632,8 @@ impl Story {
                 play(Sfx::FireIgnite);
                 return true;
             }
-            // 2. At any lit Stone Lantern with >= 2 lit lanterns A opens the map as well.
-            if self.near_lit_lantern.is_some() && self.lit_count() >= 2 {
-                self.open_map(hero);
-                play(Sfx::SwitchClick);
-                return true;
-            }
-            // 3. Kick mountain log shortcuts or flip West seesaw wedge via A!
+            // 2. Kick mountain log shortcuts, flip West seesaw wedge, clear twigs or open sluices via A!
+            //    (Map fast travel uses Y/U from anywhere so jumping near a lit lantern never accidentally warps Hero.)
             if self.encounters.try_interact_a(play) {
                 self.pending_lantern_save = true;
                 return true;
@@ -708,6 +703,10 @@ impl Story {
         }
 
         // Step world encounters (15 distinct sprites, 3 wings + hub + north waterfall, critters, mushrooms, rafts, boulder, water mother!)
+        if self.cutscene.is_some() {
+            // Beetles never ambush Hero while player input is locked by a cutscene.
+            self.encounters.grab_grace = self.encounters.grab_grace.max(0.5);
+        }
         let wind = env.wind(hero.x, hero.z);
         let ev = self.encounters.step(dt, hero, wind, play);
         self.encounters.stir(dt, hero, env);
@@ -888,11 +887,6 @@ impl Story {
         for (i, l) in ws.lanterns.iter().enumerate() {
             if !self.lanterns_lit[i] {
                 out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::Light, near: self.near_unlit_lantern == Some(i) });
-            }
-        }
-        if self.lit_count() >= 2 {
-            for (i, l) in ws.lanterns.iter().enumerate().filter(|&(i, _)| self.lanterns_lit[i]) {
-                out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::OpenMap, near: self.near_lit_lantern == Some(i) });
             }
         }
         for (i, &(x, y, z)) in ws.east_shortcut_logs.iter().enumerate() {

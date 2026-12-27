@@ -1,5 +1,6 @@
 //! Hand-Painted Matte-Gouache Storybook HUD & Illustrated Fast-Travel Valley Map:
-//! - Dynamic dry-brush ink element bar + hand-painted golden jump beads
+//! - Dynamic dry-brush ink element bar
+//! - Frameless screen top-center hand-painted timed-trial countdown gauge (dewdrop rings / ice slalom)
 //! - Frameless screen top-right hand-painted watercolor water-droplet counter (`x/15`, hidden at 0,
 //!   zero background box, zero `DrawText`, hand-brushed calligraphy digits & glowing watercolor orbs)
 //! - Hand-painted organic storybook cloud speech bubbles (`💧`) above nearby unbloomed Burr-Buds
@@ -11,6 +12,7 @@
 use super::{
     assets::Pictures,
     atlas::{world_to_map_uv, MAP_LANTERN_UV},
+    encounters::{EAST_SLALOM_DURATION, WEST_RINGS_DURATION},
     garden::rgb,
     gpu::{flush, Material, Mesh, Triangles},
     scene::LANTERN_COUNT,
@@ -158,7 +160,6 @@ pub struct HudAssets {
     pub cursor_ring: Texture2D,
     pub keys: Texture2D,
     pub pause_seal: Texture2D,
-    pub jump_bead: Texture2D,
     pub digits: [Texture2D; 10],
     pub digit_slash: Texture2D,
     pub flying_orb: Texture2D,
@@ -170,7 +171,7 @@ impl HudAssets {
             "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
             "ui/digit_5.png", "ui/digit_6.png", "ui/digit_7.png", "ui/digit_8.png", "ui/digit_9.png",
         ];
-        const PICTURES: [&str; 15] = [
+        const PICTURES: [&str; 14] = [
             "ui/ch1_fast_travel_map.png",
             "ui/map_fog_clouds.png",
             "ui/hud_droplet.png",
@@ -183,7 +184,6 @@ impl HudAssets {
             "ui/map_cursor_ring.png",
             "ui/hud_keys.png",
             "ui/hud_pause_seal.png",
-            "ui/hud_jump_bead.png",
             "ui/digit_slash.png",
             "ui/hud_flying_orb.png",
         ];
@@ -207,7 +207,6 @@ impl HudAssets {
             cursor_ring: art.texture("ui/map_cursor_ring.png", false, false),
             keys: art.texture("ui/hud_keys.png", false, true),
             pause_seal: art.texture("ui/hud_pause_seal.png", false, false),
-            jump_bead: art.texture("ui/hud_jump_bead.png", false, false),
             digits,
             digit_slash: art.texture("ui/digit_slash.png", false, false),
             flying_orb: art.texture("ui/hud_flying_orb.png", false, false),
@@ -235,7 +234,6 @@ impl Drop for HudAssets {
         unload(self.cursor_ring);
         unload(self.keys);
         unload(self.pause_seal);
-        unload(self.jump_bead);
         for d in self.digits {
             unload(d);
         }
@@ -403,23 +401,6 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, c
     let span = hero.hud_brush_span.clamp(1.0, 5.0);
     brush(span);
 
-    // Two hand-painted golden diamond jump beads strung on a fine dry-brush cord below the ink stroke.
-    let cord_end = (104. + (span - 1.0) * 14.).min(138.);
-    line(P::new(34., 96.), P::new(cord_end, 96.), 2., ink);
-    line(P::new(34., 96.), P::new(cord_end, 96.), 1., gold);
-    for i in 0..2 {
-        let p = P::new(56. + i as f32 * 22., 96.);
-        let charged = hero.jumps > i;
-        let tint = if charged {
-            Color::WHITE
-        } else {
-            Color::new(52, 66, 80, 185)
-        };
-        draw_tex_centered(assets.jump_bead, p + P::new(1.0, 1.5), 18.0, 22.0, 0.0, Color::new(10, 18, 28, 95));
-        draw_tex_centered(assets.jump_bead, p, 18.0, 22.0, 0.0, tint);
-    }
-    diamond(P::new(cord_end + 1., 96.), 2.2, gold);
-
     let unlocked = hero.unlocked_forms.clamp(1, 5);
     let unlock_t = hero.hud_unlock_timer;
     let colors = [ivory, rgb(0x79deff), rgb(0x98ebc7), rgb(0xff7756), rgb(0xf4bc6d)];
@@ -481,11 +462,206 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, c
     if story.prompt.alpha > 0.01 {
         draw_interact_prompt(story.prompt, assets, prompts, prompt_size(h), cam, w / scale, h / scale, dpi_scale / scale);
     }
+    draw_top_center_countdown_hud(hero, story, assets, w / scale);
     draw_top_right_droplet_hud(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
     prompts.draw_row(assets.keys, w / scale, h / scale, prompt_size(h));
     unsafe {
         rl::EndMode2D();
     }
+}
+
+/// Screen top-center hand-painted matte-gouache countdown indicator triggered when Hero jumps
+/// through Ring 0 (West 8-Ring Dewdrop Dash) or starts the East 6-Gate Ice Slalom.
+/// Pure storybook brush stroke + watercolor bar + ring-jump pips + hand-brushed calligraphy digits (zero `DrawText`).
+fn draw_top_center_countdown_hud(hero: &Hero, story: &Story, assets: &HudAssets, vw: f32) {
+    let enc = &story.encounters;
+    let raw_a = enc.hud_trial_alpha.clamp(0.0, 1.0);
+    if raw_a <= 0.005 {
+        return;
+    }
+    let is_west = enc.west_rings_active
+        || enc.west_rings_fail_flash > 0.0
+        || enc.west_rings_win_flash > 0.0
+        || (!enc.east_slalom_active && enc.east_slalom_fail_flash <= 0.0 && enc.east_slalom_win_flash <= 0.0);
+    let (active, timer, duration, passed, total, win_flash, fail_flash, pass_pulse) = if is_west {
+        (
+            enc.west_rings_active,
+            enc.west_rings_timer,
+            WEST_RINGS_DURATION,
+            enc.west_rings_passed as usize,
+            8usize,
+            enc.west_rings_win_flash,
+            enc.west_rings_fail_flash,
+            enc.west_rings_pass_pulse,
+        )
+    } else {
+        (
+            enc.east_slalom_active,
+            enc.east_slalom_timer,
+            EAST_SLALOM_DURATION,
+            enc.east_slalom_gates_passed as usize,
+            6usize,
+            enc.east_slalom_win_flash,
+            enc.east_slalom_fail_flash,
+            enc.east_slalom_pass_pulse,
+        )
+    };
+
+    let a = raw_a * raw_a * (3.0 - 2.0 * raw_a);
+    let shake = if fail_flash > 0.0 {
+        (fail_flash * 38.0).sin() * fail_flash * 4.5
+    } else {
+        0.0
+    };
+    let cx = vw * 0.5 + shake;
+    let cy = 44.0 - (1.0 - a) * 10.0;
+    let ink = rgb(0x14202c);
+    let gold = rgb(0xffdc93);
+    let urgent = active && timer <= 5.0;
+    let frac = if win_flash > 0.0 {
+        1.0
+    } else if fail_flash > 0.0 {
+        0.0
+    } else {
+        (timer / duration).clamp(0.0, 1.0)
+    };
+
+    // 1. Tapered horizontal dry-brush sumi-ink backdrop centered at screen top
+    let half_w = 124.0;
+    for i in -19..=19 {
+        let y = i as f32;
+        let taper = 1.0 - (y / 21.0).powi(2) * 0.24;
+        let jitter = (y * 23.7).cos() * 4.8 + (y * 7.1).sin() * 3.1;
+        let x0 = cx - half_w * taper - jitter;
+        let x1 = cx + half_w * taper + jitter * 0.85;
+        let alpha = if y.abs() < 14.5 { 0.86 } else { (0.44 + 0.14 * (y * 9.0).sin()).max(0.12) };
+        line(P::new(x0, cy + y), P::new(x1, cy + y * 0.92), 1.45, ink.alpha(alpha * a));
+    }
+    for i in 0..7 {
+        let t = i as f32;
+        let y = cy - 13.0 + t * 4.3;
+        let reach = 14.0 + 7.0 * (t * 2.7).sin();
+        line(P::new(cx - half_w + 18.0, y), P::new(cx - half_w - reach, y + 0.8), 0.85, ink.alpha(0.58 * a));
+        line(P::new(cx + half_w - 18.0, y), P::new(cx + half_w + reach, y - 0.8), 0.85, ink.alpha(0.58 * a));
+    }
+
+    // 2. Left watercolor emblem: rotating golden calligraphy ring + crown/droplet icon
+    let emblem = P::new(cx - 94.0, cy);
+    let emblem_pop = 1.0 + pass_pulse * 0.18 + if win_flash > 0.0 { 0.12 } else { 0.0 };
+    circle(emblem, 17.5 * emblem_pop, ink.alpha(0.92 * a));
+    let ring_tint = if fail_flash > 0.0 {
+        Color::new(238, 92, 86, (a * 255.0) as u8)
+    } else if win_flash > 0.0 {
+        Color::new(255, 232, 146, (a * 255.0) as u8)
+    } else if urgent {
+        let p = 0.5 + 0.5 * (hero.time * 10.0).sin();
+        Color::new(255, (118.0 + 90.0 * p) as u8, 102, (a * 255.0) as u8)
+    } else {
+        Color::new(178, 244, 255, (a * 255.0) as u8)
+    };
+    draw_tex_centered(assets.cursor_ring, emblem, 39.0 * emblem_pop, 39.0 * emblem_pop, hero.time * 32.0, ring_tint);
+    let icon_tex = if is_west { assets.droplet_gold } else { assets.droplet };
+    draw_tex_centered(
+        icon_tex,
+        emblem,
+        22.0 * emblem_pop,
+        22.0 * emblem_pop,
+        0.0,
+        Color::new(255, 255, 255, (a * 255.0) as u8),
+    );
+    if win_flash > 0.0 {
+        let u = (1.0 - win_flash / 0.95).clamp(0.0, 1.0);
+        let rip = 34.0 + u * 48.0;
+        let ra = ((1.0 - u).powi(2) * a * 230.0) as u8;
+        draw_tex_centered(assets.cursor_ring, emblem, rip, rip, u * 60.0, Color::new(255, 226, 134, ra));
+    }
+
+    // 3. Center depleting watercolor countdown bar + ring/gate jump progress pips
+    let bar_x0 = cx - 64.0;
+    let bar_x1 = cx + 48.0;
+    let bar_y = cy - 6.5;
+    let bar_w = bar_x1 - bar_x0;
+    circle(P::new(bar_x0, bar_y), 3.6, rgb(0x0b131b).alpha(0.92 * a));
+    circle(P::new(bar_x1, bar_y), 3.6, rgb(0x0b131b).alpha(0.92 * a));
+    line(P::new(bar_x0, bar_y), P::new(bar_x1, bar_y), 7.2, rgb(0x0b131b).alpha(0.92 * a));
+    line(P::new(bar_x0, bar_y + 3.8), P::new(bar_x1, bar_y + 3.8), 0.9, gold.alpha(0.45 * a));
+
+    let fill_col = if win_flash > 0.0 {
+        rgb(0xffe79c)
+    } else if fail_flash > 0.0 {
+        rgb(0xe84c4c)
+    } else if urgent {
+        let p = 0.5 + 0.5 * (hero.time * 12.0).sin();
+        rgb(0xff5e4d).lerp(rgb(0xff9f68), p)
+    } else if frac < 0.45 {
+        rgb(0xffd272)
+    } else if is_west {
+        rgb(0x6de8ff)
+    } else {
+        rgb(0x88f4ff)
+    };
+    if frac > 0.005 {
+        let tip_x = bar_x0 + bar_w * frac;
+        circle(P::new(bar_x0, bar_y), 2.3, fill_col.alpha(0.96 * a));
+        circle(P::new(tip_x, bar_y), 2.3, fill_col.alpha(0.96 * a));
+        line(P::new(bar_x0, bar_y), P::new(tip_x, bar_y), 4.6, fill_col.alpha(0.96 * a));
+        // Soft luminous highlight along the upper edge of the liquid bar
+        line(P::new(bar_x0, bar_y - 1.1), P::new(tip_x, bar_y - 1.1), 1.4, rgb(0xfffae8).alpha(0.55 * a));
+        diamond(P::new(tip_x, bar_y), 4.0 + if urgent { 1.0 } else { 0.0 }, rgb(0xfffae8).alpha(0.95 * a));
+    }
+
+    // Ring/gate progress pips (`1..8` or `1..6`) right beneath the countdown bar
+    let pip_y = cy + 9.5;
+    let step = if total > 1 { bar_w / (total - 1) as f32 } else { 0.0 };
+    for i in 0..total {
+        let px = bar_x0 + i as f32 * step;
+        let center = P::new(px, pip_y);
+        let done = win_flash > 0.0 || i < passed;
+        let is_next = active && i == passed;
+        if done {
+            let pop = if i + 1 == passed { 1.0 + pass_pulse * 0.45 } else { 1.0 };
+            let col = if win_flash > 0.0 { rgb(0xffe79c) } else { rgb(0x74eeff) };
+            circle(center, 4.3 * pop, col.alpha(0.95 * a));
+            circle(center - P::new(0.8, 0.9), 1.5 * pop, rgb(0xfffae8).alpha(0.92 * a));
+        } else if is_next {
+            let pulse = 0.5 + 0.5 * (hero.time * 7.5).sin();
+            unsafe {
+                rl::DrawRing(center, 3.0, 5.2 + pulse * 1.0, 0.0, 360.0, 20, gold.alpha((0.75 + 0.25 * pulse) * a));
+            }
+            circle(center, 1.8, rgb(0xfffae8).alpha(0.85 * a));
+        } else {
+            unsafe {
+                rl::DrawRing(center, 2.2, 3.6, 0.0, 360.0, 16, rgb(0xc4d4dc).alpha(0.45 * a));
+            }
+        }
+    }
+
+    // 4. Right hand-brushed calligraphy countdown digits (`20` -> `1`, `0` on timeout)
+    let secs = if fail_flash > 0.0 {
+        0u32
+    } else if win_flash > 0.0 {
+        timer.ceil().clamp(0.0, 99.0) as u32
+    } else {
+        timer.ceil().clamp(1.0, 99.0) as u32
+    };
+    let text = secs.to_string();
+    let sec_pop = if urgent {
+        (1.0 - timer.fract()).powi(4) * 0.22
+    } else {
+        pass_pulse * 0.12
+    };
+    let digit_h = 28.0 * (1.0 + sec_pop);
+    let digit_col = if win_flash > 0.0 {
+        rgb(0xffe79c).alpha(a)
+    } else if fail_flash > 0.0 {
+        rgb(0xff6b63).alpha(a)
+    } else if urgent {
+        rgb(0xff7763).alpha(a)
+    } else {
+        Color::new(255, 251, 238, (a * 255.0) as u8)
+    };
+    let num_x = if secs >= 10 { cx + 61.0 } else { cx + 70.0 };
+    draw_brush_digits(assets, num_x, cy + 0.5, &text, digit_h, digit_col, a);
 }
 
 /// Draw hand-brushed storybook calligraphy numeral string (`"0".."15"`, `"/15"`) with soft ink drop-shadow.

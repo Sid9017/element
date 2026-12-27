@@ -5,7 +5,7 @@
 //! `Encounters` knows what has happened. Here is how far each of them has got since, how its models stand meanwhile, and
 //! what of it Hero stands on or bumps into: always what he sees.
 use super::{
-    encounters::{Burst, BurstKind, Encounters, FragilePhase, FragilePillarState, PAD_MOSS, PAD_TOP},
+    encounters::{Burst, BurstKind, Encounters, FragilePhase, FragilePillarState, PAD_MOSS, PAD_TOP, WEST_RINGS_DURATION},
     garden::{drawn_ground, lane_across},
     pose::{falls, mix, Frame, Posed},
     scene::{smooth, terrain, WHEEL_WATER_LEVEL},
@@ -144,13 +144,13 @@ pub fn step(enc: &mut Encounters, dt: f32, play: &mut impl FnMut(Sfx)) {
         goes_on(&mut w.cage, CAGE_FALLS, dt);
     }
 
-    // The rings come one after another, and burst when Hero has run through them or time is up.
+    // The rings come one after another, and burst when Hero has jumped through them or time is up.
     for k in 0..w.rings.len() {
         let before = w.rings[k];
         let stands = match k {
             0 => !enc.west_rings_active && !enc.west_rings_completed,
-            // Hero wins time with each ring: whatever stands already stays.
-            _ => enc.west_rings_active && k > enc.west_rings_passed as usize && (before > 0.0 || 24.0 - enc.west_rings_timer > 0.12 * (k - 1) as f32),
+            // Rings bloom in a crisp wave once Hero jumps through Ring 0; whatever stands stays until passed or reset.
+            _ => enc.west_rings_active && k > enc.west_rings_passed as usize && (before > 0.0 || WEST_RINGS_DURATION - enc.west_rings_timer > 0.10 * (k - 1) as f32),
         };
         w.rings[k] = if stands { (before + dt / RING_GROWS).min(1.0) } else { (before - dt / RING_BURSTS).max(0.0) };
         if !stands && before >= 1.0 {
@@ -439,9 +439,9 @@ pub const BASIN_DEPTH: f32 = 0.25;
 
 const RING_GROWS: f32 = 0.30;
 const RING_BURSTS: f32 = 0.35;
-/// Height of its middle over its lowest drop, and how high that hangs over the ground.
-const RING_MIDDLE: f32 = 1.32;
-const RING_HOVERS: f32 = 0.20;
+/// Height of its middle over its lowest drop, and how high that hangs over the ground (invites jumping through!).
+pub const RING_MIDDLE: f32 = 1.32;
+pub const RING_HOVERS: f32 = 0.38;
 /// The wreath sits that high over the lowest drop.
 const WREATH_AT: [f32; 3] = [0.0, 0.2469, 0.0];
 
@@ -458,16 +458,22 @@ fn ring_stands(k: usize, floor: f32) -> V {
     V::new(x, floor + RING_HOVERS, z)
 }
 
-/// The way ring `k` faces: along the dash, but never so far aside that the camera would only see its edge.
+/// The way ring `k` faces: along the dash (pointing right toward Crown Sprite #5★ at the end),
+/// but never so far aside that the camera would only see its edge.
 fn ring_faces(k: usize) -> f32 {
     /// Where the camera looks from.
     const CAMERA: f32 = 0.315;
     let ws = world_spec();
     let at = |k: usize| {
-        let (x, _, z) = if k == 0 { ws.west_ring_start } else { ws.west_rings[k - 1] };
-        (x, z)
+        if k == 0 {
+            (ws.west_ring_start.0, ws.west_ring_start.2)
+        } else if k <= 8 {
+            (ws.west_rings[k - 1].0, ws.west_rings[k - 1].2)
+        } else {
+            (ws.sprites[4].x, ws.sprites[4].z)
+        }
     };
-    let (from, to) = (at(k.saturating_sub(1)), at((k + 1).min(8)));
+    let (from, to) = (at(k.saturating_sub(1)), at(k + 1));
     let way = (to.0 - from.0).atan2(to.1 - from.1);
     let off = (way - CAMERA + FRAC_PI_2).rem_euclid(PI) - FRAC_PI_2;
     CAMERA + off.clamp(-0.9, 0.9)

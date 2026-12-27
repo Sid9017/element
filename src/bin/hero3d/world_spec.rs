@@ -835,7 +835,8 @@ impl WorldSpec {
         let mut platforms: Vec<SolidPlatform> = Vec::with_capacity(64);
         let mut mushrooms: Vec<MushroomSpec> = Vec::with_capacity(48);
         let mut spores: Vec<SporeSpec> = Vec::with_capacity(16);
-        let mut beetles: Vec<BeetleSpec> = Vec::with_capacity(10);
+        let mut beetles: Vec<BeetleSpec> = Vec::with_capacity(16);
+        let mut east_beetles: Vec<BeetleSpec> = Vec::with_capacity(12);
         let mut burr_buds: Vec<BurrBudSpec> = Vec::with_capacity(6);
         let mut mountain_layers: Vec<MountainLayerCheckpoint> = Vec::with_capacity(40);
 
@@ -1064,9 +1065,38 @@ impl WorldSpec {
             mountain_total_len += layer_len;
 
             if gully_a {
-                for pair in side_gully(&lane_a, (mtn_cx, mtn_cz), outward).windows(2) {
+                let gully = side_gully(&lane_a, (mtn_cx, mtn_cz), outward);
+                for pair in gully.windows(2) {
                     lane.push(trail(pair[0], pair[1], 1.45, TrailKind::MountainTrail));
                 }
+                // Put chasing beetles in selected side-gully forks so detours stay lively!
+                if matches!(layer_idx, 7 | 13 | 23) && gully.len() >= 2 {
+                    let mid_i = gully.len() / 2;
+                    let (a, b) = (gully[mid_i - 1], gully[mid_i]);
+                    let seg_len = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
+                    let half = (seg_len * 0.30).min(1.65);
+                    east_beetles.push(BeetleSpec {
+                        home_x: (a.0 + b.0) * 0.5,
+                        home_z: (a.1 + b.1) * 0.5,
+                        patrol_dx: (b.0 - a.0) / seg_len * half,
+                        patrol_dz: (b.1 - a.1) / seg_len * half,
+                        arena_id: 3,
+                    });
+                }
+            }
+            // Put patrolling/chasing beetles along main East Mountain switchbacks so the climb stays active!
+            if matches!(layer_idx, 2 | 4 | 10 | 17 | 20 | 28 | 33) && lane_a.len() >= 2 {
+                let mid_i = lane_a.len() / 2;
+                let (a, b) = (lane_a[mid_i - 1], lane_a[mid_i]);
+                let seg_len = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
+                let half = (seg_len * 0.30).min(1.8);
+                east_beetles.push(BeetleSpec {
+                    home_x: (a.0 + b.0) * 0.5,
+                    home_z: (a.1 + b.1) * 0.5,
+                    patrol_dx: (b.0 - a.0) / seg_len * half,
+                    patrol_dz: (b.1 - a.1) / seg_len * half,
+                    arena_id: 3,
+                });
             }
             if has_lookout {
                 let (x, z, y) = lane_a[lane_a.len() / 2];
@@ -1308,9 +1338,9 @@ impl WorldSpec {
         //    Multi-Island Creek + Vine Rafts -> 3D Root Citadel & Elevated Root Bridge ->
         //    Seesaw Wedge + 60m Rolling Boulder U-Chute + Bramble Dam + Dual Waterwheel!
         // =====================================================================
-        // Creek bed: shapes low shores around the water; Hero wades in the water body itself.
+        // Creek bed: narrowed natural woodland creek (7.8m wide instead of 13m lake) for the dual vine-raft ferry relay!
         let creek_bank = Bank { back: 1.5, front: 0.9, run: 1.6 };
-        trails.push(TrailSeg { walkable: false, dirt: 0.0, bank: creek_bank, ..TrailSeg::new((-50.0, 18.0, -0.35), (-86.0, 27.0, -0.35), 6.2, TrailKind::WestCreekBank) });
+        trails.push(TrailSeg { walkable: false, dirt: 0.0, bank: creek_bank, ..TrailSeg::new((-49.2, 17.8, -0.35), (-86.6, 27.2, -0.35), 3.6, TrailKind::WestCreekBank) });
         // Plunge basin floor under the waterwheel
         trails.push(TrailSeg { walkable: false, dirt: 0.0, ..TrailSeg::new((-114.0, 5.0, 1.85), (-124.0, 12.0, 1.85), 5.4, TrailKind::WestCreekBank) });
         // Elevated 3D Root Bridge spanning over the lower canyon toward the Boulder Ridge (+9.8m -> +12.0m)
@@ -1330,10 +1360,12 @@ impl WorldSpec {
         // Alcove behind the bramble where the spent boulder comes to rest, clear of the lane.
         trails.push(TrailSeg { walkable: false, dirt: 0.0, ..TrailSeg::new((-113.6, -10.4, 1.9), (-111.3, -12.8, 1.9), 1.7, TrailKind::MainPath) });
         // Waterwheel Rising Moss Floating Dock (unlock_id = 3)
+        // Top at 3.55 m keeps it a comfortable double-jump from the basin water (1.63-1.85 m)
+        // while still an easy hop up to the stone drums (4.18 m).
         platforms.push(SolidPlatform {
             x: -116.2,
             z: 8.0,
-            top_y: 4.2,
+            top_y: 3.55,
             thickness: 0.55,
             rx: 3.2,
             rz: 2.5,
@@ -1344,7 +1376,7 @@ impl WorldSpec {
             unlock_id: 3,
         });
 
-        let west_raft_starts = [(-50.0, 18.4), (-70.0, 23.0)];
+        let west_raft_starts = [(-47.6, 17.4), (-69.8, 23.1)];
         let west_root_hollow = (-156.4, 19.8);
         // The boulder plugs the mouth of its chute; the lever log is jammed under its downhill side.
         let west_boulder_start = BOULDER_RUN[0];
@@ -1355,17 +1387,19 @@ impl WorldSpec {
         let west_wheel_debris_pos = (-115.5, 4.9);
         let west_drums = (-120.95, 8.3);
         let west_sluice_pos = (-122.0, 12.0);
-        // West #5★ 24s Timed 8-Ring Dewdrop Dash: root bridge -> chute -> ledge -> basin -> creek landing.
-        let west_ring_start = (-134.0, 11.4, -16.0);
+        // West #5★ 20s Timed 8-Ring Dewdrop Dash: West Canyon South Loop -> Scenic Lookout Nook!
+        // Every ring lies ~5-7m ahead on a continuous, two-way meadow curve (zero U-turns or one-way traps),
+        // ending right at the mouth of the Lookout clearing with Crown Sprite #5★ appearing 4.2m straight ahead.
+        let west_ring_start = (-105.4, 1.38, 31.8);
         let west_rings = [
-            (-127.2, 11.7, -18.7),
-            (-130.4, 6.4, -14.2),
-            (-120.4, 3.1, -10.2),
-            (-118.8, 2.8, -1.2),
-            (-118.2, 2.9, 12.5), // in the open water between dock and shore
-            (-113.4, 2.8, 19.4),
-            (-104.6, 2.3, 29.0),
-            (-92.8, 1.3, 29.4),
+            (-107.4, 1.76, 36.8),
+            (-114.0, 2.33, 39.1),
+            (-120.6, 2.90, 37.0),
+            (-124.7, 3.28, 32.9),
+            (-128.2, 3.60, 27.4),
+            (-135.0, 4.30, 24.8),
+            (-136.7, 4.50, 29.6),
+            (-140.8, 4.76, 33.5),
         ];
         let west_lantern_pos = (-214.0, 14.50, -42.0);
         // West ridge patrolling Mossy Shell-Beetle
@@ -1398,6 +1432,8 @@ impl WorldSpec {
         beetles.push(BeetleSpec { home_x: -36.6, home_z: -36.2, patrol_dx: 1.9, patrol_dz: -0.9, arena_id: 0 });
         beetles.push(BeetleSpec { home_x: -119.0, home_z: -139.0, patrol_dx: 4.0, patrol_dz: 1.5, arena_id: 1 });
         beetles.push(BeetleSpec { home_x: -127.0, home_z: -136.0, patrol_dx: -3.0, patrol_dz: 4.0, arena_id: 1 });
+        // Append East Mountain main-path and side-gully beetles after West/NW so earlier indices stay stable.
+        beetles.extend(east_beetles);
 
         // Strictly 1 NW Floaty Burr-Bud #1 (carries Sprite #8; zero idle props!) + 1 red bounce mushroom for gully lob!
         burr_buds.push(BurrBudSpec { x: -92.6, z: -193.8, is_nw_puzzle: true });
@@ -1410,7 +1446,7 @@ impl WorldSpec {
         // =====================================================================
         let water_bodies = vec![
             WaterBodySpec { tier: 1, level: 0.08, ax: sanctuary_pool.0, az: sanctuary_pool.1, bx: 0.0, bz: 0.0, radius: 4.8, is_circle: true },
-            WaterBodySpec { tier: 2, level: -0.35, ax: -50.0, az: 18.0, bx: -86.0, bz: 27.0, radius: 6.5, is_circle: false },
+            WaterBodySpec { tier: 2, level: -0.35, ax: -49.2, az: 17.8, bx: -86.6, bz: 27.2, radius: 3.9, is_circle: false },
             WaterBodySpec { tier: 3, level: 1.85, ax: -114.0, az: 5.0, bx: -124.0, bz: 12.0, radius: 5.6, is_circle: false },
             WaterBodySpec { tier: 4, level: 15.10, ax: upper_spring_pool.0, az: upper_spring_pool.1, bx: 0.0, bz: 0.0, radius: 5.4, is_circle: true },
         ];
@@ -1428,8 +1464,8 @@ impl WorldSpec {
             WaterSpriteSpec { id: 2, x: -110.2, y_hint: 1.95, z: -9.2, bonus_crown: false, condition: SpriteCondition::BehindWestBramble, wing: SpriteWing::West },
             // #4 West 3/3 (Dual-gate waterwheel raises Floating Moss Dock to canopy alcove)
             WaterSpriteSpec { id: 3, x: west_drums.0, y_hint: 4.18, z: west_drums.1, bonus_crown: false, condition: SpriteCondition::WestWaterwheelLift, wing: SpriteWing::West },
-            // #5★ West Hidden Gold Crown (24s timed dash through 8 floating dewdrop rings #52)
-            WaterSpriteSpec { id: 4, x: west_rings[7].0, y_hint: west_rings[7].1, z: west_rings[7].2, bonus_crown: true, condition: SpriteCondition::WestTimedRings, wing: SpriteWing::West },
+            // #5★ West Hidden Gold Crown (20s timed dash through 8 floating dewdrop rings #52 -> Lookout Nook)
+            WaterSpriteSpec { id: 4, x: -143.8, y_hint: 4.92, z: 34.6, bonus_crown: true, condition: SpriteCondition::WestTimedRings, wing: SpriteWing::West },
             // #6 NW 1/4 (Sunken Bowl billiard shell -> double chimes -> shatters Cracked Stone Cage #37)
             WaterSpriteSpec { id: 5, x: nw_cage_pos.0, y_hint: 13.20, z: nw_cage_pos.1, bonus_crown: false, condition: SpriteCondition::InsideNwCage, wing: SpriteWing::Nw },
             // #7 NW 2/4 (Winding silvergrass trail hide-and-seek chase, tag 3 times)
@@ -1579,7 +1615,7 @@ impl WorldSpec {
         for i in 0..SPRITE_TOTAL {
             let sp = self.sprites[i];
             let on_ground = matches!(sp.wing, SpriteWing::West | SpriteWing::Nw | SpriteWing::North)
-                && !matches!(sp.condition, SpriteCondition::WestWaterwheelLift | SpriteCondition::WestTimedRings);
+                && !matches!(sp.condition, SpriteCondition::WestWaterwheelLift);
             if on_ground {
                 self.sprites[i].y_hint = self.elevation(sp.x, sp.z) + 0.05;
             }
@@ -1929,8 +1965,245 @@ impl WorldSpec {
     }
 }
 
+pub mod nav {
+    use super::*;
+    use std::cmp::Ordering;
+    use std::collections::{BinaryHeap, HashMap};
+    #[cfg(test)]
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    pub const GRID: f32 = 0.5;
+    pub const GRID_X: usize = ((WORLD_MAX_X - WORLD_MIN_X) / GRID) as usize;
+    pub const GRID_Z: usize = ((WORLD_MAX_Z - WORLD_MIN_Z) / GRID) as usize;
+    /// Air-wall margin used by Hero.
+    pub const AIRWALL: f32 = 0.28;
+    /// Steepest rise per metre Hero walks up without jumping.
+    pub const WALK_GRADE: f32 = 0.9;
+
+    pub fn grid_cell(x: f32, z: f32) -> (usize, usize) {
+        let i = ((x - WORLD_MIN_X) / GRID).clamp(0.0, (GRID_X - 1) as f32) as usize;
+        let j = ((z - WORLD_MIN_Z) / GRID).clamp(0.0, (GRID_Z - 1) as f32) as usize;
+        (i, j)
+    }
+
+    pub fn cell_pos(i: usize, j: usize) -> (f32, f32) {
+        (WORLD_MIN_X + (i as f32 + 0.5) * GRID, WORLD_MIN_Z + (j as f32 + 0.5) * GRID)
+    }
+
+    struct NavGrid {
+        open: Vec<bool>,
+        ground: Vec<f32>,
+        sprung: Vec<bool>,
+    }
+
+    fn nav_grid(mask: u8) -> Arc<NavGrid> {
+        static CACHE: OnceLock<Mutex<HashMap<u8, Arc<NavGrid>>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some(hit) = cache.lock().unwrap().get(&mask).cloned() {
+            return hit;
+        }
+        let ws = world_spec();
+        let mut open = vec![false; GRID_X * GRID_Z];
+        for j in 0..GRID_Z {
+            for i in 0..GRID_X {
+                let (x, z) = cell_pos(i, j);
+                open[j * GRID_X + i] = ws.playable_corridor_clearance(x, z, mask) <= AIRWALL;
+            }
+        }
+        let mut close = |x: f32, z: f32, reach: f32, apart: &dyn Fn(f32, f32) -> f32| {
+            let (i0, j0) = grid_cell(x - reach, z - reach);
+            let (i1, j1) = grid_cell(x + reach, z + reach);
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let (cx, cz) = cell_pos(i, j);
+                    if apart(cx, cz) < 0.38 {
+                        open[j * GRID_X + i] = false;
+                    }
+                }
+            }
+        };
+        for &(x, z, r) in &ws.verge_posts {
+            close(x, z, r + 0.38, &|cx, cz| (cx - x).hypot(cz - z) - r);
+        }
+        for l in &ws.lanterns {
+            let r = crate::scene::LAMP_BASE;
+            close(l.x, l.z, r + 0.42, &|cx, cz| (cx - l.x).hypot(cz - l.z) - r);
+        }
+        for (x, z, r) in crate::boulder::lever_posts() {
+            close(x, z, r + 0.38, &|cx, cz| (cx - x).hypot(cz - z) - r);
+        }
+        for c in crate::wpe::ch1_layout().solids.iter().filter(|c| !c.step_up) {
+            let ground = ws.elevation(c.x, c.z);
+            if c.top_y > ground + 0.62 && c.base_y < ground + 0.65 {
+                close(c.x, c.z, c.approx_radius() + 0.38, &|cx, cz| c.signed_dist_xz(cx, cz));
+            }
+        }
+        let mut ground = vec![0.0; GRID_X * GRID_Z];
+        let mut sprung = vec![false; GRID_X * GRID_Z];
+        for c in 0..GRID_X * GRID_Z {
+            if open[c] {
+                let (x, z) = cell_pos(c % GRID_X, c / GRID_X);
+                ground[c] = ws.elevation(x, z);
+                sprung[c] = ws.mushrooms.iter().any(|m| (m.x - x).hypot(m.z - z) < 7.0);
+            }
+        }
+        let built = Arc::new(NavGrid { open, ground, sprung });
+        cache.lock().unwrap().insert(mask, Arc::clone(&built));
+        built
+    }
+
+    #[cfg(test)]
+    pub fn walk_from(from: (f32, f32), mask: u8) -> Vec<f32> {
+        walk_field(from, mask, WALK_GRADE, false)
+    }
+
+    #[cfg(test)]
+    pub fn walk_field(from: (f32, f32), mask: u8, grade: f32, back: bool) -> Vec<f32> {
+        let ws = world_spec();
+        let grid = nav_grid(mask);
+        let mut dist = vec![f32::INFINITY; GRID_X * GRID_Z];
+        let (i, j) = grid_cell(from.0, from.1);
+        let mut queue = VecDeque::from([(i, j)]);
+        dist[j * GRID_X + i] = 0.0;
+        while let Some((i, j)) = queue.pop_front() {
+            let here = dist[j * GRID_X + i];
+            for (di, dj) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let (a, b) = ((i as i32 + di) as usize, (j as i32 + dj) as usize);
+                if a >= GRID_X || b >= GRID_Z || !grid.open[b * GRID_X + a] {
+                    continue;
+                }
+                let (p, q) = if back { ((a, b), (i, j)) } else { ((i, j), (a, b)) };
+                let step = GRID * if di != 0 && dj != 0 { 1.414 } else { 1.0 };
+                let pi = p.1 * GRID_X + p.0;
+                let qi = q.1 * GRID_X + q.0;
+                let rise = grid.ground[qi] - grid.ground[pi];
+                if ws.one_way_block(cell_pos(p.0, p.1), cell_pos(q.0, q.1), 0.36).is_some()
+                    || (rise > step * grade && !grid.sprung[pi])
+                {
+                    continue;
+                }
+                let next = here + step;
+                if next + 0.001 < dist[b * GRID_X + a] {
+                    dist[b * GRID_X + a] = next;
+                    queue.push_back((a, b));
+                }
+            }
+        }
+        dist
+    }
+
+    #[derive(Copy, Clone)]
+    struct Node {
+        f: f32,
+        g: f32,
+        idx: usize,
+    }
+    impl PartialEq for Node {
+        fn eq(&self, other: &Self) -> bool {
+            self.f.to_bits() == other.f.to_bits()
+        }
+    }
+    impl Eq for Node {}
+    impl Ord for Node {
+        fn cmp(&self, other: &Self) -> Ordering {
+            other.f.total_cmp(&self.f)
+        }
+    }
+    impl PartialOrd for Node {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    /// Shortest way on foot from `from` to within `reach` of `to`, one point every half metre.
+    /// Uses A* over the cached navigation grid so live 60 fps autoplay queries run in < 1 ms.
+    pub fn walk_route(from: (f32, f32), to: (f32, f32), mask: u8, reach: f32) -> Option<Vec<(f32, f32)>> {
+        let ws = world_spec();
+        let grid = nav_grid(mask);
+        let (si, sj) = grid_cell(from.0, from.1);
+        let start = sj * GRID_X + si;
+        let start_y = if grid.open[start] { grid.ground[start] } else { ws.elevation(from.0, from.1) };
+        let h = |i: usize, j: usize| {
+            let (x, z) = cell_pos(i, j);
+            (x - to.0).hypot(z - to.1)
+        };
+        let mut g_score = vec![f32::INFINITY; GRID_X * GRID_Z];
+        let mut parent = vec![usize::MAX; GRID_X * GRID_Z];
+        let mut heap = BinaryHeap::new();
+        g_score[start] = 0.0;
+        heap.push(Node { f: h(si, sj), g: 0.0, idx: start });
+        // If Hero stands right on the lip/rim of a closed cell (e.g., landing off a bridge),
+        // seed nearby open cells within 1.5 m so routing never stalls.
+        if !grid.open[start] {
+            for dj in -3i32..=3 {
+                for di in -3i32..=3 {
+                    let (a, b) = (si as i32 + di, sj as i32 + dj);
+                    if a < 0 || b < 0 || a >= GRID_X as i32 || b >= GRID_Z as i32 {
+                        continue;
+                    }
+                    let nidx = b as usize * GRID_X + a as usize;
+                    if grid.open[nidx] && (grid.ground[nidx] - start_y).abs() < 1.8 {
+                        let d = ((di * di + dj * dj) as f32).sqrt() * GRID;
+                        if d < g_score[nidx] {
+                            g_score[nidx] = d;
+                            parent[nidx] = start;
+                            heap.push(Node { f: d + h(a as usize, b as usize), g: d, idx: nidx });
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut goal_idx = None;
+        while let Some(Node { g, idx, .. }) = heap.pop() {
+            if g > g_score[idx] + 0.001 {
+                continue;
+            }
+            let (i, j) = (idx % GRID_X, idx / GRID_X);
+            if h(i, j) < reach {
+                goal_idx = Some(idx);
+                break;
+            }
+            for (di, dj) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let (a, b) = ((i as i32 + di) as usize, (j as i32 + dj) as usize);
+                if a >= GRID_X || b >= GRID_Z {
+                    continue;
+                }
+                let nidx = b * GRID_X + a;
+                if !grid.open[nidx] {
+                    continue;
+                }
+                let step = GRID * if di != 0 && dj != 0 { 1.414 } else { 1.0 };
+                let rise = grid.ground[nidx] - grid.ground[idx];
+                if ws.one_way_block(cell_pos(i, j), cell_pos(a, b), 0.36).is_some()
+                    || (rise > step * WALK_GRADE && !grid.sprung[idx])
+                {
+                    continue;
+                }
+                let ng = g + step;
+                if ng + 0.001 < g_score[nidx] {
+                    g_score[nidx] = ng;
+                    parent[nidx] = idx;
+                    heap.push(Node { f: ng + h(a, b), g: ng, idx: nidx });
+                }
+            }
+        }
+        let mut cur = goal_idx?;
+        let mut way = vec![cell_pos(cur % GRID_X, cur / GRID_X)];
+        while parent[cur] != usize::MAX {
+            cur = parent[cur];
+            way.push(cell_pos(cur % GRID_X, cur / GRID_X));
+        }
+        way.reverse();
+        Some(way)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::nav::{grid_cell, walk_field, walk_from, GRID, GRID_X, GRID_Z};
+    pub(crate) use super::nav::walk_route;
     use super::valley_paths::PathRole;
     use super::*;
 
@@ -1969,126 +2242,7 @@ pub(crate) mod tests {
         assert_eq!(ws.lanterns.len(), LANTERN_COUNT);
     }
 
-    const GRID: f32 = 0.5;
-    const GRID_X: usize = ((WORLD_MAX_X - WORLD_MIN_X) / GRID) as usize;
-    const GRID_Z: usize = ((WORLD_MAX_Z - WORLD_MIN_Z) / GRID) as usize;
-    /// Air-wall margin used by Hero.
-    const AIRWALL: f32 = 0.28;
-
-    fn grid_cell(x: f32, z: f32) -> (usize, usize) {
-        (((x - WORLD_MIN_X) / GRID) as usize, ((z - WORLD_MIN_Z) / GRID) as usize)
-    }
-
-    /// Steepest rise per metre Hero walks up without jumping, and with a double jump.
-    const WALK_GRADE: f32 = 0.9;
     const JUMP_GRADE: f32 = 3.6;
-
-    /// Shortest walking distance from `from` to every half-metre cell Hero's body fits through,
-    /// respecting locked lanes, one-way drops, steep banks and whatever stands beside a lane. Mushrooms carry Hero up
-    /// the cliff beside them.
-    fn walk_from(from: (f32, f32), mask: u8) -> Vec<f32> {
-        walk_field(from, mask, WALK_GRADE, false)
-    }
-
-    /// `walk_from` for any `grade`, or with `back` the distance from every cell to `from`.
-    fn walk_field(from: (f32, f32), mask: u8, grade: f32, back: bool) -> Vec<f32> {
-        let ws = world_spec();
-        let at = |i: usize, j: usize| (WORLD_MIN_X + (i as f32 + 0.5) * GRID, WORLD_MIN_Z + (j as f32 + 0.5) * GRID);
-        let mut open = vec![false; GRID_X * GRID_Z];
-        for j in 0..GRID_Z {
-            for i in 0..GRID_X {
-                let (x, z) = at(i, j);
-                open[j * GRID_X + i] = ws.playable_corridor_clearance(x, z, mask) <= AIRWALL;
-            }
-        }
-        // `reach` is how far what stands at `(x, z)` can matter, `apart` how far a point is from it.
-        let mut close = |x: f32, z: f32, reach: f32, apart: &dyn Fn(f32, f32) -> f32| {
-            let (i0, j0) = grid_cell(x - reach, z - reach);
-            let (i1, j1) = grid_cell(x + reach, z + reach);
-            for j in j0..=j1 {
-                for i in i0..=i1 {
-                    let (cx, cz) = at(i, j);
-                    if apart(cx, cz) < 0.38 {
-                        open[j * GRID_X + i] = false;
-                    }
-                }
-            }
-        };
-        for &(x, z, r) in &ws.verge_posts {
-            close(x, z, r + 0.38, &|cx, cz| (cx - x).hypot(cz - z) - r);
-        }
-        // Models that are too high to step onto and too low to walk under
-        for c in crate::wpe::ch1_layout().solids.iter().filter(|c| !c.step_up) {
-            let ground = ws.elevation(c.x, c.z);
-            if c.top_y > ground + 0.62 && c.base_y < ground + 0.65 {
-                close(c.x, c.z, c.approx_radius() + 0.38, &|cx, cz| c.signed_dist_xz(cx, cz));
-            }
-        }
-        let ground: Vec<f32> = (0..GRID_X * GRID_Z)
-            .map(|c| {
-                let (x, z) = at(c % GRID_X, c / GRID_X);
-                if open[c] { ws.elevation(x, z) } else { 0.0 }
-            })
-            .collect();
-        let sprung = |(x, z): (f32, f32)| ws.mushrooms.iter().any(|m| (m.x - x).hypot(m.z - z) < 7.0);
-        let mut dist = vec![f32::INFINITY; GRID_X * GRID_Z];
-        let (i, j) = grid_cell(from.0, from.1);
-        let mut queue = std::collections::VecDeque::from([(i, j)]);
-        dist[j * GRID_X + i] = 0.0;
-        while let Some((i, j)) = queue.pop_front() {
-            let here = dist[j * GRID_X + i];
-            for (di, dj) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
-                let (a, b) = ((i as i32 + di) as usize, (j as i32 + dj) as usize);
-                if a >= GRID_X || b >= GRID_Z || !open[b * GRID_X + a] {
-                    continue;
-                }
-                // Walked in this direction:
-                let (p, q) = if back { ((a, b), (i, j)) } else { ((i, j), (a, b)) };
-                let step = GRID * if di != 0 && dj != 0 { 1.414 } else { 1.0 };
-                let rise = ground[q.1 * GRID_X + q.0] - ground[p.1 * GRID_X + p.0];
-                if ws.one_way_block(at(p.0, p.1), at(q.0, q.1), 0.36).is_some()
-                    || (rise > step * grade && !sprung(at(p.0, p.1)))
-                {
-                    continue;
-                }
-                let next = here + step;
-                if next + 0.001 < dist[b * GRID_X + a] {
-                    dist[b * GRID_X + a] = next;
-                    queue.push_back((a, b));
-                }
-            }
-        }
-        dist
-    }
-
-    /// Shortest way on foot from `from` to within `reach` of `to`, one point every half metre.
-    pub(crate) fn walk_route(from: (f32, f32), to: (f32, f32), mask: u8, reach: f32) -> Option<Vec<(f32, f32)>> {
-        let ws = world_spec();
-        let at = |i: usize, j: usize| (WORLD_MIN_X + (i as f32 + 0.5) * GRID, WORLD_MIN_Z + (j as f32 + 0.5) * GRID);
-        let dist = walk_from(from, mask);
-        let (i0, j0) = grid_cell(to.0 - reach, to.1 - reach);
-        let (i1, j1) = grid_cell(to.0 + reach, to.1 + reach);
-        let mut here = (j0..=j1)
-            .flat_map(|j| (i0..=i1).map(move |i| (i, j)))
-            .filter(|&(i, j)| (at(i, j).0 - to.0).hypot(at(i, j).1 - to.1) < reach)
-            .min_by(|a, b| dist[a.1 * GRID_X + a.0].total_cmp(&dist[b.1 * GRID_X + b.0]))?;
-        let mut left = dist[here.1 * GRID_X + here.0];
-        if !left.is_finite() {
-            return None;
-        }
-        let mut way = vec![at(here.0, here.1)];
-        while left > 0.0 {
-            let (i, j) = here;
-            here = (j - 1..=j + 1)
-                .flat_map(|b| (i - 1..=i + 1).map(move |a| (a, b)))
-                .filter(|&(a, b)| ws.one_way_block(at(a, b), at(i, j), 0.36).is_none())
-                .min_by(|a, b| dist[a.1 * GRID_X + a.0].total_cmp(&dist[b.1 * GRID_X + b.0]))?;
-            left = dist[here.1 * GRID_X + here.0];
-            way.push(at(here.0, here.1));
-        }
-        way.reverse();
-        Some(way)
-    }
 
     /// Walking distance to the nearest open cell within `reach` metres of `(x, z)`.
     fn walked_to(dist: &[f32], x: f32, z: f32, reach: f32) -> f32 {

@@ -250,15 +250,17 @@ impl Scene {
             let top = ws.elevation(sx, sz) + 0.08;
             stones.push(Stone::new(&mut rng, pose, top, [0.95, 0.56], 0.22, true));
         }
-        // 3. West Creek stepping stones: a hop along the south shore, clear of the raft lane in midstream
-        let creek_stones: &[(f32, f32)] = &[
-            (-48.6, 23.2), (-53.2, 24.0), (-57.8, 25.2), (-61.8, 26.4),
-            (-69.0, 28.0), (-73.8, 29.2), (-78.6, 30.4), (-83.4, 31.4), (-87.4, 30.6),
+        // 3. West Creek purposeful transfer stones: mid-creek transfer reef between the two ferry rafts,
+        //    one bridge stone south to the Reed Island bank, and a flat mossy landing stone on the West shore.
+        let creek_stones: &[(f32, f32, [f32; 2], f32)] = &[
+            (-66.4, 22.2, [2.15, 2.05], 0.22), // Mid-Creek Transfer Reef (Raft 0 <-> Raft 1 & Reed Island)
+            (-65.4, 24.4, [1.40, 1.30], 0.16), // Bridge stone from transfer reef south to Reed Island bank
+            (-89.0, 27.9, [1.90, 1.75], 0.18), // West Bank landing pier stone for Raft 1
         ];
-        for &(sx, sz) in creek_stones {
+        for &(sx, sz, size, lift) in creek_stones {
             let pose = Placement::scatter(&mut rng, sx, sz, 0.0..TAU);
-            let top = CREEK_WATER_LEVEL + 0.14;
-            stones.push(Stone::new(&mut rng, pose, top, [1.05, 0.88], 0.95, false));
+            let top = CREEK_WATER_LEVEL + lift;
+            stones.push(Stone::new(&mut rng, pose, top, size, 0.95, false));
         }
         // 4. A few flat stones sunk into the first stretch of the East (mountain), West (creek) and NW (silvergrass) lanes
         let trailheads = [TrailKind::MainPath, TrailKind::WestCreekBank, TrailKind::NwSilvergrass];

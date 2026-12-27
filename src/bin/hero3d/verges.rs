@@ -206,7 +206,10 @@ pub fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
     open.extend(ws.lanterns.iter().map(|l| (l.x, l.z, 1.5)));
     open.extend(ws.burr_buds.iter().map(|b| (b.x, b.z, 1.2)));
     open.extend(ws.rock_screens.iter().map(|s| (s.x, s.z, s.r * 0.9)));
-    open.extend(ws.west_rings.iter().map(|r| (r.0, r.2, 1.0)));
+    open.push((ws.west_ring_start.0, ws.west_ring_start.2, 1.4));
+    open.extend(ws.west_rings.iter().map(|r| (r.0, r.2, 1.2)));
+    open.push((146.2, -8.75, 2.4));
+    open.push((157.3, -7.6, 2.4));
     open.extend(ws.nw_music_pads.iter().map(|p| (p.0, p.1, 1.3)));
     open.extend(ws.nw_chime_pos.iter().map(|c| (c.0, c.1, 1.6)));
     open.extend(ws.east_shortcut_logs.iter().map(|l| (l.0, l.2, 2.6)));

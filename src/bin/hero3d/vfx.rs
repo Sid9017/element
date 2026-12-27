@@ -397,9 +397,14 @@ pub fn emit_ch1_vfx(
         if sp.rescued || !in_range(sp.x, sp.z) {
             continue;
         }
-        // The hide-and-seek wisp only sparkles while it peeks out, so every giggle shows where it is.
-        let wisp = &story.encounters.nw_wisp;
-        let fade = if i == 6 && !wisp.is_caught() { 0.92 * wisp.up } else { 0.92 };
+        // Hidden timed-trial droplets (#5★, #13) stay completely hidden until earned; the wisp sparkles only when peeking.
+        let vis_factor = match sp.condition {
+            crate::world_spec::SpriteCondition::WestTimedRings => story.encounters.west_rings_reveal,
+            crate::world_spec::SpriteCondition::EastIceSlalom => story.encounters.east_slalom_reveal,
+            crate::world_spec::SpriteCondition::NwChaseSpirit if !story.encounters.nw_wisp.is_caught() => story.encounters.nw_wisp.up,
+            _ => 1.0,
+        };
+        let fade = 0.92 * vis_factor;
         if fade > 0.03 {
             // The last music sprite waits under its cover stone: the glints play on the stone.
             let cover = if i == 8 { MUSIC_SPRITE_DEPTH * (1.0 - story.encounters.nw_music_sink) } else { 0.0 };

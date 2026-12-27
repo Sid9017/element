@@ -381,9 +381,12 @@ mod tests {
 
         story.lanterns_lit[1] = true;
         walk(&mut story, &mut hero, 40);
-        assert!(story.prompt.alpha > 0.9 && story.prompt.act == Act::OpenMap);
-        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap]);
-        assert!(story.handle_ui_input(1.0 / 60.0, press, &mut hero, &mut |_| {}));
+        // Beside an already-lit lantern, A remains Jump (never hijacks jumping); Y opens the map.
+        assert!(story.prompt.alpha < 0.1);
+        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap, Act::Jump]);
+        assert!(!story.handle_ui_input(1.0 / 60.0, press, &mut hero, &mut |_| {}));
+        let map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
+        assert!(story.handle_ui_input(1.0 / 60.0, map, &mut hero, &mut |_| {}));
         assert_eq!(acts(&hero, &story), [Act::Choose, Act::Travel, Act::Close]);
     }
 
