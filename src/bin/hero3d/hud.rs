@@ -455,8 +455,8 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, c
         draw_tex_centered(assets.pause_seal, center, 96.0, 96.0, 0.0, Color::WHITE);
     }
 
-    if hero.wind_ring_alpha > 0.01 {
-        draw_wind_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
+    if hero.wind_ring_alpha > 0.01 || hero.stamina_ring_alpha > 0.01 {
+        draw_stamina_ring(hero, cam, w / scale, h / scale, dpi_scale / scale);
     }
     draw_bud_droplet_bubbles(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
     if story.prompt.alpha > 0.01 {
@@ -464,6 +464,7 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, c
     }
     draw_top_center_countdown_hud(hero, story, assets, w / scale);
     draw_top_right_droplet_hud(hero, story, assets, cam, w / scale, h / scale, dpi_scale / scale);
+    draw_top_right_mote_hud(hero, story, assets, w / scale);
     prompts.draw_row(assets.keys, w / scale, h / scale, prompt_size(h));
     unsafe {
         rl::EndMode2D();
@@ -908,9 +909,10 @@ fn draw_interact_prompt(
     prompts.draw_slip(assets.keys, prompt.act, P::new(cx, cy), (0.88 + 0.12 * a) * size, a);
 }
 
-fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
-    let a = hero.wind_ring_alpha.clamp(0., 1.);
-    let alpha = a * a * (3. - 2. * a);
+fn draw_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: f32) {
+    let wind_mode = hero.wind_ring_alpha >= hero.stamina_ring_alpha && hero.wind_ring_alpha > 0.01;
+    let raw_a = if wind_mode { hero.wind_ring_alpha } else { hero.stamina_ring_alpha }.clamp(0.0, 1.0);
+    let alpha = raw_a * raw_a * (3.0 - 2.0 * raw_a);
     let fwd = (cam.target - cam.position).normalize();
     let cam_right = fwd.cross(cam.up).normalize();
     let anchor = V::new(
@@ -921,49 +923,161 @@ fn draw_wind_stamina_ring(hero: &Hero, cam: Camera3D, vw: f32, vh: f32, to_hud: 
     let screen = unsafe { rl::GetWorldToScreen(anchor, cam) };
     let r_inner = 11.0;
     let r_outer = 17.5;
-    let cx = (screen.x * to_hud + 10.).clamp(r_outer + 14., vw - r_outer - 14.);
-    let cy = (screen.y * to_hud - 6.).clamp(r_outer + 14., vh - r_outer - 14.);
+    let cx = (screen.x * to_hud + 10.).clamp(r_outer + 20., vw - r_outer - 20.);
+    let cy = (screen.y * to_hud - 6.).clamp(r_outer + 20., vh - r_outer - 20.);
     let center = P::new(cx, cy);
 
-    let frac = hero.wind_stamina.clamp(0., 1.);
-    let tail = hero.wind_drain_tail.clamp(frac, 1.);
-    let low = frac < 0.28;
+    if wind_mode {
+        let frac = hero.wind_stamina.clamp(0., 1.);
+        let tail = hero.wind_drain_tail.clamp(frac, 1.);
+        let low = frac < 0.28;
+        unsafe {
+            rl::DrawRing(center, r_inner, r_outer, 0., 360., 48, Color::new(14, 20, 28, (alpha * 78.) as u8));
+            if tail > frac + 0.004 && frac > 0.005 {
+                let drain_col = if low {
+                    Color::new(232, 46, 46, (alpha * 115.) as u8)
+                } else {
+                    Color::new(14, 20, 28, (alpha * 120.) as u8)
+                };
+                rl::DrawRing(center, r_inner, r_outer, -90. + frac * 360., -90. + tail * 360., 32, drain_col);
+            }
+            if frac > 0.004 {
+                let active_col = if low {
+                    let pulse = 0.5 + 0.5 * (hero.time * 11.).sin();
+                    Color::new(
+                        (228. + 24. * pulse * 0.45) as u8,
+                        (38. + 44. * pulse * 0.45) as u8,
+                        (38. + 28. * pulse * 0.45) as u8,
+                        (alpha * 245.) as u8,
+                    )
+                } else {
+                    Color::new(14, 18, 24, (alpha * 238.) as u8)
+                };
+                rl::DrawRing(center, r_inner, r_outer, -90., -90. + frac * 360., 48, active_col);
+            }
+        }
+        return;
+    }
+
+    // Unified Zelda-inspired R1 Sprint Stamina Wheel (inner 1.0 ring + outer golden 100-mote bonus arc!)
+    let max_s = hero.max_stamina();
+    let cur = hero.stamina.clamp(0.0, max_s);
+    let tail = hero.stamina_drain_tail.clamp(cur, max_s);
+    let base_frac = cur.min(1.0);
+    let base_tail = tail.min(1.0);
+    let bonus_cap = (max_s - 1.0).max(0.0);
+    let bonus_cur = (cur - 1.0).max(0.0);
+    let bonus_tail = (tail - 1.0).max(0.0);
+    let low = hero.stamina_exhausted || cur < 0.30;
+    let pulse = 0.5 + 0.5 * (hero.time * 11.0).sin();
 
     unsafe {
-        rl::DrawRing(
-            center,
-            r_inner,
-            r_outer,
-            0.,
-            360.,
-            48,
-            Color::new(14, 20, 28, (alpha * 78.) as u8),
-        );
-        if tail > frac + 0.004 && frac > 0.005 {
-            let a0 = -90. + frac * 360.;
-            let a1 = -90. + tail * 360.;
-            let drain_col = if low {
-                Color::new(232, 46, 46, (alpha * 115.) as u8)
-            } else {
-                Color::new(14, 20, 28, (alpha * 120.) as u8)
-            };
-            rl::DrawRing(center, r_inner, r_outer, a0, a1, 32, drain_col);
+        // Dark ink backing ring for crisp contrast against both sunlit grass and bright snow
+        rl::DrawRing(center, r_inner - 1.5, r_outer + 1.5, 0.0, 360.0, 48, Color::new(14, 22, 28, (alpha * 118.0) as u8));
+        if base_tail > base_frac + 0.004 && base_frac > 0.004 {
+            rl::DrawRing(
+                center,
+                r_inner,
+                r_outer,
+                -90.0 + base_frac * 360.0,
+                -90.0 + base_tail * 360.0,
+                32,
+                Color::new(255, 244, 200, (alpha * 145.0) as u8),
+            );
         }
-        if frac > 0.004 {
-            let active_col = if low {
-                let pulse = 0.5 + 0.5 * (hero.time * 11.).sin();
-                Color::new(
-                    (228. + 24. * pulse * 0.45) as u8,
-                    (38. + 44. * pulse * 0.45) as u8,
-                    (38. + 28. * pulse * 0.45) as u8,
-                    (alpha * 245.) as u8,
-                )
+        if base_frac > 0.004 {
+            let col = if hero.stamina_exhausted {
+                Color::new(236, (62.0 + 38.0 * pulse) as u8, 56, (alpha * 245.0) as u8)
+            } else if low {
+                Color::new(248, (186.0 + 34.0 * pulse) as u8, 72, (alpha * 245.0) as u8)
             } else {
-                Color::new(14, 18, 24, (alpha * 238.) as u8)
+                Color::new(98, 232, 178, (alpha * 245.0) as u8)
             };
-            rl::DrawRing(center, r_inner, r_outer, -90., -90. + frac * 360., 48, active_col);
+            rl::DrawRing(center, r_inner, r_outer, -90.0, -90.0 + base_frac * 360.0, 48, col);
+        }
+
+        // Permanent 100-mote expansion: luminous golden outer arc extending past 1.0!
+        if bonus_cap > 0.005 {
+            let ext_in = r_outer + 2.2;
+            let ext_out = r_outer + 5.8;
+            let max_deg = (bonus_cap * 360.0).min(360.0);
+            rl::DrawRing(center, ext_in - 0.8, ext_out + 0.8, -90.0, -90.0 + max_deg, 36, Color::new(14, 22, 28, (alpha * 112.0) as u8));
+            if bonus_tail > bonus_cur + 0.004 {
+                rl::DrawRing(
+                    center,
+                    ext_in,
+                    ext_out,
+                    -90.0 + bonus_cur * 360.0,
+                    -90.0 + bonus_tail * 360.0,
+                    24,
+                    Color::new(255, 248, 215, (alpha * 140.0) as u8),
+                );
+            }
+            if bonus_cur > 0.004 {
+                rl::DrawRing(
+                    center,
+                    ext_in,
+                    ext_out,
+                    -90.0,
+                    -90.0 + (bonus_cur * 360.0).min(360.0),
+                    36,
+                    Color::new(255, 216, 102, (alpha * 248.0) as u8),
+                );
+            }
+        }
+
+        // Celebratory expanding golden ring wave on hitting every 100-mote milestone!
+        if hero.stamina_upgrade_flash > 0.01 {
+            let u = (1.0 - hero.stamina_upgrade_flash / 1.45).clamp(0.0, 1.0);
+            let wave_r = r_outer + 4.0 + u * 26.0;
+            let wa = ((1.0 - u).powi(2) * 235.0) as u8;
+            rl::DrawRing(center, wave_r - 2.2, wave_r + 1.2, 0.0, 360.0, 48, Color::new(255, 224, 122, wa));
         }
     }
+}
+
+/// Frameless top-right roadside spirit-mote progress indicator (fades in smoothly on pickup,
+/// zero background box, zero `DrawText`: glowing orb + 0..100 ring gauge + hand-brushed digits).
+fn draw_top_right_mote_hud(hero: &Hero, story: &Story, assets: &HudAssets, vw: f32) {
+    let a = story.motes.hud_alpha.clamp(0.0, 1.0);
+    if a <= 0.005 {
+        return;
+    }
+    let smooth_a = a * a * (3.0 - 2.0 * a);
+    let bump = story.motes.hud_bump;
+    let pop = 1.0 + bump * 0.22 * (bump * PI).sin();
+    let count = story.motes.collected_count;
+    let celebrating = hero.stamina_upgrade_flash > 0.05 && count > 0 && count % 100 == 0;
+    let rem = if celebrating { 100 } else { count % 100 };
+    let frac = (rem as f32 / 100.0).clamp(0.0, 1.0);
+
+    let icon_pos = P::new(vw - 128.0, 96.0);
+    unsafe {
+        rl::DrawRing(icon_pos, 13.5, 17.8, 0.0, 360.0, 36, Color::new(14, 22, 28, (smooth_a * 115.0) as u8));
+        if frac > 0.004 {
+            let ring_col = if celebrating {
+                Color::new(255, 224, 112, (smooth_a * 250.0) as u8)
+            } else {
+                Color::new(124, 240, 206, (smooth_a * 245.0) as u8)
+            };
+            rl::DrawRing(icon_pos, 14.0, 17.2, -90.0, -90.0 + frac * 360.0, 36, ring_col);
+        }
+    }
+    let orb_sz = 26.0 * pop;
+    let orb_tint = if celebrating {
+        Color::new(255, 232, 136, (smooth_a * 255.0) as u8)
+    } else {
+        Color::new(170, 250, 228, (smooth_a * 255.0) as u8)
+    };
+    draw_tex_centered(assets.flying_orb, icon_pos, orb_sz, orb_sz, hero.time * 24.0, orb_tint);
+
+    let text = format!("{rem}/100");
+    let digit_col = if celebrating {
+        rgb(0xffe696).alpha(smooth_a)
+    } else {
+        Color::new(244, 252, 248, (smooth_a * 255.0) as u8)
+    };
+    draw_brush_digits(assets, icon_pos.x + 24.0, icon_pos.y + 1.0, &text, 22.0 * (1.0 + bump * 0.14), digit_col, smooth_a);
 }
 
 /// Hand-painted illustrated matte-gouache parchment map for Stone Lantern fast travel!

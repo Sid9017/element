@@ -49,6 +49,8 @@ pub struct ActionInput {
     pub cycle_shape_pressed: bool,
     pub prev_elem_pressed: bool,
     pub next_elem_pressed: bool,
+    pub sprint_held: bool,
+    pub sprint_pressed: bool,
     pub pause_pressed: bool,
     pub restart_pressed: bool,
 }
@@ -254,8 +256,10 @@ impl Controls {
             fuse_pressed: self.pressed(Button::B),
             mold_pressed: self.pressed(Button::X),
             cycle_shape_pressed: self.pressed(Button::Y),
-            prev_elem_pressed: self.pressed(Button::L1) || self.pressed(Button::L2),
-            next_elem_pressed: self.pressed(Button::R1) || self.pressed(Button::R2),
+            prev_elem_pressed: self.pressed(Button::L2),
+            next_elem_pressed: self.pressed(Button::R2),
+            sprint_held: self.down(Button::R1),
+            sprint_pressed: self.pressed(Button::R1),
             pause_pressed: self.pressed(Button::Start),
             restart_pressed: self.pressed(Button::Select),
         }

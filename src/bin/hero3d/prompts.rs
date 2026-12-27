@@ -54,7 +54,7 @@ const B: &[Button] = &[Button::B];
 const X: &[Button] = &[Button::X];
 const Y: &[Button] = &[Button::Y];
 const PAD: &[Button] = &[Button::Up, Button::Left, Button::Down, Button::Right];
-const SHOULDERS: &[Button] = &[Button::L1, Button::R1];
+const SHOULDERS: &[Button] = &[Button::L2, Button::R2];
 const START: &[Button] = &[Button::Start];
 const SELECT: &[Button] = &[Button::Select];
 

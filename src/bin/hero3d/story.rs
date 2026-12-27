@@ -213,6 +213,7 @@ impl Default for VfxFades {
 
 pub struct Story {
     pub encounters: Encounters,
+    pub motes: crate::motes::MoteField,
     pub cutscene: Option<Cutscene>,
     pub opening_done: bool,
     pub chapter_cleared: bool,
@@ -260,6 +261,7 @@ impl Story {
         let init_focus = [SANCTUARY_POOL.0, hy + 0.8, SANCTUARY_POOL.1 + 2.5];
         let mut s = Self {
             encounters: Encounters::new(),
+            motes: crate::motes::MoteField::new(),
             cutscene: None,
             opening_done: false,
             chapter_cleared: false,
@@ -485,6 +487,7 @@ impl Story {
         }
         save.set_world("v2_map_fog", fog_hex);
         self.encounters.write_to_save(save);
+        self.motes.write_to_save(save);
     }
 
     pub fn restore_from_save(&mut self, save: &Save, hero: Option<&mut Hero>) {
@@ -523,6 +526,7 @@ impl Story {
             self.cutscene = None;
         }
         if let Some(h) = hero {
+            self.motes.restore_from_save(save, h);
             h.unlocked_platforms = self.encounters.unlocked_platforms;
             if let Some(uf) = save.get_world("v2_unlocked_forms").and_then(|s| s.parse::<usize>().ok()) {
                 h.unlocked_forms = uf.clamp(if self.encounters.water_mother_awakened { 2 } else { 1 }, 5);
@@ -799,6 +803,16 @@ impl Story {
                     zoom: 0.24,
                     golden_shift: [0.0, 0.0],
                     chime_played: false,
+                });
+            }
+        }
+        if self.motes.step(dt, hero, hero.time, play) {
+            self.pending_lantern_save = true;
+            if let Some(pos) = self.motes.upgrade_burst_pos {
+                self.encounters.bursts.push(crate::encounters::Burst {
+                    kind: crate::encounters::BurstKind::Chime,
+                    pos,
+                    age: 0.0,
                 });
             }
         }
@@ -1079,6 +1093,8 @@ mod travel_tests {
         restart_pressed: false,
         next_elem_pressed: false,
         prev_elem_pressed: false,
+        sprint_held: false,
+        sprint_pressed: false,
     };
 
     struct Play {

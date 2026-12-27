@@ -111,6 +111,27 @@ void main() {
         return;
     }
 
+    if (kind > 4.5) {
+        // 5. Collectible Spirit Light Mote ("游萤灵露"): jewel-tinted aura + luminous pearl core + rotating 4-point star
+        float r2 = dot(vUv, vUv);
+        if (r2 >= 1.0) discard;
+        float r = sqrt(r2);
+        vec2 p = vUv;
+        float core = exp(-r2 * 18.0);
+        float aura = exp(-r2 * 3.8) * 0.68;
+        float rayH = exp(-abs(p.y) * 13.0) * exp(-abs(p.x) * 2.4);
+        float rayV = exp(-abs(p.x) * 13.0) * exp(-abs(p.y) * 2.4);
+        float star = (rayH + rayV) * 0.72;
+        float ring = exp(-pow(r - 0.56, 2.0) * 30.0) * 0.38 * beat;
+        float mask = clamp((core + aura + star * beat + ring) * smoothstep(1.0, 0.32, r), 0.0, 1.0);
+        vec3 pearl = vec3(1.0, 0.99, 0.90);
+        vec3 col = mix(vCol.rgb, pearl, clamp(core * 0.72 + star * 0.22, 0.0, 1.0));
+        float a = mask * vCol.a;
+        if (a < 0.005) discard;
+        finalColor = vec4(col, a);
+        return;
+    }
+
     // 4. Scheme C: Curling ink-wash spirit-mist ribbon (silky jade-white / warm-gold incense smoke)
     float u = vUv.x;
     float v = vUv.y;

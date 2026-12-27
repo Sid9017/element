@@ -25,6 +25,18 @@ use crate::scene::{
 pub const SCALE: f32 = 0.45;
 /// Duration (seconds) before Wind form's countdown ring expires and reverts to Origin Ink.
 pub const WIND_DURATION_SECS: f32 = 6.5;
+/// Roadside spirit motes required per permanent stamina ring expansion tier.
+pub const MOTES_PER_STAMINA_TIER: u32 = 100;
+/// Bonus max stamina fraction per 100-mote tier (+15% per tier, up to 5 tiers = 1.75 total).
+pub const STAMINA_TIER_BONUS: f32 = 0.15;
+pub const MAX_STAMINA_TIERS: u32 = 5;
+/// Speed multiplier while holding R1 to sprint with stamina.
+pub const SPRINT_SPEED_MULT: f32 = 1.56;
+/// Stamina drained per second while sprinting (base 1.0 lasts ~4.2 s).
+const SPRINT_DRAIN_RATE: f32 = 0.24;
+const STAMINA_REGEN_RATE: f32 = 0.36;
+const STAMINA_EXHAUSTED_REGEN_RATE: f32 = 0.26;
+const STAMINA_REGEN_DELAY: f32 = 0.45;
 
 fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [
@@ -82,6 +94,15 @@ pub struct Hero {
     pub wind_stamina: f32,
     pub wind_drain_tail: f32,
     pub wind_ring_alpha: f32,
+    /// Unified sprint stamina wheel (`0.0..=max_stamina()`), expanded every 100 roadside motes collected.
+    pub stamina: f32,
+    pub stamina_drain_tail: f32,
+    pub stamina_ring_alpha: f32,
+    pub stamina_tier: u32,
+    pub stamina_exhausted: bool,
+    pub sprinting: bool,
+    sprint_delay: f32,
+    pub stamina_upgrade_flash: f32,
     pub unlocked_forms: usize,
     pub hud_brush_span: f32,
     pub hud_unlock_timer: f32,
@@ -127,6 +148,14 @@ impl Hero {
             wind_stamina: 1.,
             wind_drain_tail: 1.,
             wind_ring_alpha: 0.,
+            stamina: 1.,
+            stamina_drain_tail: 1.,
+            stamina_ring_alpha: 0.,
+            stamina_tier: 0,
+            stamina_exhausted: false,
+            sprinting: false,
+            sprint_delay: 0.,
+            stamina_upgrade_flash: 0.,
             unlocked_forms: 1,
             hud_brush_span: 1.0,
             hud_unlock_timer: 0.0,
@@ -137,6 +166,29 @@ impl Hero {
             surface_mat_override: None,
             camera: [x, floor, z],
             ..Self::default()
+        }
+    }
+
+    /// Maximum stamina capacity (`1.0` base + `0.15` per 100 roadside motes collected, up to `1.75`).
+    pub fn max_stamina(&self) -> f32 {
+        1.0 + self.stamina_tier.min(MAX_STAMINA_TIERS) as f32 * STAMINA_TIER_BONUS
+    }
+
+    /// Upgrade Hero's permanent stamina tier when reaching a new 100-mote milestone.
+    pub fn set_stamina_tier(&mut self, tier: u32, celebrate: bool) {
+        let clamped = tier.min(MAX_STAMINA_TIERS);
+        let grew = clamped > self.stamina_tier;
+        self.stamina_tier = clamped;
+        let max_s = self.max_stamina();
+        if celebrate && grew {
+            self.stamina = max_s;
+            self.stamina_drain_tail = max_s;
+            self.stamina_exhausted = false;
+            self.stamina_upgrade_flash = 1.45;
+            self.stamina_ring_alpha = 1.0;
+        } else {
+            self.stamina = self.stamina.min(max_s);
+            self.stamina_drain_tail = self.stamina_drain_tail.min(max_s);
         }
     }
 
@@ -504,10 +556,11 @@ impl Hero {
         }
         // Wind stamina countdown ring: drains continuously while in Wind form (faster the higher you fly!),
         // auto-reverting to Origin Ink when depleted!
+        let max_stamina = self.max_stamina();
         let wind_draining = self.form == Form::Wind && self.morph.phase != crate::morph::MorphPhase::Straining;
         if wind_draining {
             self.wind_ring_alpha = (self.wind_ring_alpha + dt * 5.8).min(1.);
-            let drain = self.wind_drain_rate() * dt / WIND_DURATION_SECS;
+            let drain = (self.wind_drain_rate() / max_stamina) * dt / WIND_DURATION_SECS;
             self.wind_stamina = (self.wind_stamina - drain).max(0.);
             if self.wind_stamina <= 0. {
                 self.switch_form(Form::Ink, true);
@@ -521,6 +574,54 @@ impl Hero {
         } else {
             self.wind_drain_tail += (self.wind_stamina - self.wind_drain_tail) * follow(4.5);
         }
+
+        // Unified R1 Sprint Stamina Wheel (grows +15% every 100 roadside motes collected!)
+        self.stamina_upgrade_flash = (self.stamina_upgrade_flash - dt).max(0.0);
+        let moving = input.move_x.hypot(input.move_y) > 0.14;
+        let want_sprint = input.sprint_held && moving && !wind_draining && !self.stamina_exhausted && self.stamina > 0.005;
+        if want_sprint {
+            if !self.sprinting {
+                play(Sfx::WindWhoosh);
+            }
+            self.sprinting = true;
+            self.sprint_delay = STAMINA_REGEN_DELAY;
+            self.stamina = (self.stamina - SPRINT_DRAIN_RATE * dt).max(0.0);
+            if self.stamina <= 0.0 {
+                self.stamina_exhausted = true;
+                self.sprinting = false;
+            }
+        } else {
+            self.sprinting = false;
+            if self.sprint_delay > 0.0 {
+                self.sprint_delay = (self.sprint_delay - dt).max(0.0);
+            } else if self.stamina < max_stamina {
+                let rate = if self.stamina_exhausted {
+                    STAMINA_EXHAUSTED_REGEN_RATE
+                } else {
+                    STAMINA_REGEN_RATE
+                };
+                self.stamina = (self.stamina + rate * dt).min(max_stamina);
+                if self.stamina_exhausted && self.stamina >= max_stamina * 0.65 {
+                    self.stamina_exhausted = false;
+                }
+            }
+        }
+        if self.stamina_drain_tail < self.stamina {
+            self.stamina_drain_tail = self.stamina;
+        } else {
+            self.stamina_drain_tail += (self.stamina - self.stamina_drain_tail) * follow(5.0);
+        }
+        let show_stamina_ring = !wind_draining
+            && (self.sprinting
+                || self.stamina_exhausted
+                || self.stamina < max_stamina - 0.01
+                || self.stamina_upgrade_flash > 0.02);
+        if show_stamina_ring {
+            self.stamina_ring_alpha = (self.stamina_ring_alpha + dt * 6.5).min(1.0);
+        } else {
+            self.stamina_ring_alpha = (self.stamina_ring_alpha - dt * 3.8).max(0.0);
+        }
+
         let [water, wind, fire, earth] = self.weights;
         let old_floor = self.floor();
         let sole = old_floor + self.height;
@@ -532,6 +633,9 @@ impl Hero {
         let was_wet = self.wet();
         let grounded = self.height <= 0.;
         let mut speed = 3.95 + water * 1.08 + wind * 0.4 + fire * 0.72 - earth * 1.52;
+        if self.sprinting {
+            speed *= SPRINT_SPEED_MULT;
+        }
         speed *= 1.0 - 0.16 * self.carry_weight.clamp(0., 1.);
         if was_wet {
             speed *= 0.72 + 0.38 * water;

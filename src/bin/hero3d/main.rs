@@ -27,6 +27,7 @@ mod jobs;
 mod meadow;
 mod mist;
 mod morph;
+mod motes;
 mod pace;
 #[cfg(target_os = "emscripten")]
 mod page;
@@ -730,6 +731,7 @@ fn main() {
                 let user_active = input.move_x != 0.
                     || input.move_y != 0.
                     || input.jump_pressed
+                    || input.sprint_held
                     || input.mold_pressed
                     || input.fuse_pressed
                     || input.cycle_shape_pressed
@@ -831,7 +833,7 @@ fn main() {
                 depot::Keeper::next_picture();
                 tick += 1;
             }
-            // Persist final modified world state (including resting buds, puzzles, and hero pos) cleanly on exit!
+            // Persist final modified world state (including resting buds, puzzles, motes, and hero pos) cleanly on exit!
             if !autoplay_flag {
                 story.write_to_save(&hero, &mut save_data);
                 save_data.store();
