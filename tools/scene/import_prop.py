@@ -106,6 +106,8 @@ CH1_BATCH_SPECS = [
     ("62_chime_capstone", ["62_chime_capstone_raw.glb"], 1000, "bend", 0.0, 0.0),
     ("63_trailside_stump", ["63_trailside_stump_raw.glb"], 900, "box", (1.40, 0.72, 1.34), 0.0),
     ("65_snowdrift_boulder", ["65_snowdrift_boulder_raw.glb"], 800, "max_xz", 2.40, 0.0),
+    ("66_spiky_pinecone_roller", ["66_spiky_pinecone_roller_raw.glb"], 2200, "y", 0.88, 22.0),
+    ("67_wind_puff_moss_toad", ["67_wind_puff_moss_toad_raw.glb"], 2200, "y", 0.92, 24.0),
 ]
 # These are small on the screen or plain: half as many dots along their texture do.
 SMALL = {

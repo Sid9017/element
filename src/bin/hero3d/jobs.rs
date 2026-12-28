@@ -70,9 +70,16 @@ impl Helper {
     }
 }
 
-/// `make(0)`, `make(1)` … up to `count`, shared among all cores.
+/// `make(0)`, `make(1)` … up to `count`, shared among background cores while keeping CPU headroom
+/// for the main render thread on low-core handhelds so loading & streaming animations never stutter.
 pub fn all<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let threads = available_parallelism().map_or(1, |n| n.get()).min(count);
+    let avail = available_parallelism().map_or(1, |n| n.get());
+    let cap = if crate::quality::lite() || avail <= 4 {
+        (avail / 2).max(1)
+    } else {
+        avail.saturating_sub(1).max(1)
+    };
+    let threads = cap.min(count);
     if !THREADS || threads < 2 {
         let one = |k| {
             let made = make(k);

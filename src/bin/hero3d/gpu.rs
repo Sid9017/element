@@ -143,8 +143,8 @@ impl Triangles {
         welded
     }
 
-    /// Uploads loose triangles in tiles of `side` metres, so that only those in the picture need be drawn.
-    pub fn upload_tiles(self, side: f32) -> Vec<Mesh> {
+    /// Packs loose triangles into tiles of `side` metres on any core so the main thread only binds VAOs.
+    pub fn pack_tiles(self, side: f32) -> Vec<Packed> {
         assert!(self.corners.is_empty() && self.roots.len() == self.points.len());
         let mut tiles: BTreeMap<(i32, i32), Self> = BTreeMap::new();
         for k in (0..self.points.len()).step_by(3) {
@@ -154,7 +154,7 @@ impl Triangles {
                 tile.lit(self.points[k], self.roots[k], self.colors[k], self.uv[k]);
             }
         }
-        tiles.into_values().map(|tile| tile.weld().slim().upload()).collect()
+        tiles.into_values().map(|tile| tile.weld().slim()).collect()
     }
 
     #[cfg(test)]

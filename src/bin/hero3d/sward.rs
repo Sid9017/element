@@ -37,16 +37,9 @@ pub struct Plots {
 }
 
 impl Plots {
-    fn read(texture: u32) -> Self {
-        const SIDE: i32 = 512;
-        let format = rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
-        unsafe {
-            let pixels = rl::rlReadTexturePixels(texture, SIDE, SIDE, format).cast::<[u8; 4]>();
-            assert!(!pixels.is_null(), "the patches of the meadow cannot be read back");
-            let texels = std::slice::from_raw_parts(pixels, (SIDE * SIDE) as usize).to_vec();
-            rl::MemFree(pixels.cast());
-            Self { side: SIDE as usize, texels }
-        }
+    pub(super) fn from_texels(side: usize, texels: Vec<[u8; 4]>) -> Self {
+        assert_eq!(texels.len(), side * side);
+        Self { side, texels }
     }
 
     /// Tone, tallness, raggedness and flowers at `(x, z)`, blended like the graphics card does.
@@ -420,12 +413,14 @@ pub struct Sward {
 }
 
 impl Sward {
-    pub fn new(plots: u32) -> Self {
-        let vertex = format!("{}{}", include_str!("veil.glsl"), include_str!("sward.vert"));
-        let [calm, stirred] = ["", "#define STIRRED\n"].map(|more| Material::with(more, &vertex, include_str!("meadow.frag")));
+    pub(super) fn shader_vertex() -> String {
+        format!("{}{}", include_str!("veil.glsl"), include_str!("sward.vert"))
+    }
+
+    pub(super) fn from_parts(turf: Arc<Turf>, plots: Arc<Plots>, calm: Material, stirred: Material) -> Self {
         Self {
-            turf: Arc::new(Turf::grow(&LITE)),
-            plots: Arc::new(Plots::read(plots)),
+            turf,
+            plots,
             beds: HashMap::new(),
             work: None,
             rolls: Vec::new(),

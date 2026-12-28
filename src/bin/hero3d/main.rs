@@ -458,6 +458,7 @@ fn main() {
         struct CpuPreload {
             props: Option<Vec<gouache::DecodedProp>>,
             hud: assets::Pictures,
+            water: water_fx::PreloadedWaterFx,
             garden: garden::PreloadedGarden,
         }
 
@@ -470,6 +471,7 @@ fn main() {
             && !skip_welcome;
 
         let mut welcome_assets: Option<welcome::WelcomeAssets> = None;
+        let mut sound_loader: Option<sound::SoundLoader> = None;
         let mut gouache_slot: Option<gouache::GouachePipeline> = None;
         let mut hud_slot: Option<hud::HudAssets> = None;
         let mut garden_slot: Option<garden::Garden> = None;
@@ -477,13 +479,13 @@ fn main() {
         let mut vfx_slot: Option<vfx::VfxRenderer> = None;
         let mut cpu_job: Option<jobs::Job<CpuPreload>> = None;
         let mut preloaded: Option<CpuPreload> = None;
-        let mut pending_props: Option<std::collections::VecDeque<gouache::DecodedProp>> = None;
         #[cfg(target_os = "emscripten")]
         let mut first_welcome_frame = true;
 
         'session: loop {
             let mut chosen = welcome::Choice::Continue;
             let mut white_enter_fade = 0.0_f32;
+            let mut pre_world: Option<(Hero, Environment, Story)> = None;
 
             if show_welcome {
                 let w_assets = welcome_assets.get_or_insert_with(welcome::WelcomeAssets::load);
@@ -493,33 +495,55 @@ fn main() {
                     && garden_slot.is_some()
                     && water_slot.is_some()
                     && vfx_slot.is_some();
-                if !already_loaded && cpu_job.is_none() && preloaded.is_none() {
-                    // Start all CPU-heavy decoding (world_spec, scene, 64 Tripo GLBs/PNGs, HUD & terrain PNGs,
-                    // far-horizon heightfield & prop geometry) on background cores right away so the loading
-                    // screen NEVER freezes on disk I/O or PNG decoding!
-                    cpu_job = Some(jobs::Job::start(|| {
-                        let _ = world_spec::world_spec();
-                        let _ = scene::scene();
-                        let props = gouache::decode_tripo_assets();
-                        let hud = hud::HudAssets::decode();
-                        let garden = garden::Garden::preload_cpu(props.is_some());
-                        CpuPreload { props, hud, garden }
-                    }));
-                }
+                let start_cpu_job_if_ready = |cpu_job: &mut Option<jobs::Job<CpuPreload>>,
+                                              preloaded: &Option<CpuPreload>,
+                                              score: &Option<jobs::Job<sound::Score>>| {
+                    // Wait for background audio compose (`score`) to finish before launching heavy CPU asset
+                    // decoding so 4-core handhelds never oversubscribe CPU cores and starve the render thread.
+                    if !already_loaded && cpu_job.is_none() && preloaded.is_none() && score.is_none() {
+                        *cpu_job = Some(jobs::Job::start(|| {
+                            let _ = world_spec::world_spec();
+                            let _ = scene::scene();
+                            let props = gouache::decode_tripo_assets();
+                            let hud = hud::HudAssets::decode();
+                            let water = water_fx::WaterFx::preload_cpu();
+                            let garden = garden::Garden::preload_cpu(props.is_some());
+                            CpuPreload { props, hud, water, garden }
+                        }));
+                    }
+                };
+                start_cpu_job_if_ready(&mut cpu_job, &preloaded, &score);
+
+                let step_audio = |sounds: &mut Option<sound::Sounds>,
+                                  score: &mut Option<jobs::Job<sound::Score>>,
+                                  sound_loader: &mut Option<sound::SoundLoader>,
+                                  save_data: &Save,
+                                  bgm_path: Option<&str>,
+                                  budget_ms: f32| {
+                    if sounds.is_none() && sound_loader.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
+                        if let Some(job) = score.take() {
+                            *sound_loader = Some(sound::Sounds::begin_load(job.take(), bgm_path));
+                        }
+                    }
+                    if let Some(loader) = sound_loader.take() {
+                        match loader.step(budget_ms) {
+                            Ok(mut s) => {
+                                s.muted = save_data.muted;
+                                s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                                *sounds = Some(s);
+                            }
+                            Err(next) => *sound_loader = Some(next),
+                        }
+                    }
+                };
 
                 'menu_loop: loop {
                     // Phase 1: Welcome Screen (flat ELEMENTS logo + 新的旅程 / 继续冒险 / 回溯记忆 / 设置 -> fade to white)
                     let mut picked: Option<welcome::Choice> = None;
                     while let Some(took) = next_frame(60) {
                         let dt = took.clamp(0.0, 0.05);
-                        if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
-                            if let Some(job) = score.take() {
-                                let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
-                                s.muted = save_data.muted;
-                                s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
-                                sounds = Some(s);
-                            }
-                        }
+                        step_audio(&mut sounds, &mut score, &mut sound_loader, &save_data, bgm_path.as_deref(), 4.0);
+                        start_cpu_job_if_ready(&mut cpu_job, &preloaded, &score);
                         controls.poll(dt, unsafe { rl::GetTime() });
                         match welcome_ui.step(
                             dt,
@@ -626,10 +650,18 @@ fn main() {
                         break 'menu_loop;
                     }
 
-                    // Non-blocking background poll + time-sliced GPU upload (<= 3 props/frame) so Hero runs at a
-                    // locked 60 FPS with zero stutters or freezes!
+                    // Strictly budgeted micro-step GPU upload loop (<= 5ms on handheld / <= 8ms on desktop,
+                    // at most 1 shader compilation per frame, zero glReadPixels sync stalls, and spawn-chunk
+                    // pre-warm before fade-out) so the 5-form Hero stays silky smooth on every single frame!
+                    let frame_budget_ms = if quality::lite() { 5.0 } else { 8.0 };
+                    let mut gouache_builder: Option<gouache::GouacheBuilder> = None;
+                    let mut hud_builder: Option<hud::HudBuilder> = None;
+                    let mut water_builder: Option<water_fx::WaterFxBuilder> = None;
+                    let mut garden_builder: Option<garden::GardenBuilder> = None;
                     let mut upload_stage: u8 = 0;
+                    let mut prewarm_elapsed: f32 = 0.0;
                     let mut loading_done = false;
+
                     while let Some(took) = next_frame(60) {
                         let dt = took.clamp(0.0, 0.05);
                         controls.poll(dt, unsafe { rl::GetTime() });
@@ -644,67 +676,143 @@ fn main() {
                             rl::EndDrawing();
                         }
 
-                        // Non-blocking check for background audio + CPU asset decode jobs.
-                        if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
-                            if let Some(job) = score.take() {
-                                let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
-                                s.muted = save_data.muted;
-                                s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
-                                sounds = Some(s);
-                            }
-                        }
+                        // Step audio loader first (4 ms max), then launch CPU decode job if not yet started.
+                        let audio_busy = sounds.is_none() && (sound_loader.is_some() || score.is_some());
+                        step_audio(&mut sounds, &mut score, &mut sound_loader, &save_data, bgm_path.as_deref(), 4.0);
+                        start_cpu_job_if_ready(&mut cpu_job, &preloaded, &score);
+
                         if preloaded.is_none() && cpu_job.as_ref().is_some_and(jobs::Job::is_done) {
                             if let Some(job) = cpu_job.take() {
-                                let mut data = job.take();
-                                pending_props = data.props.take().map(std::collections::VecDeque::from);
-                                preloaded = Some(data);
+                                preloaded = Some(job.take());
                             }
                         }
 
-                        // Small time-sliced GPU uploads once CPU pre-decoding is finished (~2-4 ms/frame).
-                        if !loading_done && preloaded.is_some() {
+                        // Advance at most ONE micro-step per frame after drawing Hero (never combine audio mount
+                        // with GPU shader compilation in the same frame!).
+                        if !loading_done && !audio_busy && (preloaded.is_some() || upload_stage > 0) {
                             match upload_stage {
                                 0 => {
-                                    if gouache_slot.is_none() {
-                                        gouache_slot = Some(gouache::GouachePipeline::new_shell());
+                                    if gouache_slot.is_none() && gouache_builder.is_none() {
+                                        let props = preloaded.as_mut().and_then(|p| p.props.take());
+                                        gouache_builder = Some(gouache::GouachePipeline::begin_build(props));
                                     }
-                                    upload_stage = 1;
+                                    if let Some(gb) = gouache_builder.take() {
+                                        match gb.step(frame_budget_ms) {
+                                            Ok(g) => {
+                                                gouache_slot = Some(g);
+                                                upload_stage = 1;
+                                            }
+                                            Err(next) => gouache_builder = Some(next),
+                                        }
+                                    } else {
+                                        upload_stage = 1;
+                                    }
                                 }
                                 1 => {
-                                    let done_props = match (gouache_slot.as_mut(), pending_props.as_mut()) {
-                                        (Some(g), Some(q)) => g.upload_props_batch(q, 3),
-                                        _ => true,
-                                    };
-                                    if done_props {
-                                        pending_props = None;
+                                    if hud_slot.is_none() && hud_builder.is_none() {
+                                        if let Some(pre) = preloaded.as_mut() {
+                                            let pics = std::mem::replace(&mut pre.hud, assets::Pictures::read(&[]));
+                                            hud_builder = Some(hud::HudAssets::begin_build(pics));
+                                        }
+                                    }
+                                    if let Some(hb) = hud_builder.take() {
+                                        match hb.step(frame_budget_ms) {
+                                            Ok(h) => {
+                                                hud_slot = Some(h);
+                                                upload_stage = 2;
+                                            }
+                                            Err(next) => hud_builder = Some(next),
+                                        }
+                                    } else {
                                         upload_stage = 2;
                                     }
                                 }
                                 2 => {
-                                    if hud_slot.is_none() {
+                                    if water_slot.is_none() && water_builder.is_none() {
                                         if let Some(pre) = preloaded.as_mut() {
-                                            let pics = std::mem::replace(&mut pre.hud, assets::Pictures::read(&[]));
-                                            hud_slot = Some(hud::HudAssets::from_pictures(pics));
+                                            let w_pre = std::mem::replace(&mut pre.water, water_fx::WaterFx::preload_cpu());
+                                            water_builder = Some(water_fx::WaterFx::begin_build(w_pre));
                                         }
                                     }
-                                    upload_stage = 3;
+                                    if let Some(wb) = water_builder.take() {
+                                        match wb.step() {
+                                            Ok(w) => {
+                                                water_slot = Some(w);
+                                                upload_stage = 3;
+                                            }
+                                            Err(next) => water_builder = Some(next),
+                                        }
+                                    } else {
+                                        upload_stage = 3;
+                                    }
                                 }
                                 3 => {
-                                    if water_slot.is_none() {
-                                        water_slot = Some(water_fx::WaterFx::new());
-                                    }
                                     if vfx_slot.is_none() {
                                         vfx_slot = Some(vfx::VfxRenderer::new());
+                                        gpu::begin();
                                     }
                                     upload_stage = 4;
                                 }
                                 4 => {
-                                    if garden_slot.is_none() {
+                                    if garden_slot.is_none() && garden_builder.is_none() {
                                         if let Some(pre) = preloaded.take() {
-                                            garden_slot = Some(garden::Garden::from_preloaded(pre.garden));
+                                            garden_builder = Some(garden::Garden::begin_build(pre.garden));
                                         }
                                     }
-                                    loading_done = true;
+                                    if let Some(gb) = garden_builder.take() {
+                                        match gb.step(frame_budget_ms) {
+                                            Ok(g) => {
+                                                garden_slot = Some(g);
+                                                upload_stage = 5;
+                                            }
+                                            Err(next) => garden_builder = Some(next),
+                                        }
+                                    } else {
+                                        upload_stage = 5;
+                                    }
+                                }
+                                5 => {
+                                    // Build gameplay world state once inside the loading screen so exiting white
+                                    // fade never stalls on Story/Encounters construction.
+                                    let mut hero = Hero::new();
+                                    if all_forms {
+                                        hero.unlocked_forms = 5;
+                                        hero.hud_brush_span = 5.0;
+                                    }
+                                    let env = Environment::new();
+                                    let mut story = Story::new();
+                                    if choice == welcome::Choice::NewJourney {
+                                        save_data.reset_ch1();
+                                    } else {
+                                        story.restore_from_save(&save_data, Some(&mut hero));
+                                    }
+                                    story.sync_bgm_zone_immediate(&hero);
+                                    pre_world = Some((hero, env, story));
+                                    upload_stage = 6;
+                                }
+                                6 => {
+                                    // Pre-warm spawn area terrain chunks (async, max 1 upload/frame via Haste::Hidden)
+                                    // and light-tier ground paintings (max 2 strips/frame via paint_prewarm) while Hero
+                                    // keeps smoothly bouncing so the very first gameplay frame is already ready with
+                                    // zero frame spikes!
+                                    prewarm_elapsed += dt;
+                                    if let (Some(garden), Some(gouache), Some((hero, _, story))) =
+                                        (garden_slot.as_mut(), gouache_slot.as_mut(), pre_world.as_ref())
+                                    {
+                                        let dir = story.camera_directive(hero);
+                                        let target = rl::Vector3::new(dir.target[0], dir.target[1], dir.target[2]);
+                                        garden.update_streaming(target, story.encounters.unlocked_platforms, garden::Haste::Hidden);
+                                        if quality::lite() {
+                                            gouache.prepare_frame(target, story);
+                                            garden.paint_prewarm(gouache, target);
+                                            gpu::begin();
+                                        }
+                                        if garden.is_ready || prewarm_elapsed >= 1.8 {
+                                            loading_done = true;
+                                        }
+                                    } else {
+                                        loading_done = true;
+                                    }
                                 }
                                 _ => loading_done = true,
                             }
@@ -730,20 +838,25 @@ fn main() {
             let garden = garden_slot.get_or_insert_with(|| garden::Garden::new(gouache.has_tripo_props()));
             let water_fx = water_slot.get_or_insert_with(water_fx::WaterFx::new);
             let vfx_fx = vfx_slot.get_or_insert_with(vfx::VfxRenderer::new);
-            let mut hero = Hero::new();
-            if all_forms {
-                hero.unlocked_forms = 5;
-                hero.hud_brush_span = 5.0;
-            }
-            let mut env = Environment::new();
-            let mut story = Story::new();
-            if capture.is_none() && !autoplay_flag {
-                if chosen == welcome::Choice::NewJourney {
-                    save_data.reset_ch1();
-                } else {
-                    story.restore_from_save(&save_data, Some(&mut hero));
+            let (mut hero, mut env, mut story) = if let Some(w) = pre_world.take() {
+                w
+            } else {
+                let mut hero = Hero::new();
+                if all_forms {
+                    hero.unlocked_forms = 5;
+                    hero.hud_brush_span = 5.0;
                 }
-            }
+                let env = Environment::new();
+                let mut story = Story::new();
+                if capture.is_none() && !autoplay_flag {
+                    if chosen == welcome::Choice::NewJourney {
+                        save_data.reset_ch1();
+                    } else {
+                        story.restore_from_save(&save_data, Some(&mut hero));
+                    }
+                }
+                (hero, env, story)
+            };
             if all_forms {
                 story.skip_opening(&hero);
             }
@@ -756,12 +869,26 @@ fn main() {
             story.sync_bgm_zone_immediate(&hero);
 
             if sounds.is_none() {
-                sounds = score.take().map(|job| {
-                    let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
-                    s.muted = save_data.muted;
-                    s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
-                    s
-                });
+                if let Some(mut loader) = sound_loader.take() {
+                    loop {
+                        match loader.step(10_000.0) {
+                            Ok(mut s) => {
+                                s.muted = save_data.muted;
+                                s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                                sounds = Some(s);
+                                break;
+                            }
+                            Err(next) => loader = next,
+                        }
+                    }
+                } else {
+                    sounds = score.take().map(|job| {
+                        let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
+                        s.muted = save_data.muted;
+                        s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                        s
+                    });
+                }
             }
 
             if let Some(path) = capture.as_deref() {
@@ -910,7 +1037,7 @@ fn main() {
                         story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                         if shot != "mother_beacon" {
                             story.begin_water_blessing_ritual(&mut |_| {});
-                            let ticks = if shot == "mother_teaches_pour" { 142 } else { 206 };
+                            let ticks = if shot == "mother_teaches_pour" { 372 } else { 436 };
                             for _ in 0..ticks {
                                 go_on(1. / 60., &mut hero, &mut env, &story, Default::default(), |_| {});
                                 story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
@@ -918,11 +1045,43 @@ fn main() {
                         }
                     }
                     "east_alpine" => {
-                        // East Band 3 Alpine Gold Ridge (~66m altitude) slope & dense golden grass audit!
-                        let cp = ws.mountain_layers[20];
+                        // East Band 3 Alpine Gold Ridge (~70m altitude) slope & dense golden grass audit!
+                        let cp = ws.mountain_layers[12];
                         hero.teleport_to_xyz(cp.end[0], cp.end[1] + 0.4, cp.end[2]);
                         story.encounters.sprites[0].rescued = true;
                         story.hud_droplet.sync_count(1);
+                        story.skip_opening(&hero);
+                    }
+                    "east_l02" => {
+                        // East L02 Foothill: Seesaw Lever + Boulder + Mountain Spring Basin + Burr-Bud #2!
+                        let (bx, by, bz) = ws.east_bud_basin;
+                        hero.teleport_to_xyz(bx - 1.6, by + 0.5, bz + 1.8);
+                        story.skip_opening(&hero);
+                    }
+                    "east_toad" => {
+                        // East L03 Wind-Puff Moss Toad + Spiky Pinecone Roller showcase!
+                        let td = ws.wind_toads[0];
+                        hero.teleport_to_xyz(td.x - 1.8, td.y + 0.5, td.z + 2.2);
+                        story.skip_opening(&hero);
+                    }
+                    "east_pinecone" => {
+                        // East L04 Spiky Pinecone Roller on winding trail!
+                        let pc = &story.encounters.pinecones[0];
+                        hero.teleport_to_xyz(pc.x - 1.6, pc.y + 0.5, pc.z + 2.0);
+                        story.skip_opening(&hero);
+                    }
+                    "east_fungus" => {
+                        // East L05 Fungus-Back Moss Beetle + Smashable Rock Pile!
+                        if let Some(b) = ws.beetles.iter().find(|b| b.kind == world_spec::BeetleKind::FungusBack) {
+                            hero.teleport_to_xyz(b.home_x - 1.6, scene::terrain(b.home_x, b.home_z) + 0.5, b.home_z + 2.2);
+                        }
+                        story.skip_opening(&hero);
+                    }
+                    "east_frost" => {
+                        // East Zone 4 Frost-Charger Beetle + Snowstorm Crest!
+                        if let Some(b) = ws.beetles.iter().find(|b| b.kind == world_spec::BeetleKind::FrostCharger) {
+                            hero.teleport_to_xyz(b.home_x - 1.6, scene::terrain(b.home_x, b.home_z) + 0.5, b.home_z + 2.2);
+                        }
                         story.skip_opening(&hero);
                     }
                     "east_foot" => {

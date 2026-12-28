@@ -1,7 +1,7 @@
 [package]
 name = "element"
 description = "Elements (元素): a wordless 3D fluid physics adventure with Water, Wind, Fire & Earth forms for Gizlet OS."
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"

@@ -412,13 +412,65 @@ pub struct SporeSpec {
     pub layer: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeetleKind {
+    /// Classic Mossy Shell-Beetle: patrol/chase -> stomp belly-up -> kick shell.
+    Mossy,
+    /// Mid-mountain Fungus-Back Beetle: carries a live red bounce mushroom on its shell!
+    /// Stomping it BOTH stuns it AND super-bounces Hero high into the air (`vy = 11.2 m/s`).
+    FungusBack,
+    /// High-alpine Frost-Charger Beetle (`1.22×` scale, ice-blue shell): telegraphs & charges fast;
+    /// kicking its heavy frosted shell shatters ice-sealed rock piles!
+    FrostCharger,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BeetleSpec {
     pub home_x: f32,
     pub home_z: f32,
     pub patrol_dx: f32,
     pub patrol_dz: f32,
-    pub arena_id: u8, // 0 = NW Lower Pasture, 1 = NW Bowl Arena, 2 = West Ridge
+    pub arena_id: u8, // 0 = NW Lower Pasture, 1 = NW Bowl Arena, 2 = West Ridge, 3 = East Mountain
+    pub kind: BeetleKind,
+}
+
+/// Rolling Spiky Pinecone Roller on steep East Mountain slopes.
+#[derive(Clone, Copy, Debug)]
+pub struct PineconeSpec {
+    pub start: (f32, f32, f32),
+    pub end: (f32, f32, f32),
+    pub speed: f32,
+}
+
+/// Wind-Puff Moss Toad perched along East Mountain cliffs/bridges: puffs wind gusts,
+/// and when stomped flattens to emit a temporary rising updraft launch column!
+#[derive(Clone, Copy, Debug)]
+pub struct WindToadSpec {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub frost: bool,
+}
+
+/// Smashable cracked rock / ice-sealed boulder pile along East Mountain bowling lanes.
+#[derive(Clone, Copy, Debug)]
+pub struct EastSmashPileSpec {
+    pub x: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub icy: bool,
+}
+
+/// Ancient mountain Stone Gate straddling an East Mountain trail directly uphill of a patrolling beetle:
+/// Hero stomps the beetle and kicks its shell into the cracked stone door to smash the gate open!
+#[derive(Clone, Copy, Debug)]
+pub struct EastStoneGateSpec {
+    pub x: f32,
+    pub z: f32,
+    pub dir_x: f32,
+    pub dir_z: f32,
+    pub icy: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -559,6 +611,10 @@ pub struct WorldSpec {
     pub mushrooms: Vec<MushroomSpec>,
     pub spores: Vec<SporeSpec>,
     pub beetles: Vec<BeetleSpec>,
+    pub pinecones: Vec<PineconeSpec>,
+    pub wind_toads: Vec<WindToadSpec>,
+    pub east_smash_piles: Vec<EastSmashPileSpec>,
+    pub east_stone_gates: Vec<EastStoneGateSpec>,
     pub burr_buds: Vec<BurrBudSpec>,
     pub sprites: [WaterSpriteSpec; SPRITE_TOTAL],
     pub lanterns: [LanternSpec; LANTERN_COUNT],
@@ -594,11 +650,16 @@ pub struct WorldSpec {
     pub nw_chase_waypoints: [(f32, f32); 4],
     pub nw_music_center: (f32, f32),
     pub nw_music_pads: [(f32, f32); 5],
-    pub east_shortcut_logs: [(f32, f32, f32); 2],
-    pub east_fragile_pillars: [(f32, f32, f32); 3],
+    pub east_shortcut_logs: [(f32, f32, f32); 3],
+    pub east_fragile_pillars: Vec<(f32, f32, f32)>,
     pub east_slalom_start: (f32, f32, f32),
     pub east_slalom_gates: [(f32, f32, f32, f32); 6],
     pub east_wind_shelters: Vec<(f32, f32, f32)>,
+    /// Zone 1 Foothill bonus Seesaw Lever + downhill rolling boulder bowling lane on East L02.
+    pub east_wedge_pos: (f32, f32),
+    pub east_boulder_lane: [(f32, f32, f32); 4],
+    /// Zone 1 Foothill mountain spring stone basin on East L02 where Burr-Bud #2 blooms into a giant spring pad!
+    pub east_bud_basin: (f32, f32, f32),
     pub north_waterfall_cleft: (f32, f32, f32),
     /// What stands here and there beside the lanes.
     pub verges: Vec<VergePiece>,
@@ -883,10 +944,12 @@ impl WorldSpec {
         mushrooms.push(MushroomSpec { x: 30.6, y: 0.5, z: 2.5, frost: false, launch_vy: 11.2, layer: 0 });
 
         // =====================================================================
-        // 2. EAST WING: "青菌雪峰" — 36 WINDING ALPINE LAYERS (0m -> +116.0m)
+        // 2. EAST WING: "青菌雪峰" — 22 HIGH-DENSITY ALPINE LAYERS (0m -> +116.9m)
         //    Grand conical alpine massif centered at (150, 0), base R = 116m -> summit R = 10m
-        //    over 4.5 revolutions (36 distinct segments, ~23.5m radial separation = ZERO smear!).
-        //    Unfolded climb length ~1,780m -> genuine 10-14 minute mountain expedition!
+        //    over 2.5 revolutions (starts West facing Hub -> Mid-Camp L11 South -> Summit L22 East!).
+        //    Unfolded climb length ~1,150m with FOUR distinct themed altitude zones,
+        //    ZERO empty walk layers, 5 enemy archetypes (Mossy / FungusBack / FrostCharger beetles +
+        //    Spiky Pinecone Rollers + Wind-Puff Moss Toads), and doubled terrain/prop interactions!
         // =====================================================================
         let (mtn_cx, mtn_cz) = MOUNTAIN_AXIS;
         let r_start = 116.0_f32;
@@ -898,7 +961,7 @@ impl WorldSpec {
         let mut cur_y = 0.55_f32;
         let mut mountain_total_len = 0.0_f32;
 
-        // Track key landmark coordinates generated along the 36 mountain layers
+        // Track key landmark coordinates generated along the 22 mountain layers
         let mut sprite1_pos = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut sprite2_pos = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut sprite3_pos = (0.0_f32, 0.0_f32, 0.0_f32);
@@ -906,37 +969,75 @@ impl WorldSpec {
         let mut bonus12_pos = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut mid_lantern_pos = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut summit_lantern_pos = (0.0_f32, 0.0_f32, 0.0_f32);
-        let mut shortcut_log1 = (0.0_f32, 0.0_f32, 0.0_f32);
-        let mut shortcut_log2 = (0.0_f32, 0.0_f32, 0.0_f32);
-        let mut east_fragile_pillars = [(0.0_f32, 0.0_f32, 0.0_f32); 3];
+        let mut shortcut_logs = [(0.0_f32, 0.0_f32, 0.0_f32); 3];
+        let mut shortcut_chutes: Vec<(f32, f32, f32, u8)> = Vec::new(); // (tip_x, tip_z, top_y, uid)
+        let mut east_fragile_pillars: Vec<(f32, f32, f32)> = Vec::with_capacity(9);
         let mut east_slalom_start = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut east_slalom_gates = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); 6];
         let mut east_wind_shelters: Vec<(f32, f32, f32)> = Vec::new();
+        let mut pinecones: Vec<PineconeSpec> = Vec::with_capacity(8);
+        let mut wind_toads: Vec<WindToadSpec> = Vec::with_capacity(8);
+        let mut east_smash_piles: Vec<EastSmashPileSpec> = Vec::with_capacity(8);
+        let mut east_stone_gates: Vec<EastStoneGateSpec> = Vec::with_capacity(4);
+        let mut east_wedge_pos = (0.0_f32, 0.0_f32);
+        let mut east_boulder_lane = [(0.0_f32, 0.0_f32, 0.0_f32); 4];
+        let mut east_bud_basin = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut east_burr_bud = (0.0_f32, 0.0_f32);
         let mut lookouts: Vec<(f32, f32)> = valley_paths::LOOKOUTS.to_vec();
 
-        // 36 distinct alpine layers wrapping 4.5 revolutions counterclockwise (start -> South -> East -> North -> West)
-        // with organic radial zigzags so every single layer feels crooked, scenic, and varied!
-        let total_turns = 4.5_f32;
-        for layer_idx in 1..=36u8 {
+        const EAST_LAYERS: u8 = 22;
+        let total_turns = 2.5_f32;
+        // 8 hard mushroom cliffs (3.55..3.60m: > double-jump, < mushroom+double-jump) + 14 varied ascent layers -> 116.05m (+0.85m crown = 116.90m).
+        let layer_dys: [f32; 22] = [
+            // Zone 1 Foothill (L01..L05): 0.55 -> 24.85m (strictly inside FOOTHILLS cone!)
+            5.40, 5.60, 3.55, 6.20, 3.55,
+            // Zone 2 Mushroom Cliffs -> Mid-Mountain Camp (L06..L11): 24.85 -> 60.00m
+            6.50, 5.80, 3.55, 6.80, 6.80, 5.70,
+            // Zone 3 Cloud Sea & Ice Slalom (L12..L16): 60.00 -> 87.90m
+            7.20, 3.55, 6.80, 6.80, 3.55,
+            // Zone 4 Alpine Snowstorm Summit (L17..L22): 87.90 -> 116.05m (+0.85m crown = 116.90m!)
+            3.55, 6.10, 3.60, 7.60, 3.60, 3.70,
+        ];
+
+        let mut push_beetle_on = |a: Node, b: Node, frac: f32, kind: BeetleKind| {
+            let seg_len = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
+            let half = (seg_len * 0.24).min(1.65);
+            let hx = a.0 + (b.0 - a.0) * frac;
+            let hz = a.1 + (b.1 - a.1) * frac;
+            if east_beetles.iter().any(|ob| (ob.home_x - hx).hypot(ob.home_z - hz) < 4.2) {
+                return;
+            }
+            east_beetles.push(BeetleSpec {
+                home_x: hx,
+                home_z: hz,
+                patrol_dx: (b.0 - a.0) / seg_len * half,
+                patrol_dz: (b.1 - a.1) / seg_len * half,
+                arena_id: 3,
+                kind,
+            });
+        };
+
+        for layer_idx in 1..=EAST_LAYERS {
             let k = (layer_idx - 1) as f32;
-            let u0 = k / 36.0;
-            let u1 = (k + 1.0) / 36.0;
+            let u0 = k / EAST_LAYERS as f32;
+            let u1 = (k + 1.0) / EAST_LAYERS as f32;
             let um = (u0 + u1) * 0.5;
 
             let band_hw = match layer_idx {
-                1..=3 => 1.75,
-                4..=9 => 2.0,
-                10..=18 => 1.9,
-                19..=27 => 1.7,
-                _ => 1.6,
+                1..=2 => 1.85,
+                3..=6 => 2.0,
+                7..=12 => 1.95,
+                13..=17 => 1.90,
+                _ => 1.85,
             };
 
-            let is_mushroom_cliff = matches!(layer_idx, 3 | 6 | 9 | 14 | 17 | 21 | 26 | 30 | 33 | 35);
-            let is_pillar_chain = matches!(layer_idx, 15 | 16);
-            let is_spore_abyss = matches!(layer_idx, 22 | 25);
-            let is_saddle_dip = matches!(layer_idx, 12 | 20);
-            let is_ice_ramp = matches!(layer_idx, 31 | 32 | 34);
-            let is_snow_trail = layer_idx >= 28 && !is_mushroom_cliff && !is_ice_ramp;
+            let is_mushroom_cliff = matches!(layer_idx, 3 | 5 | 8 | 13 | 16 | 17 | 19 | 21);
+            let is_pillar_chain = layer_idx == 9;
+            let is_spore_abyss = matches!(layer_idx, 6 | 10 | 14 | 20);
+            let is_saddle_dip = matches!(layer_idx, 7 | 12);
+            let is_ice_ramp = layer_idx == 18;
+            let is_slalom = layer_idx == 15;
+            let is_snow_trail = layer_idx >= 17 && !is_mushroom_cliff && !is_ice_ramp;
 
             let kind = if is_mushroom_cliff {
                 TrailKind::MountainMushroomCliff
@@ -952,29 +1053,13 @@ impl WorldSpec {
                 TrailKind::MountainTrail
             };
 
-            // Vertical climb per layer: total across 36 layers reaches ~116.5m!
-            // Hard mushroom cliffs rise 3.35..3.55m vertically (> 2.15m Hero double-jump limit!).
-            let dy = if is_mushroom_cliff {
-                if layer_idx >= 30 { 3.55 } else { 3.35 }
-            } else if is_spore_abyss {
-                4.20
-            } else if is_pillar_chain {
-                3.60
-            } else if is_saddle_dip {
-                2.80
-            } else if is_ice_ramp {
-                3.20
-            } else if is_snow_trail {
-                3.05
-            } else {
-                2.90 + ((layer_idx % 3) as f32) * 0.26
-            };
+            let dy = layer_dys[(layer_idx - 1) as usize];
 
             // Winding counterclockwise spiral with organic radial zigzag bends (never a sterile circle!)
             let ang_m = start_angle - um * total_turns * TAU;
             let ang_1 = start_angle - u1 * total_turns * TAU;
-            let wiggle_m = ((layer_idx as f32 * 1.9).sin()) * 4.2;
-            let wiggle_1 = ((layer_idx as f32 * 1.3 + 0.7).cos()) * 2.8;
+            let wiggle_m = ((layer_idx as f32 * 1.9).sin()) * 3.4;
+            let wiggle_1 = ((layer_idx as f32 * 1.3 + 0.7).cos()) * 2.2;
             let r_m = (r_start + (r_end - r_start) * um + wiggle_m).max(8.0);
             let r_1 = (r_start + (r_end - r_start) * u1 + wiggle_1).max(7.5);
 
@@ -984,44 +1069,39 @@ impl WorldSpec {
             let next_z = mtn_cz + ang_1.sin() * r_1;
 
             let mid_y = if is_mushroom_cliff {
-                cur_y + 0.12 // Level landing approach before vertical mushroom cliff!
-            } else if is_saddle_dip {
-                cur_y - 2.4 // Dip into mountain saddle before climbing back up!
+                cur_y + 0.12 // Level run-up into sheer 3.43..3.48m mushroom-gated cliff!
             } else {
-                cur_y + dy * 0.46
+                cur_y + dy * 0.48
             };
             let next_y = cur_y + dy;
 
-            // Each layer winds: a bend every ~10 m, swinging in and out across the slope, so the next
-            // stretch stays out of sight. Set pieces (cliffs, pillars, bridges, ramps) keep a straight run.
             let trail = |a: Node, b: Node, hw: f32, kind: TrailKind| TrailSeg {
                 mountain_layer: layer_idx,
-                dirt: if layer_idx < 28 { hw * TRAIL_SHARE } else { 0.0 },
+                dirt: if layer_idx < 17 { hw * TRAIL_SHARE } else { 0.0 },
                 ..TrailSeg::new(a, b, hw, kind)
             };
-            let is_slalom = layer_idx == 24;
-            // Side gullies, one step up the slope: each leaves the lane, runs out of sight, and rejoins it
-            // before the layer's set piece, so it offers a choice without skipping any gate.
-            let gully_a = matches!(layer_idx, 2 | 4 | 6 | 7 | 9 | 11 | 13 | 17 | 19 | 23);
-            let gully_b = matches!(layer_idx, 1 | 8 | 10 | 18);
-            // North of the peak the slope above a lane stands between Hero and the camera, so there the
-            // gully runs along the outer rim instead.
-            let outward = matches!(layer_idx, 6 | 7 | 8 | 13 | 23);
-            // Dead-end lookouts on the outer rim, only where the turn below has no gully to run into.
-            let has_lookout = matches!(layer_idx, 3 | 13 | 22);
-            // Beside a gully the lane itself swings outward.
+
+            // Side gullies on select layers for lively optional detours + beetle ambushes.
+            let gully_a = matches!(layer_idx, 4 | 10 | 14);
+            let gully_b = matches!(layer_idx, 1 | 5 | 11);
+            let outward = layer_idx == 14;
+            let has_lookout = matches!(layer_idx, 3 | 12 | 18);
             let swing = if (layer_idx % 2 == 0 || gully_a) && !(gully_a && outward) { 1.0 } else { -1.0 };
             let swing_b = if gully_b && !outward { 1.0 } else { -swing };
             let approach_kind = match kind {
-                TrailKind::MountainMushroomCliff if layer_idx >= 28 => TrailKind::MountainSnowTrail,
-                TrailKind::MountainMushroomCliff => TrailKind::MountainTrail,
+                TrailKind::MountainMushroomCliff if layer_idx >= 16 => TrailKind::MountainSnowTrail,
+                TrailKind::MountainMushroomCliff | TrailKind::MountainSaddle => TrailKind::MountainTrail,
+                TrailKind::MountainIceRamp => TrailKind::MountainSnowTrail,
                 k => k,
             };
             let start = (cur_x, cur_z, cur_y);
             let mid = (mid_x, mid_z, mid_y);
             let end = (next_x, next_z, next_y);
+            let straight_a = matches!(layer_idx, 2 | 9 | 14);
             let lane_a = if is_slalom {
                 slalom_lane(start, mid, swing)
+            } else if straight_a {
+                vec![start, mid]
             } else {
                 winding_lane(start, mid, swing)
             };
@@ -1031,8 +1111,7 @@ impl WorldSpec {
             }
             let b_len = (next_x - mid_x).hypot(next_z - mid_z);
             let along_b = |f: f32| (mid_x + (next_x - mid_x) * f, mid_z + (next_z - mid_z) * f);
-            // Fraction of the second half where the sheer cliff stands: a 7 m straight run-up at most.
-            let cliff_half = (3.5 / b_len).min(0.4);
+            let cliff_half = (2.45 / b_len).min(0.4);
             if is_mushroom_cliff {
                 let (c0, c1) = (along_b(0.5 - cliff_half), along_b(0.5 + cliff_half));
                 let (foot, top) = ((c0.0, c0.1, mid_y), (c1.0, c1.1, next_y));
@@ -1043,11 +1122,21 @@ impl WorldSpec {
                 for pair in winding_lane(top, end, swing).windows(2) {
                     lane.push(trail(pair[0], pair[1], band_hw, approach_kind));
                 }
+                // 1.9 m before the sheer face: straight up, then forward onto the ledge.
+                let (mx, mz) = along_b(0.5 - 0.03 * 2.0 * cliff_half - 1.9 / b_len);
+                mushrooms.push(MushroomSpec {
+                    x: mx,
+                    y: mid_y,
+                    z: mz,
+                    frost: layer_idx >= 16 || mid_y >= BIOME_SNOW_START_Y,
+                    launch_vy: 11.5,
+                    layer: layer_idx,
+                });
             } else if is_slalom {
                 for pair in slalom_lane(mid, end, -swing).windows(2) {
                     lane.push(trail(pair[0], pair[1], 2.6, kind));
                 }
-            } else if is_pillar_chain || is_spore_abyss || is_saddle_dip || is_ice_ramp || layer_idx == 5 {
+            } else if is_pillar_chain || is_spore_abyss || is_saddle_dip || is_ice_ramp || layer_idx == 4 || layer_idx == 2 {
                 let hw = if is_pillar_chain { 2.3 } else { band_hw.max(1.9) };
                 lane.push(trail(mid, end, hw, kind));
             } else {
@@ -1056,8 +1145,13 @@ impl WorldSpec {
                     lane.push(trail(pair[0], pair[1], band_hw, kind));
                 }
                 if gully_b {
-                    for pair in side_gully(&lane_b, (mtn_cx, mtn_cz), outward).windows(2) {
+                    let g = side_gully(&lane_b, (mtn_cx, mtn_cz), outward);
+                    for pair in g.windows(2) {
                         lane.push(trail(pair[0], pair[1], 1.45, TrailKind::MountainTrail));
+                    }
+                    if g.len() >= 2 && matches!(layer_idx, 1 | 5) {
+                        let mi = g.len() / 2;
+                        push_beetle_on(g[mi - 1], g[mi], 0.5, BeetleKind::Mossy);
                     }
                 }
             }
@@ -1069,60 +1163,203 @@ impl WorldSpec {
                 for pair in gully.windows(2) {
                     lane.push(trail(pair[0], pair[1], 1.45, TrailKind::MountainTrail));
                 }
-                // Put chasing beetles in selected side-gully forks so detours stay lively!
-                if matches!(layer_idx, 7 | 13 | 23) && gully.len() >= 2 {
+                if gully.len() >= 2 {
                     let mid_i = gully.len() / 2;
-                    let (a, b) = (gully[mid_i - 1], gully[mid_i]);
-                    let seg_len = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
-                    let half = (seg_len * 0.30).min(1.65);
-                    east_beetles.push(BeetleSpec {
-                        home_x: (a.0 + b.0) * 0.5,
-                        home_z: (a.1 + b.1) * 0.5,
-                        patrol_dx: (b.0 - a.0) / seg_len * half,
-                        patrol_dz: (b.1 - a.1) / seg_len * half,
-                        arena_id: 3,
-                    });
+                    let kind = if layer_idx >= 16 { BeetleKind::FrostCharger } else { BeetleKind::Mossy };
+                    push_beetle_on(gully[mid_i - 1], gully[mid_i], 0.5, kind);
                 }
             }
-            // Put patrolling/chasing beetles along main East Mountain switchbacks so the climb stays active!
-            if matches!(layer_idx, 2 | 4 | 10 | 17 | 20 | 28 | 33) && lane_a.len() >= 2 {
-                let mid_i = lane_a.len() / 2;
-                let (a, b) = (lane_a[mid_i - 1], lane_a[mid_i]);
-                let seg_len = (b.0 - a.0).hypot(b.1 - a.1).max(0.01);
-                let half = (seg_len * 0.30).min(1.8);
-                east_beetles.push(BeetleSpec {
-                    home_x: (a.0 + b.0) * 0.5,
-                    home_z: (a.1 + b.1) * 0.5,
-                    patrol_dx: (b.0 - a.0) / seg_len * half,
-                    patrol_dz: (b.1 - a.1) / seg_len * half,
-                    arena_id: 3,
+
+            // =================================================================
+            // HIGH-DENSITY ENEMY SQUADS ACROSS ALL 22 LAYERS (5 Archetypes!)
+            // =================================================================
+            let mid_seg = if lane_a.len() >= 2 {
+                let i = lane_a.len() / 2;
+                (lane_a[i - 1], lane_a[i])
+            } else {
+                (start, mid)
+            };
+            let first_seg = if lane_a.len() >= 2 { (lane_a[0], lane_a[1]) } else { (start, mid) };
+            let last_a_seg = if lane_a.len() >= 2 {
+                (lane_a[lane_a.len() - 2], lane_a[lane_a.len() - 1])
+            } else {
+                (start, mid)
+            };
+
+            let mut push_gate_on = |a: Node, b: Node, frac: f32, icy: bool| {
+                let dx = b.0 - a.0;
+                let dz = b.1 - a.1;
+                let len = dx.hypot(dz).max(0.01);
+                east_stone_gates.push(EastStoneGateSpec {
+                    x: a.0 + dx * frac,
+                    z: a.1 + dz * frac,
+                    dir_x: dx / len,
+                    dir_z: dz / len,
+                    icy,
+                });
+            };
+
+            match layer_idx {
+                // Zone 1: Foothill Beetle Bowling & Stone Gate #0 Intro
+                1 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.50, BeetleKind::Mossy);
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.36, BeetleKind::Mossy);
+                    push_gate_on(last_a_seg.0, last_a_seg.1, 0.84, false);
+                    let px = mid_x + (next_x - mid_x) * 0.30;
+                    let pz = mid_z + (next_z - mid_z) * 0.30;
+                    let yaw = (next_z - mid_z).atan2(next_x - mid_x);
+                    east_smash_piles.push(EastSmashPileSpec { x: px, z: pz, yaw, icy: false });
+                }
+                2 => {
+                    // L02 Foothill Seesaw Lever + Downhill Rolling Boulder Bowling Lane (start <-> mid)!
+                    let dx = mid_x - cur_x;
+                    let dz = mid_z - cur_z;
+                    let len = dx.hypot(dz).max(1.0);
+                    let (ux, uz) = (dx / len, dz / len);
+                    let (rx, rz) = (-uz, ux);
+                    let b0 = (cur_x + dx * 0.88, cur_z + dz * 0.88, cur_y + (mid_y - cur_y) * 0.88);
+                    let b1 = (cur_x + dx * 0.55, cur_z + dz * 0.55, cur_y + (mid_y - cur_y) * 0.55);
+                    let b2 = (cur_x + dx * 0.22, cur_z + dz * 0.22, cur_y + (mid_y - cur_y) * 0.22);
+                    let b3 = (cur_x + dx * 0.14 + rx * 2.2, cur_z + dz * 0.14 + rz * 2.2, cur_y + (mid_y - cur_y) * 0.14);
+                    east_boulder_lane = [b0, b1, b2, b3];
+                    east_wedge_pos = (b0.0 - ux * 1.15 + rx * 1.15, b0.1 - uz * 1.15 + rz * 1.15);
+                    push_beetle_on(start, mid, 0.62, BeetleKind::Mossy);
+                    push_beetle_on(start, mid, 0.36, BeetleKind::Mossy);
+                    east_smash_piles.push(EastSmashPileSpec {
+                        x: b2.0,
+                        z: b2.1,
+                        yaw: (-dz).atan2(-dx),
+                        icy: false,
+                    });
+                    // L02 second half: Mountain Spring Stone Basin + Burr-Bud #2!
+                    let bx = mid_x + (next_x - mid_x) * 0.62;
+                    let bz = mid_z + (next_z - mid_z) * 0.62;
+                    let by = mid_y + (next_y - mid_y) * 0.62;
+                    let out_b = ang_1;
+                    east_bud_basin = (bx + out_b.cos() * 2.8, by - 0.05, bz + out_b.sin() * 2.8);
+                    east_burr_bud = (mid_x + (next_x - mid_x) * 0.48, mid_z + (next_z - mid_z) * 0.48);
+                    lane.push(trail((bx, bz, by), (east_bud_basin.0, east_bud_basin.2, by), 2.1, TrailKind::MountainTrail));
+                }
+                5 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.50, BeetleKind::FungusBack);
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.50, BeetleKind::Mossy);
+                }
+                7 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.45, BeetleKind::Mossy);
+                }
+                8 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.36, BeetleKind::FungusBack);
+                    let px = first_seg.0.0 + (first_seg.1.0 - first_seg.0.0) * 0.84;
+                    let pz = first_seg.0.1 + (first_seg.1.1 - first_seg.0.1) * 0.84;
+                    let yaw = (first_seg.1.1 - first_seg.0.1).atan2(first_seg.1.0 - first_seg.0.0);
+                    east_smash_piles.push(EastSmashPileSpec { x: px, z: pz, yaw, icy: false });
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.32, BeetleKind::Mossy);
+                    push_gate_on(last_a_seg.0, last_a_seg.1, 0.76, false);
+                }
+                11 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.45, BeetleKind::FungusBack);
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.55, BeetleKind::Mossy);
+                }
+                12 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.45, BeetleKind::Mossy);
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.55, BeetleKind::Mossy);
+                    let yaw = (last_a_seg.1.1 - last_a_seg.0.1).atan2(last_a_seg.1.0 - last_a_seg.0.0);
+                    east_smash_piles.push(EastSmashPileSpec {
+                        x: mid_x,
+                        z: mid_z,
+                        yaw,
+                        icy: false,
+                    });
+                }
+                17 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.32, BeetleKind::FrostCharger);
+                    push_gate_on(first_seg.0, first_seg.1, 0.84, true);
+                    let yaw = (last_a_seg.1.1 - last_a_seg.0.1).atan2(last_a_seg.1.0 - last_a_seg.0.0);
+                    east_smash_piles.push(EastSmashPileSpec {
+                        x: mid_x,
+                        z: mid_z,
+                        yaw,
+                        icy: true,
+                    });
+                }
+                18 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.42, BeetleKind::FrostCharger);
+                }
+                20 => {
+                    push_beetle_on(mid_seg.0, mid_seg.1, 0.35, BeetleKind::FrostCharger);
+                    let yaw = (mid_seg.1.1 - mid_seg.0.1).atan2(mid_seg.1.0 - mid_seg.0.0);
+                    east_smash_piles.push(EastSmashPileSpec {
+                        x: mid_x,
+                        z: mid_z,
+                        yaw,
+                        icy: true,
+                    });
+                }
+                21 => {
+                    push_beetle_on(first_seg.0, first_seg.1, 0.35, BeetleKind::FrostCharger);
+                }
+                _ => {}
+            }
+
+            // 6 Spiky Pinecone Rollers rolling downhill on clean lane_a stretches (zero beetles/pillars on lane_a!)
+            if matches!(layer_idx, 4 | 6 | 10 | 13 | 16 | 19) {
+                let (hi, lo) = if lane_a.len() >= 2 {
+                    (lane_a[lane_a.len() - 1], lane_a[0])
+                } else {
+                    (mid, start)
+                };
+                // Leave 20% headroom at top & 8% at bottom so Wind Toads at `mid` & mushrooms stay cleanly clear!
+                let sx = lo.0 + (hi.0 - lo.0) * 0.78;
+                let sz = lo.1 + (hi.1 - lo.1) * 0.78;
+                let sy = lo.2 + (hi.2 - lo.2) * 0.78;
+                let ex = lo.0 + (hi.0 - lo.0) * 0.08;
+                let ez = lo.1 + (hi.1 - lo.1) * 0.08;
+                let ey = lo.2 + (hi.2 - lo.2) * 0.08;
+                pinecones.push(PineconeSpec {
+                    start: (sx, sy, sz),
+                    end: (ex, ey, ez),
+                    speed: if layer_idx >= 16 { 5.4 } else { 4.6 },
                 });
             }
+
+            // 6 Wind-Puff Moss Toads perched along cliffs/approaches (L03, L07, L10, L13, L18, L20)
+            // Always placed clear of SaddleBridges, Pinecones, and L21/L22 Wind Shelters!
+            if matches!(layer_idx, 3 | 7 | 10 | 13 | 18 | 20) {
+                let (tx, ty, tz, face_x, face_z) = if matches!(layer_idx, 10 | 13) {
+                    (mid_x, mid_y, mid_z, cur_x, cur_z)
+                } else if layer_idx == 20 {
+                    // Place Wind Toad #6 near L20 start (clear of L20/L21 snowstorm shelters!)
+                    let a = lane_a[0];
+                    let b = lane_a[1.min(lane_a.len() - 1)];
+                    (a.0 + (b.0 - a.0) * 0.25, a.2 + (b.2 - a.2) * 0.25, a.1 + (b.1 - a.1) * 0.25, a.0, a.1)
+                } else if lane_a.len() >= 2 {
+                    let a = lane_a[lane_a.len() - 2];
+                    let b = lane_a[lane_a.len() - 1];
+                    let f = if is_saddle_dip { 0.58 } else { 0.85 };
+                    (a.0 + (b.0 - a.0) * f, a.2 + (b.2 - a.2) * f, a.1 + (b.1 - a.1) * f, a.0, a.1)
+                } else {
+                    (mid_x, mid_y, mid_z, cur_x, cur_z)
+                };
+                let yaw = (face_z - tz).atan2(face_x - tx);
+                wind_toads.push(WindToadSpec {
+                    x: tx,
+                    y: ty,
+                    z: tz,
+                    yaw,
+                    frost: layer_idx >= 18,
+                });
+            }
+
             if has_lookout {
                 let (x, z, y) = lane_a[lane_a.len() / 2];
                 let r = (x - mtn_cx).hypot(z - mtn_cz);
                 let (ox, oz) = ((x - mtn_cx) / r, (z - mtn_cz) / r);
-                // Swerves along the slope, then out to the rim.
                 let bend = (x + ox * 4.2 - oz * 2.4, z + oz * 4.2 + ox * 2.4, y - 0.2);
                 let rim = (x + ox * 8.6 + oz * 0.8, z + oz * 8.6 - ox * 0.8, y - 0.1);
                 lane.push(trail((x, z, y), bend, 1.45, TrailKind::MountainTrail));
                 lane.push(trail(bend, rim, 1.45, TrailKind::MountainTrail));
                 lane.push(trail(rim, rim, 2.3, TrailKind::MountainTrail));
                 lookouts.push((rim.0, rim.1));
-            }
-
-            // Place interactive platforming features on specific layers!
-            if is_mushroom_cliff {
-                // 1.9 m before the sheer face: straight up, then forward onto the ledge.
-                let (mx, mz) = along_b(0.5 - 0.03 * 2.0 * cliff_half - 1.9 / b_len);
-                mushrooms.push(MushroomSpec {
-                    x: mx,
-                    y: mid_y,
-                    z: mz,
-                    frost: cur_y >= BIOME_SNOW_START_Y,
-                    launch_vy: 11.4,
-                    layer: layer_idx,
-                });
             }
 
             if is_pillar_chain {
@@ -1156,13 +1393,13 @@ impl WorldSpec {
             }
 
             if is_spore_abyss {
-                let lx = mid_x + (next_x - mid_x) * 0.22;
-                let lz = mid_z + (next_z - mid_z) * 0.22;
+                let lx = mid_x + (next_x - mid_x) * 0.20;
+                let lz = mid_z + (next_z - mid_z) * 0.20;
                 mushrooms.push(MushroomSpec {
                     x: lx,
                     y: mid_y + 0.1,
                     z: lz,
-                    frost: false,
+                    frost: layer_idx >= 16,
                     launch_vy: 11.6,
                     layer: layer_idx,
                 });
@@ -1170,35 +1407,35 @@ impl WorldSpec {
                     let frac = 0.36 + s as f32 * 0.20;
                     let sx = mid_x + (next_x - mid_x) * frac;
                     let sz = mid_z + (next_z - mid_z) * frac;
-                    let sy = mid_y + (next_y - mid_y) * frac + 1.45;
+                    let sy = mid_y + (next_y - mid_y) * frac + 1.15;
                     spores.push(SporeSpec {
                         home_x: sx,
                         home_y: sy,
                         home_z: sz,
-                        bob_amp: 0.42,
+                        bob_amp: 0.28,
                         phase: (layer_idx as f32 * 1.1) + s as f32 * 2.1,
                         layer: layer_idx,
                     });
                 }
             }
 
-            // East L05 fragile mossy cliff pillars (#10 pure platforming obstacle course!)
-            if layer_idx == 5 {
+            // 3 Fragile Moss Pillar Runs (9 pillars total!) across L04 (mid..end), L09 (start..mid), L14 (start..mid)
+            if matches!(layer_idx, 4 | 9 | 14) {
+                let (pa, pb) = if layer_idx == 4 { (mid, end) } else { (start, mid) };
                 for p in 0..3 {
                     let frac = 0.24 + p as f32 * 0.26;
-                    let px = mid_x + (next_x - mid_x) * frac;
-                    let pz = mid_z + (next_z - mid_z) * frac;
-                    let py = mid_y + (next_y - mid_y) * frac + 0.65;
-                    east_fragile_pillars[p] = (px, py, pz);
+                    let px = pa.0 + (pb.0 - pa.0) * frac;
+                    let pz = pa.1 + (pb.1 - pa.1) * frac;
+                    let py = pa.2 + (pb.2 - pa.2) * frac + 0.65;
+                    east_fragile_pillars.push((px, py, pz));
                 }
             }
 
-            // East L24 Glaze-Ice Slalom start + 6 natural pine-branch icicle gates (#13 downhill ice slalom!)
-            if layer_idx == 24 {
+            // East L15 Glaze-Ice Slalom start + 6 natural pine-branch icicle gates (#13)
+            if is_slalom {
                 east_slalom_start = (cur_x, cur_y + 0.25, cur_z);
                 let gates_b = slalom_lane(mid, end, -swing);
                 for g in 0..6 {
-                    // Gates stand on the inner bends of both halves of the slalom lane.
                     let half = if g < 3 { &lane_a } else { &gates_b };
                     let k = g % 3 + 1;
                     let (gx, gz, gy) = half[k];
@@ -1208,21 +1445,26 @@ impl WorldSpec {
                 }
             }
 
-            // High-altitude lee-side shelters (#38 full-snow summit pines & #46 snow stone walls) above +105m for #14 periodic snow gust!
-            if next_y >= EAST_WIND_START_Y - 2.0 {
-                east_wind_shelters.push((mid_x, mid_y, mid_z));
+            // High-altitude lee-side shelters above +105m for periodic snow gust!
+            if next_y >= EAST_WIND_START_Y - 2.0 && layer_idx < 22 {
+                if !is_mushroom_cliff {
+                    east_wind_shelters.push((mid_x, mid_y, mid_z));
+                }
+                if !is_spore_abyss {
+                    east_wind_shelters.push((next_x, next_y, next_z));
+                }
+            } else if layer_idx == 22 {
                 east_wind_shelters.push((next_x, next_y, next_z));
             }
 
             if is_saddle_dip {
                 let yaw = (next_z - mid_z).atan2(next_x - mid_x);
-                // The lane runs on beneath it: at its upper end Hero still has room to walk under.
                 const HALF: f32 = 5.5;
                 const ROOM: f32 = 1.41;
-                let top_y = cur_y + 0.85;
-                let lane = |u: f32| mid_y + (next_y - mid_y) * smooth(0.0, 1.0, u) - 2.6 * (u * std::f32::consts::PI).sin().powi(2);
-                let end = (0..=50).map(|k| 1.0 - k as f32 * 0.01).find(|&u| lane(u) < top_y - ROOM).unwrap_or(0.5);
-                let (x, z) = along_b(end - HALF / b_len);
+                let top_y = mid_y + 0.55;
+                let lane_fn = |u: f32| mid_y + (next_y - mid_y) * smooth(0.0, 1.0, u) - 2.6 * (u * std::f32::consts::PI).sin().powi(2);
+                let end_u = (0..=50).map(|k| 1.0 - k as f32 * 0.01).find(|&u| lane_fn(u) < top_y - ROOM).unwrap_or(0.5);
+                let (x, z) = along_b(end_u - HALF / b_len);
                 platforms.push(SolidPlatform {
                     x,
                     z,
@@ -1236,15 +1478,15 @@ impl WorldSpec {
                     round: 0.0,
                     unlock_id: 0,
                 });
-                if layer_idx == 12 {
-                    // Hidden Bonus Water Sprite #12 tucked right beneath Layer 12 Saddle Bridge!
+                if layer_idx == 7 {
+                    // Hidden Bonus Water Sprite #12★ tucked right beneath Layer 07 Saddle Bridge!
                     let out_x = ang_m.cos() * 3.5;
                     let out_z = ang_m.sin() * 3.5;
-                    bonus12_pos = ((mid_x + next_x) * 0.5 + out_x, cur_y - 2.1, (mid_z + next_z) * 0.5 + out_z);
+                    bonus12_pos = ((mid_x + next_x) * 0.5 + out_x, lane_fn(0.5) + 0.05, (mid_z + next_z) * 0.5 + out_z);
                 }
             }
 
-            if is_ice_ramp {
+            if is_ice_ramp && !is_mushroom_cliff {
                 let ix = (mid_x + next_x) * 0.5;
                 let iz = (mid_z + next_z) * 0.5;
                 let iy = (mid_y + next_y) * 0.5 + 0.35;
@@ -1266,48 +1508,80 @@ impl WorldSpec {
                     x: next_x - (next_x - mid_x) * 0.14,
                     y: next_y - 0.15,
                     z: next_z - (next_z - mid_z) * 0.14,
-                    frost: true,
-                    launch_vy: 11.4,
+                    frost: layer_idx >= 16,
+                    launch_vy: 11.5,
                     layer: layer_idx,
+                });
+            } else if is_ice_ramp && is_mushroom_cliff {
+                // L21 summit approach combines GlazeIce speed strip into final frost mushroom cliff!
+                let ix = (cur_x + mid_x) * 0.5;
+                let iz = (cur_z + mid_z) * 0.5;
+                let iy = (cur_y + mid_y) * 0.5 + 0.28;
+                let yaw = (mid_z - cur_z).atan2(mid_x - cur_x);
+                platforms.push(SolidPlatform {
+                    x: ix,
+                    z: iz,
+                    top_y: iy,
+                    thickness: 0.65,
+                    rx: 3.6,
+                    rz: 1.75,
+                    yaw,
+                    kind: PlatformKind::IceRamp,
+                    surface: SurfaceKind::GlazeIce,
+                    round: 0.0,
+                    unlock_id: 0,
                 });
             }
 
-            // Outward unit normal on the mountain cone for scenic overlooks & shortcuts
+            // Outward unit normal on the mountain cone for scenic overlooks & 3 one-way shortcut logs
             let out_dx = ang_1.cos();
             let out_dz = ang_1.sin();
             match layer_idx {
-                6 => {
-                    let sp_x = next_x + out_dx * 8.0;
-                    let sp_z = next_z + out_dz * 8.0;
+                5 => {
+                    let sp_x = next_x + out_dx * 6.0;
+                    let sp_z = next_z + out_dz * 6.0;
                     lane.push(trail(end, (sp_x, sp_z, next_y + 0.35), 1.7, TrailKind::MountainTrail));
-                    sprite1_pos = (sp_x, next_y + 0.35, sp_z);
+                    lookouts.push((sp_x, sp_z));
                 }
                 8 => {
-                    // A dead trunk at the outer edge. Kicked over, it lies on the rim and reaches out over the cliff.
-                    shortcut_log1 = (next_x + out_dx * 1.7, next_y, next_z + out_dz * 1.7);
-                    platforms.push(trunk_bridge((next_x, next_y + 0.24, next_z), ang_1, 2.0..14.0, 1));
+                    // Shortcut Log #1 (unlock_id = 1): flat rim terrace + kicked trunk bridging to Sprite #10 at its far tip!
+                    let rim_x = next_x + out_dx * 3.0;
+                    let rim_z = next_z + out_dz * 3.0;
+                    lane.push(trail(end, (rim_x, rim_z, next_y + 0.05), 2.0, TrailKind::MountainTrail));
+                    shortcut_logs[0] = (rim_x + out_dx * 2.2, next_y, rim_z + out_dz * 2.2);
+                    platforms.push(trunk_bridge((rim_x, next_y + 0.35, rim_z), ang_1, 2.2..12.8, 1));
+                    sprite1_pos = (rim_x + out_dx * 10.2, next_y + 0.35, rim_z + out_dz * 10.2);
+                    shortcut_chutes.push((rim_x + out_dx * 12.8, rim_z + out_dz * 12.8, next_y, 1));
                 }
-                18 => {
-                    // Mid-Mountain Cloud-View Rest Camp (+56m): Sprite #2 + Mid-Mountain Lantern!
+                11 => {
+                    // Mid-Mountain Cloud-View Rest Camp (+60m, South face): Lantern #1 + Shortcut Log #2 bridging to Sprite #11!
                     let camp_x = next_x + out_dx * 6.5;
                     let camp_z = next_z + out_dz * 6.5;
                     lane.push(trail(end, (camp_x, camp_z, next_y + 0.08), 3.8, TrailKind::MountainTrail));
                     mid_lantern_pos = (camp_x, next_y + 0.08, camp_z);
-                    sprite2_pos = (camp_x - out_dz * 3.2, next_y + 0.08, camp_z + out_dx * 3.2);
-                    // It falls aside from the camera's way of looking, over a lane 25 m farther down.
                     let way = ang_1 + std::f32::consts::FRAC_PI_4;
-                    // Hero kicks it from beyond the reach of the lantern in the middle of the camp.
-                    shortcut_log2 = (camp_x + way.cos() * 2.35, next_y, camp_z + way.sin() * 2.35);
-                    platforms.push(trunk_bridge((camp_x, next_y + 0.35, camp_z), way, 2.35..10.45, 2));
+                    shortcut_logs[1] = (camp_x + way.cos() * 2.35, next_y, camp_z + way.sin() * 2.35);
+                    platforms.push(trunk_bridge((camp_x, next_y + 0.35, camp_z), way, 2.35..12.85, 2));
+                    sprite2_pos = (camp_x + way.cos() * 10.3, next_y + 0.35, camp_z + way.sin() * 10.3);
+                    shortcut_chutes.push((camp_x + way.cos() * 12.85, camp_z + way.sin() * 12.85, next_y, 2));
                 }
-                24 => {
-                    let sp_x = next_x + out_dx * 7.5;
-                    let sp_z = next_z + out_dz * 7.5;
+                15 => {
+                    let sp_x = next_x + out_dx * 5.2;
+                    let sp_z = next_z + out_dz * 5.2;
                     lane.push(trail(end, (sp_x, sp_z, next_y + 0.45), 1.8, TrailKind::MountainTrail));
                     sprite3_pos = (sp_x, next_y + 0.45, sp_z);
                 }
-                36 => {
-                    // +116m SNOW SUMMIT PEAK right on the crown of the alpine cone!
+                16 => {
+                    // Shortcut Log #3 (unlock_id = 6): flat rim terrace + kicked trunk dropping onto Zone 2 below!
+                    let rim_x = next_x + out_dx * 3.0;
+                    let rim_z = next_z + out_dz * 3.0;
+                    lane.push(trail(end, (rim_x, rim_z, next_y + 0.05), 2.0, TrailKind::MountainTrail));
+                    shortcut_logs[2] = (rim_x + out_dx * 2.2, next_y, rim_z + out_dz * 2.2);
+                    platforms.push(trunk_bridge((rim_x, next_y + 0.35, rim_z), ang_1, 2.2..12.8, 6));
+                    shortcut_chutes.push((rim_x + out_dx * 12.8, rim_z + out_dz * 12.8, next_y, 6));
+                }
+                22 => {
+                    // +116.9m SNOW SUMMIT PEAK right on the crown of the alpine cone (approached from East +X)!
                     lane.push(trail(end, (mtn_cx, mtn_cz, next_y + 0.85), 6.4, TrailKind::MountainSnowTrail));
                     summit_lantern_pos = (mtn_cx + 2.8, next_y + 0.85, mtn_cz - 1.8);
                     sprite4_pos = (mtn_cx - 3.2, next_y + 0.85, mtn_cz + 2.4);
@@ -1324,13 +1598,58 @@ impl WorldSpec {
                 kind,
                 requires_mushroom: is_mushroom_cliff || is_pillar_chain,
                 requires_spore_chain: is_spore_abyss,
-                has_snow_or_ice: layer_idx >= 28 || is_ice_ramp,
+                has_snow_or_ice: layer_idx >= 16 || is_ice_ramp,
             });
 
             cur_x = next_x;
             cur_z = next_z;
             cur_y = next_y;
         }
+        // Connect each kicked shortcut log's drop point smoothly down to the nearest earlier-layer trail
+        // via a real unlocked mountain runoff lane (stays 100% locked until the log is kicked, never breaks
+        // terrain shoulders, and drops Hero >18m straight onto an earlier walkable turn!).
+        for (tip_x, tip_z, top_y, uid) in shortcut_chutes {
+            let mut best: Option<(f32, Node)> = None;
+            for t in trails.iter().filter(|t| t.walkable && t.mountain_layer > 0 && t.unlock_id == 0) {
+                for &(nx, nz, ny) in &[(t.ax, t.az, t.ay), (t.bx, t.bz, t.by)] {
+                    if ny <= top_y - 18.0 {
+                        let d = (nx - tip_x).hypot(nz - tip_z);
+                        if d > 10.0 && best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, (nx, nz, ny)));
+                        }
+                    }
+                }
+            }
+            if let Some((dist, dst)) = best {
+                // Keep the drop landing strictly >18m below the trunk tip & gently sloped (<0.45) to the lower lane!
+                let land_y = (dst.2 + (dist * 0.34).min(9.5)).min(top_y - 19.0);
+                let run = winding_lane((tip_x, tip_z, land_y), dst, 0.5);
+                for pair in run.windows(2) {
+                    trails.push(TrailSeg {
+                        unlock_id: uid,
+                        verge: Verge::Bare,
+                        mountain_layer: 0,
+                        dirt: 0.0,
+                        ..TrailSeg::new(pair[0], pair[1], 1.65, TrailKind::MountainTrail)
+                    });
+                }
+            }
+        }
+        // Keep every patrolling East beetle's patrol path safely clear of static Mushrooms & Wind Toads!
+        east_beetles.retain(|b| {
+            let pts = [
+                (b.home_x, b.home_z),
+                (b.home_x + b.patrol_dx, b.home_z + b.patrol_dz),
+                (b.home_x - b.patrol_dx, b.home_z - b.patrol_dz),
+            ];
+            let clear_mush = mushrooms
+                .iter()
+                .all(|m| pts.iter().all(|&(px, pz)| (px - m.x).hypot(pz - m.z) > 2.2));
+            let clear_toad = wind_toads
+                .iter()
+                .all(|t| pts.iter().all(|&(px, pz)| (px - t.x).hypot(pz - t.z) > 2.2));
+            clear_mush && clear_toad
+        });
         let mountain_summit_y = summit_lantern_pos.1;
 
         // =====================================================================
@@ -1403,7 +1722,7 @@ impl WorldSpec {
         ];
         let west_lantern_pos = (-214.0, 14.50, -42.0);
         // West ridge patrolling Mossy Shell-Beetle
-        beetles.push(BeetleSpec { home_x: -136.9, home_z: -30.1, patrol_dx: 2.6, patrol_dz: 1.35, arena_id: 2 });
+        beetles.push(BeetleSpec { home_x: -136.9, home_z: -30.1, patrol_dx: 2.6, patrol_dz: 1.35, arena_id: 2, kind: BeetleKind::Mossy });
 
         // =====================================================================
         // 4. NORTHWEST WING: "银芒古迹群山" (X ∈ [-190..-18], Z ∈ [-235..-42], +2m -> +22m)
@@ -1429,14 +1748,15 @@ impl WorldSpec {
         let nw_lantern_pos = (-112.4, 22.00, -210.0);
 
         // NW Stage 1 & Stage 2 patrolling Mossy Shell-Beetles (non-damaging living billiard shells!)
-        beetles.push(BeetleSpec { home_x: -36.6, home_z: -36.2, patrol_dx: 1.9, patrol_dz: -0.9, arena_id: 0 });
-        beetles.push(BeetleSpec { home_x: -119.0, home_z: -139.0, patrol_dx: 4.0, patrol_dz: 1.5, arena_id: 1 });
-        beetles.push(BeetleSpec { home_x: -127.0, home_z: -136.0, patrol_dx: -3.0, patrol_dz: 4.0, arena_id: 1 });
+        beetles.push(BeetleSpec { home_x: -36.6, home_z: -36.2, patrol_dx: 1.9, patrol_dz: -0.9, arena_id: 0, kind: BeetleKind::Mossy });
+        beetles.push(BeetleSpec { home_x: -119.0, home_z: -139.0, patrol_dx: 4.0, patrol_dz: 1.5, arena_id: 1, kind: BeetleKind::Mossy });
+        beetles.push(BeetleSpec { home_x: -127.0, home_z: -136.0, patrol_dx: -3.0, patrol_dz: 4.0, arena_id: 1, kind: BeetleKind::Mossy });
         // Append East Mountain main-path and side-gully beetles after West/NW so earlier indices stay stable.
         beetles.extend(east_beetles);
 
-        // Strictly 1 NW Floaty Burr-Bud #1 (carries Sprite #8; zero idle props!) + 1 red bounce mushroom for gully lob!
+        // NW Floaty Burr-Bud #1 (carries Sprite #8) + East Foothill Burr-Bud #2 (blooms into mountain spring bounce pad!)
         burr_buds.push(BurrBudSpec { x: -92.6, z: -193.8, is_nw_puzzle: true });
+        burr_buds.push(BurrBudSpec { x: east_burr_bud.0, z: east_burr_bud.1, is_nw_puzzle: false });
         mushrooms.push(MushroomSpec { x: -103.5, y: 22.10, z: -195.0, frost: false, launch_vy: 10.6, layer: 0 });
 
         let north_waterfall_cleft = (13.5, 7.40, -51.5);
@@ -1515,11 +1835,8 @@ impl WorldSpec {
         // Pockets around puzzle nodes that stand beside their lane.
         let mut pads: Vec<Pad> = Vec::with_capacity(64);
         let mut pad = |x: f32, z: f32, r: f32, unlock_id: u8| pads.push(Pad { x, z, r, unlock_id });
-        // Once kicked down, the lower log ends above the foot of the mountain: from its end Hero drops
-        // onto the slope and runs out where the climb began. The upper one ends above a side lane.
-        for k in 0..5 {
-            pad(43.0 - k as f32 * 1.7, 0.0, 1.8, 1);
-        }
+        pad(east_wedge_pos.0, east_wedge_pos.1, 1.8, 0);
+        pad(east_bud_basin.0, east_bud_basin.2, 2.2, 0);
         pad(north_waterfall_cleft.0, north_waterfall_cleft.2, 2.2, 0);
         pad(-165.0, -40.9, 1.9, 0); // room to work the boulder's lever log
         pad(west_wheel_debris_pos.0, west_wheel_debris_pos.1, 2.0, 0);
@@ -1528,8 +1845,13 @@ impl WorldSpec {
             pad(x, z, 2.4, 0);
         }
         for sp in &sprites {
-            let gate = if sp.condition == SpriteCondition::BehindWestBramble { UNLOCK_BRAMBLE } else { 0 };
-            pad(sp.x, sp.z, 1.9, gate);
+            let (r, gate) = match sp.condition {
+                SpriteCondition::BehindWestBramble => (1.9, UNLOCK_BRAMBLE),
+                SpriteCondition::EastPlatformCourse => (1.25, 1),
+                SpriteCondition::EastSporeChain => (1.25, 2),
+                _ => (1.9, 0),
+            };
+            pad(sp.x, sp.z, r, gate);
         }
         for l in &lanterns {
             pad(l.x, l.z, 2.2, 0);
@@ -1552,6 +1874,10 @@ impl WorldSpec {
             mushrooms,
             spores,
             beetles,
+            pinecones,
+            wind_toads,
+            east_smash_piles,
+            east_stone_gates,
             burr_buds,
             sprites,
             lanterns,
@@ -1584,11 +1910,14 @@ impl WorldSpec {
             nw_chase_waypoints,
             nw_music_center,
             nw_music_pads,
-            east_shortcut_logs: [shortcut_log1, shortcut_log2],
+            east_shortcut_logs: shortcut_logs,
             east_fragile_pillars,
             east_slalom_start,
             east_slalom_gates,
             east_wind_shelters,
+            east_wedge_pos,
+            east_boulder_lane,
+            east_bud_basin,
             north_waterfall_cleft,
             verges: Vec::new(),
             verge_posts: Vec::new(),
@@ -1639,9 +1968,13 @@ impl WorldSpec {
     fn sample_ground(&self, x: f32, z: f32) -> Ground {
         let cell = self.ground_cells.at(x, z);
         if cell.is_empty() {
-            // Smooth alpine outer backdrop hill rising outside playable paths (far distance > 40m for path culling!)
+            // Smooth alpine outer backdrop hill rising outside playable paths (strictly inside the mountain cone!)
+            let mr = (x - 150.0).hypot(z);
             let radial = (x * 0.0042).hypot(z * 0.0045);
-            let east_massif = smooth(18.0, 240.0, x) * (1.0 - smooth(70.0, 150.0, z.abs())) * 108.0;
+            let east_massif = (1.0 - smooth(96.0, 122.0, mr))
+                * smooth(18.0, 240.0, x)
+                * (1.0 - smooth(70.0, 150.0, z.abs()))
+                * 108.0;
             let base = (2.5 + east_massif + radial * 18.0).min(120.0);
             return Ground { clear: 999.0, base, bank: 3.8, run: 1.8, toward: 0.0, kind: TrailKind::MainPath };
         }
@@ -1741,13 +2074,15 @@ impl WorldSpec {
         let mut h = g.base + rough + on_bank * bank;
         let mut rocky = smooth(1.25, 1.60, bank);
 
-        // Solid conical East Snow Mountain massif beneath the 36 carved switchbacks so the
+        // Solid conical East Snow Mountain massif beneath the 22 carved switchbacks so the
         // mountain stands as a grand, unmistakable +116m snow-capped peak from every vantage point!
         if mr < 126.0 {
-            let cone_u = (1.0 - smooth(6.0, 126.0, mr)).clamp(0.0, 1.0);
+            let s_u = (1.0 - smooth(6.0, 126.0, mr)).clamp(0.0, 1.0);
+            let lin_u = ((122.0 - mr) / 114.0).clamp(0.0, 1.0);
+            let cone_u = s_u * 0.35 + lin_u * 0.65;
             let ridge_flute = 1.0 + 0.06 * ((z.atan2(x - 150.0)) * 5.0 + mr * 0.04).sin();
             let cone_h = cone_u * 116.5 * ridge_flute;
-            // Smoothly carve the 36 winding trails directly into the solid conical alpine massif;
+            // Smoothly carve the 22 winding trails directly into the solid conical alpine massif;
             // a few metres away from a lane only the bare cone remains.
             let trail_cut = rough + if g.clear > 4.674 { 1.0 } else { g.base };
             let off_trail = smooth(-0.15, 3.8, g.clear);
@@ -1757,6 +2092,12 @@ impl WorldSpec {
             h = massif + (h - massif) * valley;
             let steep = smooth(2.2, 3.2, cone - trail_cut);
             rocky = steep + (rocky - steep) * valley;
+        }
+        if mr > 112.0 && g.clear > 8.0 {
+            // Outside the mountain cone and far from any valley lane, taper off-route backdrop height
+            // gently into the valley foothills so higher mountain turns never project phantom plateaus.
+            let taper = smooth(112.0, 124.0, mr) * smooth(8.0, 18.0, g.clear);
+            h += (h.min(22.0) - h) * taper;
         }
         (h, rocky)
     }
@@ -2208,11 +2549,12 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn east_snow_mountain_meets_36_layer_110m_10min_volume_budget() {
+    fn east_snow_mountain_meets_22_layer_110m_high_density_budget() {
         let ws = world_spec();
-        assert!(
-            ws.mountain_layers.len() >= 36,
-            "East snow mountain must have at least 36 layers, got {}",
+        assert_eq!(
+            ws.mountain_layers.len(),
+            22,
+            "East snow mountain must have exactly 22 high-density layers, got {}",
             ws.mountain_layers.len()
         );
         assert!(
@@ -2221,23 +2563,29 @@ pub(crate) mod tests {
             ws.mountain_summit_y
         );
         assert!(
-            ws.mountain_total_length_m >= 1200.0,
-            "East snow mountain unfolded trail length must exceed 1,200m, got {:.1}m",
+            ws.mountain_total_length_m >= 950.0,
+            "East snow mountain unfolded trail length must exceed 950m, got {:.1}m",
             ws.mountain_total_length_m
         );
         let climb_secs = ws.estimate_nonstop_climb_secs();
         assert!(
-            climb_secs >= 580.0,
-            "Estimated nonstop climb duration should be >= ~10 minutes (580s+), got {:.1}s",
+            climb_secs >= 260.0,
+            "Estimated nonstop climb duration should be >= 260s, got {:.1}s",
             climb_secs
         );
-        // Verify all 4 altitude biomes + snow & glaze ice zones exist along the climb!
+        // Verify all 4 altitude biomes + high-density enemies & props exist along the 22-layer climb!
         let snow_layers = ws.mountain_layers.iter().filter(|l| l.has_snow_or_ice).count();
         let mush_cliffs = ws.mountain_layers.iter().filter(|l| l.requires_mushroom).count();
         let spore_chasms = ws.mountain_layers.iter().filter(|l| l.requires_spore_chain).count();
-        assert!(snow_layers >= 8, "Expected >= 8 snow/ice summit layers, got {snow_layers}");
-        assert!(mush_cliffs >= 8, "Expected >= 8 mushroom-gated cliffs/pillars, got {mush_cliffs}");
-        assert!(spore_chasms >= 2, "Expected >= 2 mid-air spore-bouncer chasms, got {spore_chasms}");
+        assert!(snow_layers >= 6, "Expected >= 6 snow/ice summit layers, got {snow_layers}");
+        assert!(mush_cliffs >= 6, "Expected >= 6 mushroom-gated cliffs/pillars, got {mush_cliffs}");
+        assert!(spore_chasms >= 4, "Expected >= 4 mid-air spore-bouncer chasms, got {spore_chasms}");
+        assert!(ws.pinecones.len() >= 6, "Expected >= 6 Spiky Pinecone Rollers, got {}", ws.pinecones.len());
+        assert!(ws.wind_toads.len() >= 6, "Expected >= 6 Wind-Puff Moss Toads, got {}", ws.wind_toads.len());
+        assert!(ws.east_smash_piles.len() >= 6, "Expected >= 6 smashable rock/ice piles, got {}", ws.east_smash_piles.len());
+        assert!(ws.east_stone_gates.len() >= 3, "Expected >= 3 East Stone Gates, got {}", ws.east_stone_gates.len());
+        assert!(ws.east_fragile_pillars.len() >= 9, "Expected >= 9 fragile moss pillars, got {}", ws.east_fragile_pillars.len());
+        assert_eq!(ws.east_shortcut_logs.len(), 3);
         assert_eq!(ws.sprites.len(), SPRITE_TOTAL);
         assert_eq!(ws.lanterns.len(), LANTERN_COUNT);
     }
@@ -2268,7 +2616,7 @@ pub(crate) mod tests {
             assert!((2.8..=5.5).contains(&full), "Lane from {:?} is {full:.1} m wide", path.nodes[0]);
         }
         for t in ws.trails.iter().filter(|t| t.mountain_layer > 0 && t.length_2d() > 0.1) {
-            let set_piece = matches!(t.mountain_layer, 15 | 16 | 18 | 24 | 36);
+            let set_piece = matches!(t.mountain_layer, 2 | 9 | 11 | 15 | 22);
             assert!(t.hw * 2.0 >= 2.8 && (set_piece || t.hw * 2.0 <= 4.2), "Mountain layer {} lane is {:.1} m wide", t.mountain_layer, t.hw * 2.0);
         }
         // Measured on the ground, junctions included: most of what Hero can stand on is lane, not field.
@@ -2360,8 +2708,13 @@ pub(crate) mod tests {
         let bramble = &ws.sprites[2];
         assert!(!walked_to(&shut, bramble.x, bramble.z, 1.0).is_finite(), "Sprite #3 must stay behind the bramble");
         assert!(!walked_to(&shut, -44.2, -51.4, 0.6).is_finite(), "Quick lane must stay behind the cracked wall");
-        // Everything else needs neither gate.
-        for s in ws.sprites.iter().filter(|s| s.id != 2) {
+        // Sprites #10 and #11 sit at the far tips of knocked-down East shortcut logs #0 and #1!
+        for &id in &[9usize, 10] {
+            let sp = &ws.sprites[id];
+            assert!(!walked_to(&shut, sp.x, sp.z, 1.0).is_finite(), "Sprite #{} must stay locked until its shortcut log falls", id + 1);
+        }
+        // Everything else needs neither gate nor kicked log.
+        for s in ws.sprites.iter().filter(|s| !matches!(s.id, 2 | 9 | 10)) {
             assert!(walked_to(&shut, s.x, s.z, 1.0).is_finite(), "Sprite #{} must not need a gate", s.id + 1);
         }
         // Opening them shortens the way.
@@ -2410,7 +2763,7 @@ pub(crate) mod tests {
             assert!(d.is_finite() && d > walked, "Layer {} is reached after {d:.0} m, before layer {} ({walked:.0} m)", cp.layer, cp.layer - 1);
             walked = d;
         }
-        assert!(walked >= 1200.0, "Summit is only {walked:.0} m of walking away");
+        assert!(walked >= 900.0, "Summit is only {walked:.0} m of walking away");
     }
 
     /// Nobody shall wonder why there is no way on: wherever Hero is held back, the ground rises before him.

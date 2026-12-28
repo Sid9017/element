@@ -29,8 +29,6 @@ pub const MAP_FOG_LEN: usize = MAP_FOG_W * MAP_FOG_H;
 const LOOKOUT_REACH: f32 = 2.6;
 /// This close to the hub's lantern Hero is at the hub, and the map does not suggest going there.
 const AT_THE_HUB: f32 = 40.0;
-/// Farther than this the camera does not sweep to the Water Spirit Mother, it goes there behind clouds.
-const SWEEP: f32 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CutsceneKind {
@@ -44,8 +42,9 @@ pub enum CutsceneKind {
     FinaleCleared,
 }
 
-/// Duration of the interactive close-up Water Spirit Mother teaching cutscene.
-pub const RITUAL_DURATION: f32 = 5.8;
+/// Duration of the interactive close-up Water Spirit Mother teaching cutscene (3-round wordless dialogue + blessing).
+pub const RITUAL_DURATION: f32 = 9.2;
+const RITUAL_DIALOGUE_END: f32 = 4.2;
 /// Sacred south curb spot where Hero stands facing the Water Spirit Mother during the blessing ritual.
 pub const RITUAL_HERO_SPOT: (f32, f32, f32) = (SANCTUARY_POOL.0, CURB_TOP_Y, SANCTUARY_POOL.1 + CURB_RADIUS - 0.12);
 
@@ -67,7 +66,7 @@ pub struct FlyingDroplet {
 
 /// Version of the Chapter 1 lane layout and of what stands beside the lanes. Positions saved under another version are
 /// not used.
-pub const LAYOUT: &str = "3";
+pub const LAYOUT: &str = "4";
 
 #[derive(Clone, Debug)]
 pub struct HudDropletState {
@@ -250,8 +249,10 @@ pub struct Story {
     cam_zoom_vel: f32,
     cam_tilt: f32,
     cam_tilt_vel: f32,
-    /// Monotonic cue stage (`0..=4`) inside `CutsceneKind::WaterMotherTeaches`.
+    /// Monotonic cue stage inside `CutsceneKind::WaterMotherTeaches`.
     ritual_stage: u8,
+    /// Monotonic cue stage inside `CutsceneKind::WaterMotherAwakens`.
+    wake_stage: u8,
     /// Jump straight to the camera goal on the next frame.
     cam_snap: bool,
     lead: [f32; 2],
@@ -299,6 +300,7 @@ impl Story {
             cam_tilt: 0.0,
             cam_tilt_vel: 0.0,
             ritual_stage: 0,
+            wake_stage: 0,
             cam_snap: false,
             lead: [0.0, 0.0],
             lead_vel: [0.0, 0.0],
@@ -345,7 +347,10 @@ impl Story {
     }
 
     pub fn is_input_locked(&self) -> bool {
-        self.cutscene.is_some() || self.holds_still() || self.encounters.grabbed_by.is_some()
+        self.cutscene.is_some()
+            || self.holds_still()
+            || self.encounters.grabbed_by.is_some()
+            || self.encounters.spore_grabbing.is_some()
     }
 
     /// Hero and all that lives in the valley stand still: over the open map, behind the clouds, and as long as the
@@ -406,8 +411,15 @@ impl Story {
                 self.respawn_at_checkpoint(hero);
                 self.sync_bgm_zone_immediate(hero);
             }
-            Leap::Mother => self.cutscene = Some(Self::mother_wakes()),
-            Leap::Hero => self.cutscene = None,
+            Leap::Mother => {
+                self.wake_stage = 0;
+                self.encounters.mother_anim = crate::encounters::MotherAnim::default();
+                self.cutscene = Some(Self::mother_wakes());
+            }
+            Leap::Hero => {
+                self.encounters.mother_anim = crate::encounters::MotherAnim::default();
+                self.cutscene = None;
+            }
         }
         self.post_cs_relax = 0.0;
         self.cam_snap = true;
@@ -417,7 +429,7 @@ impl Story {
         Cutscene {
             kind: CutsceneKind::WaterMotherAwakens,
             age: 0.0,
-            duration: 3.0,
+            duration: 4.4,
             focus: [SANCTUARY_POOL.0, 1.4, SANCTUARY_POOL.1],
             zoom: 0.25,
             golden_shift: [0.0, 0.0],
@@ -709,11 +721,12 @@ impl Story {
             cs.age += dt;
             if !cs.chime_played && cs.age > 0.35 {
                 cs.chime_played = true;
-                if cs.kind == CutsceneKind::WaterMotherAwakens {
-                    play(Sfx::LanternIgnite);
-                } else if cs.kind == CutsceneKind::FinaleCleared {
+                if cs.kind == CutsceneKind::FinaleCleared {
                     play(Sfx::StageClear);
                 }
+            }
+            if cs.kind == CutsceneKind::WaterMotherAwakens {
+                self.step_mother_awaken_anim(cs.age, play);
             }
             if cs.kind == CutsceneKind::WaterMotherTeaches {
                 self.step_water_blessing_ritual(cs.age, cs.duration, dt, hero, env, play);
@@ -724,8 +737,9 @@ impl Story {
                 if cs.kind == CutsceneKind::Wake {
                     self.opening_done = true;
                 }
-                if cs.kind == CutsceneKind::WaterMotherTeaches {
+                if cs.kind == CutsceneKind::WaterMotherTeaches || cs.kind == CutsceneKind::WaterMotherAwakens {
                     self.encounters.ritual_progress = 0.0;
+                    self.encounters.mother_anim = crate::encounters::MotherAnim::default();
                 }
                 self.cutscene = None;
                 self.cam_snap = cs.kind.is_hard_cut();
@@ -735,6 +749,7 @@ impl Story {
             }
         } else if self.encounters.ritual_progress > 0.0 {
             self.encounters.ritual_progress = 0.0;
+            self.encounters.mother_anim = crate::encounters::MotherAnim::default();
         }
 
         if rests(self) {
@@ -768,11 +783,8 @@ impl Story {
         if ev.water_mother_just_awakened {
             self.pending_lantern_save = true;
             env.water_flow = 0.85;
-            if (self.cam_target[0] - SANCTUARY_POOL.0).hypot(self.cam_target[2] - SANCTUARY_POOL.1) > SWEEP {
-                self.crossing.begin(Leap::Mother);
-            } else {
-                self.cutscene = Some(Self::mother_wakes());
-            }
+            // Always transition cleanly via full-screen pure-white fade to the Sanctuary Pool (no camera pan).
+            self.crossing.begin(Leap::Mother);
         } else if self.cutscene.is_none_or(|cs| cs.kind == CutsceneKind::PuzzleFocus(6) && ev.bud_just_bloomed.is_some()) {
             // Gentle causal focus cutscenes (exact fixed gameplay pitch, mild zoom only!). Each lasts until what it shows
             // is over; its last second leads back to Hero.
@@ -846,6 +858,12 @@ impl Story {
                     chime_played: false,
                 });
             }
+        }
+        if !ev.bonus_motes.is_empty() {
+            for &(n, pos) in &ev.bonus_motes {
+                self.motes.award_bonus(n, pos);
+            }
+            self.pending_lantern_save = true;
         }
         if self.motes.step(dt, hero, hero.time, play) {
             self.pending_lantern_save = true;
@@ -966,6 +984,7 @@ impl Story {
         }
         for (used, near, (x, z), up, act) in [
             (enc.west_wedge_flipped, enc.near_west_wedge, ws.west_wedge_pos, 1.5, Act::TipLever),
+            (enc.east_wedge_flipped, enc.near_east_wedge, ws.east_wedge_pos, 1.5, Act::TipLever),
             (enc.west_wheel_debris_cleared, enc.near_west_debris, ws.west_wheel_debris_pos, 1.35, Act::ClearTwigs),
             (enc.west_sluice_opened, enc.near_west_sluice, ws.west_sluice_pos, 1.45, Act::LiftSluice),
             (enc.nw_sluice_opened, enc.near_nw_sluice, ws.nw_sluice_pos, 1.45, Act::LiftSluice),
@@ -1027,14 +1046,14 @@ impl Story {
 
         let (goal_target, goal_zoom, goal_tilt, omega_pos, omega_zoom, omega_tilt) = if let Some(cs) = self.cutscene {
             if cs.kind == CutsceneKind::WaterMotherTeaches {
-                // Four-beat choreographed close-up teaching ritual:
-                // 0.0..1.4s: smooth glide into low-angle intimate Hero + Mother two-shot
-                // 1.4..2.75s: Mother leans forward pouring aqua stream toward Hero
-                // 2.75..4.35s: Hero close-up levitation + first Water Morph transformation
-                // 4.35..5.80s: smooth continuous pull-back straight into player control
-                let beat2 = smooth(1.30, 2.70, cs.age);
-                let beat3 = smooth(2.65, 3.45, cs.age);
-                let tail = smooth(4.35, cs.duration, cs.age);
+                // Choreographed close-up teaching ritual:
+                // 0.0..4.2s: intimate Hero + Mother two-shot for 3-round wordless "嗯~" body-language dialogue
+                // 4.2..6.0s: Mother leans forward pouring aqua-gold water ribbons toward Hero
+                // 6.0..8.1s: Hero close-up levitation + first Water Morph transformation
+                // 8.1..9.2s: smooth continuous pull-back straight into player control
+                let beat2 = smooth(RITUAL_DIALOGUE_END + 0.1, RITUAL_DIALOGUE_END + 1.6, cs.age);
+                let beat3 = smooth(RITUAL_DIALOGUE_END + 1.55, RITUAL_DIALOGUE_END + 2.45, cs.age);
+                let tail = smooth(cs.duration - 1.25, cs.duration, cs.age);
 
                 let two_shot_x = 0.0;
                 let two_shot_y = 1.88 - 0.14 * beat2;
@@ -1090,10 +1109,72 @@ impl Story {
         smooth_damp(&mut self.cam_tilt, &mut self.cam_tilt_vel, goal_tilt, omega_tilt, dt);
     }
 
+    /// Pure body-language choreography for Water Spirit Mother awakening in her Sanctuary Pool:
+    /// 0.20..1.35s looks left at her children -> 1.35..2.50s looks right at her children ->
+    /// 2.50..4.30s turns center and celebrates with two buoyant joyful hops & happy rhythmic sway!
+    fn step_mother_awaken_anim(&mut self, age: f32, play: &mut impl FnMut(Sfx)) {
+        use std::f32::consts::PI;
+        let look_left = smooth(0.18, 0.72, age) * (1.0 - smooth(1.18, 1.62, age));
+        let look_right = smooth(1.35, 1.92, age) * (1.0 - smooth(2.32, 2.72, age));
+        let joy_env = smooth(2.50, 2.82, age) * (1.0 - smooth(4.08, 4.40, age));
+
+        // Two joyful buoyant hops & happy side sway (zero facial expressions — pure body posture!)
+        let hop1 = if (2.60..3.32).contains(&age) {
+            ((age - 2.60) / 0.72 * PI).sin().powf(1.25)
+        } else {
+            0.0
+        };
+        let hop2 = if (3.32..4.02).contains(&age) {
+            ((age - 3.32) / 0.70 * PI).sin().powf(1.25)
+        } else {
+            0.0
+        };
+        let hops = hop1 + 0.80 * hop2;
+        let sway = (age * 8.2).sin() * 0.14 * joy_env;
+
+        self.encounters.mother_anim = crate::encounters::MotherAnim {
+            yaw: -0.68 * look_left + 0.68 * look_right + sway * 0.45,
+            pitch: 0.11 * (look_left + look_right) - 0.06 * hops,
+            roll: -0.07 * look_left + 0.07 * look_right + sway,
+            lift: 0.06 * (look_left + look_right) + 0.36 * hops + 0.08 * joy_env,
+            stretch: 0.03 * (look_left + look_right) + 0.10 * hops,
+            joy: (0.28 * (look_left + look_right) + joy_env).clamp(0.0, 1.0),
+        };
+
+        if self.wake_stage == 0 && age >= 0.45 {
+            self.wake_stage = 1;
+            play(Sfx::MotherHumSoft);
+        }
+        if self.wake_stage == 1 && age >= 1.62 {
+            self.wake_stage = 2;
+            play(Sfx::MotherHumWarm);
+        }
+        if self.wake_stage == 2 && age >= 2.62 {
+            self.wake_stage = 3;
+            play(Sfx::MotherHumHappy);
+            play(Sfx::LanternIgnite);
+            self.encounters.bursts.push(crate::encounters::Burst {
+                kind: crate::encounters::BurstKind::Droplets,
+                pos: [SANCTUARY_POOL.0, 1.35, SANCTUARY_POOL.1],
+                age: 0.0,
+            });
+        }
+        if self.wake_stage == 3 && age >= 3.38 {
+            self.wake_stage = 4;
+            play(Sfx::NpcCheer);
+            self.encounters.bursts.push(crate::encounters::Burst {
+                kind: crate::encounters::BurstKind::Chime,
+                pos: [SANCTUARY_POOL.0, 2.25, SANCTUARY_POOL.1],
+                age: 0.0,
+            });
+        }
+    }
+
     /// Start the interactive close-up Water Spirit Mother blessing ritual at the Sanctuary Pool rim.
     pub fn begin_water_blessing_ritual(&mut self, play: &mut impl FnMut(Sfx)) {
         self.ritual_stage = 0;
-        self.encounters.ritual_progress = 0.001;
+        self.encounters.ritual_progress = 0.0;
+        self.encounters.mother_anim = crate::encounters::MotherAnim::default();
         self.cutscene = Some(Cutscene {
             kind: CutsceneKind::WaterMotherTeaches,
             age: 0.0,
@@ -1115,9 +1196,7 @@ impl Story {
         env: &mut Environment,
         play: &mut impl FnMut(Sfx),
     ) {
-        let p = (age / duration.max(0.1)).clamp(0.0, 1.0);
-        self.encounters.ritual_progress = p;
-
+        use std::f32::consts::PI;
         // 1. Gently guide Hero onto the south stone curb facing the Water Spirit Mother.
         let (rx, ry, rz) = RITUAL_HERO_SPOT;
         let step_k = 1.0 - (-6.8 * dt).exp();
@@ -1129,34 +1208,102 @@ impl Story {
         hero.base_floor_y += (ground_y - hero.base_floor_y) * (1.0 - (-10.0 * dt).exp());
         hero.deck_floor = None;
 
-        // Gaze turns respectfully upward toward Mother, then rises slightly as Hero levitates.
-        let up_gaze = 0.28 + 0.16 * smooth(1.2, 2.8, age) * (1.0 - smooth(4.3, 5.2, age));
+        // Act 1 (0.0..4.2s): Three warm rounds of wordless "嗯~" vocal hums + body-language dialogue!
+        let pulse = |t0: f32, len: f32| -> f32 {
+            if age >= t0 && age <= t0 + len {
+                ((age - t0) / len * PI).sin()
+            } else {
+                0.0
+            }
+        };
+        let m1 = pulse(0.42, 0.72); // Mother round 1: warm gentle greeting lean & nod
+        let h1 = pulse(1.16, 0.42); // Hero round 1: eager little hop reply
+        let m2 = pulse(1.82, 0.80); // Mother round 2: affectionate sway & double-nod
+        let h2a = pulse(2.58, 0.30); // Hero round 2: excited double-bob reply
+        let h2b = pulse(2.90, 0.34);
+        let m3 = pulse(3.26, 0.68); // Mother round 3: encouraging tall lift & nod
+        let h3 = pulse(3.86, 0.30); // Hero round 3: resolute ready nod-hop
+
+        let dialogue_fade = 1.0 - smooth(RITUAL_DIALOGUE_END - 0.15, RITUAL_DIALOGUE_END + 0.35, age);
+        self.encounters.mother_anim = crate::encounters::MotherAnim {
+            yaw: 0.12 * m2 * (age * 7.5).sin() * dialogue_fade,
+            pitch: (0.14 * m1 + 0.16 * m2 + 0.11 * m3) * dialogue_fade,
+            roll: (0.08 * m1 - 0.12 * m2 * (age * 6.4).sin() + 0.06 * m3) * dialogue_fade,
+            lift: (0.08 * m1 + 0.14 * m2 + 0.22 * m3) * dialogue_fade,
+            stretch: (0.05 * m1 + 0.06 * m2 + 0.08 * m3) * dialogue_fade,
+            joy: (0.35 * m1 + 0.55 * m2 + 0.78 * m3) * dialogue_fade,
+        };
+
+        // Dialogue vocal hum SFX triggers (stages 0..6)
+        if self.ritual_stage == 0 && age >= 0.48 {
+            self.ritual_stage = 1;
+            play(Sfx::MotherHumSoft);
+        }
+        if self.ritual_stage == 1 && age >= 1.18 {
+            self.ritual_stage = 2;
+            play(Sfx::HeroHum);
+        }
+        if self.ritual_stage == 2 && age >= 1.88 {
+            self.ritual_stage = 3;
+            play(Sfx::MotherHumWarm);
+        }
+        if self.ritual_stage == 3 && age >= 2.60 {
+            self.ritual_stage = 4;
+            play(Sfx::HeroHumHappy);
+        }
+        if self.ritual_stage == 4 && age >= 3.30 {
+            self.ritual_stage = 5;
+            play(Sfx::MotherHumHappy);
+        }
+        if self.ritual_stage == 5 && age >= 3.88 {
+            self.ritual_stage = 6;
+            play(Sfx::HeroHum);
+        }
+
+        // Act 2 (4.2..9.2s): Water-blessing ceremony & first Water Morph!
+        let teach_dur = (duration - RITUAL_DIALOGUE_END).max(0.1);
+        let teach_age = (age - RITUAL_DIALOGUE_END).max(0.0);
+        self.encounters.ritual_progress = if age >= RITUAL_DIALOGUE_END {
+            (teach_age / teach_dur).clamp(0.001, 1.0)
+        } else {
+            0.0
+        };
+
+        // Gaze turns respectfully upward toward Mother, nodding during replies, then rises as Hero levitates.
+        let hero_hops = 0.30 * h1 + 0.22 * h2a + 0.32 * h2b + 0.22 * h3;
+        let up_gaze = 0.26 + 0.14 * (h1 + h2a + h2b + h3).min(1.0) + 0.16 * smooth(0.5, 2.2, teach_age) * (1.0 - smooth(3.6, 4.6, teach_age));
         hero.gaze = [0.0, up_gaze];
 
-        // 2. Smooth levitation during the blessing transfer & transformation (2.50s .. 4.40s).
-        if age >= 2.50 && age < 4.40 {
-            let rise = smooth(2.50, 3.15, age);
-            let fall = 1.0 - smooth(3.92, 4.40, age);
-            let hover_bob = (age * 5.2).sin() * 0.035 * rise * fall;
+        // 2. Hero dialogue hops (Act 1) and smooth levitation during blessing transfer (Act 2: teach_age 2.0..3.95s).
+        if age < RITUAL_DIALOGUE_END {
+            hero.height = hero_hops;
+            hero.vy = 0.0;
+            if h1 > 0.05 || h2a > 0.05 || h2b > 0.05 || h3 > 0.05 {
+                hero.squish = -0.22 * (h1 + h2a + h2b + h3).min(1.0);
+            }
+        } else if teach_age >= 1.95 && teach_age < 3.95 {
+            let rise = smooth(1.95, 2.60, teach_age);
+            let fall = 1.0 - smooth(3.45, 3.95, teach_age);
+            let hover_bob = (teach_age * 5.2).sin() * 0.035 * rise * fall;
             hero.height = (0.50 * rise * fall + hover_bob).max(0.0);
             hero.vy = 0.0;
-        } else if age < 2.50 {
+        } else if teach_age < 1.95 {
             hero.height = (hero.height * (1.0 - (-10.0 * dt).exp())).max(0.0);
             hero.vy = 0.0;
         }
 
-        // 3. Synchronized sound, burst, and Water Morph transformation cues.
-        if self.ritual_stage == 0 && age >= 1.15 {
-            self.ritual_stage = 1;
+        // 3. Synchronized sound, burst, and Water Morph transformation cues (stages 6..10).
+        if self.ritual_stage == 6 && teach_age >= 0.65 {
+            self.ritual_stage = 7;
             play(Sfx::LanternIgnite);
             env.tread.shock(SANCTUARY_POOL.0, SANCTUARY_POOL.1, 0.9, 5.4, 0.9);
         }
-        if self.ritual_stage == 1 && age >= 2.15 {
-            self.ritual_stage = 2;
+        if self.ritual_stage == 7 && teach_age >= 1.65 {
+            self.ritual_stage = 8;
             play(Sfx::BurrBudBloom);
         }
-        if self.ritual_stage == 2 && age >= 3.05 {
-            self.ritual_stage = 3;
+        if self.ritual_stage == 8 && teach_age >= 2.55 {
+            self.ritual_stage = 9;
             self.encounters.water_blessing_received = true;
             self.pending_lantern_save = true;
             if hero.unlocked_forms < 2 {
@@ -1178,8 +1325,8 @@ impl Story {
             play(Sfx::MorphWater);
             play(Sfx::LearnChord);
         }
-        if self.ritual_stage == 3 && age >= 4.40 {
-            self.ritual_stage = 4;
+        if self.ritual_stage == 9 && teach_age >= 3.95 {
+            self.ritual_stage = 10;
             hero.height = 0.0;
             hero.vy = 0.0;
             hero.lift_speed = 9.2;
@@ -1478,17 +1625,25 @@ mod travel_tests {
             }
             let stood = (play.hero.x, play.hero.z);
             let pool = |play: &Play| (play.story.cam_target[0] - SANCTUARY_POOL.0).hypot(play.story.cam_target[2] - SANCTUARY_POOL.1);
-            let (mut seen, mut clouds, mut saved, mut waits) = (0, 0, false, None);
-            for _ in 0..60 * 8 {
+            let (mut seen, mut fades, mut saved, mut waits, mut saw_left, mut saw_right, mut saw_joy) =
+                (0, 0, false, None, false, false, false);
+            for _ in 0..60 * 10 {
                 play.tick(NOTHING);
                 if play.story.holds_still() {
                     let here = (play.hero.x, play.hero.z);
                     assert_eq!(*waits.get_or_insert(here), here, "Hero moves out of sight");
                 }
-                clouds += play.story.crossing.is_closed() as usize;
+                if play.story.crossing.is_closed() {
+                    assert_eq!(play.story.crossing.style(), crate::crossing::VeilStyle::WhiteFade);
+                    fades += 1;
+                }
                 let shown = play.story.cutscene.is_some_and(|cs| cs.kind == CutsceneKind::WaterMotherAwakens);
                 if shown && play.story.crossing.cover() == 0.0 && pool(&play) < 6.0 {
                     seen += 1;
+                    let a = play.story.encounters.mother_anim;
+                    if a.yaw < -0.35 { saw_left = true; }
+                    if a.yaw > 0.35 { saw_right = true; }
+                    if a.joy > 0.65 && a.lift > 0.25 { saw_joy = true; }
                     if !saved {
                         // Whoever stops playing right now finds everything done.
                         saved = true;
@@ -1501,21 +1656,22 @@ mod travel_tests {
                     }
                 }
             }
-            assert!(seen > 60, "she was in the picture for {seen} ticks only");
-            assert_eq!(clouds > 0, far, "the camera sweeps there only if it is near");
+            assert!(seen > 120, "she was in the picture for {seen} ticks only");
+            assert!(fades > 0, "awakening must ALWAYS use full-screen white fade (no camera pan), far={far}");
+            assert!(saw_left && saw_right && saw_joy, "Mother must look left, look right, then celebrate joyfully ({saw_left},{saw_right},{saw_joy})");
             assert!(play.story.encounters.water_mother_awakened && !play.story.is_input_locked());
             assert!(!play.story.encounters.water_blessing_received && play.hero.unlocked_forms == 1);
             // The ice of the summit lets him slide a little.
             assert!((play.hero.x - stood.0).hypot(play.hero.z - stood.1) < 2.0);
             assert!(play.camera_away() < 2.5, "{}", play.camera_away());
 
-            // Now Hero returns to the Sanctuary Pool rim and resonates to trigger the close-up teaching ritual!
+            // Now Hero returns to the Sanctuary Pool rim and resonates to trigger the dialogue + teaching ritual!
             play.hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.8);
             play.tick(NOTHING);
             assert!(play.story.encounters.near_mother_blessing, "pool rim offers blessing prompt");
             play.tick(A);
             assert!(matches!(play.story.cutscene.map(|c| c.kind), Some(CutsceneKind::WaterMotherTeaches)));
-            for _ in 0..60 * 7 {
+            for _ in 0..60 * 11 {
                 play.tick(NOTHING);
             }
             assert!(!play.story.is_input_locked() && play.story.encounters.water_blessing_received);

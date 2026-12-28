@@ -106,7 +106,7 @@ fn cut(&[a, b, c]: &[V; 3], from: V, way: V) -> Option<f32> {
 /// The valley when everything in it is solved: logs lie, the dock is up.
 fn solved() -> Encounters {
     let mut enc = Encounters::new();
-    enc.east_log_kicked = [true; 2];
+    enc.east_log_kicked = [true; 3];
     enc.west_wheel_debris_cleared = true;
     enc.west_sluice_opened = true;
     enc.west_waterwheel_active = true;
@@ -342,7 +342,9 @@ fn is_out_of_sight(p: &Posed) -> bool {
 /// The valley in the moment in which Hero sets everything in it going at once.
 fn all_set_going() -> Encounters {
     let mut enc = Encounters::new();
-    ["logs", "wheel", "spring", "bramble", "cage", "rings", "slalom", "chimes"].into_iter().for_each(|what| enc.solve(what));
+    ["logs", "wheel", "spring", "bramble", "cage", "rings", "slalom", "chimes", "gates", "pillars"]
+        .into_iter()
+        .for_each(|what| enc.solve(what));
     enc
 }
 
@@ -552,8 +554,16 @@ fn belong_together(a: PropKind, b: PropKind) -> bool {
     use PropKind::*;
     let are = |x: PropKind, y: PropKind| (a, b) == (x, y) || (a, b) == (y, x);
     let rows = a == b && matches!(a, StairFlight | SocketCurb | RootBridge | MossPillar | Monolith | IceCrystal);
-    let beetle = are(BeetleHead, BeetleShell) || are(BeetleLegsA, BeetleShell) || are(BeetleLegsB, BeetleShell);
-    let on_top = are(MossPillar, Mushroom) || are(SaddleBridge, ShortcutLog) || are(Monolith, MossyBoulder);
+    let beetle = are(BeetleHead, BeetleShell)
+        || are(BeetleLegsA, BeetleShell)
+        || are(BeetleLegsB, BeetleShell)
+        || are(Mushroom, BeetleShell)
+        || are(IceCrystal, BeetleShell);
+    let on_top = are(MossPillar, Mushroom)
+        || are(SaddleBridge, ShortcutLog)
+        || are(Monolith, MossyBoulder)
+        || are(DewBasin, LilyPad)
+        || are(Arch, CrackedSlab);
     rows || beetle || on_top || are(SlalomGate, SlalomIcicles) || are(Waterwheel, WheelForks) || are(DewRing, DewRingDrops)
 }
 
