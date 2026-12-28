@@ -488,6 +488,7 @@ mod tests {
     fn hero_knows_how_thick_the_mist_before_him_is() {
         let ws = world_spec();
         let (mut thick_spots, mut clear_spots) = (0, 0);
+        let mut leap_spot: Option<(f32, f32)> = None;
         for t in ws.trails.iter().filter(|t| t.walkable && t.mountain_layer > 0 && t.length_2d() > 4.0) {
             // From the middle of the lane towards the camera, up to the wall of air
             for k in 0..12 {
@@ -497,6 +498,9 @@ mod tests {
                     break;
                 }
                 let Some(cut) = cut_at(x, z) else { continue };
+                if leap_spot.is_none() {
+                    leap_spot = Some((x, z));
+                }
                 let mist = cut.mist((x, z), 1.0, 3.0);
                 let corners = cut.before_hero(&mist, (x, z), 1.0, 0.0);
                 thick_spots += (corners[0] > 0.5) as usize;
@@ -515,7 +519,7 @@ mod tests {
         }
         assert!(thick_spots > 40 && clear_spots > 40, "{thick_spots} spots in the mist, {clear_spots} clear of it");
         // A leap carries him up before mist that hangs farther behind.
-        let (x, z) = (117.5, 28.5);
+        let (x, z) = leap_spot.expect("The slope hides Hero on the mountain");
         let (cut, middle) = (cut_at(x, z).expect("The slope hides Hero here"), (x, z));
         let mist = cut.mist(middle, 1.0, 3.0);
         let (walks, leaps) = (cut.before_hero(&mist, middle, 1.0, 0.0), cut.before_hero(&mist, middle, 1.0, TALL));

@@ -176,8 +176,77 @@ fn draft_spring() -> Triangles {
     m
 }
 
+/// Pure-CPU pre-packed water meshes safe to build on a background thread.
+pub struct PreloadedWaterFx {
+    ribbons: crate::gpu::Packed,
+    plunge_foam: crate::gpu::Packed,
+    gate_curtain: crate::gpu::Packed,
+    current: crate::gpu::Packed,
+    fall: crate::gpu::Packed,
+    gushes: [crate::gpu::Packed; 5],
+    spring: crate::gpu::Packed,
+    spring_foam: crate::gpu::Packed,
+}
+
+/// Two-step builder for `WaterFx`: Step 0 binds pre-packed VAOs, Step 1 compiles the waterfall shader.
+pub struct WaterFxBuilder {
+    pre: Option<PreloadedWaterFx>,
+    ribbons: Option<Mesh>,
+    plunge_foam: Option<Mesh>,
+    gate_curtain: Option<Mesh>,
+    current: Option<Mesh>,
+    fall: Option<Mesh>,
+    gushes: Option<[Mesh; 5]>,
+    spring: Option<Mesh>,
+    spring_foam: Option<Mesh>,
+}
+
+impl WaterFxBuilder {
+    pub fn new(pre: PreloadedWaterFx) -> Self {
+        Self {
+            pre: Some(pre),
+            ribbons: None,
+            plunge_foam: None,
+            gate_curtain: None,
+            current: None,
+            fall: None,
+            gushes: None,
+            spring: None,
+            spring_foam: None,
+        }
+    }
+
+    pub fn step(mut self) -> Result<WaterFx, Self> {
+        if let Some(pre) = self.pre.take() {
+            self.ribbons = Some(pre.ribbons.upload());
+            self.plunge_foam = Some(pre.plunge_foam.upload());
+            self.gate_curtain = Some(pre.gate_curtain.upload());
+            self.current = Some(pre.current.upload());
+            self.fall = Some(pre.fall.upload());
+            self.gushes = Some(pre.gushes.map(crate::gpu::Packed::upload));
+            self.spring = Some(pre.spring.upload());
+            self.spring_foam = Some(pre.spring_foam.upload());
+            crate::gpu::begin();
+            return Err(self);
+        }
+        let mat = Material::new(include_str!("waterfall.vert"), include_str!("waterfall.frag"));
+        crate::gpu::begin();
+        Ok(WaterFx {
+            ribbons: self.ribbons.take().unwrap(),
+            plunge_foam: self.plunge_foam.take().unwrap(),
+            gate_curtain: self.gate_curtain.take().unwrap(),
+            current: self.current.take().unwrap(),
+            fall: self.fall.take().unwrap(),
+            gushes: self.gushes.take().unwrap(),
+            spring: self.spring.take().unwrap(),
+            spring_foam: self.spring_foam.take().unwrap(),
+            mat,
+        })
+    }
+}
+
 impl WaterFx {
-    pub fn new() -> Self {
+    pub fn preload_cpu() -> PreloadedWaterFx {
         let mut ribbons = Triangles::default();
         let mut plunge_foam = Triangles::default();
         let mut gate_curtain = Triangles::default();
@@ -210,21 +279,34 @@ impl WaterFx {
         let gushes = gushes().map(|(at, reach, phase)| {
             let mut foam = Triangles::default();
             foam_disc(&mut foam, at, reach, reach * 0.85, phase);
-            foam.upload()
+            foam.pack()
         });
         let mut spring_foam = Triangles::default();
         foam_disc(&mut spring_foam, works::spring_stands() + V::new(0.0, 0.05, 0.0), works::SPRING_WIDE[0] * 1.9, works::SPRING_WIDE[1] * 1.9, 0.75);
 
-        Self {
-            ribbons: ribbons.upload(),
-            plunge_foam: plunge_foam.upload(),
-            gate_curtain: gate_curtain.upload(),
-            current: draft_current().upload(),
-            fall: draft_fall().upload(),
+        PreloadedWaterFx {
+            ribbons: ribbons.pack(),
+            plunge_foam: plunge_foam.pack(),
+            gate_curtain: gate_curtain.pack(),
+            current: draft_current().pack(),
+            fall: draft_fall().pack(),
             gushes,
-            spring: draft_spring().upload(),
-            spring_foam: spring_foam.upload(),
-            mat: Material::new(include_str!("waterfall.vert"), include_str!("waterfall.frag")),
+            spring: draft_spring().pack(),
+            spring_foam: spring_foam.pack(),
+        }
+    }
+
+    pub fn begin_build(pre: PreloadedWaterFx) -> WaterFxBuilder {
+        WaterFxBuilder::new(pre)
+    }
+
+    pub fn new() -> Self {
+        let mut builder = Self::begin_build(Self::preload_cpu());
+        loop {
+            match builder.step() {
+                Ok(w) => return w,
+                Err(next) => builder = next,
+            }
         }
     }
 

@@ -136,37 +136,103 @@ void main() {
 }
 "#;
 
-impl Lite {
-    pub fn new(meadow: &Meadow, textures: &TerrainTextures) -> Self {
-        let known = known(textures);
+pub struct LiteBuilder {
+    known: String,
+    stage: u8,
+    strokes: u32,
+    easel: Option<Material>,
+    ground: Vec<Material>,
+    far: Vec<Material>,
+    props: Vec<Material>,
+}
+
+impl LiteBuilder {
+    pub fn new(textures: &TerrainTextures) -> Self {
+        Self {
+            known: known(textures),
+            stage: 0,
+            strokes: 0,
+            easel: None,
+            ground: Vec::with_capacity(4),
+            far: Vec::with_capacity(2),
+            props: Vec::with_capacity(2),
+        }
+    }
+
+    /// Compiles at most 1 GLES shader per frame (no `glReadPixels` sync stalls!).
+    pub fn step(mut self, meadow: &Meadow, textures: &TerrainTextures) -> Result<Lite, Self> {
         let make = |defines: &str, vertex: &str, fragment: &str| {
             let fragment = format!("{}{}{fragment}", include_str!("meadow.glsl"), include_str!("lite_frag.glsl"));
-            Material::with(&format!("{known}{defines}"), &format!("{COMMON}{vertex}"), &fragment)
+            Material::with(&format!("{}{defines}", self.known), &format!("{COMMON}{vertex}"), &fragment)
         };
-        let pair = |vertex: &str, fragment: &str| ["", "#define CUT\n"].map(|cut| make(cut, vertex, fragment));
-        let mixer = Material::new(crate::meadow::COVER_VS, STROKES_FS);
-        let strokes = crate::meadow::painted(512, || {
-            mixer.bind_texture_slot(c"uCarpet", 1, meadow.carpet);
-            mixer.bind_texture_slot(c"uTexMeadow", 2, textures.meadow.id);
-            mixer.bind_texture_slot(c"uTexSnowIce", 3, textures.snow_ice.id);
-            crate::meadow::cover(&mixer);
-        });
-        Self {
-            easel: Material::with(
-                "#define BAKE\n",
-                concat!(include_str!("meadow.glsl"), include_str!("grove.vert")),
-                concat!(include_str!("veil.glsl"), include_str!("meadow.glsl"), include_str!("grove.frag")),
-            ),
-            frame: unsafe { rl::rlLoadFramebuffer() },
-            strokes,
-            ground: Kind::ALL.map(|(_, defines)| make(defines, include_str!("lite_ground.vert"), include_str!("lite_ground.frag"))),
-            far: pair(include_str!("lite_far.vert"), include_str!("lite_far.frag")),
-            props: pair(include_str!("lite_props.vert"), include_str!("lite_props.frag")),
-            water: Material::new(
-                &format!("{COMMON}{CREEK}{}", include_str!("lite_water.vert")),
-                &format!("{CREEK}{}", include_str!("lite_water.frag")),
-            ),
+        match self.stage {
+            0 => {
+                let mixer = Material::new(crate::meadow::COVER_VS, STROKES_FS);
+                self.strokes = crate::meadow::painted(512, || {
+                    mixer.bind_texture_slot(c"uCarpet", 1, meadow.carpet);
+                    mixer.bind_texture_slot(c"uTexMeadow", 2, textures.meadow.id);
+                    mixer.bind_texture_slot(c"uTexSnowIce", 3, textures.snow_ice.id);
+                    crate::meadow::cover(&mixer);
+                });
+                crate::gpu::begin();
+                self.stage = 1;
+                Err(self)
+            }
+            1 => {
+                // `grove.frag` BAKE is the largest shader in the light tier: compile alone in its own frame.
+                self.easel = Some(Material::with(
+                    "#define BAKE\n",
+                    concat!(include_str!("meadow.glsl"), include_str!("grove.vert")),
+                    concat!(include_str!("veil.glsl"), include_str!("meadow.glsl"), include_str!("grove.frag")),
+                ));
+                crate::gpu::begin();
+                self.stage = 2;
+                Err(self)
+            }
+            s @ 2..=5 => {
+                let (_, defines) = Kind::ALL[(s - 2) as usize];
+                self.ground.push(make(defines, include_str!("lite_ground.vert"), include_str!("lite_ground.frag")));
+                crate::gpu::begin();
+                self.stage = s + 1;
+                Err(self)
+            }
+            s @ 6..=7 => {
+                let cut = if s == 6 { "" } else { "#define CUT\n" };
+                self.far.push(make(cut, include_str!("lite_far.vert"), include_str!("lite_far.frag")));
+                crate::gpu::begin();
+                self.stage = s + 1;
+                Err(self)
+            }
+            s @ 8..=9 => {
+                let cut = if s == 8 { "" } else { "#define CUT\n" };
+                self.props.push(make(cut, include_str!("lite_props.vert"), include_str!("lite_props.frag")));
+                crate::gpu::begin();
+                self.stage = s + 1;
+                Err(self)
+            }
+            _ => {
+                let water = Material::new(
+                    &format!("{COMMON}{CREEK}{}", include_str!("lite_water.vert")),
+                    &format!("{CREEK}{}", include_str!("lite_water.frag")),
+                );
+                crate::gpu::begin();
+                Ok(Lite {
+                    easel: self.easel.take().unwrap(),
+                    frame: unsafe { rl::rlLoadFramebuffer() },
+                    strokes: self.strokes,
+                    ground: self.ground.try_into().ok().unwrap(),
+                    far: self.far.try_into().ok().unwrap(),
+                    props: self.props.try_into().ok().unwrap(),
+                    water,
+                })
+            }
         }
+    }
+}
+
+impl Lite {
+    pub fn begin_build(textures: &TerrainTextures) -> LiteBuilder {
+        LiteBuilder::new(textures)
     }
 
     /// Takes the next step of the painting of `chunk`, whose corner is `(x, z)`.
@@ -232,10 +298,12 @@ impl Drop for Lite {
 /// What never changes about the painted textures, for the shaders to know from the start: the mean colour, and for
 /// those laid over things in the valley how many texels lie on a metre, as a power of 2.
 fn known(t: &TerrainTextures) -> String {
-    let tones = [("MEADOW", &t.meadow), ("CLIFF", &t.cliff), ("SNOW", &t.snow_ice)].map(|(name, texture)| {
-        let [r, g, b] = mean(texture);
-        format!("#define {name}_TONE vec3({r:.4}, {g:.4}, {b:.4})\n")
-    });
+    let tones = [
+        ("MEADOW", t.means[0].unwrap_or_else(|| mean(&t.meadow))),
+        ("CLIFF", t.means[1].unwrap_or_else(|| mean(&t.cliff))),
+        ("SNOW", t.means[2].unwrap_or_else(|| mean(&t.snow_ice))),
+    ]
+    .map(|(name, [r, g, b])| format!("#define {name}_TONE vec3({r:.4}, {g:.4}, {b:.4})\n"));
     let fine = [("CLIFF", &t.cliff, 0.14), ("SNOW", &t.snow_ice, 0.16), ("STONE", &t.stone, 0.24), ("WOOD", &t.wood, 0.22)].map(|(name, texture, repeats)| {
         format!("#define {name}_FINE {:.4}\n", (texture.width.max(1) as f32 * repeats).log2())
     });
@@ -279,8 +347,18 @@ fn sunlight_on((low, high): ([f32; 3], [f32; 3])) -> Matrix {
 }
 
 impl Garden {
+    /// Gently pre-warms spawn-area ground paintings during the animated loading screen (at most
+    /// `BRISKLY` strips or 1 chunk shadow pass per frame so the loading Hero stays rock-solid 60 FPS).
+    pub fn paint_prewarm(&mut self, gouache: &GouachePipeline, focus: V) {
+        self.paint_inner(gouache, focus, Haste::Hidden, Some(BRISKLY));
+    }
+
     /// Goes on painting the ground around `focus`, nearest chunks first.
     pub fn paint(&mut self, gouache: &GouachePipeline, focus: V, haste: Haste) {
+        self.paint_inner(gouache, focus, haste, None);
+    }
+
+    fn paint_inner(&mut self, gouache: &GouachePipeline, focus: V, haste: Haste, cap_strips: Option<i32>) {
         let Look::Lite(lite) = &self.look else { return };
         let away = |&(kx, kz): &(i32, i32)| distance_to_chunk(focus, kx, kz);
         let steps = |chunk: &TerrainChunk| chunk.painting.as_ref().map_or(0, |p| p.steps);
@@ -292,13 +370,13 @@ impl Garden {
             let next = waiting().min_by(|(a, one), (b, other)| begun(other).cmp(&begun(one)).then(away(a).total_cmp(&away(b))));
             let Some((&key, chunk)) = next else { return };
             let missed = waiting().any(|(key, chunk)| away(key) <= IN_PICTURE && chunk.painting().is_none());
-            let strips = match haste {
+            let strips = cap_strips.unwrap_or_else(|| match haste {
                 Haste::Still => i32::MAX,
                 Haste::Seen if missed => i32::MAX,
                 Haste::Seen if waiting().any(|(key, _)| away(key) <= SOON) => BRISKLY,
                 Haste::Seen => AT_LEISURE,
                 Haste::Hidden => UNSEEN,
-            };
+            });
             if !goes_on(done, steps(chunk), strips) {
                 self.is_ready &= !missed;
                 return;

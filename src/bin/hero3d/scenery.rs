@@ -357,7 +357,11 @@ fn shelters() -> impl Iterator<Item = PropPlacement> {
             let (uneven, inner) = lies(at, turn, size, &SNOW_WALL);
             let ramps = ws.platforms.iter().filter(|p| p.kind == PlatformKind::IceRamp);
             let on_ice = ramps.clone().any(|p| plan(at, turn, size, &SNOW_WALL).any(|(x, z)| p.contains_xz(x, z, 0.05)));
-            let near = ws.mushrooms.iter().any(|m| (m.x - at.0).hypot(m.z - at.1) < 1.9);
+            let near = ws.mushrooms.iter().any(|m| (m.x - at.0).hypot(m.z - at.1) < 2.6)
+                || [(146.2, -8.75), (157.3, -7.6)].iter().any(|&(px, pz)| (px - at.0).hypot(pz - at.1) < 4.5)
+                || ws.wind_toads.iter().any(|t| (t.x - at.0).hypot(t.z - at.1) < 2.8)
+                || ws.east_smash_piles.iter().any(|p| (p.x - at.0).hypot(p.z - at.1) < 2.8)
+                || ws.verges.iter().any(|v| (v.x - at.0).hypot(v.z - at.1) < v.reach + 1.8);
             let stands = windward > 0.3 && inner > -1.125 && uneven < slope && !on_ice && !near;
             stands.then_some((1.2 * (1.0 - windward) + 1.1 * uneven + 0.35 * away - 0.6 * inner - 2.2 * size, at, turn, size))
         });
@@ -455,7 +459,7 @@ fn verge_model(k: usize, v: &VergePiece) -> Option<PropPlacement> {
 fn buttresses(taken: &Taken) -> Vec<PropPlacement> {
     let ws = world_spec();
     // On the inner side of the lanes up the mountain, where the slope rises behind them …
-    let mountain = ws.mountain_layers.iter().filter(|cp| cp.layer % 3 == 2 && cp.layer < 30).map(|cp| {
+    let mountain = ws.mountain_layers.iter().filter(|cp| cp.layer % 2 == 0 && cp.layer < 17).map(|cp| {
         let (px, pz) = (cp.end[0], cp.end[2]);
         let d = (px - 150.0).hypot(pz).max(1.0);
         (px - (px - 150.0) / d * 5.0, pz - pz / d * 5.0)
@@ -481,7 +485,7 @@ const RUIN_BEND: f32 = 14.8;
 const RUIN_PLAN: [([f32; 2], [f32; 2]); 1] = [([0.0, 0.07], [2.15, 0.45])];
 
 /// What is left of the wall round the stone bowl: its northern half and its sides, away from both ways in.
-fn ring_of_ruins(_: &Taken) -> Vec<PropPlacement> {
+fn ring_of_ruins(taken: &Taken) -> Vec<PropPlacement> {
     let step = 2.0 * (2.18 / RUIN_BEND).asin();
     let ways = [58.0_f32, 276.5].map(f32::to_radians);
     (0..(TAU / step) as usize)
@@ -493,7 +497,7 @@ fn ring_of_ruins(_: &Taken) -> Vec<PropPlacement> {
             let turn = facing(at, BOWL_CENTER);
             let (uneven, clear) = lies(at, turn, 1.0, &RUIN_PLAN);
             // Towards the camera it would hide the bowl; here and there it has fallen down for good.
-            let stands = s < 0.55 && ways.iter().all(|&w| off(w).abs() > 0.26) && clear > 0.25 && uneven < 1.1 && k % 7 != 3;
+            let stands = s < 0.55 && ways.iter().all(|&w| off(w).abs() > 0.26) && clear > 0.25 && uneven < 1.1 && k % 7 != 3 && is_free(taken, at, 2.0);
             let tall = 0.86 + 0.30 * (k as f32 * 0.618).fract();
             stands.then(|| put(PropKind::RuinWall, V::new(at.0, terrain(at.0, at.1), at.1), turn, [1.0, tall, 1.0]).leaning(0.55).varied(k))
         })
@@ -540,7 +544,7 @@ fn lane_ruins(taken: &Taken) -> Vec<PropPlacement> {
             let turn = (-way.0).atan2(-way.1);
             let (uneven, clear) = lies(at, turn, 1.0, &RUIN_PLAN);
             let behind = way.0 * CAMERA_SIDE.0 + way.1 * CAMERA_SIDE.1 < -0.25;
-            if behind && clear > 0.20 && uneven < 0.9 && ws.camera_sees_ground(at.0, at.1, 1.2) && is_free(taken, at, 2.0) {
+            if behind && clear > 0.20 && uneven < 0.45 && ws.camera_sees_ground(at.0, at.1, 1.2) && is_free(taken, at, 2.35) {
                 let n = found.len();
                 let tall = 0.72 + 0.34 * (n as f32 * 0.618).fract();
                 found.push(put(PropKind::RuinWall, V::new(at.0, terrain(at.0, at.1), at.1), turn, [1.0, tall, 1.0]).leaning(0.6).varied(n + 3));
@@ -615,11 +619,11 @@ fn pines(taken: &Taken) -> Vec<PropPlacement> {
     let mut found: Vec<PropPlacement> = Vec::new();
     let mut plant = |x: f32, z: f32, tall: f32, beside_lanterns: bool| {
         let among: Vec<_> = taken.iter().copied().chain(found.iter().map(|p| (p.x, p.z, room(p)))).collect();
-        // Not on the edge of a ledge, and keep wide branches clear of nearby pines & buttresses.
+        // Not on the edge of a ledge, and keep wide branches clear of nearby pines, canopy trees & buttresses.
         let suits = |x, z| {
             lies((x, z), 0.0, 1.0, &[([0.0; 2], [0.42; 2])]).0 < 0.6
                 && found.iter().all(|p| (x - p.x).hypot(z - p.z) >= 4.2)
-                && taken.iter().all(|&(tx, tz, tr)| (x - tx).hypot(z - tz) >= tr + 1.25)
+                && taken.iter().all(|&(tx, tz, tr)| (x - tx).hypot(z - tz) >= tr + 2.3)
         };
         let Some((x, z)) = off_lane_spot_among(x, z, 0.9, CROWN, 0.7, &among, suits) else { return };
         if !beside_lanterns && ws.lanterns.iter().any(|l| (x - l.x).hypot(z - l.z) < 9.5) {
@@ -633,13 +637,13 @@ fn pines(taken: &Taken) -> Vec<PropPlacement> {
     for (idx, cp) in ws.mountain_layers.iter().enumerate() {
         let [px, py, pz] = cp.end;
         let (s, c) = pz.atan2(px - 150.0).sin_cos();
-        if pine_at(py) == PropKind::DustedPine {
+        if matches!(pine_at(py), PropKind::DustedPine | PropKind::SnowPine) && cp.layer < 22 {
             for side in [5.8, -5.8] {
                 plant(px + c * side, pz + s * side, rng.range(4.6, 6.4), false);
             }
             continue;
         }
-        if idx % 2 == 1 || cp.layer == 36 {
+        if idx % 2 == 1 || cp.layer == 22 {
             continue;
         }
         let side = if idx % 4 == 0 { 5.8 } else { -5.8 };

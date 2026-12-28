@@ -4,10 +4,11 @@
 //! `Encounters` steps them and knows what Hero may do with them. Here is how they move by themselves and how their
 //! parts stand while they do.
 use super::{
-    encounters::{BeetleMode, BeetleState, Encounters, ShroomState, SporeState},
+    encounters::{BeetleMode, BeetleState, Encounters, PineconeMode, PineconeState, ShroomState, SporeState, WindToadState},
     pool::{keep_clear, turn_between},
     pose::{Frame, Posed},
     scene::{smooth, terrain, CURB_HALF_WIDTH, CURB_RADIUS, SANCTUARY_POOL},
+    world_spec::BeetleKind,
     wpe::{terrain_normal, PropKind, WpeBody, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, MUSHROOM_LOCAL_CAP_Y},
 };
 use raylib_sys::Vector3 as V;
@@ -218,25 +219,103 @@ fn beetle(b: &BeetleState, t: f32) -> impl Iterator<Item = Posed> {
     let walks = ((b.reach[0] / STEP).abs() + (b.reach[1] / STEP_ROUND).abs()).min(1.0) * (1.0 - shut);
     let (sway, bob) = ((TAU * b.stride).sin() * walks, (2.0 * TAU * b.stride).cos() * walks);
     let skids = (b.vx.hypot(b.vz) / 13.5).min(1.0) * shut;
-    let body = sunk.at_point([0.0, 0.012 * bob + 0.02 * skids, 0.0]).rolled(0.035 * sway + 0.06 * skids);
-    let shell = Posed::new(PropKind::BeetleShell, body, 0.9);
+    let charge_shake = if b.kind == BeetleKind::FrostCharger && b.charge_timer > 0.0 && b.charge_timer < 0.45 {
+        0.10 * (t * 42.0).sin()
+    } else {
+        0.0
+    };
+    let s = if b.kind == BeetleKind::FrostCharger { 1.22 } else { 1.0 };
+    let tint = match b.kind {
+        BeetleKind::FrostCharger => [0.68, 0.90, 1.22],
+        BeetleKind::FungusBack => [0.96, 1.04, 0.88],
+        BeetleKind::Mossy => [1.0, 1.0, 1.0],
+    };
+    let body = sunk
+        .at_point([0.0, 0.012 * bob + 0.02 * skids, 0.0])
+        .rolled(0.035 * sway + 0.06 * skids + charge_shake);
+    let shell = Posed::new(PropKind::BeetleShell, body, 0.9 * s).sized(s, s, s).tinted(tint);
+    // Optional dorsal accent: FungusBack carries a live spring red mushroom cap; FrostCharger wears an icy crest!
+    // Smoothly shrinks to <0.03 before disappearing during belly-up flip so nothing ever pops out in plain sight.
+    let dorsal_vis = (1.0 - flipped * 2.2).clamp(0.0, 1.0);
+    let dorsal = match b.kind {
+        BeetleKind::FungusBack if dorsal_vis > 0.02 => {
+            let flat = pressed(b.bounce_age);
+            let mw = 0.68 * (1.0 + 0.22 * flat) * dorsal_vis;
+            let mh = 0.64 * (1.0 - 0.30 * flat) * dorsal_vis;
+            Some(Posed::new(PropKind::Mushroom, body.at_point([0.0, 0.60, -0.02]), 0.8).sized(mw, mh, mw))
+        }
+        BeetleKind::FrostCharger if dorsal_vis > 0.02 => {
+            let cs = dorsal_vis;
+            Some(
+                Posed::new(PropKind::IceCrystal, body.at_point([0.0, 0.66 * s, -0.04]), 0.7)
+                    .sized(0.42 * cs, 0.40 * cs, 0.42 * cs)
+                    .tinted([0.85, 1.25, 1.45]),
+            )
+        }
+        _ => None,
+    };
     // Peeping out of its shell it looks about.
     let looks = 0.55 * (t * 1.4 + b.home_x).sin() * smooth(1.6, 2.6, b.still) * (1.0 - shut);
     let nods = 0.05 * (TAU * b.stride + 0.8).sin() * walks + HEAD_BOWS * shut;
-    let small = 1.0 - 0.30 * shut;
-    let neck = body.at_point([HEAD[0], HEAD[1], HEAD[2] - HEAD_IN * shut]).yawed(looks).pitched(nods);
-    let head = Posed::new(PropKind::BeetleHead, neck.at_point(HEAD.map(|v| -v * small)), 0.6).sized(small, small, small);
+    let small = (1.0 - 0.30 * shut) * s;
+    let neck = body.at_point([HEAD[0] * s, HEAD[1] * s, (HEAD[2] - HEAD_IN * shut) * s]).yawed(looks).pitched(nods);
+    let head = Posed::new(PropKind::BeetleHead, neck.at_point(HEAD.map(|v| -v * small)), 0.6 * s)
+        .sized(small, small, small)
+        .tinted(tint);
     let legs = [(PropKind::BeetleLegsA, b.stride), (PropKind::BeetleLegsB, b.stride + 0.5)].map(|(kind, stride)| {
         let (ahead, high) = foot(stride);
         // They swing from the hip, and shorten to get off the ground.
         let long = (1.0 - STEP_HIGH / HIP * high * walks) * (1.0 - 0.62 * shut);
         let reach = 0.5 * b.reach[0] * ahead * (1.0 - shut);
-        let legs = sunk.yawed(0.5 * b.reach[1] * ahead * (1.0 - shut)).at_point([0.0, HIP * (1.0 - long), reach]);
-        let near = 1.0 - 0.32 * shut;
-        Posed::new(kind, legs.sheared(-reach / (HIP * long)), 0.7).sized(near, long, near)
+        let legs = sunk.yawed(0.5 * b.reach[1] * ahead * (1.0 - shut)).at_point([0.0, HIP * s * (1.0 - long), reach * s]);
+        let near = (1.0 - 0.32 * shut) * s;
+        Posed::new(kind, legs.sheared(-reach / (HIP * long)), 0.7 * s)
+            .sized(near, long * s, near)
+            .tinted(tint)
     });
     let out = b.tucked < 0.97;
-    std::iter::once(shell).chain([head, legs[0], legs[1]].into_iter().filter(move |_| out))
+    std::iter::once(shell)
+        .chain(dorsal)
+        .chain([head, legs[0], legs[1]].into_iter().filter(move |_| out))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Spiky Pinecone Rollers (#66) & Wind-Puff Moss Toads (#67)
+// ---------------------------------------------------------------------------------------------------------------------
+
+fn pinecone(pc: &PineconeState, t: f32) -> Option<Posed> {
+    if pc.mode == PineconeMode::Hidden {
+        return None;
+    }
+    let s = pc.scale.clamp(0.02, 1.0);
+    let r = 0.44 * s;
+    let wobble = if pc.mode == PineconeMode::Stunned {
+        0.18 * (t * 20.0).sin()
+    } else {
+        0.0
+    };
+    let center = V::new(pc.x, pc.y + r - 0.04 * s, pc.z);
+    let frame = Frame::upright(center, FRAC_PI_2 - pc.yaw)
+        .pitched(pc.roll_angle)
+        .rolled(wobble)
+        .at_point([0.0, -r, 0.0]);
+    Some(Posed::new(PropKind::PineconeRoller, frame, 0.95).sized(s, s, s))
+}
+
+fn wind_toad(td: &WindToadState, t: f32) -> Posed {
+    let breathe = 0.03 * (t * 2.4 + td.x * 0.3).sin();
+    let swell_xz = 1.0 + 0.28 * td.puff + 0.26 * td.squash + breathe;
+    let swell_y = (1.0 + 0.14 * td.puff - 0.56 * td.squash - breathe).max(0.38);
+    let at = V::new(td.x, td.y - 0.04, td.z);
+    let frame = Frame::upright(at, FRAC_PI_2 - td.yaw);
+    let tint = if td.frost {
+        [0.84, 0.98, 1.18]
+    } else if td.puff > 0.3 {
+        [1.0 + 0.10 * td.puff, 1.0 + 0.14 * td.puff, 1.0]
+    } else {
+        [1.0, 1.0, 1.0]
+    };
+    Posed::new(PropKind::WindToad, frame, 1.15).sized(swell_xz, swell_y, swell_xz).tinted(tint)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -455,10 +534,13 @@ fn shroom(i: usize, sh: &ShroomState) -> Posed {
 }
 
 /// All of them as they stand just now.
+/// Shrooms come first so `model_tests` indexing `enc.shrooms[i]` always maps 1:1 ahead of dorsal mushroom beetles.
 pub fn parts(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
+    let shrooms = enc.shrooms.iter().enumerate().map(|(i, sh)| shroom(i, sh));
     let beetles = enc.beetles.iter().flat_map(|b| beetle(b, enc.timer));
+    let pinecones = enc.pinecones.iter().filter_map(|pc| pinecone(pc, enc.timer));
+    let toads = enc.wind_toads.iter().map(|td| wind_toad(td, enc.timer));
     let bouncers = enc.spores.iter().map(|s| bouncer(s, enc.timer));
     let buds = (0..enc.burr_buds.len()).flat_map(|i| bud(enc, i));
-    let shrooms = enc.shrooms.iter().enumerate().map(|(i, sh)| shroom(i, sh));
-    beetles.chain(bouncers).chain(buds).chain(shrooms)
+    shrooms.chain(beetles).chain(pinecones).chain(toads).chain(bouncers).chain(buds)
 }

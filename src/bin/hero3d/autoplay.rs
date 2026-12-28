@@ -1218,18 +1218,18 @@ impl Autoplay {
                 self.steer_route(hero, story, (34.0, 0.0), 1.5, dt)
             }
             Stage::EastClimbLayer(idx) => {
-                if idx == 23 && !enc.east_slalom_completed {
+                if idx == 14 && !enc.east_slalom_completed {
                     self.set_stage(Stage::EastSlalomStart, hero, story);
                     return ActionInput::default();
                 }
                 let (done, input) = self.steer_climb_layer(hero, story, idx, dt);
                 if done {
                     let next = match idx {
-                        5 => Stage::EastSprite10,
-                        11 => Stage::EastSprite12,
-                        17 => Stage::EastLightLantern1,
-                        23 => Stage::EastSprite13,
-                        35 => Stage::EastLightLantern2,
+                        4 => Stage::EastSprite10,
+                        6 => Stage::EastSprite12,
+                        10 => Stage::EastLightLantern1,
+                        14 => Stage::EastSprite13,
+                        21 => Stage::EastLightLantern2,
                         k => Stage::EastClimbLayer(k + 1),
                     };
                     self.set_stage(next, hero, story);
@@ -1239,7 +1239,7 @@ impl Autoplay {
             }
             Stage::EastSprite10 => {
                 if enc.sprites[9].rescued {
-                    self.set_stage(Stage::EastBackToLayer(5), hero, story);
+                    self.set_stage(Stage::EastBackToLayer(4), hero, story);
                     return ActionInput::default();
                 }
                 let sp = ws.sprites[9];
@@ -1247,7 +1247,7 @@ impl Autoplay {
             }
             Stage::EastSprite12 => {
                 if enc.sprites[11].rescued {
-                    self.set_stage(Stage::EastBackToLayer(11), hero, story);
+                    self.set_stage(Stage::EastBackToLayer(6), hero, story);
                     return ActionInput::default();
                 }
                 let sp = ws.sprites[11];
@@ -1267,7 +1267,7 @@ impl Autoplay {
             }
             Stage::EastSprite11 => {
                 if enc.sprites[10].rescued {
-                    self.set_stage(Stage::EastBackToLayer(17), hero, story);
+                    self.set_stage(Stage::EastBackToLayer(10), hero, story);
                     return ActionInput::default();
                 }
                 let sp = ws.sprites[10];
@@ -1314,7 +1314,7 @@ impl Autoplay {
             }
             Stage::EastSprite13 => {
                 if enc.sprites[12].rescued {
-                    self.set_stage(Stage::EastBackToLayer(23), hero, story);
+                    self.set_stage(Stage::EastBackToLayer(14), hero, story);
                     return ActionInput::default();
                 }
                 let sp = ws.sprites[12];

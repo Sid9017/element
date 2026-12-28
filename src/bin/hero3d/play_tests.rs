@@ -972,8 +972,9 @@ fn hero_stomps_the_court_beetle_and_kicks_it_through_the_wall() {
 }
 
 #[test]
-fn hero_climbs_all_36_mountain_layers() {
+fn hero_climbs_all_22_mountain_layers() {
     let ws = world_spec();
+    assert_eq!(ws.mountain_layers.len(), 22);
     let failed = sweep(&ws.mountain_layers, |layer| {
         let mut bot = Bot::stroller(0.0, 5.2);
         bot.hero
@@ -985,14 +986,19 @@ fn hero_climbs_all_36_mountain_layers() {
 }
 
 #[test]
-fn both_kicked_logs_lead_down_to_an_earlier_layer() {
+fn all_three_kicked_logs_lead_down_to_an_earlier_layer() {
     let ws = world_spec();
-    let failed = sweep(&[0usize, 1], |&i| {
+    let failed = sweep(&[0usize, 1, 2], |&i| {
         let (x, y, z) = ws.east_shortcut_logs[i];
+        let uid = match i {
+            0 => 1,
+            1 => 2,
+            _ => 6,
+        };
         let mut bot = Bot::at(0.0, 5.2);
         bot.hero.teleport_to_xyz(x, y + 0.2, z);
         bot.wait(0.5);
-        let bridge = ws.platforms.iter().find(|p| p.unlock_id == i as u8 + 1).unwrap();
+        let bridge = ws.platforms.iter().find(|p| p.unlock_id == uid).unwrap();
         // Outwards along the log.
         let far = (bridge.x - x).hypot(bridge.z - z);
         let out = ((bridge.x - x) / far, (bridge.z - z) / far);
@@ -1102,7 +1108,7 @@ fn a_save_from_the_old_map_restarts_at_the_last_lantern() {
     assert!(same.distance(left) < 0.1, "today's save goes on where Hero left");
     assert!((same.enc().burr_buds[1].x - bot.enc().burr_buds[1].x).abs() < 0.01);
 
-    for old in [None, Some("1"), Some("2")] {
+    for old in [None, Some("1"), Some("2"), Some("3")] {
         match old {
             Some(v) => save.set_world("v2_layout", v),
             None => _ = save.world_state.remove("v2_layout"),
@@ -1122,4 +1128,169 @@ fn a_save_from_the_old_map_restarts_at_the_last_lantern() {
         );
         again.travel((-125.0, -184.8), 1.0).unwrap();
     }
+}
+
+#[test]
+fn east_pinecone_roller_cycles_stomp_rebounds_and_shells_smash_it() {
+    use crate::encounters::PineconeMode;
+    let ws = world_spec();
+    assert_eq!(ws.pinecones.len(), 6);
+    let mut bot = Bot::at(0.0, 5.2);
+    // 1. Verify full cycle (Rolling -> Burrowing -> Hidden -> Emerging -> Rolling) without jumping
+    let (mut saw_burrow, mut saw_hidden, mut saw_emerge) = (false, false, false);
+    for _ in 0..(60 * 14) {
+        bot.frame(None, false);
+        match bot.enc().pinecones[0].mode {
+            PineconeMode::Burrowing => saw_burrow = true,
+            PineconeMode::Hidden => saw_hidden = true,
+            PineconeMode::Emerging => saw_emerge = true,
+            _ => {}
+        }
+        if saw_burrow && saw_hidden && saw_emerge {
+            break;
+        }
+    }
+    assert!(saw_burrow && saw_hidden && saw_emerge, "Pinecone #0 must smoothly cycle burrow/hide/emerge");
+
+    // 2. Airborne stomp on rolling pinecone stuns it and springs Hero high!
+    let mut bot = Bot::at(0.0, 5.2);
+    // Wait until pinecone 0 is rolling
+    while bot.enc().pinecones[0].mode != PineconeMode::Rolling {
+        bot.frame(None, false);
+    }
+    let pc = bot.enc().pinecones[0];
+    bot.hero.teleport_to_xyz(pc.x, pc.y + 0.55, pc.z);
+    bot.hero.height = 0.55;
+    bot.hero.vy = -1.6;
+    bot.frame(None, false);
+    assert_eq!(bot.enc().pinecones[0].mode, PineconeMode::Stunned, "Stomp must stun pinecone");
+    assert!(bot.hero.vy >= 9.0, "Stomping pinecone must rebound Hero upward (got vy={:.2})", bot.hero.vy);
+
+    // 3. Sliding beetle shell bowling into pinecone shatters it into bonus motes!
+    let motes_before = bot.story.motes.motes.len();
+    let pc = bot.enc().pinecones[1];
+    let b = &mut bot.story.encounters.beetles[0];
+    b.mode = BeetleMode::ShellSliding;
+    (b.x, b.z) = (pc.x - 0.35, pc.z);
+    (b.vx, b.vz) = (12.0, 0.0);
+    bot.frame(None, false);
+    assert_eq!(bot.enc().pinecones[1].mode, PineconeMode::Burrowing, "Sliding shell must knock pinecone into burrow reset");
+    assert!(bot.story.motes.motes.len() > motes_before, "Shell smashing pinecone must spawn bonus motes!");
+}
+
+#[test]
+fn east_wind_toad_exhales_and_stomp_opens_updraft_column() {
+    use crate::encounters::ToadPhase;
+    let ws = world_spec();
+    assert_eq!(ws.wind_toads.len(), 6);
+    let td0 = ws.wind_toads[0];
+    let mut bot = Bot::at(0.0, 5.2);
+    bot.hero.teleport_to_xyz(td0.x + td0.yaw.cos() * 2.2, td0.y + 0.1, td0.z + td0.yaw.sin() * 2.2);
+    // Wait until it transitions Calm -> Inhale -> Blow
+    let (mut saw_inhale, mut saw_blow) = (false, false);
+    for _ in 0..(60 * 7) {
+        bot.frame(None, false);
+        match bot.enc().wind_toads[0].phase {
+            ToadPhase::Inhale => saw_inhale = true,
+            ToadPhase::Blow => {
+                saw_blow = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_inhale && saw_blow, "Wind Toad must telegraph Inhale before Blow");
+
+    // Stomp on top of toad -> Squashed + 3.2s updraft launch (`vy >= 11.0`)!
+    let td = bot.enc().wind_toads[0];
+    bot.hero.teleport_to_xyz(td.x, td.y + 0.65, td.z);
+    bot.hero.height = 0.65;
+    bot.hero.vy = -1.8;
+    bot.frame(None, false);
+    assert_eq!(bot.enc().wind_toads[0].phase, ToadPhase::Squashed, "Stomp must squash Wind Toad");
+    assert!(bot.enc().wind_toads[0].updraft_timer > 2.8, "Squashed Wind Toad must emit 3.2s updraft");
+    assert!(bot.hero.vy >= 11.0, "Updraft stomp must launch Hero skyward (got vy={:.2})", bot.hero.vy);
+}
+
+#[test]
+fn east_beetle_variants_shell_bowling_and_smash_piles_work() {
+    use crate::world_spec::BeetleKind;
+    let ws = world_spec();
+    let fungus_idx = ws.beetles.iter().position(|b| b.kind == BeetleKind::FungusBack).expect("FungusBack beetle");
+    let frost_idx = ws.beetles.iter().position(|b| b.kind == BeetleKind::FrostCharger).expect("FrostCharger beetle");
+    assert_eq!(ws.east_smash_piles.len(), 6);
+
+    // 1. Stomping FungusBack launches Hero like a giant spring mushroom (`vy >= 11.0`)!
+    let mut bot = Bot::at(0.0, 5.2);
+    let fb = bot.enc().beetles[fungus_idx];
+    bot.hero.teleport_to_xyz(fb.x, terrain(fb.x, fb.z) + 0.60, fb.z);
+    bot.hero.height = 0.60;
+    bot.hero.vy = -1.5;
+    bot.frame(None, false);
+    assert!(bot.hero.vy >= 11.0, "FungusBack beetle stomp must super-bounce Hero (got vy={:.2})", bot.hero.vy);
+    assert_eq!(bot.enc().beetles[fungus_idx].mode, BeetleMode::ShellIdle);
+
+    // 2. FrostCharger enters icy charge telegraph and launches fast shell (`>= 15.0 m/s`) when kicked!
+    let mut bot = Bot::at(0.0, 5.2);
+    let fc = bot.enc().beetles[frost_idx];
+    let plen = fc.patrol_dx.hypot(fc.patrol_dz).max(0.01);
+    bot.hero.teleport_to_xyz(
+        fc.home_x + fc.patrol_dx / plen * 3.2,
+        terrain(fc.home_x, fc.home_z) + 0.1,
+        fc.home_z + fc.patrol_dz / plen * 3.2,
+    );
+    bot.wait(0.25);
+    assert!(bot.enc().beetles[frost_idx].charge_timer > 0.0, "FrostCharger must charge when chasing");
+    bot.story.encounters.beetles[frost_idx].mode = BeetleMode::ShellIdle;
+    bot.story.encounters.beetles[frost_idx].cooldown = 0.0;
+    let fc = bot.enc().beetles[frost_idx];
+    bot.hero.teleport_to_xyz(fc.x + 0.45, terrain(fc.x, fc.z) + 0.02, fc.z);
+    bot.hero.height = 0.0;
+    bot.frame(Some((fc.x, fc.z)), false);
+    let speed = bot.enc().beetles[frost_idx].vx.hypot(bot.enc().beetles[frost_idx].vz);
+    assert!(speed >= 15.0, "FrostCharger icy shell must kick extra fast (got {speed:.2} m/s)");
+
+    // 3. Sliding shell smashes an East Smash Pile and awards bonus motes!
+    let motes_before = bot.story.motes.motes.len();
+    let pile = ws.east_smash_piles[0];
+    let sh = &mut bot.story.encounters.beetles[0];
+    sh.mode = BeetleMode::ShellSliding;
+    (sh.x, sh.z) = (pile.x - 0.4, pile.z);
+    (sh.vx, sh.vz) = (13.0, 0.0);
+    bot.frame(None, false);
+    assert!(bot.enc().east_smash_piles[0].smashed, "Sliding shell must shatter East Smash Pile");
+    assert!(bot.story.motes.motes.len() > motes_before, "Shattering smash pile must spawn bonus motes");
+}
+
+#[test]
+fn east_l02_lever_boulder_and_spring_bud_work() {
+    let ws = world_spec();
+    // 1. Flip East L02 lever -> downhill boulder rolls and smashes L02 pile!
+    let mut bot = Bot::at(ws.east_wedge_pos.0, ws.east_wedge_pos.1);
+    bot.hero.teleport_to_xyz(ws.east_wedge_pos.0, terrain(ws.east_wedge_pos.0, ws.east_wedge_pos.1) + 0.15, ws.east_wedge_pos.1);
+    bot.wait(0.15);
+    assert!(bot.enc().near_east_wedge, "Hero beside East L02 lever must trigger near_east_wedge");
+    bot.press();
+    assert!(bot.enc().east_wedge_flipped, "Pressing A must flip East L02 lever");
+    bot.wait(3.2);
+    assert!(bot.enc().east_boulder_u >= 0.99, "East L02 boulder must finish rolling downhill");
+    assert!(bot.enc().east_smash_piles[1].smashed, "East L02 boulder must smash the L02 foothill rock pile");
+
+    // 2. Push Burr-Bud #2 into East L02 Mountain Spring Basin -> blooms into Giant Spring Lily bounce pad!
+    let mut bot = Bot::at(0.0, 5.2);
+    let (px, py, pz) = ws.east_bud_basin;
+    bot.story.encounters.burr_buds[2].x = px;
+    bot.story.encounters.burr_buds[2].z = pz;
+    bot.story.encounters.burr_buds[2].y = py + 0.25;
+    bot.wait(0.8);
+    assert!(bot.enc().bud_bloomed[2], "Burr-Bud #2 touching L02 Mountain Spring Basin must bloom");
+    bot.hero.teleport_to_xyz(px, terrain(px, pz) + 0.55, pz);
+    bot.hero.height = 0.55;
+    bot.hero.vy = -1.5;
+    let mut max_vy = 0.0_f32;
+    for _ in 0..30 {
+        bot.frame(None, false);
+        max_vy = max_vy.max(bot.hero.vy);
+    }
+    assert!(max_vy >= 11.0, "Bloomed Spring Lily must super-bounce Hero (got vy={max_vy:.2})");
 }

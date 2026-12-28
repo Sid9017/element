@@ -699,8 +699,9 @@ mod tests {
                 env.advance(STEP * 1.001, hero);
             }
         };
-        // Dry meadow above the east foothill
-        hero.teleport_to(79.6, -56.5);
+        // Dry meadow on the east foothill
+        let foot_end = crate::world_spec::world_spec().mountain_layers[0].end;
+        hero.teleport_to(foot_end[0], foot_end[2]);
         env.maybe_recenter(hero.x, hero.z);
         let near = |hero: &Hero, r: f32| ([hero.x - r, hero.z - r], [hero.x + r, hero.z + r]);
         let (low, high) = near(&hero, 1.0);

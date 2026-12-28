@@ -71,6 +71,32 @@ pub struct Picture(pub rl::Image);
 
 unsafe impl Send for Picture {}
 
+impl Picture {
+    /// Pure-CPU arithmetic mean RGB in `0..1`, matching the lowest mipmap texel without a GPU readback.
+    pub fn mean_rgb(&self) -> [f32; 3] {
+        let count = (self.0.width.max(0) as usize).saturating_mul(self.0.height.max(0) as usize);
+        if self.0.data.is_null() || count == 0 {
+            return [0.5, 0.5, 0.5];
+        }
+        unsafe {
+            let colors = rl::LoadImageColors(self.0);
+            if colors.is_null() {
+                return [0.5, 0.5, 0.5];
+            }
+            let slice = std::slice::from_raw_parts(colors, count);
+            let mut sum = [0u64; 3];
+            for c in slice {
+                sum[0] += c.r as u64;
+                sum[1] += c.g as u64;
+                sum[2] += c.b as u64;
+            }
+            rl::UnloadImageColors(colors);
+            let denom = count as f64 * 255.0;
+            [(sum[0] as f64 / denom) as f32, (sum[1] as f64 / denom) as f32, (sum[2] as f64 / denom) as f32]
+        }
+    }
+}
+
 impl Drop for Picture {
     fn drop(&mut self) {
         unsafe { rl::UnloadImage(self.0) };
@@ -84,6 +110,10 @@ impl Pictures {
     pub fn read(names: &[&str]) -> Self {
         let read = jobs::all(names.len(), |k| picture(names[k]));
         Self(names.iter().map(|name| name.to_string()).zip(read).filter_map(|(name, read)| Some((name, read?))).collect())
+    }
+
+    pub fn mean_rgb(&self, name: &str) -> Option<[f32; 3]> {
+        self.0.get(name).map(Picture::mean_rgb)
     }
 
     /// The picture as a texture that repeats itself or not. One that did not come along has the id `0`.

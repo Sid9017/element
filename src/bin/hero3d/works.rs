@@ -19,8 +19,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// How far each of them has got, `0..1`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Works {
-    /// The two shortcut logs have fallen over the cliff.
-    pub logs: [f32; 2],
+    /// The three East Mountain shortcut logs have fallen over the cliff (`L08`, `L11`, `L16`).
+    pub logs: [f32; 3],
     /// The twigs that jammed the wheel have drifted off.
     jam: f32,
     /// The round stones of the two sluices have rolled aside, in the west and in the north-west …
@@ -98,7 +98,7 @@ pub fn step(enc: &mut Encounters, dt: f32, play: &mut impl FnMut(Sfx)) {
     let mut w = enc.works;
     let mut burst = |kind: BurstKind, at: V| enc.bursts.push(Burst { kind, pos: [at.x, at.y, at.z], age: 0.0 });
 
-    for i in 0..2 {
+    for i in 0..3 {
         if enc.east_log_kicked[i] {
             let before = falls(w.logs[i]);
             goes_on(&mut w.logs[i], LOG_FALLS, dt);
@@ -215,9 +215,14 @@ impl Trunk {
     }
 }
 
-/// The deck that a fallen log gives.
+/// The deck that a fallen log gives (`0 -> bit 1`, `1 -> bit 2`, `2 -> bit 6`).
 pub fn log_deck(i: usize) -> &'static SolidPlatform {
-    world_spec().platforms.iter().find(|p| p.unlock_id == i as u8 + 1).expect("every kick log becomes a bridge")
+    let uid = match i {
+        0 => 1,
+        1 => 2,
+        _ => 6,
+    };
+    world_spec().platforms.iter().find(|p| p.unlock_id == uid).expect("every kick log becomes a bridge")
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -562,15 +567,92 @@ fn stones(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
 // All together
 // ---------------------------------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------------------------------
+// East Mountain Smashable Rock/Ice Piles, L02 Foothill Lever+Boulder, and L02 Mountain Spring Basin + Lily Pad
+// ---------------------------------------------------------------------------------------------------------------------
+
+fn east_smash_piles(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
+    enc.east_smash_piles.iter().filter(|p| p.sink < 1.0).map(|p| {
+        let u = p.sink * p.sink;
+        let kind = if p.icy { PropKind::SnowBoulder } else { PropKind::CrackedSlab };
+        let sx = if p.icy { 0.65 } else { 0.92 };
+        let sy = if p.icy { 0.68 } else { 0.82 } * (1.0 - 0.72 * u);
+        let at = V::new(p.x, terrain(p.x, p.z) - 0.14 - 0.95 * u, p.z);
+        let frame = Frame::upright(at, p.yaw).rolled(0.18 * u);
+        let tint = if p.icy { [0.82, 1.06, 1.24] } else { [1.0, 0.97, 0.92] };
+        Posed::new(kind, frame, 1.5).sized(sx, sy, sx).tinted(tint)
+    })
+}
+
+fn east_l02_mechanisms(enc: &Encounters) -> impl Iterator<Item = Posed> {
+    let ws = world_spec();
+    let lane = ws.east_boulder_lane;
+    let heading = (lane[1].0 - lane[0].0, lane[1].1 - lane[0].1);
+    let yaw = (-heading.1).atan2(heading.0);
+    // 1. L02 Seesaw Lever Log (#26)
+    let (wx, wz) = ws.east_wedge_pos;
+    let w_low = (0..6)
+        .map(|k| k as f32 * TAU / 6.0)
+        .map(|a| terrain(wx + 0.65 * a.cos(), wz + 0.65 * a.sin()))
+        .fold(terrain(wx, wz), f32::min);
+    let lever = Posed::new(
+        PropKind::SeesawLog,
+        Frame::upright(V::new(wx, w_low - 0.10, wz), yaw).rolled(enc.east_wedge_tilt),
+        2.6,
+    )
+    .sized(0.88, 0.88, 0.88);
+    // 2. L02 Rolling Counterweight Boulder (#12)
+    let (bx, by, bz) = enc.east_boulder_pos();
+    let r = 0.72;
+    let boulder = Posed::new(
+        PropKind::RollingBoulder,
+        Frame::upright(V::new(bx, by + r - 0.08, bz), yaw)
+            .rolled(-enc.east_boulder_roll)
+            .at_point([0.0, -r, 0.0]),
+        2.0,
+    )
+    .sized(1.45, 1.45, 1.45);
+    // 3. L02 Mountain Spring Stone Basin (#08)
+    let (px, py, pz) = ws.east_bud_basin;
+    let p_low = (0..8)
+        .map(|k| k as f32 * TAU / 8.0)
+        .map(|a| terrain(px + 1.05 * a.cos(), pz + 1.05 * a.sin()))
+        .fold(terrain(px, pz).min(py), f32::min);
+    let basin = Posed::new(
+        PropKind::DewBasin,
+        Frame::upright(V::new(px, p_low - 0.14, pz), 0.4),
+        2.2,
+    )
+    .sized(0.92, 0.92, 0.92);
+    // 4. Giant Spring Lily Bounce Pad (#19) floating over the basin once Burr-Bud #2 blooms!
+    let lily_grow = enc.bud_moods.get(2).map(|m| m.open).unwrap_or(0.0).clamp(0.02, 1.0);
+    let lily = enc.bud_bloomed[2].then(|| {
+        let (bulge, pressed) = enc.east_spring_pad.scale_factors();
+        let top = terrain(px, pz).max(py) + 0.34;
+        Posed::new(PropKind::LilyPad, Frame::upright(V::new(px, top, pz), enc.timer * 0.25), 1.8)
+            .sized(1.85 * bulge * lily_grow, 1.35 * pressed * lily_grow, 1.85 * bulge * lily_grow)
+            .tinted([0.92, 1.24, 1.08])
+    });
+    [lever, boulder, basin].into_iter().chain(lily)
+}
+
 /// All of them as they stand just now.
 pub fn parts(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
     let w = &enc.works;
-    let logs = (0..2).map(|i| Trunk::of(i).posed(w.logs[i]));
+    let logs = (0..3).map(|i| Trunk::of(i).posed(w.logs[i]));
     let pillars = enc.fragile_pillars.iter().enumerate().map(|(i, fp)| pillar(i, fp, enc.timer));
     let slalom = (0..6).map(|g| icicles(enc, g)).chain(std::iter::once(crystal(enc)));
     let wheel = [wheel(enc), dock(enc)].into_iter().chain(jam(enc)).chain((0..2).map(|i| disc(enc, i)));
     let rings = (0..w.rings.len()).flat_map(|k| ring(enc, k));
-    logs.chain(pillars).chain(slalom).chain(wheel).chain(rings).chain(bramble(enc)).chain(cage(enc)).chain(stones(enc))
+    logs.chain(pillars)
+        .chain(slalom)
+        .chain(wheel)
+        .chain(rings)
+        .chain(bramble(enc))
+        .chain(cage(enc))
+        .chain(stones(enc))
+        .chain(east_smash_piles(enc))
+        .chain(east_l02_mechanisms(enc))
 }
 
 impl Encounters {
@@ -607,7 +689,7 @@ impl Encounters {
 
     /// What of all this stands in Hero's way, his sole `sole` high: round posts `(x, z, radius)`.
     pub fn works_posts(&self, sole: f32) -> impl Iterator<Item = (f32, f32, f32)> + '_ {
-        let trunks = (0..2).filter(|&i| self.works.logs[i] < LANDS).map(Trunk::of);
+        let trunks = (0..3).filter(|&i| self.works.logs[i] < LANDS).map(Trunk::of);
         let trunks = trunks.filter(move |t| (sole - t.pivot.y).abs() < 2.4).map(|t| (t.pivot.x, t.pivot.z, TRUNK_RADIUS));
         // Once the spring stands taller than Hero's step, it pushes him aside.
         let spring = (sole + 0.62 < dock_top(self.works.dock) && spring_tall(self.works.dock) > 0.3).then(spring_stands);

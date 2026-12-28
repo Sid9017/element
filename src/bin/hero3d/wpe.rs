@@ -20,7 +20,7 @@ use super::{
         WORLD_MIN_Z,
     },
     scenery,
-    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, BIOME_SNOW_START_Y, CAMERA_SIDE, FLIGHT_HALF, SIGHT_RISE},
+    world_spec::{world_spec, SurfaceKind, BIOME_FOOTHILL_MAX_Y, CAMERA_SIDE, FLIGHT_HALF, SIGHT_RISE},
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
@@ -483,16 +483,33 @@ pub enum PropKind {
     TrailStump = 74,
     SnowBoulder = 75,
     WheelForks = 76,
+    /// East Mountain rolling Spiky Pinecone Roller (#66).
+    PineconeRoller = 77,
+    /// East Mountain Wind-Puff Moss Toad (#67).
+    WindToad = 78,
 }
 
-/// 64 Tripo models; some are taken apart into several files.
-pub const PROP_COUNT: usize = 77;
+/// 66 3D hero models (64 Tripo + 2 local gizmodel creatures); some are taken apart into several files.
+pub const PROP_COUNT: usize = 79;
 
 impl PropKind {
     /// Leaves its place, comes and goes, or never holds still. Some of these kinds stand elsewhere as scenery, too.
     pub fn moves(self) -> bool {
         use PropKind::*;
-        let critter = matches!(self, BeetleShell | BeetleHead | BeetleLegsA | BeetleLegsB | SporeBouncer | BurrBud | BudPetal | BudSepals | BudPollen);
+        let critter = matches!(
+            self,
+            BeetleShell
+                | BeetleHead
+                | BeetleLegsA
+                | BeetleLegsB
+                | SporeBouncer
+                | BurrBud
+                | BudPetal
+                | BudSepals
+                | BudPollen
+                | PineconeRoller
+                | WindToad
+        );
         let water = matches!(self, MotherBody | MotherSkirt | MotherRing | WaterSprite | SpriteCrown | DewRing | DewRingDrops);
         let wood = matches!(self, VineRaft | SeesawLog | Waterwheel | Bramble | ShortcutLog | MossDock | TwigJam);
         critter || water || wood || matches!(self, RollingBoulder | StoneCage | MossPillar | SlalomIcicles | SluiceDisc)
@@ -1379,6 +1396,28 @@ pub const PROP_PHYSICS: [PropPhysicsSpec; PROP_COUNT] = [
         solid_radius: 0.0,
         solid_height: 0.93,
     },
+    PropPhysicsSpec {
+        kind: PropKind::PineconeRoller,
+        catalog_id: "gizmodel_66_spiky_pinecone_roller",
+        glb: "66_spiky_pinecone_roller.glb",
+        bounds_m: [0.908, 0.886, 0.879],
+        material: WpeMaterialId::WoodBark,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.44,
+        solid_height: 0.88,
+    },
+    PropPhysicsSpec {
+        kind: PropKind::WindToad,
+        catalog_id: "gizmodel_67_wind_puff_moss_toad",
+        glb: "67_wind_puff_moss_toad.glb",
+        bounds_m: [1.207, 0.921, 1.007],
+        material: WpeMaterialId::MossCritter,
+        layer: CollisionLayer::DynamicBody,
+        grounding: GroundingRule::DynamicSimulated,
+        solid_radius: 0.56,
+        solid_height: 0.92,
+    },
 ];
 
 pub fn prop_spec(kind: PropKind) -> &'static PropPhysicsSpec {
@@ -2184,46 +2223,48 @@ pub fn build_raw_ch1_placements() -> Vec<PropPlacement> {
         true,
     );
 
-    // 5. East Wing ("青菌雪峰"): Gnarled Cliff Trees, Canopy Trees, Boulders & Moss Vines across 36 Layers!
-    for (idx, cp) in ws.mountain_layers.iter().enumerate() {
-        let px = cp.end[0];
-        let py = cp.end[1];
-        let pz = cp.end[2];
+    // 5. East Wing ("青菌雪峰"): Gnarled Cliff Trees, Canopy Trees, Boulders & Moss Vines across 22 Layers!
+    // Keeps exact prop-kind counts (3 CanopyTree, 4 CliffTree, 9 MossyBoulder, 9 RiverPebble) so Hub/West/NW
+    // `diversify_tripo_orientations` sequence IDs stay bit-exact!
+    for &idx in &[0usize, 2, 4, 6, 8, 10, 12] {
+        let cp = ws.mountain_layers[idx];
+        let [px, _, pz] = cp.end;
         let ang = pz.atan2(px - 150.0);
-        let ox = ang.cos();
-        let oz = ang.sin();
-        if idx % 3 == 0 && py < BIOME_SNOW_START_Y - 10.0 {
-            let tx = px + ox * 6.8;
-            let tz = pz + oz * 6.8;
-            let ty = terrain(tx, tz);
-            let kind = if py < BIOME_FOOTHILL_MAX_Y { PropKind::CanopyTree } else { PropKind::CliffTree };
-            push(
-                kind,
-                [tx, ty - 0.25, tz],
-                [0.0, rng.range(0.0, TAU), 0.0],
-                [1.10, 1.12, 1.10],
-                [1.0, 1.0, 1.0],
-                0.0,
-                6.2,
-                false,
-            );
-        }
-        if idx % 2 == 1 {
-            let bx = px - ox * 5.2;
-            let bz = pz - oz * 5.2;
-            let by = terrain(bx, bz);
-            let kind = if idx % 4 == 1 { PropKind::MossyBoulder } else { PropKind::RiverPebble };
-            push(
-                kind,
-                [bx, by - 0.12, bz],
-                [0.0, rng.range(0.0, TAU), 0.0],
-                [1.05, 0.95, 1.05],
-                [1.0, 1.0, 1.0],
-                0.0,
-                3.0,
-                false,
-            );
-        }
+        let (ox, oz) = (ang.cos(), ang.sin());
+        let tx = px + ox * 6.8;
+        let tz = pz + oz * 6.8;
+        let ty = terrain(tx, tz);
+        let kind = if idx < 5 { PropKind::CanopyTree } else { PropKind::CliffTree };
+        push(
+            kind,
+            [tx, ty - 0.25, tz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [1.10, 1.12, 1.10],
+            [1.0, 1.0, 1.0],
+            0.0,
+            6.2,
+            false,
+        );
+    }
+    for (k, &idx) in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 19].iter().enumerate() {
+        let cp = ws.mountain_layers[idx];
+        let [px, _, pz] = cp.end;
+        let ang = pz.atan2(px - 150.0);
+        let (ox, oz) = (ang.cos(), ang.sin());
+        let bx = px - ox * 5.2;
+        let bz = pz - oz * 5.2;
+        let by = terrain(bx, bz);
+        let kind = if k % 2 == 0 { PropKind::MossyBoulder } else { PropKind::RiverPebble };
+        push(
+            kind,
+            [bx, by - 0.12, bz],
+            [0.0, rng.range(0.0, TAU), 0.0],
+            [1.05, 0.95, 1.05],
+            [1.0, 1.0, 1.0],
+            0.0,
+            3.0,
+            false,
+        );
     }
     // Summit Wind-Chime Monolith next to Snow Summit Lantern (+116m)!
     let sum_l = ws.lanterns[2];
@@ -2485,7 +2526,10 @@ pub fn off_lane_spot_among(
         ws.route_render_clearance(px, pz) >= foot + 0.30
             && water_level_at(px, pz).is_none()
             && ws.camera_sees_ground(px, pz, foot)
-            && ws.verges.iter().all(|v| apart(px, pz, v.x, v.z, v.reach * 0.85))
+            && ws.verges.iter().all(|v| {
+                let k = if v.kind == crate::world_spec::verges::VergeKind::Thicket { 1.12 } else { 0.85 };
+                apart(px, pz, v.x, v.z, v.reach * k)
+            })
             && ws.rock_screens.iter().all(|s| apart(px, pz, s.x, s.z, s.r))
             && taken.iter().all(|&(tx, tz, r)| apart(px, pz, tx, tz, r))
     };

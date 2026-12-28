@@ -1077,7 +1077,7 @@ fn ch1_full_15_sprite_continuous_playthrough() {
     let ft_hub2 = p.fast_travel_to_lantern(0);
     log_split(&mut findings, "Fast Travel: NW -> Hub (#0)", t0, &p, ft_hub2.is_ok(), &format!("{ft_hub2:?}"));
 
-    // --- ACT 3: East Wing (Continuous climb L01..L36: #10, #12★, Lantern #1, #11, #13, Lantern #2, #14) ---
+    // --- ACT 3: East Wing (Continuous climb L01..L22: #10, #12★, Lantern #1, #11, #13, Lantern #2, #14) ---
     let t0 = p.sim_secs;
     let to_east_foot = p.travel((34.0, 0.0), 1.5);
     log_split(&mut findings, "East Approach -> Mountain Foot", t0, &p, to_east_foot.is_ok(), &format!("{to_east_foot:?}"));
@@ -1110,15 +1110,15 @@ fn ch1_full_15_sprite_continuous_playthrough() {
         check_mother(&mut p, &format!("after L{}", layer.layer));
 
         match layer.layer {
-            6 => {
-                // Collect #10 at L06 lookout
+            5 => {
+                // Collect #10 at L05 lookout
                 let sp10 = (ws.sprites[9].x, ws.sprites[9].z);
                 let r10 = p.travel(sp10, 1.4).and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
-                log_split(&mut findings, "Sprite #10 (East L06 Platform)", lt0, &p, p.enc().sprites[9].rescued, &format!("{r10:?}"));
+                log_split(&mut findings, "Sprite #10 (East L05 Platform)", lt0, &p, p.enc().sprites[9].rescued, &format!("{r10:?}"));
                 check_mother(&mut p, "Sprite #10");
             }
-            12 => {
-                // Attempt #12★ tucked under Layer 12 Saddle Bridge
+            7 => {
+                // Attempt #12★ tucked under Layer 07 Saddle Bridge
                 let st0 = p.sim_secs;
                 let sp12 = (ws.sprites[11].x, ws.sprites[11].z);
                 let clr = ws.playable_corridor_clearance(sp12.0, sp12.1, p.hero.unlocked_platforms);
@@ -1126,7 +1126,7 @@ fn ch1_full_15_sprite_continuous_playthrough() {
                 let back = p.travel((layer.end[0], layer.end[2]), 1.6);
                 log_split(
                     &mut findings,
-                    "Sprite #12★ (East L12 Under-Bridge)",
+                    "Sprite #12★ (East L07 Under-Bridge)",
                     st0,
                     &p,
                     p.enc().sprites[11].rescued && back.is_ok(),
@@ -1139,19 +1139,19 @@ fn ch1_full_15_sprite_continuous_playthrough() {
                 }
                 check_mother(&mut p, "Sprite #12★");
             }
-            18 => {
+            11 => {
                 // Mid-Mountain Camp: Lantern #1 + Sprite #11
                 let st0 = p.sim_secs;
                 let l1 = p.light_lantern(1);
                 log_split(&mut findings, "Lantern #1 (East Mid-Camp)", st0, &p, p.story.lanterns_lit[1], &format!("{l1:?}"));
                 let sp11 = (ws.sprites[10].x, ws.sprites[10].z);
                 let r11 = p.travel(sp11, 1.4).and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
-                log_split(&mut findings, "Sprite #11 (East L18 Camp)", st0, &p, p.enc().sprites[10].rescued, &format!("{r11:?}"));
+                log_split(&mut findings, "Sprite #11 (East L11 Camp)", st0, &p, p.enc().sprites[10].rescued, &format!("{r11:?}"));
                 p.wait(1.2); // allow MOTHER_STIRS if >= 12
                 check_mother(&mut p, "Sprite #11");
             }
-            24 => {
-                // Note: climb_layer just climbed through L24! Did we pass all 6 gates?
+            15 => {
+                // Note: climb_layer just climbed through L15! Did we pass all 6 gates?
                 let st0 = p.sim_secs;
                 if !p.enc().east_slalom_completed {
                     // Walk back to slalom start and run all 6 gates intentionally!
@@ -1167,7 +1167,7 @@ fn ch1_full_15_sprite_continuous_playthrough() {
                 let r13 = p.travel(sp13, 1.4).and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
                 log_split(
                     &mut findings,
-                    "Sprite #13 (East L24 Slalom)",
+                    "Sprite #13 (East L15 Slalom)",
                     st0,
                     &p,
                     p.enc().sprites[12].rescued,
@@ -1176,7 +1176,7 @@ fn ch1_full_15_sprite_continuous_playthrough() {
                 p.wait(1.2);
                 check_mother(&mut p, "Sprite #13");
             }
-            36 => {
+            22 => {
                 // Summit: light Lantern #2 first, then walk & jump to #14 (verifies lit lantern no longer hijacks A/Jump!)
                 let st0 = p.sim_secs;
                 let l2 = p.light_lantern(2);
@@ -1425,18 +1425,18 @@ fn ch1_audit_timed_challenges_and_physics() {
         assert!(p.enc().sprite_reveal(4) >= 0.95, "Crown Sprite #5★ must smoothly emerge into full view!");
     }
 
-    // 3B. East #13 L24 Ice Slalom: check elevation direction (uphill vs downhill!), surface material, timing
-    let l24 = &ws.mountain_layers[23];
+    // 3B. East #13 L15 Ice Slalom: check elevation direction (uphill vs downhill!), surface material, timing
+    let l15 = &ws.mountain_layers[14];
     println!(
-        "\nEast L24 Slalom: start=({:.1},{:.1},y={:.2}) -> end=({:.1},{:.1},y={:.2}) (delta_y={:+.2}m -> {})",
-        l24.start[0],
-        l24.start[2],
-        l24.start[1],
-        l24.end[0],
-        l24.end[2],
-        l24.end[1],
-        l24.end[1] - l24.start[1],
-        if l24.end[1] > l24.start[1] { "UPHILL (contradicts 'downhill slalom' in LDD!)" } else { "downhill" }
+        "\nEast L15 Slalom: start=({:.1},{:.1},y={:.2}) -> end=({:.1},{:.1},y={:.2}) (delta_y={:+.2}m -> {})",
+        l15.start[0],
+        l15.start[2],
+        l15.start[1],
+        l15.end[0],
+        l15.end[2],
+        l15.end[1],
+        l15.end[1] - l15.start[1],
+        if l15.end[1] > l15.start[1] { "uphill slalom" } else { "downhill" }
     );
     let mut p = AutoPlayer::audit_at(ws.east_slalom_start.0, ws.east_slalom_start.2);
     p.hero.teleport_to_xyz(ws.east_slalom_start.0, ws.east_slalom_start.1 + 0.2, ws.east_slalom_start.2);
@@ -1552,37 +1552,36 @@ fn ch1_audit_mechanic_bypasses_and_traps() {
         );
     }
 
-    // 4C. East L12 Under-Bridge Cave (#12★): Reachability & returnability
+    // 4C. East L07 Under-Bridge Cave (#12★): Reachability & returnability
     {
-        let l12 = &ws.mountain_layers[11];
+        let l07 = &ws.mountain_layers[6];
         let sp12 = (ws.sprites[11].x, ws.sprites[11].z);
         let clr = ws.playable_corridor_clearance(sp12.0, sp12.1, 0);
-        let mut p = AutoPlayer::audit_at(l12.start[0], l12.start[2]);
-        p.hero.teleport_to_xyz(l12.start[0], l12.start[1] + 0.2, l12.start[2]);
+        let mut p = AutoPlayer::audit_at(l07.start[0], l07.start[2]);
+        p.hero.teleport_to_xyz(l07.start[0], l07.start[1] + 0.2, l07.start[2]);
         p.wait(0.2);
         let reach = p.travel(sp12, 1.4);
         let dist_after = p.dist2d(sp12);
-        let back = p.travel((l12.end[0], l12.end[2]), 1.6);
+        let back = p.travel((l07.end[0], l07.end[2]), 1.6);
         println!(
-            "4C East #12★ Under-Bridge: sprite=({:.1},{:.1},y={:.2}) corridor_clr={clr:.2}, reach={reach:?}, min_dist={dist_after:.2}, rescued={}, return_to_L12_end={back:?}",
+            "4C East #12★ Under-Bridge: sprite=({:.1},{:.1},y={:.2}) corridor_clr={clr:.2}, reach={reach:?}, min_dist={dist_after:.2}, rescued={}, return_to_L07_end={back:?}",
             sp12.0, sp12.1, ws.sprites[11].y_hint, p.enc().sprites[11].rescued
         );
     }
 
-    // 4D. East Fragile Pillars (L05) & Spore Abyss (L22, L25) — can Hero walk straight past on ground?
+    // 4D. East Fragile Pillars (L04, L09, L14) & Spore Abyss (L06, L10, L14, L20)
     {
         for (i, &(px, py, pz)) in ws.east_fragile_pillars.iter().enumerate() {
             let ground = terrain(px, pz);
-            println!("4D-1 Fragile Pillar[{i}] (L05): top={py:.2}, ground_below={ground:.2} (delta={:.2}m)", py - ground);
+            println!("4D-1 Fragile Pillar[{i}]: top={py:.2}, ground_below={ground:.2} (delta={:.2}m)", py - ground);
         }
         let spore_layers: Vec<u8> = ws.spores.iter().map(|s| s.layer).collect();
-        println!("4D-2 Spore layers in world_spec: {spore_layers:?} (LDD claims L17-L18 before #11 at L18!)");
-        for &lyr in &[22usize, 25usize] {
+        println!("4D-2 Spore layers in world_spec: {spore_layers:?}");
+        for &lyr in &[6usize, 10, 14, 20] {
             let l = &ws.mountain_layers[lyr - 1];
             let mut p = AutoPlayer::audit_at(l.start[0], l.start[2]);
             p.hero.teleport_to_xyz(l.start[0], l.start[1] + 0.2, l.start[2]);
             p.wait(0.2);
-            // Clear spores to see if the layer can still be climbed without ANY spores!
             p.story.encounters.spores.clear();
             let without_spores = p.climb_layer(l);
             println!("4D-3 East L{lyr} climb WITHOUT any spores: {without_spores:?}");

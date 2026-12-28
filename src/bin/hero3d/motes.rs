@@ -148,7 +148,7 @@ impl MoteField {
             }
         }
 
-        // 2. Scatter along all 36 layers of East Snow Mountain switchbacks so the long climb is full of rhythm!
+        // 2. Scatter along all 22 high-density layers of East Snow Mountain switchbacks + aerial jump arcs!
         for (li, cp) in ws.mountain_layers.iter().enumerate() {
             let [ax, ay, az] = cp.start;
             let [bx, by, bz] = cp.end;
@@ -160,7 +160,7 @@ impl MoteField {
             }
             let (nx, nz) = (-dz / len, dx / len);
             let mut side = if li % 2 == 0 { 1.0f32 } else { -1.0 };
-            let mut dist = rng.range(1.4, 3.2);
+            let mut dist = rng.range(1.4, 3.0);
             while dist < len - 1.0 {
                 let u = dist / len;
                 let cx = ax + dx * u;
@@ -171,11 +171,34 @@ impl MoteField {
                 }
                 let lat = side * rng.range(0.28, 0.78) * 1.45;
                 try_push(cx + nx * lat, cz + nz * lat, Some(cy), &mut rng);
-                dist += if rng.f01() < 0.62 {
-                    rng.range(2.4, 3.6)
+                dist += if rng.f01() < 0.65 {
+                    rng.range(2.2, 3.3)
                 } else {
-                    rng.range(4.8, 7.2)
+                    rng.range(4.2, 6.2)
                 };
+            }
+        }
+        // 3. Guiding aerial mote arcs floating directly above East spore chains & Wind Toad updrafts!
+        for sp in &ws.spores {
+            let home = [sp.home_x, sp.home_y + 1.55, sp.home_z];
+            motes.push(LightMote {
+                home,
+                pos: home,
+                state: MoteState::Idle,
+                tint: MoteTint::IceStar,
+                seed: rng.range(0.0, TAU * 10.0),
+            });
+        }
+        for td in &ws.wind_toads {
+            for k in 0..3 {
+                let home = [td.x, td.y + 1.8 + k as f32 * 0.95, td.z];
+                motes.push(LightMote {
+                    home,
+                    pos: home,
+                    state: MoteState::Idle,
+                    tint: MoteTint::IceStar,
+                    seed: rng.range(0.0, TAU * 10.0),
+                });
             }
         }
 
@@ -194,6 +217,28 @@ impl MoteField {
     #[allow(dead_code)]
     pub fn total_count(&self) -> usize {
         self.motes.len()
+    }
+
+    /// Spawns a joyful fountain of magnetized bonus motes (from shell bowling chains, smashing
+    /// rock/ice piles, stunning pinecones, squashing wind toads, or blooming mountain spring pads)
+    /// that arc immediately into Hero and count toward permanent stamina wheel upgrades!
+    pub fn award_bonus(&mut self, count: u32, origin: [f32; 3]) {
+        for i in 0..count {
+            let ang = i as f32 * (TAU / count.max(1) as f32) + origin[0] * 0.37;
+            let r = 0.55 + (i % 2) as f32 * 0.35;
+            let start = [
+                origin[0] + ang.cos() * r,
+                origin[1] + 0.45 + (i as f32) * 0.14,
+                origin[2] + ang.sin() * r,
+            ];
+            self.motes.push(LightMote {
+                home: start,
+                pos: start,
+                state: MoteState::Magnet { start, t: -(i as f32) * 0.14 },
+                tint: tint_for(origin[0], origin[2]),
+                seed: ang,
+            });
+        }
     }
 
     pub fn step(&mut self, dt: f32, hero: &mut Hero, time: f32, play: &mut impl FnMut(Sfx)) -> bool {

@@ -576,6 +576,8 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
     PropAssetSpec { glb: "63_trailside_stump.glb", rgba: "63_trailside_stump_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "65_snowdrift_boulder.glb", rgba: "65_snowdrift_boulder_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "27_wooden_waterwheel_mill_forks.glb", rgba: "27_wooden_waterwheel_mill_forks_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "66_spiky_pinecone_roller.glb", rgba: "66_spiky_pinecone_roller_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "67_wind_puff_moss_toad.glb", rgba: "67_wind_puff_moss_toad_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
 ];
 
 struct LoadedProp {
@@ -724,17 +726,21 @@ fn bleed_islands(tex: &mut BakedPixels) {
 /// CPU-decoded Tripo prop ready for incremental GPU upload without stalling the render loop.
 pub struct DecodedProp {
     idx: usize,
-    shape: Triangles,
+    packed: crate::gpu::Packed,
+    broad: bool,
     baked: Option<BakedPixels>,
 }
 
-/// Pure-CPU parallel decode of all Tripo GLBs and baked RGBA textures (safe on background threads).
+/// Pure-CPU parallel decode + depot vertex packing of all Tripo GLBs and baked RGBA textures.
 pub fn decode_tripo_assets() -> Option<Vec<DecodedProp>> {
     let read = jobs::all(PROP_COUNT, |i| {
         let file = std::fs::read(assets::find(&format!("scene/props/{}", PROP_SPECS[i].glb))?).ok()?;
+        let shape = glb::read(&file)?;
+        let broad = shape.longest_side() > SMALL_SIDE;
         Some(DecodedProp {
             idx: i,
-            shape: glb::read(&file)?,
+            packed: shape.pack(),
+            broad,
             baked: read_baked_pixels(&format!("scene/props/{}", PROP_SPECS[i].rgba)),
         })
     });
@@ -743,8 +749,7 @@ pub fn decode_tripo_assets() -> Option<Vec<DecodedProp>> {
 
 fn upload_decoded_prop(decoded: DecodedProp) -> LoadedProp {
     let spec = &PROP_SPECS[decoded.idx];
-    let broad = decoded.shape.longest_side() > SMALL_SIDE;
-    let mesh = decoded.shape.upload();
+    let mesh = decoded.packed.upload();
     let (low, high) = mesh.bounds;
     let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
     LoadedProp {
@@ -754,12 +759,8 @@ fn upload_decoded_prop(decoded: DecodedProp) -> LoadedProp {
         mat_class: spec.mat_class,
         casts_shadow: spec.casts_shadow,
         writes_gbuf: spec.writes_gbuf,
-        broad,
+        broad: decoded.broad,
     }
-}
-
-fn load_tripo_assets() -> Option<Vec<LoadedProp>> {
-    Some(decode_tripo_assets()?.into_iter().map(upload_decoded_prop).collect())
 }
 
 fn upload_baked_pixels(mut pixels: BakedPixels) -> Option<rl::Texture2D> {
@@ -1189,74 +1190,182 @@ pub struct GouachePipeline {
     pub lantern1: [f32; 4],
 }
 
-impl GouachePipeline {
-    pub fn new() -> Self {
-        let mut s = Self::new_shell();
-        if let Some(props) = load_tripo_assets() {
-            s.props = Some(props);
-            s.instances = build_ch1_instances();
-        }
-        s
-    }
+/// Incremental main-thread builder for `GouachePipeline`: compiles at most 1 shader per frame and
+/// uploads Tripo props within a strict wall-clock frame budget so loading animation stays silky-smooth.
+pub struct GouacheBuilder {
+    lite: bool,
+    rw: i32,
+    rh: i32,
+    stage: u8,
+    rt_shadow: Option<rl::RenderTexture2D>,
+    rt_gbuf: Option<rl::RenderTexture2D>,
+    rt_scene: Option<rl::RenderTexture2D>,
+    quad: Option<Mesh>,
+    shadow: Option<Material>,
+    gbuf: Option<Material>,
+    prop: Vec<Material>,
+    post: Option<Material>,
+    frost: Option<Material>,
+    pending: Option<std::collections::VecDeque<DecodedProp>>,
+    props: Option<Vec<LoadedProp>>,
+    instances: Vec<PropInstance>,
+}
 
-    /// Creates only shaders and render targets (~2 ms) so Tripo props can be uploaded incrementally.
-    pub fn new_shell() -> Self {
-        let lite = quality::lite();
-        let shadow_size = if lite { CHUNK_SHADOW_SIZE } else { SHADOW_SIZE };
-        let rt_shadow = unsafe { rl::LoadRenderTexture(shadow_size, shadow_size) };
-        unsafe {
-            rl::SetTextureFilter(rt_shadow.texture, rl::TextureFilter::TEXTURE_FILTER_POINT as i32);
-            rl::SetTextureWrap(rt_shadow.texture, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
-        }
+impl GouacheBuilder {
+    pub fn new(pending: Option<Vec<DecodedProp>>) -> Self {
         let (rw, rh) = unsafe { (rl::GetRenderWidth().max(1), rl::GetRenderHeight().max(1)) };
-        let prop = if lite {
-            let vertex = format!("{}{LIVING_WATER}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
-            let fragment = format!("{}{PROP_LITE_FS}", include_str!("lite_frag.glsl"));
-            ["", "#define CUT\n"].map(|cut| Material::with(cut, &vertex, &fragment)).into()
-        } else {
-            vec![Material::new(PROP_VS, &format!("{VEIL}{LIVING_WATER}{PROP_FS}"))]
-        };
         Self {
-            shadow: Material::new(SHADOW_VS, SHADOW_FS),
-            gbuf: (!lite).then(|| Material::new(GBUF_VS, &format!("{VEIL}{GBUF_FS}"))),
-            prop,
-            post: Material::new(POST_VS, &format!("{VIVID}{}", if lite { POST_LITE_FS } else { POST_FS })),
-            frost: Material::new(POST_VS, &format!("{VIVID}{FROST_FS}")),
-            rt_shadow,
-            rt_gbuf: (!lite).then(|| load_screen_rt(rw, rh)),
-            rt_scene: load_screen_rt(rw, rh),
-            spare: Vec::new(),
-            screen: (rw, rh),
-            scale: 1.0,
-            opening: Opening::default(),
-            rt_w: rw,
-            rt_h: rh,
-            quad: build_screen_quad(),
-            instances: Vec::new(),
+            lite: quality::lite(),
+            rw,
+            rh,
+            stage: 0,
+            rt_shadow: None,
+            rt_gbuf: None,
+            rt_scene: None,
+            quad: None,
+            shadow: None,
+            gbuf: None,
+            prop: Vec::with_capacity(2),
+            post: None,
+            frost: None,
+            pending: pending.map(std::collections::VecDeque::from),
             props: None,
-            dynamic_instances: Vec::with_capacity(24),
-            light_vp: Matrix::identity(),
-            lantern0: [0.0; 4],
-            lantern1: [0.0; 4],
+            instances: Vec::new(),
         }
     }
 
-    /// Uploads up to `max_count` pre-decoded Tripo props to the GPU; returns `true` once all are uploaded.
-    pub fn upload_props_batch(&mut self, pending: &mut std::collections::VecDeque<DecodedProp>, max_count: usize) -> bool {
-        let list = self.props.get_or_insert_with(|| Vec::with_capacity(PROP_COUNT));
-        for _ in 0..max_count {
-            let Some(decoded) = pending.pop_front() else {
-                break;
-            };
-            list.push(upload_decoded_prop(decoded));
-        }
-        if pending.is_empty() {
-            if self.instances.is_empty() && self.props.as_ref().is_some_and(|p| !p.is_empty()) {
-                self.instances = build_ch1_instances();
+    pub fn step(mut self, budget_ms: f32) -> Result<GouachePipeline, Self> {
+        match self.stage {
+            0 => {
+                let shadow_size = if self.lite { CHUNK_SHADOW_SIZE } else { SHADOW_SIZE };
+                let rt_shadow = unsafe { rl::LoadRenderTexture(shadow_size, shadow_size) };
+                unsafe {
+                    rl::SetTextureFilter(rt_shadow.texture, rl::TextureFilter::TEXTURE_FILTER_POINT as i32);
+                    rl::SetTextureWrap(rt_shadow.texture, rl::TextureWrap::TEXTURE_WRAP_CLAMP as i32);
+                }
+                self.rt_shadow = Some(rt_shadow);
+                self.rt_gbuf = (!self.lite).then(|| load_screen_rt(self.rw, self.rh));
+                self.rt_scene = Some(load_screen_rt(self.rw, self.rh));
+                self.quad = Some(build_screen_quad());
+                crate::gpu::begin();
+                self.stage = 1;
+                Err(self)
             }
-            return true;
+            1 => {
+                self.shadow = Some(Material::new(SHADOW_VS, SHADOW_FS));
+                crate::gpu::begin();
+                self.stage = if self.lite { 3 } else { 2 };
+                Err(self)
+            }
+            2 => {
+                self.gbuf = Some(Material::new(GBUF_VS, &format!("{VEIL}{GBUF_FS}")));
+                crate::gpu::begin();
+                self.stage = 3;
+                Err(self)
+            }
+            3 => {
+                if self.lite {
+                    let vertex = format!("{}{LIVING_WATER}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
+                    let fragment = format!("{}{PROP_LITE_FS}", include_str!("lite_frag.glsl"));
+                    self.prop.push(Material::with("", &vertex, &fragment));
+                    crate::gpu::begin();
+                    self.stage = 4;
+                } else {
+                    self.prop.push(Material::new(PROP_VS, &format!("{VEIL}{LIVING_WATER}{PROP_FS}")));
+                    crate::gpu::begin();
+                    self.stage = 5;
+                }
+                Err(self)
+            }
+            4 => {
+                let vertex = format!("{}{LIVING_WATER}{PROP_LITE_VS}", include_str!("lite_vert.glsl"));
+                let fragment = format!("{}{PROP_LITE_FS}", include_str!("lite_frag.glsl"));
+                self.prop.push(Material::with("#define CUT\n", &vertex, &fragment));
+                crate::gpu::begin();
+                self.stage = 5;
+                Err(self)
+            }
+            5 => {
+                self.post = Some(Material::new(POST_VS, &format!("{VIVID}{}", if self.lite { POST_LITE_FS } else { POST_FS })));
+                crate::gpu::begin();
+                self.stage = 6;
+                Err(self)
+            }
+            6 => {
+                self.frost = Some(Material::new(POST_VS, &format!("{VIVID}{FROST_FS}")));
+                crate::gpu::begin();
+                self.stage = 7;
+                Err(self)
+            }
+            7 => {
+                let start = std::time::Instant::now();
+                let mut uploaded = 0usize;
+                if let Some(q) = self.pending.as_mut() {
+                    let list = self.props.get_or_insert_with(|| Vec::with_capacity(PROP_COUNT));
+                    while let Some(decoded) = q.pop_front() {
+                        list.push(upload_decoded_prop(decoded));
+                        uploaded += 1;
+                        crate::gpu::begin();
+                        // Always upload at least 1 prop, then stop as soon as we hit the per-frame budget
+                        // (or 1 prop max per frame on handheld lite tier to avoid Mipmap GPU spikes).
+                        let limit = if self.lite { 1 } else { 3 };
+                        if uploaded >= limit || start.elapsed().as_secs_f32() * 1000.0 >= budget_ms {
+                            break;
+                        }
+                    }
+                    if !q.is_empty() {
+                        return Err(self);
+                    }
+                }
+                self.pending = None;
+                self.stage = 8;
+                Err(self)
+            }
+            _ => {
+                if self.props.as_ref().is_some_and(|p| !p.is_empty()) {
+                    self.instances = build_ch1_instances();
+                }
+                Ok(GouachePipeline {
+                    shadow: self.shadow.take().unwrap(),
+                    gbuf: self.gbuf.take(),
+                    prop: self.prop,
+                    post: self.post.take().unwrap(),
+                    frost: self.frost.take().unwrap(),
+                    rt_shadow: self.rt_shadow.take().unwrap(),
+                    rt_gbuf: self.rt_gbuf.take(),
+                    rt_scene: self.rt_scene.take().unwrap(),
+                    spare: Vec::new(),
+                    screen: (self.rw, self.rh),
+                    scale: 1.0,
+                    opening: Opening::default(),
+                    rt_w: self.rw,
+                    rt_h: self.rh,
+                    quad: self.quad.take().unwrap(),
+                    instances: self.instances,
+                    props: self.props.take(),
+                    dynamic_instances: Vec::with_capacity(24),
+                    light_vp: Matrix::identity(),
+                    lantern0: [0.0; 4],
+                    lantern1: [0.0; 4],
+                })
+            }
         }
-        false
+    }
+}
+
+impl GouachePipeline {
+    pub fn begin_build(pending: Option<Vec<DecodedProp>>) -> GouacheBuilder {
+        GouacheBuilder::new(pending)
+    }
+
+    pub fn new() -> Self {
+        let mut builder = Self::begin_build(decode_tripo_assets());
+        loop {
+            match builder.step(10_000.0) {
+                Ok(g) => return g,
+                Err(next) => builder = next,
+            }
+        }
     }
 
     pub fn has_tripo_props(&self) -> bool {

@@ -8,7 +8,7 @@
 use super::{
     boulder::BoulderPhase,
     depot::{Load, WHOLE},
-    encounters::{Burst, BurstKind, Streak, CHIME_WINDOW, MUSIC_SPRITE_DEPTH},
+    encounters::{Burst, BurstKind, Streak, ToadPhase, CHIME_WINDOW, MUSIC_SPRITE_DEPTH},
     gpu::{flush, grain, Material},
     physics::Environment,
     pool,
@@ -1032,6 +1032,130 @@ pub fn emit_ch1_vfx(
                     seed,
                     rot: u * 3.8 + seed,
                     additive: false,
+                });
+            }
+        }
+    }
+
+    // 4c. Wind-Puff Moss Toad exhale wind ribbons, inhale cheek shimmer & squashed updraft launch column!
+    for (ti, td) in story.encounters.wind_toads.iter().enumerate() {
+        if !in_range(td.x, td.z) {
+            continue;
+        }
+        let fx = td.yaw.cos();
+        let fz = td.yaw.sin();
+        let (rx, rz) = (-fz, fx);
+        let mouth = V::new(td.x + fx * 0.62, td.y + 0.56, td.z + fz * 0.62);
+        let base_col = if td.frost { (194, 240, 255) } else { (198, 248, 224) };
+
+        if td.phase == ToadPhase::Inhale {
+            // Converging air wisps drawing into the puffing toad's cheeks
+            for k in 0..4 {
+                let seed = 610.0 + ti as f32 * 19.0 + k as f32 * 3.7;
+                let u = (t * 1.4 + hash1(seed)).fract();
+                let dist = (1.0 - u) * 2.2;
+                let ang = k as f32 * 1.55 + t * 2.2;
+                let p = mouth + V::new(fx * dist + rx * ang.cos() * 0.45 * (1.0 - u), 0.15 * ang.sin() * (1.0 - u), fz * dist + rz * ang.cos() * 0.45 * (1.0 - u));
+                let a = (smooth(0.0, 0.25, u) * (1.0 - smooth(0.75, 1.0, u)) * 185.0) as u8;
+                out.push_billboard(VfxBillboard {
+                    pos: p,
+                    radius: 0.06 + 0.03 * (1.0 - u),
+                    color: Color::new(base_col.0, base_col.1, base_col.2, a),
+                    kind: VFX_KIND_POLLEN,
+                    seed,
+                    rot: u * 4.0,
+                    additive: true,
+                });
+            }
+        } else if td.phase == ToadPhase::Blow {
+            // Sweeping horizontal gust ribbons blasting 5.2 m ahead of the toad
+            for r in 0..3 {
+                let fr = r as f32 - 1.0;
+                let mut pts = Vec::with_capacity(10);
+                for s in 0..=9 {
+                    let u = s as f32 / 9.0;
+                    let along = 0.25 + u * 5.0;
+                    let spread = fr * (0.20 + u * 0.68) + (u * 7.0 - t * 9.0 + fr).sin() * 0.14;
+                    let lift = (u * 5.0 - t * 6.5 + fr * 1.7).cos() * 0.16 + u * 0.35;
+                    let hw = 0.07 + 0.12 * (u * PI).sin();
+                    pts.push((mouth + V::new(fx * along + rx * spread, lift, fz * along + rz * spread), hw));
+                }
+                out.push_ribbon(VfxRibbon {
+                    points: pts,
+                    color: Color::new(base_col.0, base_col.1, base_col.2, 168),
+                    seed: 630.0 + ti as f32 * 11.0 + r as f32 * 3.1,
+                    scroll_speed: 2.4,
+                    additive: false,
+                });
+            }
+        }
+        if td.updraft_timer > 0.02 {
+            // Tall spiraling emerald/frost updraft column when Hero stomps the toad flat!
+            let fade = (td.updraft_timer / 0.65).clamp(0.0, 1.0);
+            for r in 0..3 {
+                let fr = r as f32;
+                let mut pts = Vec::with_capacity(13);
+                let base_ang = fr * (TAU / 3.0) + t * 3.4 + ti as f32;
+                for s in 0..=12 {
+                    let u = s as f32 / 12.0;
+                    let ang = base_ang + u * 4.8;
+                    let rad = 0.52 + 0.42 * u + 0.10 * (u * TAU - t * 4.0).sin();
+                    let py = td.y + 0.32 + u * 4.8;
+                    let hw = (0.10 + 0.09 * (u * PI).sin()) * fade;
+                    pts.push((V::new(td.x + ang.cos() * rad, py, td.z + ang.sin() * rad), hw));
+                }
+                out.push_ribbon(VfxRibbon {
+                    points: pts,
+                    color: Color::new(base_col.0, base_col.1, base_col.2, (195.0 * fade) as u8),
+                    seed: 660.0 + ti as f32 * 13.0 + fr * 3.9,
+                    scroll_speed: 1.85,
+                    additive: true,
+                });
+            }
+        }
+    }
+
+    // 4d. East L02 Mountain Spring Stone Basin & Giant Spring Lily bounce shimmer!
+    {
+        let (px, py, pz) = ws.east_bud_basin;
+        if in_range(px, pz) {
+            let water_y = terrain(px, pz).max(py) + 0.30;
+            for k in 0..5 {
+                let seed = 690.0 + k as f32 * 4.1;
+                let u = (t * 0.45 + hash1(seed)).fract();
+                let ang = k as f32 * (TAU / 5.0) + t * 0.8;
+                let rad = 0.25 + 0.62 * hash1(seed + 1.1);
+                let a = (smooth(0.0, 0.2, u) * (1.0 - smooth(0.65, 1.0, u)) * 185.0) as u8;
+                out.push_billboard(VfxBillboard {
+                    pos: V::new(px + ang.cos() * rad, water_y + u * 0.85, pz + ang.sin() * rad),
+                    radius: 0.055 + 0.03 * hash1(seed + 2.3),
+                    color: if story.encounters.bud_bloomed[2] {
+                        Color::new(160, 250, 212, a)
+                    } else {
+                        Color::new(136, 236, 255, a)
+                    },
+                    kind: VFX_KIND_POLLEN,
+                    seed,
+                    rot: u * 3.0,
+                    additive: true,
+                });
+            }
+            let age = story.encounters.east_spring_ring_age;
+            if age > 0.0 && age < 1.2 {
+                let u = (age / 1.2).clamp(0.0, 1.0);
+                let r = 0.55 + u * 1.45;
+                let fade = 1.0 - smooth(0.3, 1.0, u);
+                out.push_ribbon(VfxRibbon {
+                    points: (0..=20)
+                        .map(|k| {
+                            let (s, c) = (k as f32 * TAU / 20.0).sin_cos();
+                            (V::new(px + c * r, water_y + 0.16 + u * 0.9, pz + s * r), 0.10 * fade)
+                        })
+                        .collect(),
+                    color: Color::new(166, 252, 224, (195.0 * fade) as u8),
+                    seed: 699.0,
+                    scroll_speed: 1.1,
+                    additive: true,
                 });
             }
         }

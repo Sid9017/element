@@ -421,26 +421,105 @@ fn load_music_file(path: &std::path::Path) -> Option<ffi::Music> {
     }
 }
 
-impl Sounds {
-    /// Loads sound effects, valley air bed, sweeping breeze, built-in seamless `.ogg` BGM tracks,
-    /// and an optional CLI `--bgm` override stream.
+/// Incremental main-thread audio loader so opening 57 SFX buffers + 5 OGG BGM streams never drops
+/// frames on the Welcome Screen or White Loading Screen.
+pub struct SoundLoader {
+    score: Score,
+    bgm_path: Option<String>,
+    sounds: Vec<ffi::Sound>,
+    ambient: Option<ffi::Sound>,
+    breeze: Option<ffi::Sound>,
+    bgm_streams: [Option<ffi::Music>; 5],
+    custom_bgm: Option<ffi::Music>,
+    next_bgm: usize,
+    next_sfx: usize,
+    loaded_beds: bool,
+}
+
+impl SoundLoader {
     pub fn new(score: Score, bgm_path: Option<&str>) -> Self {
-        let bgm_streams = BgmTrack::ALL.map(|track| {
-            crate::assets::find(track.asset_path()).and_then(|p| load_music_file(&p))
-        });
-        let custom_bgm = bgm_path.and_then(|p| load_music_file(std::path::Path::new(p)));
+        let cap = score.effects.len();
         Self {
-            sounds: score.effects.iter().map(|pcm| load_stereo_wave(pcm)).collect(),
-            ambient: Some(load_stereo_wave(&score.ambient)),
-            breeze: Some(load_stereo_wave(&score.breeze)),
-            bgm_streams,
-            custom_bgm,
+            score,
+            bgm_path: bgm_path.map(str::to_string),
+            sounds: Vec::with_capacity(cap),
+            ambient: None,
+            breeze: None,
+            bgm_streams: [None; 5],
+            custom_bgm: None,
+            next_bgm: 0,
+            next_sfx: 0,
+            loaded_beds: false,
+        }
+    }
+
+    /// Advances audio device registration within `budget_ms`. Returns `Some(Sounds)` once finished.
+    pub fn step(mut self, budget_ms: f32) -> Result<Sounds, Self> {
+        let start = std::time::Instant::now();
+        let over = || start.elapsed().as_secs_f32() * 1000.0 >= budget_ms;
+        // 1. Open one OGG BGM stream at a time (Welcome track first).
+        while self.next_bgm < BgmTrack::ALL.len() {
+            let i = self.next_bgm;
+            self.bgm_streams[i] = crate::assets::find(BgmTrack::ALL[i].asset_path())
+                .and_then(|p| load_music_file(&p));
+            self.next_bgm += 1;
+            if over() {
+                return Err(self);
+            }
+        }
+        if let Some(path) = self.bgm_path.take() {
+            self.custom_bgm = load_music_file(std::path::Path::new(&path));
+            if over() {
+                return Err(self);
+            }
+        }
+        // 2. Mount ambient + breeze beds.
+        if !self.loaded_beds {
+            self.ambient = Some(load_stereo_wave(&self.score.ambient));
+            self.breeze = Some(load_stereo_wave(&self.score.breeze));
+            self.loaded_beds = true;
+            if over() {
+                return Err(self);
+            }
+        }
+        // 3. Mount SFX waves in small batches.
+        while self.next_sfx < self.score.effects.len() {
+            self.sounds.push(load_stereo_wave(&self.score.effects[self.next_sfx]));
+            self.next_sfx += 1;
+            if self.next_sfx % 4 == 0 && over() {
+                return Err(self);
+            }
+        }
+        Ok(Sounds {
+            sounds: self.sounds,
+            ambient: self.ambient,
+            breeze: self.breeze,
+            bgm_streams: self.bgm_streams,
+            custom_bgm: self.custom_bgm,
             playing_bgm_slot: None,
             bgm_fader: BgmFader::default(),
             bgm_active_gain: 0.0,
             ambient_vol: 0.0,
             muted: false,
+        })
+    }
+}
+
+impl Sounds {
+    /// Loads sound effects, valley air bed, sweeping breeze, built-in seamless `.ogg` BGM tracks,
+    /// and an optional CLI `--bgm` override stream.
+    pub fn new(score: Score, bgm_path: Option<&str>) -> Self {
+        let mut loader = SoundLoader::new(score, bgm_path);
+        loop {
+            match loader.step(10_000.0) {
+                Ok(s) => return s,
+                Err(next) => loader = next,
+            }
         }
+    }
+
+    pub fn begin_load(score: Score, bgm_path: Option<&str>) -> SoundLoader {
+        SoundLoader::new(score, bgm_path)
     }
 
     pub fn set_bgm_settings(&mut self, enabled: bool, volume: f32) {

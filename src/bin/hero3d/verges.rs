@@ -210,10 +210,18 @@ pub fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
     open.extend(ws.west_rings.iter().map(|r| (r.0, r.2, 1.2)));
     open.push((146.2, -8.75, 2.4));
     open.push((157.3, -7.6, 2.4));
+    for &(wx, wz) in &[(143.75, -0.1), (145.05, -3.9), (148.7, -6.15), (153.2, -6.25), (155.3, 3.5)] {
+        open.push((wx, wz, 2.4));
+    }
     open.extend(ws.nw_music_pads.iter().map(|p| (p.0, p.1, 1.3)));
     open.extend(ws.nw_chime_pos.iter().map(|c| (c.0, c.1, 1.6)));
     open.extend(ws.east_shortcut_logs.iter().map(|l| (l.0, l.2, 2.6)));
     open.extend(ws.east_wind_shelters.iter().map(|w| (w.0, w.2, 1.8)));
+    open.extend(ws.east_fragile_pillars.iter().map(|p| (p.0, p.2, 1.4)));
+    open.extend(ws.east_smash_piles.iter().map(|p| (p.x, p.z, 1.8)));
+    open.extend(ws.wind_toads.iter().map(|t| (t.x, t.z, 1.9)));
+    open.extend(ws.pinecones.iter().map(|p| (p.start.0, p.start.2, 1.6)));
+    open.extend(ws.pinecones.iter().map(|p| (p.end.0, p.end.2, 1.6)));
     let arch = (ws.lanterns[4].x, ws.lanterns[4].z - 3.4);
     for (at, r) in [
         (ws.nw_cracked_wall_pos, 2.2),
@@ -223,16 +231,30 @@ pub fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
         (ws.west_sluice_pos, 1.6),
         (ws.west_waterwheel_pos, 2.4),
         (STAGE_AT, 2.3),
-        (ws.nw_sluice_pos, 1.6),
+        (ws.nw_sluice_pos, 2.8),
         (ws.nw_cage_pos, 2.2),
         (ws.nw_dry_basin_pos, 2.6),
+        (ws.east_wedge_pos, 2.4),
+        ((ws.east_bud_basin.0, ws.east_bud_basin.2), 2.5),
         (arch, 2.8),
     ] {
         open.push((at.0, at.1, r));
     }
+    // Keep the East L02 boulder bowling slope clear of stray verges.
+    {
+        let (a, b) = (ws.east_boulder_lane[0], ws.east_boulder_lane[1]);
+        let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+        let steps = (dx.hypot(dz) / 1.5).ceil() as usize;
+        open.extend((0..=steps).map(|k| k as f32 / steps as f32).map(|t| (a.0 + dx * t, a.1 + dz * t, 1.9)));
+    }
     // Whoever runs over a log that was kicked down lands beyond its far end.
     for (i, log) in ws.east_shortcut_logs.iter().enumerate() {
-        for bridge in ws.platforms.iter().filter(|p| p.unlock_id == i as u8 + 1) {
+        let uid = match i {
+            0 => 1,
+            1 => 2,
+            _ => 6,
+        };
+        for bridge in ws.platforms.iter().filter(|p| p.unlock_id == uid) {
             let (dx, dz) = (bridge.x - log.0, bridge.z - log.2);
             let landing = 1.0 + (bridge.rx + 1.6) / dx.hypot(dz);
             open.push((log.0 + dx * landing, log.2 + dz * landing, 2.4));

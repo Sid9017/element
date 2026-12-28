@@ -1852,6 +1852,54 @@
       "description": "雪堆石（Tripo H3.0 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
+      "id": "gizmodel_66_spiky_pinecone_roller",
+      "category": "critter",
+      "mesh": "props/66_spiky_pinecone_roller.glb",
+      "texture": "props/66_spiky_pinecone_roller_rgba.png",
+      "tris": 2199,
+      "default_material": "wood_bark_warm",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.908,
+        0.886,
+        0.879
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "triposg+hy2.1",
+        "task_uuid": "20261228-094932-66_spiky_pinecone_roller-106e34",
+        "concept": "concepts/66_spiky_pinecone_roller.jpg",
+        "glb_bytes": 445252,
+        "rgba_png_bytes": 564870
+      },
+      "description": "东山滚坡刺松果怪（本地 gizmodel TripoSG+HY2.1 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
+      "id": "gizmodel_67_wind_puff_moss_toad",
+      "category": "critter",
+      "mesh": "props/67_wind_puff_moss_toad.glb",
+      "texture": "props/67_wind_puff_moss_toad_rgba.png",
+      "tris": 2200,
+      "default_material": "moss_velvet",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.207,
+        0.921,
+        1.007
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "triposg+hy2.1",
+        "task_uuid": "20261228-095833-67_wind_puff_moss_toad-ec51ec",
+        "concept": "concepts/67_wind_puff_moss_toad.jpg",
+        "glb_bytes": 432552,
+        "rgba_png_bytes": 519824
+      },
+      "description": "东山鼓风苔蟾（本地 gizmodel TripoSG+HY2.1 + Blender 5.1 归一化与 Cycles AO）"
+    },
+    {
       "id": "slab_step_a",
       "category": "stone",
       "mesh": "meshes/stone/slab_step_a.glb",

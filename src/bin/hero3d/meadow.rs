@@ -662,57 +662,6 @@ void main() {
 }
 "#;
 
-/// The patches of the field, repeating every 48 m: tone, how tall the blades stand, raggedness, flowers.
-const PLOTS_FS: &str = r#"
-in vec2 at;
-out vec4 finalColor;
-
-float seed(ivec2 cell, ivec2 cells, uint salt) {
-    uvec2 c = uvec2((cell + cells) % cells);
-    uint k = (c.x * 374761393u) ^ (c.y * 668265263u) ^ (salt * 2246822519u);
-    k = (k ^ (k >> 13u)) * 1274126177u;
-    return float((k ^ (k >> 16u)) >> 8u) / 16777216.0;
-}
-
-// Smooth noise that repeats seamlessly, with that many bumps along the sides of the square
-float ripple(vec2 p, ivec2 cells, uint salt) {
-    p *= vec2(cells);
-    ivec2 i = ivec2(floor(p));
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(seed(i, cells, salt), seed(i + ivec2(1, 0), cells, salt), f.x),
-               mix(seed(i + ivec2(0, 1), cells, salt), seed(i + ivec2(1, 1), cells, salt), f.x), f.y);
-}
-
-// Borders of patches wander instead of following the grid of the noise.
-vec2 wander(vec2 p) {
-    return p + (vec2(ripple(p, ivec2(34), 1u), ripple(p, ivec2(34), 2u)) - 0.5) * 0.030
-             + (vec2(ripple(p, ivec2(97), 3u), ripple(p, ivec2(97), 4u)) - 0.5) * 0.010;
-}
-
-float clumpAt(vec2 p) {
-    p = wander(p);
-    return smoothstep(0.565, 0.605, ripple(p, ivec2(23, 37), 5u) * 0.60 + ripple(p, ivec2(53, 83), 6u) * 0.40);
-}
-
-void main() {
-    // A dark clump ends in a crisp row of tips on its far side and melts into the light grass before it.
-    float clump = clumpAt(at);
-    float dark = clump;
-    for (int k = 1; k <= 11; k++) {
-        float away = float(k) * 0.12;
-        dark = max(dark, clumpAt(at - CAMERA_SIDE * (away / PLOTS)) * (1.0 - away / 1.44));
-    }
-    vec2 p = wander(at);
-    float light = smoothstep(0.10, 0.84, ripple(p, ivec2(5, 8), 7u) * 0.42 + ripple(p, ivec2(13, 21), 8u) * 0.58);
-    float tone = light * (1.0 - 0.74 * dark) + (ripple(at, ivec2(61, 97), 9u) - 0.5) * 0.20;
-    float tall = 0.66 * clump + 0.34 * ripple(at, ivec2(47), 10u);
-    float ragged = ripple(at, ivec2(101), 11u) * 0.6 + ripple(at, ivec2(128), 12u) * 0.4;
-    float bloom = smoothstep(0.52, 0.80, ripple(p, ivec2(11), 13u)) * smoothstep(0.35, 0.75, ripple(at, ivec2(43), 14u));
-    finalColor = vec4(tone, tall, ragged, bloom);
-}
-"#;
-
 /// A square texture that repeats, painted once on the graphics card.
 pub fn painted(side: i32, paint: impl FnOnce()) -> u32 {
     unsafe {
@@ -731,25 +680,6 @@ pub fn painted(side: i32, paint: impl FnOnce()) -> u32 {
         rl::rlUnloadFramebuffer(target.id); // the picture stays
         target.texture.id
     }
-}
-
-fn sow_plots() -> u32 {
-    const SIDE: i32 = 512;
-    /// A handheld's graphics chip works on them for most of a second. The system takes it for stuck when a single
-    /// order keeps it busy for half a second, and starts it anew. So it gets them strip by strip.
-    const STRIPS: i32 = 16;
-    let seeds = Material::new(COVER_VS, &format!("{GLSL}{PLOTS_FS}"));
-    painted(SIDE, || {
-        for strip in 0..STRIPS {
-            unsafe {
-                rl::rlEnableScissorTest();
-                rl::rlScissor(0, SIDE / STRIPS * strip, SIDE, SIDE / STRIPS);
-            }
-            cover(&seeds);
-            begin();
-        }
-        unsafe { rl::rlDisableScissorTest() };
-    })
 }
 
 /// Fills the target with a shader made with `COVER_VS`.
@@ -794,23 +724,6 @@ void main() {
 "#;
 const CARPET: f32 = 8.0;
 
-fn weave_carpet(sheet: &Sheet) -> u32 {
-    let loom = Material::new(&format!("{GLSL}{CARPET_VS}"), CARPET_FS);
-    // Every cell of the repeat and its neighbours across the seam
-    let across = (CARPET / CELL) as i32;
-    let cells: Vec<[f32; 4]> = (-1..=across)
-        .flat_map(|cz| (-1..=across).map(move |cx| (cx, cz)))
-        .map(|(cx, cz)| {
-            let [u, v] = shift(cx.rem_euclid(across) + 40, cz.rem_euclid(across) + 40);
-            [cx as f32 * CELL, cz as f32 * CELL, u, v]
-        })
-        .collect();
-    painted(1024, || {
-        loom.set_row(c"uCell", &cells);
-        sheet.draw(0, cells.len());
-    })
-}
-
 /// How the grass is drawn.
 #[allow(clippy::large_enum_variant)]
 enum Grass {
@@ -827,19 +740,273 @@ pub struct Meadow {
     tread: Texels,
 }
 
+fn plots_seed(cx: i32, cy: i32, sx: i32, sy: i32, salt: u32) -> f32 {
+    let x = cx.rem_euclid(sx) as u32;
+    let y = cy.rem_euclid(sy) as u32;
+    let k = x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ salt.wrapping_mul(2_246_822_519);
+    let k = (k ^ (k >> 13)).wrapping_mul(1_274_126_177);
+    ((k ^ (k >> 16)) >> 8) as f32 / 16_777_216.0
+}
+
+fn plots_ripple(px: f32, py: f32, sx: i32, sy: i32, salt: u32) -> f32 {
+    let u = px * sx as f32;
+    let v = py * sy as f32;
+    let ix = u.floor() as i32;
+    let iy = v.floor() as i32;
+    let fx = u - ix as f32;
+    let fy = v - iy as f32;
+    let fx = fx * fx * (3.0 - 2.0 * fx);
+    let fy = fy * fy * (3.0 - 2.0 * fy);
+    let a = plots_seed(ix, iy, sx, sy, salt);
+    let b = plots_seed(ix + 1, iy, sx, sy, salt);
+    let c = plots_seed(ix, iy + 1, sx, sy, salt);
+    let d = plots_seed(ix + 1, iy + 1, sx, sy, salt);
+    let top = a + (b - a) * fx;
+    let bot = c + (d - c) * fx;
+    top + (bot - top) * fy
+}
+
+fn plots_wander(px: f32, py: f32) -> (f32, f32) {
+    (
+        px + (plots_ripple(px, py, 34, 34, 1) - 0.5) * 0.030 + (plots_ripple(px, py, 97, 97, 3) - 0.5) * 0.010,
+        py + (plots_ripple(px, py, 34, 34, 2) - 0.5) * 0.030 + (plots_ripple(px, py, 97, 97, 4) - 0.5) * 0.010,
+    )
+}
+
+fn plots_clump_at(px: f32, py: f32) -> f32 {
+    let (wx, wy) = plots_wander(px, py);
+    smooth(
+        0.565,
+        0.605,
+        plots_ripple(wx, wy, 23, 37, 5) * 0.60 + plots_ripple(wx, wy, 53, 83, 6) * 0.40,
+    )
+}
+
+/// Pure-CPU deterministic equivalent of `PLOTS_FS` (`512×512` RGBA8), computed off the main thread
+/// so handheld GPUs skip both the ~800 ms offscreen pass and the blocking `glReadTexturePixels` readback.
+fn sow_plots_cpu() -> Vec<[u8; 4]> {
+    const SIDE: usize = 512;
+    const PLOTS_M: f32 = 48.0;
+    const CAM_SIDE: (f32, f32) = (0.310, 0.951);
+    let rows: Vec<Vec<[u8; 4]>> = crate::jobs::all(SIDE, |y| {
+        let ay = (y as f32 + 0.5) / SIDE as f32;
+        let mut row = Vec::with_capacity(SIDE);
+        for x in 0..SIDE {
+            let ax = (x as f32 + 0.5) / SIDE as f32;
+            let clump = plots_clump_at(ax, ay);
+            let mut dark = clump;
+            for k in 1..=11 {
+                let away = k as f32 * 0.12;
+                let sample = plots_clump_at(ax - CAM_SIDE.0 * (away / PLOTS_M), ay - CAM_SIDE.1 * (away / PLOTS_M))
+                    * (1.0 - away / 1.44);
+                if sample > dark {
+                    dark = sample;
+                }
+            }
+            let (px, py) = plots_wander(ax, ay);
+            let light = smooth(
+                0.10,
+                0.84,
+                plots_ripple(px, py, 5, 8, 7) * 0.42 + plots_ripple(px, py, 13, 21, 8) * 0.58,
+            );
+            let tone = light * (1.0 - 0.74 * dark) + (plots_ripple(ax, ay, 61, 97, 9) - 0.5) * 0.20;
+            let tall = 0.66 * clump + 0.34 * plots_ripple(ax, ay, 47, 47, 10);
+            let ragged = plots_ripple(ax, ay, 101, 101, 11) * 0.6 + plots_ripple(ax, ay, 128, 128, 12) * 0.4;
+            let bloom = smooth(0.52, 0.80, plots_ripple(px, py, 11, 11, 13))
+                * smooth(0.35, 0.75, plots_ripple(ax, ay, 43, 43, 14));
+            let pack = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            row.push([pack(tone), pack(tall), pack(ragged), pack(bloom)]);
+        }
+        row
+    });
+    let mut out = Vec::with_capacity(SIDE * SIDE);
+    for row in rows {
+        out.extend(row);
+    }
+    out
+}
+
+fn upload_plots_texture(texels: &[[u8; 4]]) -> u32 {
+    const SIDE: i32 = 512;
+    let format = rl::PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
+    unsafe {
+        let id = rl::rlLoadTexture(texels.as_ptr().cast(), SIDE, SIDE, format, 1);
+        let mut tex = rl::Texture2D { id, width: SIDE, height: SIDE, mipmaps: 1, format };
+        rl::GenTextureMipmaps(&mut tex);
+        smoothly(tex.id, rl::RL_TEXTURE_FILTER_MIP_LINEAR, rl::RL_TEXTURE_WRAP_REPEAT);
+        tex.id
+    }
+}
+
+/// Pure-CPU meadow prebuild (grown turf geometry + 512×512 plots noise), safe on background cores.
+pub struct PreloadedMeadow {
+    turf_full: Turf,
+    turf_lite: Option<Turf>,
+    plots_texels: Vec<[u8; 4]>,
+}
+
+impl PreloadedMeadow {
+    pub fn compute() -> Self {
+        let turf_full = Turf::grow(&FULL);
+        let turf_lite = quality::lite().then(|| Turf::grow(&LITE));
+        let plots_texels = sow_plots_cpu();
+        Self { turf_full, turf_lite, plots_texels }
+    }
+}
+
+/// Incremental main-thread builder for `Meadow`: splits carpet baking into 4 scissor strips and
+/// compiles at most 1 shader per frame so the loading animation never stalls.
+pub struct MeadowBuilder {
+    pre: Option<PreloadedMeadow>,
+    stage: u8,
+    sheet: Option<Sheet>,
+    plots: u32,
+    tread: Option<Texels>,
+    loom: Option<Material>,
+    carpet_cells: Vec<[f32; 4]>,
+    carpet_rt: Option<rl::RenderTexture2D>,
+    carpet: u32,
+    calm: Option<Material>,
+    plots_cpu: Option<Arc<sward::Plots>>,
+    turf_lite: Option<Arc<Turf>>,
+}
+
+impl MeadowBuilder {
+    const CARPET_SIDE: i32 = 1024;
+    const CARPET_STRIPS: u8 = 4;
+
+    pub fn new(pre: PreloadedMeadow) -> Self {
+        Self {
+            pre: Some(pre),
+            stage: 0,
+            sheet: None,
+            plots: 0,
+            tread: None,
+            loom: None,
+            carpet_cells: Vec::new(),
+            carpet_rt: None,
+            carpet: 0,
+            calm: None,
+            plots_cpu: None,
+            turf_lite: None,
+        }
+    }
+
+    /// Executes one small GPU micro-step (at most 1 shader compile or 1 strip pass).
+    pub fn step(mut self) -> Result<Meadow, Self> {
+        match self.stage {
+            0 => {
+                let pre = self.pre.take().expect("preloaded meadow");
+                self.sheet = Some(Sheet::upload(&pre.turf_full));
+                self.plots = upload_plots_texture(&pre.plots_texels);
+                self.plots_cpu = Some(Arc::new(sward::Plots::from_texels(512, pre.plots_texels)));
+                self.turf_lite = pre.turf_lite.map(Arc::new);
+                self.tread = Some(Texels::new(&[[0; 4]; tread::SIDE * tread::SIDE], rl::RL_TEXTURE_WRAP_REPEAT));
+                begin();
+                self.stage = 1;
+                Err(self)
+            }
+            1 => {
+                self.loom = Some(Material::new(&format!("{GLSL}{CARPET_VS}"), CARPET_FS));
+                let across = (CARPET / CELL) as i32;
+                self.carpet_cells = (-1..=across)
+                    .flat_map(|cz| (-1..=across).map(move |cx| (cx, cz)))
+                    .map(|(cx, cz)| {
+                        let [u, v] = shift(cx.rem_euclid(across) + 40, cz.rem_euclid(across) + 40);
+                        [cx as f32 * CELL, cz as f32 * CELL, u, v]
+                    })
+                    .collect();
+                let target = unsafe { rl::LoadRenderTexture(Self::CARPET_SIDE, Self::CARPET_SIDE) };
+                self.carpet_rt = Some(target);
+                begin();
+                self.stage = 2;
+                Err(self)
+            }
+            s if s < 2 + Self::CARPET_STRIPS => {
+                let strip = (s - 2) as i32;
+                let h = Self::CARPET_SIDE / Self::CARPET_STRIPS as i32;
+                let rt = self.carpet_rt.expect("carpet target");
+                let loom = self.loom.as_ref().expect("carpet loom");
+                let sheet = self.sheet.as_ref().expect("carpet sheet");
+                unsafe {
+                    rl::BeginTextureMode(rt);
+                    // Scissor BEFORE clearing so each strip clears its own color AND depth band
+                    // cleanly on tile-based mobile GPUs (Mali-G31) without relying on cross-frame depth retention.
+                    rl::rlEnableScissorTest();
+                    rl::rlScissor(0, h * strip, Self::CARPET_SIDE, h);
+                    rl::ClearBackground(rl::Color::new(0, 110, 0, 255));
+                    rl::rlEnableDepthTest();
+                    rl::rlDisableBackfaceCulling();
+                    rl::rlDisableColorBlend();
+                    loom.set_row(c"uCell", &self.carpet_cells);
+                    sheet.draw(0, self.carpet_cells.len());
+                    rl::rlDisableScissorTest();
+                    rl::rlEnableColorBlend();
+                    rl::rlDisableDepthTest();
+                    rl::EndTextureMode();
+                }
+                begin();
+                self.stage = s + 1;
+                Err(self)
+            }
+            s if s == 2 + Self::CARPET_STRIPS => {
+                let mut rt = self.carpet_rt.take().expect("carpet target");
+                self.loom = None;
+                self.carpet_cells.clear();
+                unsafe {
+                    rl::GenTextureMipmaps(&mut rt.texture);
+                    smoothly(rt.texture.id, rl::RL_TEXTURE_FILTER_MIP_LINEAR, rl::RL_TEXTURE_WRAP_REPEAT);
+                    rl::rlUnloadFramebuffer(rt.id);
+                }
+                self.carpet = rt.texture.id;
+                begin();
+                self.stage = s + 1;
+                Err(self)
+            }
+            s if s == 3 + Self::CARPET_STRIPS => {
+                if quality::lite() {
+                    let vertex = sward::Sward::shader_vertex();
+                    self.calm = Some(Material::with("", &vertex, include_str!("meadow.frag")));
+                    begin();
+                    self.stage = s + 1;
+                    Err(self)
+                } else {
+                    let vertex = format!("{}{GLSL}{}", include_str!("veil.glsl"), include_str!("meadow.vert"));
+                    let paint = Material::new(&vertex, include_str!("meadow.frag"));
+                    begin();
+                    Ok(Meadow {
+                        grass: Grass::Full { sheet: self.sheet.take().unwrap(), paint },
+                        plots: self.plots,
+                        carpet: self.carpet,
+                        tread: self.tread.take().unwrap(),
+                    })
+                }
+            }
+            _ => {
+                let vertex = sward::Sward::shader_vertex();
+                let stirred = Material::with("#define STIRRED\n", &vertex, include_str!("meadow.frag"));
+                let calm = self.calm.take().unwrap();
+                let turf = self.turf_lite.take().unwrap_or_else(|| Arc::new(Turf::grow(&LITE)));
+                let plots_cpu = self.plots_cpu.take().unwrap();
+                begin();
+                Ok(Meadow {
+                    grass: Grass::Lite(sward::Sward::from_parts(turf, plots_cpu, calm, stirred)),
+                    plots: self.plots,
+                    carpet: self.carpet,
+                    tread: self.tread.take().unwrap(),
+                })
+            }
+        }
+    }
+}
+
 impl Meadow {
-    pub fn new() -> Self {
-        let sheet = Sheet::upload(&Turf::grow(&FULL));
-        let plots = sow_plots();
-        let carpet = weave_carpet(&sheet);
-        let grass = if quality::lite() {
-            Grass::Lite(sward::Sward::new(plots))
-        } else {
-            let vertex = format!("{}{GLSL}{}", include_str!("veil.glsl"), include_str!("meadow.vert"));
-            Grass::Full { sheet, paint: Material::new(&vertex, include_str!("meadow.frag")) }
-        };
-        let tread = Texels::new(&[[0; 4]; tread::SIDE * tread::SIDE], rl::RL_TEXTURE_WRAP_REPEAT);
-        Self { grass, plots, carpet, tread }
+    pub fn preload_cpu() -> PreloadedMeadow {
+        PreloadedMeadow::compute()
+    }
+
+    pub fn begin_build(pre: PreloadedMeadow) -> MeadowBuilder {
+        MeadowBuilder::new(pre)
     }
 
     /// Takes over how the grass bends in this frame.
@@ -922,5 +1089,29 @@ impl Drop for Meadow {
                 rl::rlUnloadTexture(texture);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_sow_plots_produces_rich_varied_meadow_patches() {
+        let texels = sow_plots_cpu();
+        assert_eq!(texels.len(), 512 * 512);
+        let mut mins = [255u8; 4];
+        let mut maxs = [0u8; 4];
+        for px in &texels {
+            for c in 0..4 {
+                mins[c] = mins[c].min(px[c]);
+                maxs[c] = maxs[c].max(px[c]);
+            }
+        }
+        // Tone, tallness, raggedness, and bloom should span wide dynamic ranges.
+        assert!(maxs[0] - mins[0] > 150, "tone range too narrow: {:?}", (mins[0], maxs[0]));
+        assert!(maxs[1] - mins[1] > 150, "tall range too narrow: {:?}", (mins[1], maxs[1]));
+        assert!(maxs[2] - mins[2] > 100, "ragged range too narrow: {:?}", (mins[2], maxs[2]));
+        assert!(maxs[3] > 150 && mins[3] == 0, "bloom should have clear patches: {:?}", (mins[3], maxs[3]));
     }
 }

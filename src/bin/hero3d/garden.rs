@@ -10,7 +10,7 @@ use super::{
     gouache::{sun_dir, Veil},
     gpu::{flush, only_upper_sides, Frustum, Material, Mesh, Packed, Sheet, Texels, Triangles},
     jobs::{self, Job},
-    meadow::{Meadow, Plot, PlotMap, Stir, SAMPLES},
+    meadow::{Meadow, MeadowBuilder, Plot, PlotMap, PreloadedMeadow, Stir, SAMPLES},
     physics::{Environment, DX, N, SNAP},
     quality,
     scene::{scene, smooth, terrain, Rng, LANTERN_COUNT},
@@ -86,6 +86,8 @@ struct TerrainTextures {
     snow_ice: rl::Texture2D,
     wood: rl::Texture2D,
     stone: rl::Texture2D,
+    /// Pre-computed CPU RGB means for meadow/cliff/snow_ice so `lite::known` needs zero `glReadPixels`.
+    means: [Option<[f32; 3]>; 3],
 }
 
 impl TerrainTextures {
@@ -97,20 +99,21 @@ impl TerrainTextures {
         "textures/tex_stone_moss_gouache.png",
     ];
 
-    fn decode() -> Pictures {
-        Pictures::read(&Self::NAMES)
+    fn decode() -> (Pictures, [Option<[f32; 3]>; 3]) {
+        let pics = Pictures::read(&Self::NAMES);
+        let means = [
+            pics.mean_rgb(Self::NAMES[0]),
+            pics.mean_rgb(Self::NAMES[1]),
+            pics.mean_rgb(Self::NAMES[2]),
+        ];
+        (pics, means)
     }
 
-    fn from_pictures(mut art: Pictures) -> Self {
-        let [meadow, cliff, snow_ice, wood, stone] = Self::NAMES.map(|name| match art.texture(name, true, true) {
+    fn upload_one(art: &mut Pictures, idx: usize) -> rl::Texture2D {
+        match art.texture(Self::NAMES[idx], true, true) {
             missing if missing.id == 0 => rl::Texture2D { id: unsafe { rl::rlGetTextureIdDefault() }, ..missing },
             texture => texture,
-        });
-        Self { meadow, cliff, snow_ice, wood, stone }
-    }
-
-    fn load() -> Self {
-        Self::from_pictures(Self::decode())
+        }
     }
 }
 
@@ -364,10 +367,6 @@ fn build_far_horizon_cpu() -> Vec<Triangles> {
     tiles
 }
 
-fn build_far_horizon() -> Vec<Mesh> {
-    build_far_horizon_cpu().into_iter().map(Triangles::upload).collect()
-}
-
 /// Emit sculpted 3D solid geometry for a `SolidPlatform` (pillars, bridges, ice ramps, floating docks).
 fn emit_platform_mesh(mesh: &mut Triangles, p: &super::world_spec::SolidPlatform) {
     let (sy, cy) = p.yaw.sin_cos();
@@ -562,62 +561,185 @@ fn distance_to_chunk(at: V, kx: i32, kz: i32) -> f32 {
 
 /// Pure-CPU preloaded garden data (safe to build on a background thread while loading animates at 60 FPS).
 pub struct PreloadedGarden {
-    far_tiles: Vec<Triangles>,
-    props_tri: Triangles,
+    far_tiles: std::collections::VecDeque<Packed>,
+    prop_tiles: std::collections::VecDeque<Packed>,
     textures: Pictures,
+    terrain_means: [Option<[f32; 3]>; 3],
+    meadow: PreloadedMeadow,
     use_tripo_props: bool,
 }
 
-impl Garden {
-    /// Performs all CPU-heavy terrain/prop triangle building and texture decoding off the main thread.
-    pub fn preload_cpu(use_tripo_props: bool) -> PreloadedGarden {
-        let far_tiles = build_far_horizon_cpu();
-        let mut props_tri = Triangles::default();
-        shrine::build_props(&mut props_tri, use_tripo_props);
-        let textures = TerrainTextures::decode();
-        PreloadedGarden { far_tiles, props_tri, textures, use_tripo_props }
-    }
+/// Incremental main-thread builder for `Garden`: uploads meshes & terrain textures within a per-frame
+/// budget and compiles at most 1 shader per frame so the loading Hero never stutters.
+pub struct GardenBuilder {
+    far_pending: std::collections::VecDeque<Packed>,
+    prop_pending: std::collections::VecDeque<Packed>,
+    far_horizon: Vec<Mesh>,
+    props: Vec<Mesh>,
+    tex_art: Option<Pictures>,
+    tex_means: [Option<[f32; 3]>; 3],
+    tex_slots: [Option<rl::Texture2D>; 5],
+    tex_next: usize,
+    textures: Option<TerrainTextures>,
+    meadow_builder: Option<MeadowBuilder>,
+    meadow: Option<Meadow>,
+    lite_builder: Option<lite::LiteBuilder>,
+    full_depth: Option<Material>,
+    use_tripo_props: bool,
+}
 
-    pub fn from_preloaded(pre: PreloadedGarden) -> Self {
-        let far_horizon = pre.far_tiles.into_iter().map(Triangles::upload).collect();
-        let (meadow, textures) = (Meadow::new(), TerrainTextures::from_pictures(pre.textures));
-        Self::finish(far_horizon, pre.props_tri, meadow, textures, pre.use_tripo_props)
-    }
-
-    pub fn new(use_tripo_props: bool) -> Self {
-        let far_horizon = build_far_horizon();
-        let mut props_tri = Triangles::default();
-        shrine::build_props(&mut props_tri, use_tripo_props);
-        let (meadow, textures) = (Meadow::new(), TerrainTextures::load());
-        Self::finish(far_horizon, props_tri, meadow, textures, use_tripo_props)
-    }
-
-    fn finish(far_horizon: Vec<Mesh>, props_tri: Triangles, meadow: Meadow, textures: TerrainTextures, use_tripo_props: bool) -> Self {
-        let look = if quality::lite() {
-            Look::Lite(lite::Lite::new(&meadow, &textures))
-        } else {
-            Look::Full {
-                depth: Material::new(include_str!("ground_depth.vert"), concat!(include_str!("veil.glsl"), "\n", include_str!("ground_depth.frag"))),
-                light: Material::new(
-                    concat!(include_str!("meadow.glsl"), include_str!("grove.vert")),
-                    concat!(include_str!("veil.glsl"), include_str!("meadow.glsl"), include_str!("grove.frag")),
-                ),
-            }
-        };
+impl GardenBuilder {
+    pub fn new(pre: PreloadedGarden) -> Self {
         Self {
-            far_horizon,
-            props: props_tri.upload_tiles(CHUNK_SIZE),
+            far_pending: pre.far_tiles,
+            prop_pending: pre.prop_tiles,
+            far_horizon: Vec::new(),
+            props: Vec::new(),
+            tex_art: Some(pre.textures),
+            tex_means: pre.terrain_means,
+            tex_slots: [None; 5],
+            tex_next: 0,
+            textures: None,
+            meadow_builder: Some(Meadow::begin_build(pre.meadow)),
+            meadow: None,
+            lite_builder: None,
+            full_depth: None,
+            use_tripo_props: pre.use_tripo_props,
+        }
+    }
+
+    /// Runs one budgeted micro-step (at most `budget_ms` of lightweight uploads OR 1 shader/strip pass).
+    pub fn step(mut self, budget_ms: f32) -> Result<Garden, Self> {
+        let start = std::time::Instant::now();
+        let over = || start.elapsed().as_secs_f32() * 1000.0 >= budget_ms;
+
+        // 1. Bind pre-packed far-horizon VAOs within time budget.
+        if !self.far_pending.is_empty() {
+            while let Some(packed) = self.far_pending.pop_front() {
+                self.far_horizon.push(packed.upload());
+                if over() {
+                    crate::gpu::begin();
+                    return Err(self);
+                }
+            }
+            crate::gpu::begin();
+            return Err(self);
+        }
+
+        // 2. Bind pre-packed landmark prop VAOs within time budget.
+        if !self.prop_pending.is_empty() {
+            while let Some(packed) = self.prop_pending.pop_front() {
+                self.props.push(packed.upload());
+                if over() {
+                    crate::gpu::begin();
+                    return Err(self);
+                }
+            }
+            crate::gpu::begin();
+            return Err(self);
+        }
+
+        // 3. Upload 1 high-res mipmapped terrain texture per step (5 steps total).
+        if self.textures.is_none() {
+            if let Some(art) = self.tex_art.as_mut() {
+                if self.tex_next < 5 {
+                    self.tex_slots[self.tex_next] = Some(TerrainTextures::upload_one(art, self.tex_next));
+                    self.tex_next += 1;
+                    crate::gpu::begin();
+                    if self.tex_next < 5 {
+                        return Err(self);
+                    }
+                }
+            }
+            self.tex_art = None;
+            let [meadow, cliff, snow_ice, wood, stone] = self.tex_slots.map(|t| t.unwrap());
+            self.textures = Some(TerrainTextures { meadow, cliff, snow_ice, wood, stone, means: self.tex_means });
+            return Err(self);
+        }
+
+        // 4. Advance MeadowBuilder (1 strip bake or 1 shader compile per frame).
+        if let Some(mb) = self.meadow_builder.take() {
+            match mb.step() {
+                Ok(m) => self.meadow = Some(m),
+                Err(next) => self.meadow_builder = Some(next),
+            }
+            return Err(self);
+        }
+
+        // 5. Advance Look shader pipeline (1 shader per frame).
+        let meadow = self.meadow.as_ref().unwrap();
+        let textures = self.textures.as_ref().unwrap();
+        let look = if quality::lite() {
+            let lb = self.lite_builder.take().unwrap_or_else(|| lite::Lite::begin_build(textures));
+            match lb.step(meadow, textures) {
+                Ok(lite) => Look::Lite(lite),
+                Err(next) => {
+                    self.lite_builder = Some(next);
+                    return Err(self);
+                }
+            }
+        } else if self.full_depth.is_none() {
+            self.full_depth = Some(Material::new(
+                include_str!("ground_depth.vert"),
+                concat!(include_str!("veil.glsl"), "\n", include_str!("ground_depth.frag")),
+            ));
+            crate::gpu::begin();
+            return Err(self);
+        } else {
+            let light = Material::new(
+                concat!(include_str!("meadow.glsl"), include_str!("grove.vert")),
+                concat!(include_str!("veil.glsl"), include_str!("meadow.glsl"), include_str!("grove.frag")),
+            );
+            crate::gpu::begin();
+            Look::Full { depth: self.full_depth.take().unwrap(), light }
+        };
+
+        Ok(Garden {
+            far_horizon: self.far_horizon,
+            props: self.props,
             chunks: HashMap::with_capacity(MAX_CACHED_CHUNKS),
             drafts: HashMap::new(),
             is_ready: false,
             frame_tick: 1,
-            models: use_tripo_props,
+            models: self.use_tripo_props,
             brook: Brook::new(),
             look,
             fields: Texels::new(&vec![[0; 4]; N * N], rl::RL_TEXTURE_WRAP_CLAMP),
-            meadow,
-            textures,
+            meadow: self.meadow.take().unwrap(),
+            textures: self.textures.take().unwrap(),
+        })
+    }
+}
+
+impl Garden {
+    /// Performs all CPU-heavy terrain/prop packing, turf growing, plots noise & texture decoding off the main thread.
+    pub fn preload_cpu(use_tripo_props: bool) -> PreloadedGarden {
+        let far_tiles: std::collections::VecDeque<Packed> =
+            build_far_horizon_cpu().into_iter().map(Triangles::pack).collect();
+        let mut props_tri = Triangles::default();
+        shrine::build_props(&mut props_tri, use_tripo_props);
+        let prop_tiles: std::collections::VecDeque<Packed> = props_tri.pack_tiles(CHUNK_SIZE).into();
+        let (textures, terrain_means) = TerrainTextures::decode();
+        let meadow = Meadow::preload_cpu();
+        PreloadedGarden { far_tiles, prop_tiles, textures, terrain_means, meadow, use_tripo_props }
+    }
+
+    pub fn begin_build(pre: PreloadedGarden) -> GardenBuilder {
+        GardenBuilder::new(pre)
+    }
+
+    pub fn from_preloaded(pre: PreloadedGarden) -> Self {
+        let mut builder = Self::begin_build(pre);
+        loop {
+            match builder.step(10_000.0) {
+                Ok(g) => return g,
+                Err(next) => builder = next,
+            }
         }
+    }
+
+    pub fn new(use_tripo_props: bool) -> Self {
+        Self::from_preloaded(Self::preload_cpu(use_tripo_props))
     }
 
     /// Stream ONLY path-intersecting `32m × 32m` chunks around camera focus, worked out on other cores, skipping
@@ -999,10 +1121,10 @@ mod tests {
             (-72.0, 45.0, "West Reed Island"),
             (-134.0, -16.0, "West Root Bridge"),
             (-214.0, -42.0, "West Creek Source"),
-            (ws.mountain_layers[5].end[0], ws.mountain_layers[5].end[2], "East Foothill L06"),
-            (ws.mountain_layers[14].end[0], ws.mountain_layers[14].end[2], "East Mist L15"),
-            (ws.mountain_layers[20].end[0], ws.mountain_layers[20].end[2], "East Alpine Gold L21"),
-            (ws.mountain_layers[35].end[0], ws.mountain_layers[35].end[2], "East Snow Summit L36"),
+            (ws.mountain_layers[4].end[0], ws.mountain_layers[4].end[2], "East Foothill L05"),
+            (ws.mountain_layers[9].end[0], ws.mountain_layers[9].end[2], "East Mist L10"),
+            (ws.mountain_layers[12].end[0], ws.mountain_layers[12].end[2], "East Alpine Gold L13"),
+            (ws.mountain_layers[21].end[0], ws.mountain_layers[21].end[2], "East Snow Summit L22"),
             (0.0, -56.0, "North Upper Spring"),
         ];
         for &(px, pz, label) in &sample_points {
@@ -1028,8 +1150,8 @@ mod tests {
             (-48.0, -52.0, "NW silvergrass meadow"),
             (-70.0, 44.0, "West Reed Island meadow"),
             (ws.mountain_layers[4].end[0], ws.mountain_layers[4].end[2], "East Foothill L05"),
-            (ws.mountain_layers[13].end[0], ws.mountain_layers[13].end[2], "East Mist L14"),
-            (ws.mountain_layers[20].end[0], ws.mountain_layers[20].end[2], "East Band 3 Alpine Gold L21"),
+            (ws.mountain_layers[9].end[0], ws.mountain_layers[9].end[2], "East Mist L10"),
+            (ws.mountain_layers[11].end[0], ws.mountain_layers[11].end[2], "East Band 3 Alpine Gold L12"),
         ] {
             // Within a 1.5m radius around every walkable grassland point, at least one stratified cell must emit grass!
             let mut grass_hits = 0usize;

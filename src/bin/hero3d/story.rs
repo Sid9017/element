@@ -67,7 +67,7 @@ pub struct FlyingDroplet {
 
 /// Version of the Chapter 1 lane layout and of what stands beside the lanes. Positions saved under another version are
 /// not used.
-pub const LAYOUT: &str = "3";
+pub const LAYOUT: &str = "4";
 
 #[derive(Clone, Debug)]
 pub struct HudDropletState {
@@ -847,6 +847,12 @@ impl Story {
                 });
             }
         }
+        if !ev.bonus_motes.is_empty() {
+            for &(n, pos) in &ev.bonus_motes {
+                self.motes.award_bonus(n, pos);
+            }
+            self.pending_lantern_save = true;
+        }
         if self.motes.step(dt, hero, hero.time, play) {
             self.pending_lantern_save = true;
             if let Some(pos) = self.motes.upgrade_burst_pos {
@@ -966,6 +972,7 @@ impl Story {
         }
         for (used, near, (x, z), up, act) in [
             (enc.west_wedge_flipped, enc.near_west_wedge, ws.west_wedge_pos, 1.5, Act::TipLever),
+            (enc.east_wedge_flipped, enc.near_east_wedge, ws.east_wedge_pos, 1.5, Act::TipLever),
             (enc.west_wheel_debris_cleared, enc.near_west_debris, ws.west_wheel_debris_pos, 1.35, Act::ClearTwigs),
             (enc.west_sluice_opened, enc.near_west_sluice, ws.west_sluice_pos, 1.45, Act::LiftSluice),
             (enc.nw_sluice_opened, enc.near_nw_sluice, ws.nw_sluice_pos, 1.45, Act::LiftSluice),

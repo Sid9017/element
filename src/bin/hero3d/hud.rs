@@ -167,6 +167,128 @@ pub struct HudAssets {
     pub flying_orb: Texture2D,
 }
 
+/// Incremental main-thread builder for `HudAssets`: uploads UI textures within a frame budget
+/// and compiles at most 1 HUD shader per frame so the loading Hero never stutters.
+pub struct HudBuilder {
+    art: Pictures,
+    digits: [Option<Texture2D>; 10],
+    pics: [Option<Texture2D>; 16],
+    next_tex: usize,
+    mat_map_fog: Option<Material>,
+    mat_clouds: Option<Material>,
+}
+
+impl HudBuilder {
+    const PIC_FLAGS: [(bool, bool); 16] = [
+        (false, false), // map_scroll
+        (true, false),  // fog_clouds
+        (false, false), // droplet
+        (false, false), // droplet_gold
+        (false, false), // droplet_empty
+        (false, false), // bud_bubble
+        (false, false), // lantern_lit
+        (false, false), // lantern_unlit
+        (false, false), // lantern_hub
+        (false, false), // cursor_ring
+        (false, true),  // keys
+        (false, false), // pause_seal
+        (false, true),  // pause_menu
+        (false, true),  // settings_ui
+        (false, false), // digit_slash
+        (false, false), // flying_orb
+    ];
+
+    pub fn new(art: Pictures) -> Self {
+        Self {
+            art,
+            digits: [None; 10],
+            pics: [None; 16],
+            next_tex: 0,
+            mat_map_fog: None,
+            mat_clouds: None,
+        }
+    }
+
+    pub fn step(mut self, budget_ms: f32) -> Result<HudAssets, Self> {
+        let start = std::time::Instant::now();
+        let over = || start.elapsed().as_secs_f32() * 1000.0 >= budget_ms;
+        if self.next_tex < 26 {
+            let mut uploaded = 0usize;
+            while self.next_tex < 26 {
+                let idx = self.next_tex;
+                if idx < 10 {
+                    self.digits[idx] = Some(self.art.texture(HudAssets::DIGITS[idx], false, false));
+                } else {
+                    let p = idx - 10;
+                    let (rep, mips) = Self::PIC_FLAGS[p];
+                    self.pics[p] = Some(self.art.texture(HudAssets::PICTURES[p], rep, mips));
+                }
+                self.next_tex += 1;
+                uploaded += 1;
+                crate::gpu::begin();
+                let cap = if crate::quality::lite() { 2 } else { 6 };
+                if uploaded >= cap || over() {
+                    break;
+                }
+            }
+            return Err(self);
+        }
+        if self.mat_map_fog.is_none() {
+            self.mat_map_fog = Some(Material::new(MAP_FOG_VS, MAP_FOG_FS));
+            crate::gpu::begin();
+            return Err(self);
+        }
+        if self.mat_clouds.is_none() {
+            self.mat_clouds = Some(Material::new(CLOUDS_VS, CLOUDS_FS));
+            crate::gpu::begin();
+            return Err(self);
+        }
+        let digits = self.digits.map(|t| t.unwrap());
+        let [
+            map_scroll,
+            fog_clouds,
+            droplet,
+            droplet_gold,
+            droplet_empty,
+            bud_bubble,
+            lantern_lit,
+            lantern_unlit,
+            lantern_hub,
+            cursor_ring,
+            keys,
+            pause_seal,
+            pause_menu,
+            settings_ui,
+            digit_slash,
+            flying_orb,
+        ] = self.pics.map(|t| t.unwrap());
+        Ok(HudAssets {
+            map_scroll,
+            fog_clouds,
+            fog_mask: create_fog_mask_texture(),
+            mat_map_fog: self.mat_map_fog.take().unwrap(),
+            mat_clouds: self.mat_clouds.take().unwrap(),
+            map_quad: build_unit_quad(),
+            uploaded_fog_version: Cell::new(0),
+            droplet,
+            droplet_gold,
+            droplet_empty,
+            bud_bubble,
+            lantern_lit,
+            lantern_unlit,
+            lantern_hub,
+            cursor_ring,
+            keys,
+            pause_seal,
+            pause_menu,
+            settings_ui,
+            digits,
+            digit_slash,
+            flying_orb,
+        })
+    }
+}
+
 impl HudAssets {
     const DIGITS: [&'static str; 10] = [
         "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
@@ -196,31 +318,17 @@ impl HudAssets {
         Pictures::read(&[&Self::DIGITS[..], &Self::PICTURES].concat())
     }
 
-    pub fn from_pictures(mut art: Pictures) -> Self {
-        let digits = Self::DIGITS.map(|name| art.texture(name, false, false));
-        Self {
-            map_scroll: art.texture("ui/ch1_fast_travel_map.png", false, false),
-            fog_clouds: art.texture("ui/map_fog_clouds.png", true, false),
-            fog_mask: create_fog_mask_texture(),
-            mat_map_fog: Material::new(MAP_FOG_VS, MAP_FOG_FS),
-            mat_clouds: Material::new(CLOUDS_VS, CLOUDS_FS),
-            map_quad: build_unit_quad(),
-            uploaded_fog_version: Cell::new(0),
-            droplet: art.texture("ui/hud_droplet.png", false, false),
-            droplet_gold: art.texture("ui/hud_droplet_gold.png", false, false),
-            droplet_empty: art.texture("ui/hud_droplet_empty.png", false, false),
-            bud_bubble: art.texture("ui/bud_speech_bubble.png", false, false),
-            lantern_lit: art.texture("ui/map_lantern_lit.png", false, false),
-            lantern_unlit: art.texture("ui/map_lantern_unlit.png", false, false),
-            lantern_hub: art.texture("ui/map_lantern_hub.png", false, false),
-            cursor_ring: art.texture("ui/map_cursor_ring.png", false, false),
-            keys: art.texture("ui/hud_keys.png", false, true),
-            pause_seal: art.texture("ui/hud_pause_seal.png", false, false),
-            pause_menu: art.texture("ui/pause_menu.png", false, true),
-            settings_ui: art.texture("ui/settings_ui.png", false, true),
-            digits,
-            digit_slash: art.texture("ui/digit_slash.png", false, false),
-            flying_orb: art.texture("ui/hud_flying_orb.png", false, false),
+    pub fn begin_build(art: Pictures) -> HudBuilder {
+        HudBuilder::new(art)
+    }
+
+    pub fn from_pictures(art: Pictures) -> Self {
+        let mut builder = Self::begin_build(art);
+        loop {
+            match builder.step(10_000.0) {
+                Ok(h) => return h,
+                Err(next) => builder = next,
+            }
         }
     }
 
@@ -886,7 +994,7 @@ fn draw_bud_droplet_bubbles(
     vh: f32,
     to_hud: f32,
 ) {
-    for (i, bud) in story.encounters.burr_buds.iter().enumerate().take(2) {
+    for (i, bud) in story.encounters.burr_buds.iter().enumerate() {
         if story.encounters.bud_bloomed[i] {
             continue;
         }
