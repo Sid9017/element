@@ -40,6 +40,11 @@ impl Bot {
     fn stroller(x: f32, z: f32) -> Self {
         let mut bot = Self::with(x, z, |enc| {
             enc.beetles.clear();
+            enc.spores.clear();
+            for g in &mut enc.east_stone_gates {
+                g.smashed = true;
+                g.sink = 1.0;
+            }
             enc.west_boulder = ChuteBoulder::spent();
             enc.west_wedge_flipped = true;
             enc.west_bramble_broken = true;
@@ -1293,4 +1298,74 @@ fn east_l02_lever_boulder_and_spring_bud_work() {
         max_vy = max_vy.max(bot.hero.vy);
     }
     assert!(max_vy >= 11.0, "Bloomed Spring Lily must super-bounce Hero (got vy={max_vy:.2})");
+}
+
+#[test]
+fn east_stone_gates_block_until_kicked_beetle_shell_smashes_them() {
+    let ws = world_spec();
+    assert_eq!(ws.east_stone_gates.len(), 3);
+    let g0 = ws.east_stone_gates[0];
+    let mut bot = Bot::at(0.0, 5.2);
+    // Keep only beetle[0] (used below as our shell) so nearby patrol beetles don't grab Hero during the gate-block check.
+    bot.story.encounters.beetles.truncate(1);
+    bot.story.encounters.beetles[0].home_x = 0.0;
+    bot.story.encounters.beetles[0].home_z = 0.0;
+    bot.story.encounters.beetles[0].x = 0.0;
+    bot.story.encounters.beetles[0].z = 0.0;
+    // Start 2.0m downhill of Stone Gate #0 and try walking uphill through it: must be strictly blocked!
+    let sx = g0.x - g0.dir_x * 2.0;
+    let sz = g0.z - g0.dir_z * 2.0;
+    bot.hero.teleport_to_xyz(sx, terrain(sx, sz) + 0.1, sz);
+    bot.wait(0.1);
+    let goal = (g0.x + g0.dir_x * 3.0, g0.z + g0.dir_z * 3.0);
+    for _ in 0..90 {
+        bot.frame(Some(goal), false);
+    }
+    let along = (bot.hero.x - g0.x) * g0.dir_x + (bot.hero.z - g0.z) * g0.dir_z;
+    assert!(along < 0.0, "Closed Stone Gate must block Hero (along={along:.2})");
+
+    // Kick a sliding beetle shell into Stone Gate #0 -> shatters gate + awards bonus motes!
+    let motes_before = bot.story.motes.motes.len();
+    let b = &mut bot.story.encounters.beetles[0];
+    b.mode = BeetleMode::ShellSliding;
+    (b.x, b.z) = (g0.x - g0.dir_x * 1.4, g0.z - g0.dir_z * 1.4);
+    (b.vx, b.vz) = (g0.dir_x * 13.0, g0.dir_z * 13.0);
+    bot.wait(0.4);
+    assert!(bot.enc().east_stone_gates[0].smashed, "Sliding beetle shell must smash Stone Gate #0");
+    assert!(bot.story.motes.motes.len() > motes_before, "Smashing Stone Gate must spawn bonus motes");
+
+    // Now Hero walks straight through the open archway!
+    for _ in 0..90 {
+        bot.frame(Some(goal), false);
+    }
+    let along_after = (bot.hero.x - g0.x) * g0.dir_x + (bot.hero.z - g0.z) * g0.dir_z;
+    assert!(along_after > 1.0, "Hero must walk freely through smashed Stone Gate (along={along_after:.2})");
+}
+
+#[test]
+fn east_chasing_spore_lifts_and_tosses_hero_safely() {
+    use crate::encounters::SporeMode;
+    let ws = world_spec();
+    let sp0 = ws.spores[0];
+    let mut bot = Bot::at(0.0, 5.2);
+    bot.hero.teleport_to_xyz(sp0.home_x - 3.0, terrain(sp0.home_x - 3.0, sp0.home_z) + 0.1, sp0.home_z);
+    let (mut saw_chase, mut saw_lift, mut max_height) = (false, false, 0.0_f32);
+    for _ in 0..(60 * 6) {
+        bot.frame(None, false);
+        match bot.enc().spores[0].mode {
+            SporeMode::Chasing => saw_chase = true,
+            SporeMode::Lifting => {
+                saw_lift = true;
+                max_height = max_height.max(bot.hero.height);
+            }
+            SporeMode::Returning if saw_lift => break,
+            _ => {}
+        }
+    }
+    assert!(saw_chase, "Spore must actively chase nearby Hero");
+    assert!(saw_lift, "Chasing spore must catch and lift Hero");
+    assert!(max_height >= 2.0, "Lifting spore must hoist Hero visibly into the air (max_height={max_height:.2})");
+    assert!(bot.enc().spore_grabbing.is_none() && bot.enc().grab_grace > 0.0, "Spore must release Hero with grace period");
+    let clear = ws.playable_corridor_clearance(bot.hero.x, bot.hero.z, bot.hero.unlocked_platforms);
+    assert!(clear <= 0.25, "Spore must toss Hero back over safe walkable ground (clear={clear:.2})");
 }

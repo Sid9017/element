@@ -1145,13 +1145,18 @@ mod tests {
             story.encounters.sprites[i].rescued = true;
         }
         hero.teleport_to(crate::scene::SANCTUARY_POOL.0, crate::scene::SANCTUARY_POOL.1 + 5.5);
-        for _ in 0..90 {
+        let mut saw_awake_cutscene = false;
+        for _ in 0..60 * 8 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+            if matches!(story.cutscene.map(|c| c.kind), Some(CutsceneKind::WaterMotherAwakens)) {
+                saw_awake_cutscene = true;
+            }
+            if saw_awake_cutscene && !story.is_input_locked() {
+                break;
+            }
         }
-        assert!(story.encounters.water_mother_awakened);
-        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::WaterMotherAwakens));
+        assert!(story.encounters.water_mother_awakened && saw_awake_cutscene);
         assert!(!story.encounters.water_blessing_received && hero.unlocked_forms == 1);
-        story.cutscene = None;
         story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         assert!(story.encounters.near_mother_blessing);
         assert!(story.handle_ui_input(
@@ -1161,7 +1166,7 @@ mod tests {
             &mut |_| {},
         ));
         assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::WaterMotherTeaches));
-        for _ in 0..380 {
+        for _ in 0..60 * 11 {
             hero.step(1. / 60., Default::default(), |_| {});
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }

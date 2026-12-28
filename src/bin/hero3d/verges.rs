@@ -219,6 +219,7 @@ pub fn landmarks(ws: &WorldSpec) -> Vec<(f32, f32, f32)> {
     open.extend(ws.east_wind_shelters.iter().map(|w| (w.0, w.2, 1.8)));
     open.extend(ws.east_fragile_pillars.iter().map(|p| (p.0, p.2, 1.4)));
     open.extend(ws.east_smash_piles.iter().map(|p| (p.x, p.z, 1.8)));
+    open.extend(ws.east_stone_gates.iter().map(|g| (g.x, g.z, 4.7)));
     open.extend(ws.wind_toads.iter().map(|t| (t.x, t.z, 1.9)));
     open.extend(ws.pinecones.iter().map(|p| (p.start.0, p.start.2, 1.6)));
     open.extend(ws.pinecones.iter().map(|p| (p.end.0, p.end.2, 1.6)));

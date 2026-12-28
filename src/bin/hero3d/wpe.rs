@@ -3577,16 +3577,22 @@ mod tests {
             story.encounters.sprites[i].rescued = true;
         }
         hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.5);
-        for _ in 0..90 {
+        let mut saw_awake = false;
+        for _ in 0..60 * 8 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+            if story.encounters.water_mother_awakened && !saw_awake {
+                saw_awake = true;
+            }
+            if saw_awake && !story.is_input_locked() {
+                break;
+            }
         }
         assert!(story.encounters.water_mother_awakened, "Collecting >= 12 Water Sprites must awaken Water Spirit Mother");
         assert!(!story.encounters.water_blessing_received && hero.unlocked_forms == 1, "Water form waits for pool rim blessing ritual");
-        story.cutscene = None;
         story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         assert!(story.encounters.near_mother_blessing);
         story.begin_water_blessing_ritual(&mut |_| {});
-        for _ in 0..380 {
+        for _ in 0..60 * 11 {
             hero.step(1. / 60., Default::default(), |_| {});
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }

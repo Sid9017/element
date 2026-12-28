@@ -360,6 +360,57 @@ impl AutoPlayer {
                 self.frame(Some((m.x, m.z)), !airborne && self.dist2d((m.x, m.z)) < 1.6);
                 continue;
             }
+            // Smash any closed East Stone Gate directly ahead by stomping & kicking the nearby beetle shell into it!
+            if let Some(g) = self
+                .enc()
+                .east_stone_gates
+                .iter()
+                .copied()
+                .find(|g| !g.smashed && (self.sole() - g.y).abs() < 4.4 && self.dist2d((g.x, g.z)) < 14.5)
+            {
+                let gate_b = self
+                    .enc()
+                    .beetles
+                    .iter()
+                    .copied()
+                    .filter(|b| {
+                        b.arena_id == 3
+                            && b.mode != BeetleMode::Carrying
+                            && (terrain(b.x, b.z) - g.y).abs() < 4.5
+                            && (b.x - g.x).hypot(b.z - g.z) < 18.0
+                    })
+                    .min_by(|a, b| (a.x - g.x).hypot(a.z - g.z).total_cmp(&(b.x - g.x).hypot(b.z - g.z)));
+                if let Some(b) = gate_b {
+                    match b.mode {
+                        BeetleMode::ShellSliding => {
+                            self.frame(None, false);
+                            continue;
+                        }
+                        BeetleMode::ShellIdle => {
+                            let (dx, dz) = (g.x - b.x, g.z - b.z);
+                            let d = dx.hypot(dz).max(0.01);
+                            let (dx, dz) = (dx / d, dz / d);
+                            let (hx, hz) = (self.hero.x - b.x, self.hero.z - b.z);
+                            let (along, side) = (hx * dx + hz * dz, hx * -dz + hz * dx);
+                            let aim = if b.cooldown <= 0.0 && along < -0.45 && side.abs() < 0.34 {
+                                (b.x, b.z)
+                            } else if along < 0.35 {
+                                (b.x - dx * 1.45, b.z - dz * 1.45)
+                            } else {
+                                let s = if side >= 0.0 { 1.45 } else { -1.45 };
+                                (b.x - dz * s, b.z + dx * s)
+                            };
+                            self.frame(Some(aim), false);
+                            continue;
+                        }
+                        _ => {
+                            let bd = self.dist2d((b.x, b.z));
+                            self.frame(Some((b.x, b.z)), !airborne && bd < 3.0);
+                            continue;
+                        }
+                    }
+                }
+            }
             let d = self.dist2d(way[at]);
             if d < best - 0.02 {
                 (best, stuck) = (d, 0.0);
@@ -1110,13 +1161,6 @@ fn ch1_full_15_sprite_continuous_playthrough() {
         check_mother(&mut p, &format!("after L{}", layer.layer));
 
         match layer.layer {
-            5 => {
-                // Collect #10 at L05 lookout
-                let sp10 = (ws.sprites[9].x, ws.sprites[9].z);
-                let r10 = p.travel(sp10, 1.4).and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
-                log_split(&mut findings, "Sprite #10 (East L05 Platform)", lt0, &p, p.enc().sprites[9].rescued, &format!("{r10:?}"));
-                check_mother(&mut p, "Sprite #10");
-            }
             7 => {
                 // Attempt #12★ tucked under Layer 07 Saddle Bridge
                 let st0 = p.sim_secs;
@@ -1139,14 +1183,43 @@ fn ch1_full_15_sprite_continuous_playthrough() {
                 }
                 check_mother(&mut p, "Sprite #12★");
             }
+            8 => {
+                // Knock over Shortcut Log #0 and walk straight along its deck to collect Sprite #10!
+                let (lx, _, lz) = ws.east_shortcut_logs[0];
+                let _ = p.travel((lx, lz), 1.8);
+                p.press_a();
+                p.wait(1.1);
+                let sp10 = (ws.sprites[9].x, ws.sprites[9].z);
+                let bridge = crate::works::log_deck(0);
+                let (s, c) = bridge.yaw.sin_cos();
+                let entry = (bridge.x - c * (bridge.rx - 1.6), bridge.z - s * (bridge.rx - 1.6));
+                let r10 = p
+                    .walk_direct(entry, 1.0, 5.0)
+                    .and_then(|_| p.walk_direct(sp10, 1.2, 6.0))
+                    .and_then(|_| p.walk_direct((bridge.x - c * (bridge.rx + 0.6), bridge.z - s * (bridge.rx + 0.6)), 1.2, 6.0))
+                    .and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
+                log_split(&mut findings, "Sprite #10 (East L08 Log Tip)", lt0, &p, p.enc().sprites[9].rescued, &format!("{r10:?}"));
+                check_mother(&mut p, "Sprite #10");
+            }
             11 => {
-                // Mid-Mountain Camp: Lantern #1 + Sprite #11
+                // Mid-Mountain Camp: Lantern #1 + knock over Shortcut Log #1 to collect Sprite #11 at far tip!
                 let st0 = p.sim_secs;
                 let l1 = p.light_lantern(1);
                 log_split(&mut findings, "Lantern #1 (East Mid-Camp)", st0, &p, p.story.lanterns_lit[1], &format!("{l1:?}"));
+                let (lx, _, lz) = ws.east_shortcut_logs[1];
+                let _ = p.travel((lx, lz), 1.8);
+                p.press_a();
+                p.wait(1.1);
                 let sp11 = (ws.sprites[10].x, ws.sprites[10].z);
-                let r11 = p.travel(sp11, 1.4).and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
-                log_split(&mut findings, "Sprite #11 (East L11 Camp)", st0, &p, p.enc().sprites[10].rescued, &format!("{r11:?}"));
+                let bridge = crate::works::log_deck(1);
+                let (s, c) = bridge.yaw.sin_cos();
+                let entry = (bridge.x - c * (bridge.rx - 1.6), bridge.z - s * (bridge.rx - 1.6));
+                let r11 = p
+                    .walk_direct(entry, 1.0, 5.0)
+                    .and_then(|_| p.walk_direct(sp11, 1.2, 6.0))
+                    .and_then(|_| p.walk_direct((bridge.x - c * (bridge.rx + 0.6), bridge.z - s * (bridge.rx + 0.6)), 1.2, 6.0))
+                    .and_then(|_| p.travel((layer.end[0], layer.end[2]), 1.6));
+                log_split(&mut findings, "Sprite #11 (East L11 Log Tip)", st0, &p, p.enc().sprites[10].rescued, &format!("{r11:?}"));
                 p.wait(1.2); // allow MOTHER_STIRS if >= 12
                 check_mother(&mut p, "Sprite #11");
             }
@@ -1202,7 +1275,7 @@ fn ch1_full_15_sprite_continuous_playthrough() {
     let ritual_walk = p.travel((SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.8), 1.4);
     p.wait(0.2);
     p.press_a();
-    let ritual_free = p.wait_until_free(8.0);
+    let ritual_free = p.wait_until_free(12.0);
     log_split(
         &mut findings,
         "Water Spirit Mother Blessing Ritual",
@@ -1630,8 +1703,17 @@ fn ch1_audit_mother_awakening_mid_climb() {
     // Place Hero at East L18 Camp with 11 sprites already rescued (Hub=1, West=4, NW=4, East=2)
     // so touching Sprite #11 (East 3rd) triggers Water Spirit Mother awakening far from Hub!
     let sp11 = (ws.sprites[10].x, ws.sprites[10].z);
-    let mut p = AutoPlayer::audit_at(sp11.0 - 2.5, sp11.1);
-    p.hero.teleport_to_xyz(sp11.0 - 2.5, ws.sprites[10].y_hint + 0.2, sp11.1);
+            let mut p = AutoPlayer::audit_at(ws.east_shortcut_logs[1].0, ws.east_shortcut_logs[1].2);
+    // Unlock Shortcut Log #1 so Hero walks out along the fallen tree trunk to Sprite #11!
+    p.story.encounters.east_log_kicked[1] = true;
+    p.story.encounters.works = crate::works::Works::settled(&p.story.encounters);
+    p.story.encounters.refresh_unlocks();
+    p.hero.unlocked_platforms = p.story.encounters.unlocked_platforms;
+    let bridge = crate::works::log_deck(1);
+    let (s, c) = bridge.yaw.sin_cos();
+    let start_x = sp11.0 - c * 2.5;
+    let start_z = sp11.1 - s * 2.5;
+    p.hero.teleport_to_xyz(start_x, ws.sprites[10].y_hint + 0.1, start_z);
     p.wait(0.2);
     for idx in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11] {
         p.story.encounters.sprites[idx].rescued = true;

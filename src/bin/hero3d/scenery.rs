@@ -361,6 +361,7 @@ fn shelters() -> impl Iterator<Item = PropPlacement> {
                 || [(146.2, -8.75), (157.3, -7.6)].iter().any(|&(px, pz)| (px - at.0).hypot(pz - at.1) < 4.5)
                 || ws.wind_toads.iter().any(|t| (t.x - at.0).hypot(t.z - at.1) < 2.8)
                 || ws.east_smash_piles.iter().any(|p| (p.x - at.0).hypot(p.z - at.1) < 2.8)
+                || ws.east_stone_gates.iter().any(|g| (g.x - at.0).hypot(g.z - at.1) < 4.9)
                 || ws.verges.iter().any(|v| (v.x - at.0).hypot(v.z - at.1) < v.reach + 1.8);
             let stands = windward > 0.3 && inner > -1.125 && uneven < slope && !on_ice && !near;
             stands.then_some((1.2 * (1.0 - windward) + 1.1 * uneven + 0.35 * away - 0.6 * inner - 2.2 * size, at, turn, size))
@@ -748,6 +749,7 @@ pub fn solids(p: &PropPlacement) -> Option<Vec<SolidCollider>> {
 pub fn screens(kind: PropKind) -> Option<&'static [([f32; 3], [f32; 3])]> {
     use PropKind::*;
     Some(match kind {
+        Arch => &[([0.0, 1.40, 0.0], [1.90, 1.40, 0.72])],
         ShortcutLog => &[([0.0, 0.83, 0.0], [0.62, 0.62, 5.3])],
         RuinWall => &[([0.0, 0.52, 0.05], [2.0, 0.52, 0.30])],
         SnowWall => &[([0.0, 0.58, -0.70], [1.4, 0.58, 0.30]), ([1.5, 0.55, 0.0], [0.40, 0.55, 0.80])],

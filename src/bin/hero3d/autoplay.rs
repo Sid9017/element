@@ -4,7 +4,7 @@
 //! through every single puzzle, beetle encounter, 15/15 water sprites, 5/5 stone lanterns, map
 //! fast travel, Water Spirit Mother awakening, North Water Curtain, and Upper Spring Pool finale.
 use super::{
-    encounters::{BeetleMode, Encounters, PineconeMode, ToadPhase},
+    encounters::{BeetleMode, Encounters, FragilePhase, PineconeMode, ToadPhase},
     input::ActionInput,
     scene::{terrain, SANCTUARY_POOL, UPPER_POOL_X, UPPER_POOL_Z},
     sim::{Form, Hero},
@@ -82,6 +82,7 @@ enum Stage {
     EastSlalomStart,
     EastSlalomRun,
     EastSprite13,
+    EastLog2Motes,
     EastLightLantern2,
     EastSprite14,
     FastTravelHubFromSummit,
@@ -94,6 +95,8 @@ enum Stage {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EastTarget {
+    StoneGate(usize),
+    FragilePillar(usize),
     Pinecone(usize),
     WindToad(usize),
     BeetleStomp(usize),
@@ -130,6 +133,7 @@ pub struct Autoplay {
     beetle_kick_cd: [f32; 64],
     pinecone_ignore_cd: [f32; 16],
     toad_ignore_cd: [f32; 16],
+    pillar_ignore_cd: [f32; 16],
     log_wait_secs: f32,
 }
 
@@ -166,6 +170,7 @@ impl Autoplay {
             beetle_kick_cd: [0.0; 64],
             pinecone_ignore_cd: [0.0; 16],
             toad_ignore_cd: [0.0; 16],
+            pillar_ignore_cd: [0.0; 16],
             log_wait_secs: 0.0,
         }
     }
@@ -623,6 +628,9 @@ impl Autoplay {
         for cd in &mut self.toad_ignore_cd {
             *cd = (*cd - dt).max(0.0);
         }
+        for cd in &mut self.pillar_ignore_cd {
+            *cd = (*cd - dt).max(0.0);
+        }
     }
 
     fn set_combat_target(&mut self, target: EastTarget, dt: f32) -> f32 {
@@ -645,24 +653,96 @@ impl Autoplay {
         ahead: (f32, f32),
         dt: f32,
     ) -> Option<ActionInput> {
-        let ws = world_spec();
         let enc = &story.encounters;
         let sole = Self::sole(hero);
         let airborne = hero.height > 0.05;
 
-        // Stay focused on platforming while on fragile pillars or crossing spore abysses.
-        if ws
-            .east_fragile_pillars
+        // 0. Closed East Stone Gate directly ahead: flip & kick the patrolling beetle right into the stone door!
+        let best_gate = enc
+            .east_stone_gates
             .iter()
-            .any(|&(px, py, pz)| Self::dist2d(hero, (px, pz)) < 3.6 && (sole - py).abs() < 2.2)
-            || enc.spores.iter().any(|sp| {
-                let (sx, sy, sz) = sp.pos(enc.timer);
-                Self::dist2d(hero, (sx, sz)) < 4.5 && (sole - sy).abs() < 3.2
+            .enumerate()
+            .filter(|&(_, g)| !g.smashed && (sole - g.y).abs() < 4.4 && Self::dist2d(hero, (g.x, g.z)) < 14.5)
+            .min_by(|a, b| Self::dist2d(hero, (a.1.x, a.1.z)).total_cmp(&Self::dist2d(hero, (b.1.x, b.1.z))));
+        if let Some((gi, g)) = best_gate {
+            let gate_beetle = enc
+                .beetles
+                .iter()
+                .enumerate()
+                .filter(|&(_, b)| {
+                    b.arena_id == 3
+                        && b.mode != BeetleMode::Carrying
+                        && (terrain(b.x, b.z) - g.y).abs() < 4.5
+                        && (b.x - g.x).hypot(b.z - g.z) < 18.0
+                })
+                .min_by(|a, b| (a.1.x - g.x).hypot(a.1.z - g.z).total_cmp(&(b.1.x - g.x).hypot(b.1.z - g.z)));
+            if let Some((_, b)) = gate_beetle {
+                let secs = self.set_combat_target(EastTarget::StoneGate(gi), dt);
+                match b.mode {
+                    BeetleMode::ShellSliding => {
+                        return Some(ActionInput::default());
+                    }
+                    BeetleMode::ShellIdle => {
+                        let (dx, dz) = (g.x - b.x, g.z - b.z);
+                        let d = dx.hypot(dz).max(0.01);
+                        let (dx, dz) = (dx / d, dz / d);
+                        let (hx, hz) = (hero.x - b.x, hero.z - b.z);
+                        let (along, side) = (hx * dx + hz * dz, hx * -dz + hz * dx);
+                        let ready = b.cooldown <= 0.0
+                            && (secs > 3.5 || (along < -0.45 && side.abs() < 0.34));
+                        let aim = if ready {
+                            (b.x, b.z)
+                        } else if along < 0.35 {
+                            (b.x - dx * 1.45, b.z - dz * 1.45)
+                        } else {
+                            let s = if side >= 0.0 { 1.45 } else { -1.45 };
+                            (b.x - dz * s, b.z + dx * s)
+                        };
+                        return Some(Self::steer(hero, aim, false));
+                    }
+                    BeetleMode::Patrol | BeetleMode::Chase | BeetleMode::Returning => {
+                        let d = Self::dist2d(hero, (b.x, b.z));
+                        let jump_dist = if b.kind == BeetleKind::FrostCharger { 3.2 } else { 2.6 };
+                        let jump = !airborne && d < jump_dist;
+                        return Some(Self::steer(hero, (b.x, b.z), jump));
+                    }
+                    BeetleMode::Carrying => {}
+                }
+            }
+        }
+
+        // 0b. Crackable Mossy Stomp Pillars (#45): hop on top & bounce 3 times to crack open stamina motes!
+        let best_pillar = enc
+            .fragile_pillars
+            .iter()
+            .enumerate()
+            .filter(|&(i, fp)| {
+                fp.phase == FragilePhase::Intact
+                    && (i >= self.pillar_ignore_cd.len() || self.pillar_ignore_cd[i] <= 0.0)
+                    && (sole - fp.top_y).abs() < 2.2
+                    && Self::dist2d(hero, (fp.x, fp.z)) < 5.0
             })
-        {
-            self.combat_target = None;
-            self.combat_secs = 0.0;
-            return None;
+            .min_by(|a, b| Self::dist2d(hero, (a.1.x, a.1.z)).total_cmp(&Self::dist2d(hero, (b.1.x, b.1.z))));
+        if let Some((pi, fp)) = best_pillar {
+            let secs = self.set_combat_target(EastTarget::FragilePillar(pi), dt);
+            if secs > 8.5 {
+                if pi < self.pillar_ignore_cd.len() {
+                    self.pillar_ignore_cd[pi] = 10.0;
+                }
+                self.combat_target = None;
+            } else {
+                let d = Self::dist2d(hero, (fp.x, fp.z));
+                let on_top = d < 0.85 && (sole - fp.top()).abs() < 0.42;
+                let jump = if on_top {
+                    !airborne
+                } else {
+                    !airborne && d < 2.35 && sole < fp.top() - 0.12
+                };
+                if d < 0.20 && !airborne {
+                    return Some(ActionInput { jump_pressed: true, ..Default::default() });
+                }
+                return Some(Self::steer(hero, (fp.x, fp.z), jump));
+            }
         }
 
         // 1. Spiky Pinecone Rollers (#66): actively intercept & jump-stomp unrewarded rolling pinecones!
@@ -1534,7 +1614,6 @@ impl Autoplay {
                 let (done, input) = self.steer_climb_layer(hero, story, idx, dt);
                 if done {
                     let next = match idx {
-                        4 => Stage::EastSprite10,
                         6 => Stage::EastSprite12,
                         7 => Stage::EastKickShortcutLog(0),
                         10 => Stage::EastLightLantern1,
@@ -1611,19 +1690,19 @@ impl Autoplay {
                 self.steer_direct(hero, story, (bx, bz), dt)
             }
             Stage::EastKickShortcutLog(li) => {
-                let back_layer = match li {
-                    0 => 7,
-                    1 => 10,
-                    _ => 15,
+                let (uid, next_stage, back_layer) = match li {
+                    0 => (1u8, Stage::EastSprite10, 7usize),
+                    1 => (2u8, Stage::EastSprite11, 10usize),
+                    _ => (6u8, Stage::EastLog2Motes, 15usize),
                 };
                 if enc.east_log_kicked[li] {
                     self.log_wait_secs += dt;
-                    if self.log_wait_secs >= 0.55 {
-                        self.set_stage(Stage::EastBackToLayer(back_layer), hero, story);
+                    if (hero.unlocked_platforms & (1 << uid)) != 0 && self.log_wait_secs >= 0.25 {
+                        self.set_stage(next_stage, hero, story);
                     }
                     return ActionInput::default();
                 }
-                if self.stage_secs > 8.0 {
+                if self.stage_secs > 10.0 {
                     self.set_stage(Stage::EastBackToLayer(back_layer), hero, story);
                     return ActionInput::default();
                 }
@@ -1635,12 +1714,21 @@ impl Autoplay {
                 self.steer_route(hero, story, (lx, lz), 1.8, dt)
             }
             Stage::EastSprite10 => {
-                if enc.sprites[9].rescued {
-                    self.set_stage(Stage::EastBackToLayer(4), hero, story);
+                if enc.sprites[9].rescued || self.stage_secs > 14.0 {
+                    self.set_stage(Stage::EastBackToLayer(7), hero, story);
                     return ActionInput::default();
                 }
                 let sp = ws.sprites[9];
-                self.steer_route(hero, story, (sp.x, sp.z), 1.3, dt)
+                let bridge = works::log_deck(0);
+                let (s, c) = bridge.yaw.sin_cos();
+                let entry = (bridge.x - c * (bridge.rx - 1.6), bridge.z - s * (bridge.rx - 1.6));
+                let along = (hero.x - bridge.x) * c + (hero.z - bridge.z) * s;
+                let across = (hero.x - bridge.x) * -s + (hero.z - bridge.z) * c;
+                if along < -bridge.rx + 0.6 || across.abs() > 0.72 {
+                    self.steer_direct(hero, story, entry, dt)
+                } else {
+                    self.steer_direct(hero, story, (sp.x, sp.z), dt)
+                }
             }
             Stage::EastSprite12 => {
                 if enc.sprites[11].rescued {
@@ -1652,7 +1740,7 @@ impl Autoplay {
             }
             Stage::EastLightLantern1 => {
                 if story.lanterns_lit[1] {
-                    self.set_stage(Stage::EastSprite11, hero, story);
+                    self.set_stage(Stage::EastKickShortcutLog(1), hero, story);
                     return ActionInput::default();
                 }
                 let l = ws.lanterns[1];
@@ -1663,12 +1751,38 @@ impl Autoplay {
                 self.steer_route(hero, story, (l.x, l.z), 1.9, dt)
             }
             Stage::EastSprite11 => {
-                if enc.sprites[10].rescued {
-                    self.set_stage(Stage::EastKickShortcutLog(1), hero, story);
+                if enc.sprites[10].rescued || self.stage_secs > 14.0 {
+                    self.set_stage(Stage::EastBackToLayer(10), hero, story);
                     return ActionInput::default();
                 }
                 let sp = ws.sprites[10];
-                self.steer_route(hero, story, (sp.x, sp.z), 1.3, dt)
+                let bridge = works::log_deck(1);
+                let (s, c) = bridge.yaw.sin_cos();
+                let entry = (bridge.x - c * (bridge.rx - 1.6), bridge.z - s * (bridge.rx - 1.6));
+                let along = (hero.x - bridge.x) * c + (hero.z - bridge.z) * s;
+                let across = (hero.x - bridge.x) * -s + (hero.z - bridge.z) * c;
+                if along < -bridge.rx + 0.6 || across.abs() > 0.72 {
+                    self.steer_direct(hero, story, entry, dt)
+                } else {
+                    self.steer_direct(hero, story, (sp.x, sp.z), dt)
+                }
+            }
+            Stage::EastLog2Motes => {
+                let bridge = works::log_deck(2);
+                let (s, c) = bridge.yaw.sin_cos();
+                let entry = (bridge.x - c * (bridge.rx - 1.6), bridge.z - s * (bridge.rx - 1.6));
+                let tip = (bridge.x + c * (bridge.rx - 2.2), bridge.z + s * (bridge.rx - 2.2));
+                if Self::dist2d(hero, tip) < 1.1 || self.stage_secs > 8.0 {
+                    self.set_stage(Stage::EastBackToLayer(15), hero, story);
+                    return ActionInput::default();
+                }
+                let along = (hero.x - bridge.x) * c + (hero.z - bridge.z) * s;
+                let across = (hero.x - bridge.x) * -s + (hero.z - bridge.z) * c;
+                if along < -bridge.rx + 0.6 || across.abs() > 0.72 {
+                    self.steer_direct(hero, story, entry, dt)
+                } else {
+                    self.steer_direct(hero, story, tip, dt)
+                }
             }
             Stage::EastSlalomStart => {
                 if enc.east_slalom_completed {
@@ -1722,6 +1836,23 @@ impl Autoplay {
                 if Self::dist2d(hero, (end[0], end[2])) < 1.7 {
                     self.set_stage(Stage::EastClimbLayer(idx + 1), hero, story);
                     return ActionInput::default();
+                }
+                // If returning from the far tip of a fallen shortcut log, walk straight back along the trunk first!
+                let on_log = match idx {
+                    7 => Some(0usize),
+                    10 => Some(1usize),
+                    15 => Some(2usize),
+                    _ => None,
+                };
+                if let Some(li) = on_log {
+                    let bridge = works::log_deck(li);
+                    let (s, c) = bridge.yaw.sin_cos();
+                    let along = (hero.x - bridge.x) * c + (hero.z - bridge.z) * s;
+                    let across = (hero.x - bridge.x) * -s + (hero.z - bridge.z) * c;
+                    if along > -bridge.rx + 1.0 && across.abs() < 1.3 {
+                        let base = (bridge.x - c * (bridge.rx + 0.6), bridge.z - s * (bridge.rx + 0.6));
+                        return Self::steer(hero, base, false);
+                    }
                 }
                 self.steer_route(hero, story, (end[0], end[2]), 1.6, dt)
             }
@@ -1951,6 +2082,11 @@ pub fn seed_start_from(which: &str, hero: &mut Hero, story: &mut Story) {
                 story.lantern_glow[2] = 1.0;
                 enc.east_slalom_completed = true;
                 enc.east_slalom_reveal = 1.0;
+                enc.east_log_kicked = [true; 3];
+                for g in &mut enc.east_stone_gates {
+                    g.smashed = true;
+                    g.sink = 1.0;
+                }
                 enc.water_mother_awakened = true;
                 enc.water_blessing_received = true;
                 enc.water_mother_glow = 1.0;
@@ -2008,8 +2144,10 @@ mod tests {
         let pinecones_stomped = enc.pinecones.iter().filter(|p| p.rewarded).count();
         let toads_squashed = enc.wind_toads.iter().filter(|t| t.rewarded).count();
         let piles_smashed = enc.east_smash_piles.iter().filter(|p| p.smashed).count();
+        let gates_smashed = enc.east_stone_gates.iter().filter(|g| g.smashed).count();
+        let pillars_cracked = enc.fragile_pillars.iter().filter(|fp| fp.phase == FragilePhase::Cracked).count();
         println!(
-            "[east-audit] cleared in {:.1}s | stage={:?} hero=({:.1},{:.1},{:.1}) lever={} boulder_u={:.2} bud2={} logs={:?} pinecones={}/{} toads={}/{} piles={}/{} slalom={} sprites={}/15 lanterns={}/5",
+            "[east-audit] cleared in {:.1}s | stage={:?} hero=({:.1},{:.1},{:.1}) lever={} boulder_u={:.2} bud2={} logs={:?} gates={}/{} pillars={}/{} spore_lifts={} pinecones={}/{} toads={}/{} piles={}/{} slalom={} sprites={}/15 lanterns={}/5",
             ticks as f32 * DT,
             ap.stage,
             hero.x,
@@ -2019,6 +2157,11 @@ mod tests {
             enc.east_boulder_u,
             enc.bud_bloomed[2],
             enc.east_log_kicked,
+            gates_smashed,
+            enc.east_stone_gates.len(),
+            pillars_cracked,
+            enc.fragile_pillars.len(),
+            enc.spores_lifted_count,
             pinecones_stomped,
             enc.pinecones.len(),
             toads_squashed,
@@ -2033,6 +2176,9 @@ mod tests {
         assert!(enc.east_wedge_flipped, "L02 seesaw lever must be flipped");
         assert!(enc.bud_bloomed[2], "L02 Burr-Bud #2 must bloom in spring basin");
         assert_eq!(enc.east_log_kicked, [true, true, true], "all 3 shortcut logs must be kicked");
+        assert_eq!(gates_smashed, enc.east_stone_gates.len(), "all East Stone Gates must be smashed by beetle shells");
+        assert!(pillars_cracked >= 6, "must bounce-crack mossy pillars for stamina motes ({pillars_cracked}/{})", enc.fragile_pillars.len());
+        assert!(enc.spores_lifted_count >= 1, "chasing spores should playfully lift Hero at least once during the climb");
         assert!(pinecones_stomped >= 4, "must stomp pinecones ({pinecones_stomped}/{})", enc.pinecones.len());
         assert!(toads_squashed >= 4, "must squash wind toads ({toads_squashed}/{})", enc.wind_toads.len());
         assert!(piles_smashed >= 2, "must smash rock/ice piles ({piles_smashed}/{})", enc.east_smash_piles.len());

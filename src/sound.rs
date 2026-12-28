@@ -56,6 +56,12 @@ pub enum Sfx {
     MotePickup,
     TrialGate,
     CliffDrop,
+    /// Wordless warm vocal hums ("嗯~") for Water Spirit Mother & Hero dialogue cutscenes.
+    MotherHumSoft,
+    MotherHumWarm,
+    MotherHumHappy,
+    HeroHum,
+    HeroHumHappy,
     /// One of the five moss chime pads, `0..5`: gong, shang, jue, zhi, yu on D.
     PadTone(u8),
     /// The rescued droplet landing in the corner, `0..15`: one pentatonic step up each time.
@@ -136,7 +142,7 @@ fn asset_name(s: Sfx) -> Option<&'static str> {
     })
 }
 
-const ALL: [Sfx; 62] = [
+const ALL: [Sfx; 67] = [
     Sfx::Jump,
     Sfx::DoubleJump,
     Sfx::Land,
@@ -179,6 +185,11 @@ const ALL: [Sfx; 62] = [
     Sfx::MotePickup,
     Sfx::TrialGate,
     Sfx::CliffDrop,
+    Sfx::MotherHumSoft,
+    Sfx::MotherHumWarm,
+    Sfx::MotherHumHappy,
+    Sfx::HeroHum,
+    Sfx::HeroHumHappy,
     Sfx::PadTone(0),
     Sfx::PadTone(1),
     Sfx::PadTone(2),
@@ -1467,7 +1478,131 @@ pub(crate) fn samples(s: Sfx) -> Vec<i16> {
             buf.apply_valley_reverb(0.46, 0.70, 0.40);
             buf.finish(0.84)
         }
+        // Wordless warm formant vocal hums ("嗯~" / "嗯!") for Water Spirit Mother & Ink Hero dialogue
+        Sfx::MotherHumSoft => synth_hum(
+            &[(0.0, 0.44, 252.0, 236.0, 282.0, 0.85)],
+            360.0,
+            1080.0,
+            1750.0,
+            0.34,
+            -0.06,
+            0.82,
+            false,
+            &mut rng,
+        ),
+        Sfx::MotherHumWarm => synth_hum(
+            &[
+                (0.0, 0.22, 266.0, 246.0, 252.0, 0.78),
+                (0.24, 0.30, 286.0, 262.0, 274.0, 0.90),
+            ],
+            350.0,
+            1040.0,
+            1700.0,
+            0.36,
+            -0.04,
+            0.84,
+            false,
+            &mut rng,
+        ),
+        Sfx::MotherHumHappy => synth_hum(
+            &[(0.0, 0.48, 270.0, 312.0, 352.0, 0.95)],
+            390.0,
+            1160.0,
+            1950.0,
+            0.38,
+            0.0,
+            0.86,
+            true,
+            &mut rng,
+        ),
+        Sfx::HeroHum => synth_hum(
+            &[(0.0, 0.22, 430.0, 515.0, 488.0, 0.88)],
+            520.0,
+            1420.0,
+            2350.0,
+            0.22,
+            0.08,
+            0.80,
+            false,
+            &mut rng,
+        ),
+        Sfx::HeroHumHappy => synth_hum(
+            &[
+                (0.0, 0.14, 445.0, 510.0, 495.0, 0.80),
+                (0.17, 0.19, 505.0, 585.0, 620.0, 0.94),
+            ],
+            540.0,
+            1480.0,
+            2450.0,
+            0.24,
+            0.08,
+            0.82,
+            false,
+            &mut rng,
+        ),
     }
+}
+
+/// Pure-Rust soft closed-mouth formant vocal hum ("嗯~") synthesizer with warm harmonic glottal
+/// source, dual nasal/chest formant resonators, natural vibrato, and gentle valley reverb.
+fn synth_hum(
+    syllables: &[(f32, f32, f32, f32, f32, f32)],
+    f1_hz: f32,
+    f2_hz: f32,
+    lp_hz: f32,
+    reverb_wet: f32,
+    pan: f32,
+    gain: f32,
+    shimmer: bool,
+    rng: &mut Rng,
+) -> Vec<i16> {
+    let total = syllables
+        .iter()
+        .map(|&(t0, dur, ..)| t0 + dur)
+        .fold(0.0_f32, f32::max)
+        + 0.36;
+    let mut buf = StereoBuf::new(total);
+    for &(t0, dur, f_start, f_mid, f_end, amp) in syllables {
+        let start_i = (t0 * SR) as usize;
+        let len_i = (dur * SR) as usize;
+        let mut f1 = Biquad::default();
+        let mut f2 = Biquad::default();
+        let mut lp = Biquad::default();
+        f1.set_bp(f1_hz, 2.3);
+        f2.set_bp(f2_hz, 3.1);
+        lp.set_lp(lp_hz, 0.70);
+        let mut phase = 0.0_f32;
+        for k in 0..len_i {
+            let u = k as f32 / len_i.max(1) as f32;
+            let t = k as f32 / SR;
+            let f0 = if u < 0.5 {
+                let s = smoothstep(0.0, 0.5, u);
+                f_start + (f_mid - f_start) * s
+            } else {
+                let s = smoothstep(0.5, 1.0, u);
+                f_mid + (f_end - f_mid) * s
+            };
+            let vib = 1.0 + 0.011 * (TAU * 5.3 * t).sin() * smoothstep(0.15, 0.45, u);
+            phase += TAU * (f0 * vib) / SR;
+            // Soft closed-mouth glottal hum harmonics + tiny breath warmth
+            let glottal = phase.sin()
+                + 0.48 * (phase * 2.0).sin()
+                + 0.24 * (phase * 3.0).sin()
+                + 0.10 * (phase * 4.0).sin()
+                + 0.04 * (phase * 5.0).sin()
+                + 0.015 * rng.uniform();
+            let voiced = f1.process(glottal) * 1.45 + f2.process(glottal) * 0.52 + glottal * 0.28;
+            let warm = lp.process(voiced);
+            let env = smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.72, 1.0, u));
+            buf.add_pan(start_i + k, warm * env * amp * 0.62, pan);
+        }
+    }
+    if shimmer {
+        add_modal(&mut buf, 0.08, 587.33, &[(1.0, 0.45, 5.2), (2.0, 0.18, 9.0)], 0.14, -0.10, rng);
+        add_modal(&mut buf, 0.18, 880.00, &[(1.0, 0.35, 6.0)], 0.12, 0.10, rng);
+    }
+    buf.apply_valley_reverb(reverb_wet, 0.52, 0.46);
+    buf.finish(gain)
 }
 
 #[cfg(test)]

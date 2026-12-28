@@ -201,6 +201,23 @@ impl MoteField {
                 });
             }
         }
+        // 4. Sparkling stamina mote trail along & at the tip of East Shortcut Log #2 (L16, unlock_id = 6)!
+        if let Some(log2) = ws.platforms.iter().find(|p| p.unlock_id == 6) {
+            let (s, c) = log2.yaw.sin_cos();
+            for k in 0..6 {
+                let u = -log2.rx * 0.45 + (k as f32 / 5.0) * (log2.rx * 1.25);
+                let mx = log2.x + c * u;
+                let mz = log2.z + s * u;
+                let home = [mx, log2.top_y + 0.85, mz];
+                motes.push(LightMote {
+                    home,
+                    pos: home,
+                    state: MoteState::Idle,
+                    tint: MoteTint::IceStar,
+                    seed: rng.range(0.0, TAU * 10.0),
+                });
+            }
+        }
 
         Self {
             motes,

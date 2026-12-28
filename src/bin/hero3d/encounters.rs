@@ -39,7 +39,7 @@ use super::{
         world_spec, BeetleKind, SpriteCondition, SpriteWing, EAST_WIND_START_Y, SPRITE_GOAL, SPRITE_TOTAL, WING_MIN_GOAL,
     },
     wisp::Wisp,
-    works::{self, Works, PILLAR_GONE, PILLAR_RADIUS, PILLAR_TREMBLES},
+    works::{self, Works, PILLAR_RADIUS},
     wpe::{ElasticPadState, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_LOCAL_CAP_Y},
 };
 use raylib_sys::{Color, Vector3 as V};
@@ -183,30 +183,49 @@ pub struct ShroomState {
     pub ring_age: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SporeMode {
+    Idle,
+    Chasing,
+    Lifting,
+    Returning,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SporeState {
     pub home_x: f32,
     pub home_y: f32,
     pub home_z: f32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
     pub bob_amp: f32,
     pub phase: f32,
-    /// Seconds since Hero last stepped on it.
+    pub mode: SporeMode,
+    pub mode_timer: f32,
+    pub lift_start: [f32; 3],
+    pub lift_drop: [f32; 3],
+    /// Seconds since Hero last bounced on or got tossed by it.
     pub stepped_on: f32,
     pub cooldown: f32,
 }
 
 impl SporeState {
     pub fn pos(&self, t: f32) -> (f32, f32, f32) {
-        let y = self.home_y + (t * 2.1 + self.phase).sin() * self.bob_amp;
-        (self.home_x, y, self.home_z)
+        let bob = match self.mode {
+            SporeMode::Lifting => (t * 14.0).sin() * 0.08,
+            SporeMode::Chasing => (t * 4.2 + self.phase).sin() * (self.bob_amp * 0.55),
+            _ => (t * 2.1 + self.phase).sin() * self.bob_amp,
+        };
+        (self.x, self.y + bob, self.z)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FragilePhase {
-    Solid,
-    Trembling,
-    Dropped,
+    Intact,
+    Cracked,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -215,7 +234,16 @@ pub struct FragilePillarState {
     pub top_y: f32,
     pub z: f32,
     pub phase: FragilePhase,
-    pub timer: f32,
+    /// Number of jump-stomps landed on top (`0..=3`; cracks open on the 3rd jump!).
+    pub hits: u8,
+    /// Visual impact shake timer (`0..1`).
+    pub shake: f32,
+    /// `0..1` smooth collapse into the ground once cracked open.
+    pub sink: f32,
+    /// Brief debounce between counted bounces so one landing never double-counts.
+    pub hit_cd: f32,
+    /// Whether Hero was standing on top on the previous tick (detects fresh jump landings).
+    pub hero_on_top: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,6 +363,19 @@ pub struct EastSmashPileState {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct EastStoneGateState {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub dir_x: f32,
+    pub dir_z: f32,
+    pub icy: bool,
+    pub smashed: bool,
+    /// `0..1` smooth collapse of the inner cracked stone door into the ground once smashed.
+    pub sink: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct RaftState {
     pub x: f32,
     pub z: f32,
@@ -373,6 +414,17 @@ pub struct EncounterEvents {
     pub bonus_motes: Vec<(u32, [f32; 3])>,
 }
 
+/// Pure body-language posture offsets for Water Spirit Mother during awakening & wordless dialogue.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MotherAnim {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub lift: f32,
+    pub stretch: f32,
+    pub joy: f32,
+}
+
 #[allow(dead_code)]
 pub struct Encounters {
     pub carried: CarriedProp,
@@ -381,8 +433,10 @@ pub struct Encounters {
     pub water_blessing_received: bool,
     /// Hero is standing close enough to the Sanctuary Pool rim to trigger the Water Mother blessing ritual.
     pub near_mother_blessing: bool,
-    /// `0..=1` progress of the close-up `WaterMotherTeaches` ritual (drives Mother bow & pouring light stream).
+    /// `0..=1` progress of the close-up `WaterMotherTeaches` pouring & morph phase.
     pub ritual_progress: f32,
+    /// Pure body-language animation offsets for Mother (look left/right, joyful hops, talking nods).
+    pub mother_anim: MotherAnim,
     pub water_mother_glow: f32,
     /// How far she has risen since she woke, `0..1`.
     pub water_mother_rise: f32,
@@ -397,6 +451,7 @@ pub struct Encounters {
     pub pinecones: Vec<PineconeState>,
     pub wind_toads: Vec<WindToadState>,
     pub east_smash_piles: Vec<EastSmashPileState>,
+    pub east_stone_gates: Vec<EastStoneGateState>,
     pub burr_buds: Vec<WpeBody>,
     pub bud_moods: [BudMood; 3],
     pub bud_bloomed: [bool; 3],
@@ -454,7 +509,11 @@ pub struct Encounters {
     pub hud_trial_alpha: f32,
     /// Index of the beetle currently carrying Hero back along the trail (`None` during normal play).
     pub grabbed_by: Option<usize>,
-    /// Brief invulnerability after a beetle drops Hero back at the local segment start.
+    /// Index of the chasing Airy Spore currently hoisting Hero into the air before tossing them down.
+    pub spore_grabbing: Option<usize>,
+    /// Count of playful spore lift-and-toss captures (telemetry / test verification).
+    pub spores_lifted_count: u32,
+    /// Brief invulnerability after a beetle or spore releases Hero.
     pub grab_grace: f32,
     /// Active walkable waypoints for the beetle carrying Hero back (zero fog transition!).
     carry_route: Vec<(f32, f32)>,
@@ -546,8 +605,16 @@ impl Encounters {
                 home_x: s.home_x,
                 home_y: s.home_y,
                 home_z: s.home_z,
+                x: s.home_x,
+                y: s.home_y,
+                z: s.home_z,
+                yaw: 0.0,
                 bob_amp: s.bob_amp,
                 phase: s.phase,
+                mode: SporeMode::Idle,
+                mode_timer: 0.0,
+                lift_start: [s.home_x, s.home_y, s.home_z],
+                lift_drop: [s.home_x, s.home_y, s.home_z],
                 stepped_on: 9.0,
                 cooldown: 0.0,
             })
@@ -562,8 +629,12 @@ impl Encounters {
                     x: px,
                     top_y,
                     z: pz,
-                    phase: FragilePhase::Solid,
-                    timer: 0.0,
+                    phase: FragilePhase::Intact,
+                    hits: 0,
+                    shake: 0.0,
+                    sink: 0.0,
+                    hit_cd: 0.0,
+                    hero_on_top: false,
                 }
             })
             .collect();
@@ -665,6 +736,21 @@ impl Encounters {
             })
             .collect();
 
+        let east_stone_gates: Vec<EastStoneGateState> = ws
+            .east_stone_gates
+            .iter()
+            .map(|g| EastStoneGateState {
+                x: g.x,
+                y: terrain(g.x, g.z),
+                z: g.z,
+                dir_x: g.dir_x,
+                dir_z: g.dir_z,
+                icy: g.icy,
+                smashed: false,
+                sink: 0.0,
+            })
+            .collect();
+
         let burr_buds = ws
             .burr_buds
             .iter()
@@ -704,6 +790,7 @@ impl Encounters {
             water_blessing_received: false,
             near_mother_blessing: false,
             ritual_progress: 0.0,
+            mother_anim: MotherAnim::default(),
             water_mother_glow: 0.25,
             water_mother_rise: 0.0,
             water_mother_spin: 0.0,
@@ -715,6 +802,7 @@ impl Encounters {
             pinecones,
             wind_toads,
             east_smash_piles,
+            east_stone_gates,
             burr_buds,
             bud_moods: [BudMood::new(false); 3],
             bud_bloomed: [false; 3],
@@ -759,6 +847,8 @@ impl Encounters {
             west_rings_pass_pulse: 0.0,
             hud_trial_alpha: 0.0,
             grabbed_by: None,
+            spore_grabbing: None,
+            spores_lifted_count: 0,
             grab_grace: 0.0,
             carry_route: Vec::new(),
             carry_route_at: 0,
@@ -1043,7 +1133,18 @@ impl Encounters {
             "rings" => (self.west_rings_active, self.west_rings_timer) = (true, WEST_RINGS_DURATION),
             "slalom" => (self.east_slalom_active, self.east_slalom_timer) = (true, EAST_SLALOM_DURATION),
             "chimes" => self.nw_music_completed = true,
-            _ => panic!("logs, wheel, spring, bramble, cage, rings, slalom or chimes expected, got {what}"),
+            "gates" => {
+                for g in &mut self.east_stone_gates {
+                    g.smashed = true;
+                }
+            }
+            "pillars" => {
+                for fp in &mut self.fragile_pillars {
+                    fp.phase = FragilePhase::Cracked;
+                    fp.hits = 3;
+                }
+            }
+            _ => panic!("logs, wheel, spring, bramble, cage, rings, slalom, chimes, gates or pillars expected, got {what}"),
         }
     }
 
@@ -1143,52 +1244,194 @@ impl Encounters {
             }
         }
 
-        // 2. East Pure Platforming Fragile Mossy Cliff Pillars (#10: Solid -> 1.2s Trembling -> 3.0s Dropped -> Solid!)
+        // 2. East Crackable Mossy Stomp Pillars (#45): bounce on top 3 times -> cracks open & showers stamina motes!
         for fp in &mut self.fragile_pillars {
-            let mut crumbs = |kind: BurstKind| self.bursts.push(Burst { kind, pos: [fp.x, fp.top_y - 0.2, fp.z], age: 0.0 });
+            fp.shake = (fp.shake - dt * 1.9).max(0.0);
+            fp.hit_cd = (fp.hit_cd - dt).max(0.0);
             match fp.phase {
-                FragilePhase::Solid => {
-                    let on_top = (hero.x - fp.x).hypot(hero.z - fp.z) < PILLAR_RADIUS
-                        && (sole - fp.top_y).abs() < 0.42
+                FragilePhase::Intact => {
+                    let top = fp.top();
+                    let on_top = (hero.x - fp.x).hypot(hero.z - fp.z) < PILLAR_RADIUS + 0.10
+                        && (sole - top).abs() < 0.44
                         && hero.vy <= 0.6;
-                    if on_top {
-                        fp.phase = FragilePhase::Trembling;
-                        fp.timer = PILLAR_TREMBLES;
-                        play(Sfx::EarthRoll);
+                    if on_top && !fp.hero_on_top && fp.hit_cd <= 0.0 {
+                        fp.hits = fp.hits.saturating_add(1);
+                        fp.hit_cd = 0.22;
+                        hero.squish = hero.squish.max(0.42);
+                        if fp.hits >= 3 {
+                            fp.phase = FragilePhase::Cracked;
+                            fp.shake = 1.0;
+                            self.bursts.push(Burst { kind: BurstKind::Rubble, pos: [fp.x, top + 0.15, fp.z], age: 0.0 });
+                            self.bursts.push(Burst { kind: BurstKind::Dust, pos: [fp.x, top - 0.1, fp.z], age: 0.0 });
+                            self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [fp.x, top + 0.35, fp.z], age: 0.0 });
+                            ev.bonus_motes.push((6, [fp.x, top + 0.45, fp.z]));
+                            hero.bump_rebound(5.8);
+                            hero.jumps = 2;
+                            play(Sfx::ObstacleSmash);
+                        } else if fp.hits == 2 {
+                            fp.shake = 0.85;
+                            self.bursts.push(Burst { kind: BurstKind::Rubble, pos: [fp.x, top - 0.1, fp.z], age: 0.0 });
+                            self.bursts.push(Burst { kind: BurstKind::Dust, pos: [fp.x, top - 0.15, fp.z], age: 0.0 });
+                            play(Sfx::FragilePillar);
+                        } else {
+                            fp.shake = 0.55;
+                            self.bursts.push(Burst { kind: BurstKind::Dust, pos: [fp.x, top - 0.15, fp.z], age: 0.0 });
+                            play(Sfx::EarthThud);
+                        }
                     }
+                    fp.hero_on_top = on_top;
                 }
-                FragilePhase::Trembling => {
-                    fp.timer -= dt;
-                    if fp.timer <= 0.0 {
-                        fp.phase = FragilePhase::Dropped;
-                        fp.timer = PILLAR_GONE;
-                        crumbs(BurstKind::Rubble);
-                        play(Sfx::FragilePillar);
-                    }
-                }
-                FragilePhase::Dropped => {
-                    fp.timer -= dt;
-                    if fp.timer <= 0.0 {
-                        fp.phase = FragilePhase::Solid;
-                        fp.timer = 0.0;
+                FragilePhase::Cracked => {
+                    fp.hero_on_top = false;
+                    if fp.sink < 1.0 {
+                        fp.sink = (fp.sink + dt / 0.55).min(1.0);
                     }
                 }
             }
         }
 
-        // 3. East Mountain Airy Spore-Bouncers (#11: friendly non-hostile mid-air spring pad + jump refresh!)
-        for sp in &mut self.spores {
+        // 3. East Mountain Chasing Airy Spore-Puffs (#32): playfully chase Hero, hoist them up & toss them down
+        //    over safe walkable ground (zero damage, just a whimsical hindrance; jump-stomp on top still bounces!).
+        const SPORE_AGGRO: f32 = 7.5;
+        const SPORE_LEASH: f32 = 11.5;
+        const SPORE_CHASE_SPEED: f32 = 3.7;
+        const SPORE_RETURN_SPEED: f32 = 4.2;
+        const SPORE_LIFT_SECS: f32 = 1.05;
+        let unlocked_now = self.unlocked_platforms;
+        for idx in 0..self.spores.len() {
+            let mut sp = self.spores[idx];
             sp.stepped_on += dt;
             sp.cooldown = (sp.cooldown - dt).max(0.0);
-            let (sx, sy, sz) = sp.pos(self.timer);
-            let dist = (hero.x - sx).hypot(hero.z - sz);
-            if sp.cooldown <= 0.0 && sp.is_under(dist, sole - sy, hero.radius()) && hero.vy <= 2.6 {
-                sp.stepped_on = 0.0;
-                sp.cooldown = 0.35;
-                hero.bump_rebound(10.2);
-                hero.jumps = 2;
-                play(Sfx::SporeBounce);
+            let hero_targetable =
+                self.grabbed_by.is_none() && self.spore_grabbing.is_none() && self.grab_grace <= 0.0;
+            match sp.mode {
+                SporeMode::Idle => {
+                    sp.x += (sp.home_x - sp.x) * (1.0 - (-6.0 * dt).exp());
+                    sp.y += (sp.home_y - sp.y) * (1.0 - (-6.0 * dt).exp());
+                    sp.z += (sp.home_z - sp.z) * (1.0 - (-6.0 * dt).exp());
+                    let dist_home = (hero.x - sp.home_x).hypot(hero.z - sp.home_z);
+                    if sp.cooldown <= 0.0
+                        && hero_targetable
+                        && dist_home < SPORE_AGGRO
+                        && (sole - sp.home_y).abs() < 3.4
+                    {
+                        sp.mode = SporeMode::Chasing;
+                        sp.mode_timer = 0.0;
+                    }
+                }
+                SporeMode::Chasing => {
+                    sp.mode_timer += dt;
+                    let (dx, dz) = (hero.x - sp.x, hero.z - sp.z);
+                    let dist = dx.hypot(dz);
+                    let from_home = (sp.x - sp.home_x).hypot(sp.z - sp.home_z);
+                    let target_y = (sole + 0.72).max(terrain(sp.x, sp.z) + 0.72);
+                    if dist > 0.05 {
+                        sp.yaw = turned_towards(sp.yaw, dz.atan2(dx), 1.0 - (-8.0 * dt).exp());
+                        let step = (SPORE_CHASE_SPEED * dt).min(dist);
+                        sp.x += dx / dist * step;
+                        sp.z += dz / dist * step;
+                    }
+                    sp.y += (target_y - sp.y) * (1.0 - (-5.0 * dt).exp());
+                    if !hero_targetable || from_home > SPORE_LEASH || dist > 10.0 || sp.mode_timer > 6.5 {
+                        sp.mode = SporeMode::Returning;
+                        sp.mode_timer = 0.0;
+                    } else {
+                        let (_, sy, _) = sp.pos(self.timer);
+                        let over = sole - sy;
+                        let stomp_top = sp.cooldown <= 0.0
+                            && sp.is_under(dist, over, hero.radius())
+                            && over > 0.18
+                            && hero.height > 0.12
+                            && hero.vy <= 2.6;
+                        if stomp_top {
+                            // Counterplay: bouncing cleanly on its fluffy crown rebounds Hero skyward!
+                            sp.stepped_on = 0.0;
+                            sp.cooldown = 3.2;
+                            sp.mode = SporeMode::Returning;
+                            sp.mode_timer = 0.0;
+                            hero.bump_rebound(10.2);
+                            hero.jumps = 2;
+                            play(Sfx::SporeBounce);
+                        } else if sp.cooldown <= 0.0 && dist < 0.88 && (sole + 0.35 - sy).abs() < 0.95 {
+                            // Caught Hero! Pick a guaranteed-safe walkable drop spot so we never toss off-cliff.
+                            let safe = |tx: f32, tz: f32| {
+                                ws.playable_corridor_clearance(tx, tz, unlocked_now) < -0.55
+                                    && ws.water_at(tx, tz).is_none()
+                                    && (terrain(tx, tz) - terrain(hero.x, hero.z)).abs() < 2.2
+                            };
+                            let (bx, bz) = (sp.home_x - hero.x, sp.home_z - hero.z);
+                            let blen = bx.hypot(bz).max(0.01);
+                            let cand = (hero.x + bx / blen * 1.8, hero.z + bz / blen * 1.8);
+                            let (drop_x, drop_z) = if safe(cand.0, cand.1) { cand } else { (hero.x, hero.z) };
+                            sp.mode = SporeMode::Lifting;
+                            sp.mode_timer = 0.0;
+                            sp.stepped_on = 0.0;
+                            sp.lift_start = [hero.x, sole + 0.85, hero.z];
+                            sp.lift_drop = [drop_x, terrain(drop_x, drop_z), drop_z];
+                            self.spore_grabbing = Some(idx);
+                            self.spores_lifted_count += 1;
+                            self.bursts.push(Burst { kind: BurstKind::Dust, pos: [hero.x, sole + 0.4, hero.z], age: 0.0 });
+                            play(Sfx::SporeBounce);
+                        }
+                    }
+                }
+                SporeMode::Lifting => {
+                    sp.mode_timer += dt;
+                    let u = (sp.mode_timer / SPORE_LIFT_SECS).clamp(0.0, 1.0);
+                    let lift_arc = smooth(0.0, 0.84, u);
+                    sp.x = sp.lift_start[0] + (sp.lift_drop[0] - sp.lift_start[0]) * lift_arc;
+                    sp.z = sp.lift_start[2] + (sp.lift_drop[2] - sp.lift_start[2]) * lift_arc;
+                    let ground = terrain(sp.x, sp.z);
+                    let apex_y = ground + 4.15;
+                    sp.y = sp.lift_start[1] * (1.0 - lift_arc) + apex_y * lift_arc;
+
+                    // Hero dangles playfully right underneath the buoyant spore!
+                    hero.x = sp.x;
+                    hero.z = sp.z;
+                    hero.vx = 0.0;
+                    hero.vz = 0.0;
+                    hero.vy = 0.0;
+                    hero.base_floor_y = ground;
+                    hero.deck_floor = crate::wpe::static_deck_floor(sp.x, sp.z, ground);
+                    hero.height = (sp.y - 0.88 - hero.floor()).max(0.45);
+                    hero.squish = -0.15 + 0.14 * (sp.mode_timer * 16.0).sin();
+
+                    if sp.mode_timer >= SPORE_LIFT_SECS {
+                        // Playful toss down onto safe ground — zero damage, brief grab grace!
+                        hero.vy = 2.4;
+                        hero.vx = 0.0;
+                        hero.vz = 0.0;
+                        hero.jumps = 2;
+                        hero.squish = 0.35;
+                        self.spore_grabbing = None;
+                        self.grab_grace = 2.6;
+                        sp.mode = SporeMode::Returning;
+                        sp.mode_timer = 0.0;
+                        sp.cooldown = 5.5;
+                        sp.stepped_on = 0.0;
+                        self.bursts.push(Burst { kind: BurstKind::Dust, pos: [sp.x, sp.y - 0.5, sp.z], age: 0.0 });
+                        play(Sfx::SporeBounce);
+                    }
+                }
+                SporeMode::Returning => {
+                    let (dx, dy, dz) = (sp.home_x - sp.x, sp.home_y - sp.y, sp.home_z - sp.z);
+                    let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                    if d < 0.16 {
+                        (sp.x, sp.y, sp.z) = (sp.home_x, sp.home_y, sp.home_z);
+                        sp.mode = SporeMode::Idle;
+                        sp.mode_timer = 0.0;
+                    } else {
+                        let step = (SPORE_RETURN_SPEED * dt).min(d);
+                        sp.x += dx / d * step;
+                        sp.y += dy / d * step;
+                        sp.z += dz / d * step;
+                        if dx.hypot(dz) > 0.05 {
+                            sp.yaw = turned_towards(sp.yaw, dz.atan2(dx), 1.0 - (-6.0 * dt).exp());
+                        }
+                    }
+                }
             }
+            self.spores[idx] = sp;
         }
 
         // 4. East Glaze-Ice Downhill Slalom 6 Pine Gates (#13)
@@ -1242,11 +1485,18 @@ impl Encounters {
             }
         }
 
-        // 6. Proximity prompts for press-A natural mechanisms
+        // 6. Proximity prompts for press-A natural mechanisms (+ Jump-Bump knocks upright shortcut logs!)
         self.near_kick_log = None;
         for (i, &(lx, ly, lz)) in ws.east_shortcut_logs.iter().enumerate() {
-            if !self.east_log_kicked[i] && (hero.x - lx).hypot(hero.z - lz) < 2.4 && (sole - ly).abs() < 2.0 {
+            let d = (hero.x - lx).hypot(hero.z - lz);
+            if !self.east_log_kicked[i] && d < 2.4 && (sole - ly).abs() < 2.2 {
                 self.near_kick_log = Some(i);
+                if d < 1.95 && (hero.is_jump_bumping() || hero.height > 0.14) {
+                    self.east_log_kicked[i] = true;
+                    ev.shortcut_unlocked = true;
+                    self.bursts.push(Burst { kind: BurstKind::Dust, pos: [lx, ly + 0.5, lz], age: 0.0 });
+                    play(Sfx::LogSeesaw);
+                }
             }
         }
         self.near_west_wedge = !self.west_wedge_flipped
@@ -1483,7 +1733,8 @@ impl Encounters {
             let by = cur_y;
             let dist_before = (hero.x - b.x).hypot(hero.z - b.z);
             let dy_before = (sole - by).abs();
-            let hero_targetable = self.grabbed_by.is_none() && self.grab_grace <= 0.0;
+            let hero_targetable =
+                self.grabbed_by.is_none() && self.spore_grabbing.is_none() && self.grab_grace <= 0.0;
 
             match b.mode {
                 BeetleMode::Patrol => {
@@ -1798,6 +2049,20 @@ impl Encounters {
                             }
                         }
                     }
+                    // Shell Bowling: sliding shells smash East Stone Gates wide open!
+                    for gate in &mut self.east_stone_gates {
+                        if !gate.smashed
+                            && (b.x - gate.x).hypot(b.z - gate.z) < 2.25
+                            && (terrain(b.x, b.z) - gate.y).abs() < 3.4
+                        {
+                            gate.smashed = true;
+                            self.bursts.push(Burst { kind: BurstKind::Rubble, pos: [gate.x, gate.y + 1.0, gate.z], age: 0.0 });
+                            self.bursts.push(Burst { kind: BurstKind::Dust, pos: [gate.x, gate.y + 0.5, gate.z], age: 0.0 });
+                            self.bursts.push(Burst { kind: BurstKind::Chime, pos: [gate.x, gate.y + 1.3, gate.z], age: 0.0 });
+                            ev.bonus_motes.push((6, [gate.x, gate.y + 1.0, gate.z]));
+                            play(Sfx::ObstacleSmash);
+                        }
+                    }
                     if speed_now < 1.2 {
                         b.mode = BeetleMode::ShellIdle;
                         b.stun_timer = BEETLE_SLIDE_REST_STUN;
@@ -2051,10 +2316,39 @@ impl Encounters {
             }
         }
 
-        // 10e. East Smash Piles collapse smoothly into ground once smashed + L02 Foothill Boulder Bowling Run!
+        // 10e. East Smash Piles & Stone Gates collapse smoothly into ground once smashed; closed Stone Gates block Hero!
         for pile in &mut self.east_smash_piles {
             if pile.smashed && pile.sink < 1.0 {
                 pile.sink = (pile.sink + dt / 0.60).min(1.0);
+            }
+        }
+        for gate in &mut self.east_stone_gates {
+            if gate.smashed {
+                if gate.sink < 1.0 {
+                    gate.sink = (gate.sink + dt / 0.60).min(1.0);
+                }
+            } else {
+                // Solid stone door blocks passage across the full trail width until smashed by a kicked beetle shell.
+                let dx = hero.x - gate.x;
+                let dz = hero.z - gate.z;
+                let along = dx * gate.dir_x + dz * gate.dir_z;
+                let across = dx * gate.dir_z - dz * gate.dir_x;
+                let half_thick = 0.72 + hero.radius();
+                if across.abs() < 2.85 + hero.radius()
+                    && along.abs() < half_thick
+                    && sole > gate.y - 2.4
+                    && sole < gate.y + 4.4
+                {
+                    let side = if along >= 0.0 { 1.0 } else { -1.0 };
+                    let push = side * half_thick - along;
+                    hero.x += gate.dir_x * push;
+                    hero.z += gate.dir_z * push;
+                    let vn = hero.vx * gate.dir_x + hero.vz * gate.dir_z;
+                    if vn * side < 0.0 {
+                        hero.vx -= vn * gate.dir_x;
+                        hero.vz -= vn * gate.dir_z;
+                    }
+                }
             }
         }
         let east_lean = if self.east_wedge_flipped { LEVER_TILT } else { -LEVER_TILT };
@@ -2425,7 +2719,8 @@ impl Encounters {
                 s.seat = (s.seat + dt / SEAT_LIGHTS).min(1.0);
             }
             let hops = s.hop_phase.floor();
-            s.hop_phase += dt / POOL_HOP_SECS;
+            let joy_hop = 1.0 + 0.65 * self.mother_anim.joy;
+            s.hop_phase += (dt / POOL_HOP_SECS) * joy_hop;
             let ang = self.timer * 0.50 + idx as f32 * (TAU / SPRITE_TOTAL as f32);
             let free = 2.65 + 0.35 * (self.timer * 1.1 + idx as f32).sin();
             let from = (s.x - SANCTUARY_POOL.0, s.z - SANCTUARY_POOL.1);
@@ -2531,16 +2826,30 @@ impl Encounters {
                 pile_mask |= 1 << i;
             }
         }
+        let mut gate_mask: u16 = 0;
+        for (i, g) in self.east_stone_gates.iter().enumerate() {
+            if g.smashed {
+                gate_mask |= 1 << i;
+            }
+        }
+        let mut pillar_mask: u16 = 0;
+        for (i, fp) in self.fragile_pillars.iter().enumerate() {
+            if fp.phase == FragilePhase::Cracked {
+                pillar_mask |= 1 << i;
+            }
+        }
         save.set_world(
             "v2_extra_flags",
             format!(
-                "{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{}",
                 self.bud_bloomed[0] as u8,
                 self.bud_bloomed[1] as u8,
                 self.east_slalom_completed as u8,
                 self.bud_bloomed[2] as u8,
                 self.east_wedge_flipped as u8,
                 pile_mask,
+                gate_mask,
+                pillar_mask,
             ),
         );
         for (i, bud) in self.burr_buds.iter().enumerate() {
@@ -2628,6 +2937,21 @@ impl Encounters {
                     pile.sink = if pile.smashed { 1.0 } else { 0.0 };
                 }
             }
+            if p.len() >= 8 {
+                let gmask = p[6].parse::<u16>().unwrap_or(0);
+                for (i, gate) in self.east_stone_gates.iter_mut().enumerate() {
+                    gate.smashed = (gmask & (1 << i)) != 0;
+                    gate.sink = if gate.smashed { 1.0 } else { 0.0 };
+                }
+                let pmask = p[7].parse::<u16>().unwrap_or(0);
+                for (i, fp) in self.fragile_pillars.iter_mut().enumerate() {
+                    if (pmask & (1 << i)) != 0 {
+                        fp.phase = FragilePhase::Cracked;
+                        fp.hits = 3;
+                        fp.sink = 1.0;
+                    }
+                }
+            }
         }
         // What had been set going when the game was saved has come to its end meanwhile.
         self.nw_basin_filled |= self.nw_sluice_opened;
@@ -2666,15 +2990,15 @@ impl Encounters {
             }
         }
 
-        // 4. East Fragile Mossy Cliff Pillars (#45 — trembles visibly before dropping!)
+        // 4. East Crackable Mossy Stomp Pillars (#45 — shudders on jumps 1..2, collapses on jump 3!)
         for fp in &self.fragile_pillars {
-            if vis(fp.x, fp.z, 46.0) {
-                let jitter = if fp.phase == FragilePhase::Trembling {
-                    (t * 48.0).sin() * 0.08
+            if fp.sink < 1.0 && vis(fp.x, fp.z, 46.0) {
+                let jitter = if fp.shake > 0.05 || fp.hits >= 2 {
+                    (t * 48.0).sin() * 0.06
                 } else {
                     0.0
                 };
-                draw_fragile_pillar(fp.x + jitter, fp.top(), fp.z, fp.phase == FragilePhase::Trembling);
+                draw_fragile_pillar(fp.x + jitter, fp.top(), fp.z, fp.hits >= 2 || fp.shake > 0.1);
             }
         }
 
@@ -3454,26 +3778,40 @@ mod tests {
         let mut enc = Encounters::new();
         let mut hero = Hero::new();
 
-        // 1. Fragile Mossy Cliff Pillar (#10): Solid -> Trembling (1.2s) -> Dropped (3.0s) -> Solid
+        // 1. Crackable Mossy Stomp Pillar (#45): 3 jump-stomps crack it open, collapse it underground & drop motes!
         let fp0 = enc.fragile_pillars[0];
-        hero.teleport_to_xyz(fp0.x, fp0.top_y, fp0.z);
-        hero.extra_floor = enc.dynamic_floor(fp0.x, fp0.z, fp0.top_y);
-        assert!(hero.extra_floor.is_some());
-        enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
-        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Trembling);
-        for _ in 0..110 {
+        let mut total_motes = 0u32;
+        for hit in 1..=3u8 {
+            // Start cleanly airborne well above the pillar top
+            hero.teleport_to_xyz(fp0.x, fp0.top_y + 2.0, fp0.z);
+            hero.extra_floor = None;
+            hero.height = 2.0;
+            hero.vy = 0.0;
+            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            // Land onto top of pillar
+            let top_now = enc.fragile_pillars[0].top();
+            hero.teleport_to_xyz(fp0.x, top_now, fp0.z);
+            hero.extra_floor = enc.dynamic_floor(fp0.x, fp0.z, top_now);
+            hero.height = 0.0;
+            hero.vy = -1.2;
+            let ev = enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            total_motes += ev.bonus_motes.iter().map(|(n, _)| *n).sum::<u32>();
+            assert_eq!(enc.fragile_pillars[0].hits, hit);
+            // Jump back up off the pillar and wait out hit debounce
+            for _ in 0..16 {
+                hero.extra_floor = None;
+                hero.height = 2.0;
+                enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
+            }
+        }
+        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Cracked);
+        assert!(total_motes >= 6, "cracking mossy pillar must reward stamina motes (got {total_motes})");
+        for _ in 0..45 {
             enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
         }
-        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Dropped);
+        assert!(enc.fragile_pillars[0].sink >= 1.0);
         assert!(enc.fragile_pillars[0].top() < terrain(fp0.x, fp0.z), "the ground has closed over it");
         assert!(enc.dynamic_floor(fp0.x, fp0.z, fp0.top_y).is_none());
-        // Step Hero off the dropped gap so the pillar respawns undisturbed back to Solid
-        hero.extra_floor = None;
-        hero.teleport_to(0.0, 0.0);
-        for _ in 0..200 {
-            enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {});
-        }
-        assert_eq!(enc.fragile_pillars[0].phase, FragilePhase::Solid);
 
         // 2. East 6-Gate Glaze-Ice Downhill Slalom (#13)
         let (sx, sy, sz) = ws.east_slalom_start;

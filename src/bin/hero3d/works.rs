@@ -232,22 +232,16 @@ pub fn log_deck(i: usize) -> &'static SolidPlatform {
 /// Height of the model up to the moss Hero stands on, and its radius there.
 const PILLAR_TOP: f32 = 1.862;
 pub const PILLAR_RADIUS: f32 = 1.30;
-/// How far a pillar sinks: until the ground has closed over it. How long it takes to sink and to come back.
-const PILLAR_SINKS: f32 = 1.45;
-const PILLAR_FALLS: f32 = 0.50;
-const PILLAR_RISES: f32 = 0.70;
-/// Seconds a pillar stays away, and those it trembles before.
-pub const PILLAR_GONE: f32 = 3.0;
-pub const PILLAR_TREMBLES: f32 = 1.2;
+/// How far a cracked pillar sinks: until the ground has closed completely over it.
+const PILLAR_SINKS: f32 = 1.65;
 
 impl FragilePillarState {
-    /// How far it has sunk.
-    fn sunk(&self) -> f32 {
-        if self.phase != FragilePhase::Dropped {
-            return 0.0;
+    /// How far it has sagged from stomps or sunk into the ground once cracked.
+    pub fn sunk(&self) -> f32 {
+        match self.phase {
+            FragilePhase::Intact => self.hits as f32 * 0.07,
+            FragilePhase::Cracked => 0.14 + (PILLAR_SINKS - 0.14) * (self.sink * self.sink),
         }
-        let down = ((PILLAR_GONE - self.timer) / PILLAR_FALLS).clamp(0.0, 1.0).powi(2);
-        PILLAR_SINKS * down.min(smooth(0.0, PILLAR_RISES, self.timer))
     }
 
     /// Height of the moss on it just now.
@@ -256,15 +250,32 @@ impl FragilePillarState {
     }
 }
 
-fn pillar(i: usize, fp: &FragilePillarState, t: f32) -> Posed {
-    let shakes = match fp.phase {
-        FragilePhase::Trembling => 0.4 + 0.6 * (1.0 - fp.timer / PILLAR_TREMBLES),
-        FragilePhase::Dropped if fp.timer > PILLAR_GONE - PILLAR_FALLS || fp.timer < PILLAR_RISES => 0.7,
-        _ => 0.0,
+fn pillar(i: usize, fp: &FragilePillarState, t: f32) -> Option<Posed> {
+    if fp.phase == FragilePhase::Cracked && fp.sink >= 1.0 {
+        return None;
+    }
+    let shakes = if fp.phase == FragilePhase::Cracked {
+        0.9 * (1.0 - fp.sink)
+    } else if fp.hits >= 2 {
+        0.35 + 0.65 * fp.shake
+    } else {
+        fp.shake
     };
-    let sways = V::new((t * 47.0).sin(), 0.0, (t * 53.0 + 1.0).sin()) * (0.03 * shakes);
-    let frame = Frame::upright(V::new(fp.x, fp.top() - PILLAR_TOP, fp.z) + sways, i as f32 * 2.2 + 0.4);
-    Posed::new(PropKind::MossPillar, frame, 2.4)
+    let sways = V::new((t * 47.0).sin(), 0.0, (t * 53.0 + 1.0).sin()) * (0.04 * shakes);
+    let tilt = if fp.phase == FragilePhase::Cracked {
+        0.14 * fp.sink * fp.sink
+    } else if fp.hits >= 2 {
+        0.045 * (t * 21.0).sin()
+    } else {
+        0.0
+    };
+    let tint = match fp.hits {
+        0 => [1.0, 1.0, 1.0],
+        1 => [0.96, 0.92, 0.86],
+        _ => [0.90, 0.84, 0.76],
+    };
+    let frame = Frame::upright(V::new(fp.x, fp.top() - PILLAR_TOP, fp.z) + sways, i as f32 * 2.2 + 0.4).rolled(tilt);
+    Some(Posed::new(PropKind::MossPillar, frame, 2.4).tinted(tint))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -584,6 +595,42 @@ fn east_smash_piles(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
     })
 }
 
+/// East Mountain Stone Gates: permanent stone dolmen archway straddling the trail + destructible
+/// upright cracked stone door slab that shatters and sinks cleanly underground when hit by a kicked shell!
+fn east_stone_gates(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
+    enc.east_stone_gates.iter().flat_map(|g| {
+        let yaw = g.dir_x.atan2(g.dir_z);
+        let (sx, sz) = (g.dir_z, -g.dir_x);
+        let mut low = terrain(g.x, g.z);
+        for ax in [-2.35_f32, 2.35] {
+            for az in [-0.60_f32, 0.60] {
+                low = low.min(terrain(g.x + sx * ax + g.dir_x * az, g.z + sz * ax + g.dir_z * az));
+            }
+        }
+        let arch_tint = if g.icy { [0.86, 0.96, 1.12] } else { [1.0, 0.98, 0.94] };
+        let arch = Posed::new(
+            PropKind::Arch,
+            Frame::upright(V::new(g.x, low - 0.34, g.z), yaw),
+            4.2,
+        )
+        .sized(1.74, 1.24, 1.05)
+        .tinted(arch_tint);
+
+        let door = (g.sink < 1.0).then(|| {
+            let u = g.sink * g.sink;
+            let door_mid_y = g.y + 1.10 - 3.05 * u;
+            let door_tint = if g.icy { [0.76, 1.06, 1.28] } else { [0.98, 0.94, 0.88] };
+            let frame = Frame::upright(V::new(g.x, door_mid_y, g.z), yaw)
+                .pitched(FRAC_PI_2 + 0.25 * u)
+                .rolled(0.14 * u);
+            Posed::new(PropKind::CrackedSlab, frame, 2.8)
+                .sized(2.18, 1.82 * (1.0 - 0.55 * u), 1.56 * (1.0 - 0.45 * u))
+                .tinted(door_tint)
+        });
+        std::iter::once(arch).chain(door)
+    })
+}
+
 fn east_l02_mechanisms(enc: &Encounters) -> impl Iterator<Item = Posed> {
     let ws = world_spec();
     let lane = ws.east_boulder_lane;
@@ -640,7 +687,7 @@ fn east_l02_mechanisms(enc: &Encounters) -> impl Iterator<Item = Posed> {
 pub fn parts(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
     let w = &enc.works;
     let logs = (0..3).map(|i| Trunk::of(i).posed(w.logs[i]));
-    let pillars = enc.fragile_pillars.iter().enumerate().map(|(i, fp)| pillar(i, fp, enc.timer));
+    let pillars = enc.fragile_pillars.iter().enumerate().filter_map(|(i, fp)| pillar(i, fp, enc.timer));
     let slalom = (0..6).map(|g| icicles(enc, g)).chain(std::iter::once(crystal(enc)));
     let wheel = [wheel(enc), dock(enc)].into_iter().chain(jam(enc)).chain((0..2).map(|i| disc(enc, i)));
     let rings = (0..w.rings.len()).flat_map(|k| ring(enc, k));
@@ -652,6 +699,7 @@ pub fn parts(enc: &Encounters) -> impl Iterator<Item = Posed> + '_ {
         .chain(cage(enc))
         .chain(stones(enc))
         .chain(east_smash_piles(enc))
+        .chain(east_stone_gates(enc))
         .chain(east_l02_mechanisms(enc))
 }
 
@@ -663,7 +711,11 @@ impl Encounters {
         let mut offer = |top: f32| best = Some(best.map_or(top, |cur: f32| cur.max(top)));
         for fp in &self.fragile_pillars {
             let top = fp.top();
-            if fp.sunk() < PILLAR_SINKS && (x - fp.x).hypot(z - fp.z) < PILLAR_RADIUS + 0.05 && sole >= top - 1.2 && top <= sole + 0.72 {
+            if fp.phase == FragilePhase::Intact
+                && (x - fp.x).hypot(z - fp.z) < PILLAR_RADIUS + 0.05
+                && sole >= top - 1.2
+                && top <= sole + 0.72
+            {
                 offer(top);
             }
         }
@@ -704,6 +756,16 @@ impl Encounters {
             let (s, c) = SLUICES[i].1.sin_cos();
             [-reach, 0.0, reach].into_iter().filter(move |_| blocks).map(move |u| (middle.x + u * c, middle.z - u * s, 0.24))
         });
-        trunks.chain(discs).chain(spring)
+        let pillar_sides = self.fragile_pillars.iter().filter_map(move |fp| {
+            let top = fp.top();
+            (fp.phase == FragilePhase::Intact && sole < top - 0.34 && sole > top - 2.2)
+                .then_some((fp.x, fp.z, PILLAR_RADIUS - 0.14))
+        });
+        let gate_jambs = self.east_stone_gates.iter().flat_map(move |g| {
+            let (sx, sz) = (g.dir_z, -g.dir_x);
+            let blocks = (sole - g.y) > -1.5 && sole < g.y + 3.2;
+            [-2.58_f32, 2.58].into_iter().filter(move |_| blocks).map(move |u| (g.x + sx * u, g.z + sz * u, 0.36))
+        });
+        trunks.chain(discs).chain(spring).chain(pillar_sides).chain(gate_jambs)
     }
 }

@@ -4,7 +4,7 @@
 //! `Encounters` steps them and knows what Hero may do with them. Here is how they move by themselves and how their
 //! parts stand while they do.
 use super::{
-    encounters::{BeetleMode, BeetleState, Encounters, PineconeMode, PineconeState, ShroomState, SporeState, WindToadState},
+    encounters::{BeetleMode, BeetleState, Encounters, PineconeMode, PineconeState, ShroomState, SporeMode, SporeState, WindToadState},
     pool::{keep_clear, turn_between},
     pose::{Frame, Posed},
     scene::{smooth, terrain, CURB_HALF_WIDTH, CURB_RADIUS, SANCTUARY_POOL},
@@ -350,10 +350,20 @@ fn bouncer(s: &SporeState, t: f32) -> Posed {
     let (x, y, z) = s.pos(t);
     let flat = pressed(s.stepped_on);
     let drifts = t * 1.15 + s.phase;
+    let chase_lean = if s.mode == SporeMode::Chasing { 0.22 } else { 0.0 };
+    let lift_puff = if s.mode == SporeMode::Lifting { 0.16 + 0.08 * (t * 14.0).sin() } else { 0.0 };
     let at = V::new(x, y - SPORE_MIDDLE - 0.20 * flat, z);
-    let frame = Frame::upright(at, 0.18 * (drifts * 0.6).sin()).pitched(0.07 * drifts.sin()).rolled(0.07 * (drifts * 0.83).cos());
-    let wide = 1.0 + 0.24 * flat;
-    Posed::new(PropKind::SporeBouncer, frame, 1.2).sized(wide, 1.0 - 0.32 * flat, wide)
+    let frame = Frame::upright(at, FRAC_PI_2 - s.yaw + 0.18 * (drifts * 0.6).sin())
+        .pitched(chase_lean + 0.07 * drifts.sin())
+        .rolled(0.07 * (drifts * 0.83).cos());
+    let wide = (1.0 + 0.24 * flat) * (1.0 + lift_puff);
+    let tall = (1.0 - 0.32 * flat) * (1.0 + lift_puff * 0.6);
+    let tint = match s.mode {
+        SporeMode::Chasing => [1.08, 1.04, 0.88],
+        SporeMode::Lifting => [1.14, 1.10, 0.90],
+        _ => [1.0, 1.0, 1.0],
+    };
+    Posed::new(PropKind::SporeBouncer, frame, 1.2).sized(wide, tall, wide).tinted(tint)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

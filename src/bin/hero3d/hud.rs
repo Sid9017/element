@@ -1417,7 +1417,7 @@ pub fn draw_fast_travel(hero: &Hero, story: &Story, assets: &HudAssets, prompts:
     }
 }
 
-/// The clouds over everything else while the view leaps across the valley.
+/// The clouds or pure-white fade over everything else while the view leaps across the valley.
 pub fn draw_clouds(story: &Story, assets: &HudAssets, time: f32, w: f32, h: f32) {
     let cover = story.crossing.cover();
     if cover <= 0.0 {
@@ -1425,6 +1425,14 @@ pub fn draw_clouds(story: &Story, assets: &HudAssets, time: f32, w: f32, h: f32)
     }
     // They gather way and come to rest softly.
     let closed = if cover < 1.0 { cover * cover * (3.0 - 2.0 * cover) } else { 1.0 };
+    if story.crossing.style() == crate::crossing::VeilStyle::WhiteFade {
+        unsafe {
+            let vw = rl::GetScreenWidth().max(rl::GetRenderWidth());
+            let vh = rl::GetScreenHeight().max(rl::GetRenderHeight());
+            rl::DrawRectangle(0, 0, vw, vh, rl::Color::new(255, 255, 255, (closed * 255.0).round() as u8));
+        }
+        return;
+    }
     let clouds = &assets.mat_clouds;
     unsafe {
         flush();

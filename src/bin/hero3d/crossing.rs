@@ -15,6 +15,15 @@ pub enum Leap {
     Hero,
 }
 
+/// Visual veil drawn over the screen during a crossing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VeilStyle {
+    /// Rolling parchment clouds (fast travel & checkpoint respawn).
+    Clouds,
+    /// Full-screen pure-white fade (Water Spirit Mother awakening cutscene).
+    WhiteFade,
+}
+
 /// Seconds the clouds take to close and to part, and how long they stay closed at least and at most.
 const CLOSE: f32 = 0.36;
 const PART: f32 = 0.60;
@@ -32,17 +41,26 @@ enum Phase {
 pub struct Crossing {
     phase: Phase,
     cover: f32,
+    style: VeilStyle,
     /// Whether everything that will be seen is there. Whoever draws the valley tells it after each picture.
     pub ready: bool,
 }
 
 impl Crossing {
     pub fn new() -> Self {
-        Self { phase: Phase::Clear, cover: 0.0, ready: true }
+        Self { phase: Phase::Clear, cover: 0.0, style: VeilStyle::Clouds, ready: true }
     }
 
     pub fn begin(&mut self, leap: Leap) {
+        self.style = match leap {
+            Leap::Mother | Leap::Hero => VeilStyle::WhiteFade,
+            Leap::Lantern(_) | Leap::Checkpoint => VeilStyle::Clouds,
+        };
         self.phase = Phase::Closing(leap);
+    }
+
+    pub fn style(&self) -> VeilStyle {
+        self.style
     }
 
     /// The leap is due when this returns it: a picture that shows nothing but clouds has gone out before.

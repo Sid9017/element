@@ -1037,7 +1037,7 @@ fn main() {
                         story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                         if shot != "mother_beacon" {
                             story.begin_water_blessing_ritual(&mut |_| {});
-                            let ticks = if shot == "mother_teaches_pour" { 142 } else { 206 };
+                            let ticks = if shot == "mother_teaches_pour" { 372 } else { 436 };
                             for _ in 0..ticks {
                                 go_on(1. / 60., &mut hero, &mut env, &story, Default::default(), |_| {});
                                 story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});

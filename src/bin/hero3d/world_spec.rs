@@ -462,6 +462,17 @@ pub struct EastSmashPileSpec {
     pub icy: bool,
 }
 
+/// Ancient mountain Stone Gate straddling an East Mountain trail directly uphill of a patrolling beetle:
+/// Hero stomps the beetle and kicks its shell into the cracked stone door to smash the gate open!
+#[derive(Clone, Copy, Debug)]
+pub struct EastStoneGateSpec {
+    pub x: f32,
+    pub z: f32,
+    pub dir_x: f32,
+    pub dir_z: f32,
+    pub icy: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BurrBudSpec {
     pub x: f32,
@@ -603,6 +614,7 @@ pub struct WorldSpec {
     pub pinecones: Vec<PineconeSpec>,
     pub wind_toads: Vec<WindToadSpec>,
     pub east_smash_piles: Vec<EastSmashPileSpec>,
+    pub east_stone_gates: Vec<EastStoneGateSpec>,
     pub burr_buds: Vec<BurrBudSpec>,
     pub sprites: [WaterSpriteSpec; SPRITE_TOTAL],
     pub lanterns: [LanternSpec; LANTERN_COUNT],
@@ -966,6 +978,7 @@ impl WorldSpec {
         let mut pinecones: Vec<PineconeSpec> = Vec::with_capacity(8);
         let mut wind_toads: Vec<WindToadSpec> = Vec::with_capacity(8);
         let mut east_smash_piles: Vec<EastSmashPileSpec> = Vec::with_capacity(8);
+        let mut east_stone_gates: Vec<EastStoneGateSpec> = Vec::with_capacity(4);
         let mut east_wedge_pos = (0.0_f32, 0.0_f32);
         let mut east_boulder_lane = [(0.0_f32, 0.0_f32, 0.0_f32); 4];
         let mut east_bud_basin = (0.0_f32, 0.0_f32, 0.0_f32);
@@ -1173,11 +1186,25 @@ impl WorldSpec {
                 (start, mid)
             };
 
+            let mut push_gate_on = |a: Node, b: Node, frac: f32, icy: bool| {
+                let dx = b.0 - a.0;
+                let dz = b.1 - a.1;
+                let len = dx.hypot(dz).max(0.01);
+                east_stone_gates.push(EastStoneGateSpec {
+                    x: a.0 + dx * frac,
+                    z: a.1 + dz * frac,
+                    dir_x: dx / len,
+                    dir_z: dz / len,
+                    icy,
+                });
+            };
+
             match layer_idx {
-                // Zone 1: Foothill Beetle Bowling & Fungus-Back Intro
+                // Zone 1: Foothill Beetle Bowling & Stone Gate #0 Intro
                 1 => {
-                    push_beetle_on(first_seg.0, first_seg.1, 0.55, BeetleKind::Mossy);
-                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.45, BeetleKind::Mossy);
+                    push_beetle_on(first_seg.0, first_seg.1, 0.50, BeetleKind::Mossy);
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.36, BeetleKind::Mossy);
+                    push_gate_on(last_a_seg.0, last_a_seg.1, 0.84, false);
                     let px = mid_x + (next_x - mid_x) * 0.30;
                     let pz = mid_z + (next_z - mid_z) * 0.30;
                     let yaw = (next_z - mid_z).atan2(next_x - mid_x);
@@ -1221,15 +1248,13 @@ impl WorldSpec {
                     push_beetle_on(first_seg.0, first_seg.1, 0.45, BeetleKind::Mossy);
                 }
                 8 => {
-                    push_beetle_on(first_seg.0, first_seg.1, 0.50, BeetleKind::FungusBack);
-                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.50, BeetleKind::Mossy);
-                    let yaw = (last_a_seg.1.1 - last_a_seg.0.1).atan2(last_a_seg.1.0 - last_a_seg.0.0);
-                    east_smash_piles.push(EastSmashPileSpec {
-                        x: mid_x,
-                        z: mid_z,
-                        yaw,
-                        icy: false,
-                    });
+                    push_beetle_on(first_seg.0, first_seg.1, 0.36, BeetleKind::FungusBack);
+                    let px = first_seg.0.0 + (first_seg.1.0 - first_seg.0.0) * 0.84;
+                    let pz = first_seg.0.1 + (first_seg.1.1 - first_seg.0.1) * 0.84;
+                    let yaw = (first_seg.1.1 - first_seg.0.1).atan2(first_seg.1.0 - first_seg.0.0);
+                    east_smash_piles.push(EastSmashPileSpec { x: px, z: pz, yaw, icy: false });
+                    push_beetle_on(last_a_seg.0, last_a_seg.1, 0.32, BeetleKind::Mossy);
+                    push_gate_on(last_a_seg.0, last_a_seg.1, 0.76, false);
                 }
                 11 => {
                     push_beetle_on(first_seg.0, first_seg.1, 0.45, BeetleKind::FungusBack);
@@ -1247,7 +1272,8 @@ impl WorldSpec {
                     });
                 }
                 17 => {
-                    push_beetle_on(first_seg.0, first_seg.1, 0.35, BeetleKind::FrostCharger);
+                    push_beetle_on(first_seg.0, first_seg.1, 0.32, BeetleKind::FrostCharger);
+                    push_gate_on(first_seg.0, first_seg.1, 0.84, true);
                     let yaw = (last_a_seg.1.1 - last_a_seg.0.1).atan2(last_a_seg.1.0 - last_a_seg.0.0);
                     east_smash_piles.push(EastSmashPileSpec {
                         x: mid_x,
@@ -1381,12 +1407,12 @@ impl WorldSpec {
                     let frac = 0.36 + s as f32 * 0.20;
                     let sx = mid_x + (next_x - mid_x) * frac;
                     let sz = mid_z + (next_z - mid_z) * frac;
-                    let sy = mid_y + (next_y - mid_y) * frac + 1.45;
+                    let sy = mid_y + (next_y - mid_y) * frac + 1.15;
                     spores.push(SporeSpec {
                         home_x: sx,
                         home_y: sy,
                         home_z: sz,
-                        bob_amp: 0.42,
+                        bob_amp: 0.28,
                         phase: (layer_idx as f32 * 1.1) + s as f32 * 2.1,
                         layer: layer_idx,
                     });
@@ -1515,27 +1541,28 @@ impl WorldSpec {
                     let sp_x = next_x + out_dx * 6.0;
                     let sp_z = next_z + out_dz * 6.0;
                     lane.push(trail(end, (sp_x, sp_z, next_y + 0.35), 1.7, TrailKind::MountainTrail));
-                    sprite1_pos = (sp_x, next_y + 0.35, sp_z);
+                    lookouts.push((sp_x, sp_z));
                 }
                 8 => {
-                    // Shortcut Log #1 (unlock_id = 1): flat rim terrace + kicked trunk dropping to an earlier turn!
+                    // Shortcut Log #1 (unlock_id = 1): flat rim terrace + kicked trunk bridging to Sprite #10 at its far tip!
                     let rim_x = next_x + out_dx * 3.0;
                     let rim_z = next_z + out_dz * 3.0;
                     lane.push(trail(end, (rim_x, rim_z, next_y + 0.05), 2.0, TrailKind::MountainTrail));
                     shortcut_logs[0] = (rim_x + out_dx * 2.2, next_y, rim_z + out_dz * 2.2);
                     platforms.push(trunk_bridge((rim_x, next_y + 0.35, rim_z), ang_1, 2.2..12.8, 1));
+                    sprite1_pos = (rim_x + out_dx * 10.2, next_y + 0.35, rim_z + out_dz * 10.2);
                     shortcut_chutes.push((rim_x + out_dx * 12.8, rim_z + out_dz * 12.8, next_y, 1));
                 }
                 11 => {
-                    // Mid-Mountain Cloud-View Rest Camp (+60m, South face): Sprite #11 + Lantern #1 + Shortcut Log #2!
+                    // Mid-Mountain Cloud-View Rest Camp (+60m, South face): Lantern #1 + Shortcut Log #2 bridging to Sprite #11!
                     let camp_x = next_x + out_dx * 6.5;
                     let camp_z = next_z + out_dz * 6.5;
                     lane.push(trail(end, (camp_x, camp_z, next_y + 0.08), 3.8, TrailKind::MountainTrail));
                     mid_lantern_pos = (camp_x, next_y + 0.08, camp_z);
-                    sprite2_pos = (camp_x - out_dz * 3.2, next_y + 0.08, camp_z + out_dx * 3.2);
                     let way = ang_1 + std::f32::consts::FRAC_PI_4;
                     shortcut_logs[1] = (camp_x + way.cos() * 2.35, next_y, camp_z + way.sin() * 2.35);
                     platforms.push(trunk_bridge((camp_x, next_y + 0.35, camp_z), way, 2.35..12.85, 2));
+                    sprite2_pos = (camp_x + way.cos() * 10.3, next_y + 0.35, camp_z + way.sin() * 10.3);
                     shortcut_chutes.push((camp_x + way.cos() * 12.85, camp_z + way.sin() * 12.85, next_y, 2));
                 }
                 15 => {
@@ -1818,8 +1845,13 @@ impl WorldSpec {
             pad(x, z, 2.4, 0);
         }
         for sp in &sprites {
-            let gate = if sp.condition == SpriteCondition::BehindWestBramble { UNLOCK_BRAMBLE } else { 0 };
-            pad(sp.x, sp.z, 1.9, gate);
+            let (r, gate) = match sp.condition {
+                SpriteCondition::BehindWestBramble => (1.9, UNLOCK_BRAMBLE),
+                SpriteCondition::EastPlatformCourse => (1.25, 1),
+                SpriteCondition::EastSporeChain => (1.25, 2),
+                _ => (1.9, 0),
+            };
+            pad(sp.x, sp.z, r, gate);
         }
         for l in &lanterns {
             pad(l.x, l.z, 2.2, 0);
@@ -1845,6 +1877,7 @@ impl WorldSpec {
             pinecones,
             wind_toads,
             east_smash_piles,
+            east_stone_gates,
             burr_buds,
             sprites,
             lanterns,
@@ -2550,6 +2583,7 @@ pub(crate) mod tests {
         assert!(ws.pinecones.len() >= 6, "Expected >= 6 Spiky Pinecone Rollers, got {}", ws.pinecones.len());
         assert!(ws.wind_toads.len() >= 6, "Expected >= 6 Wind-Puff Moss Toads, got {}", ws.wind_toads.len());
         assert!(ws.east_smash_piles.len() >= 6, "Expected >= 6 smashable rock/ice piles, got {}", ws.east_smash_piles.len());
+        assert!(ws.east_stone_gates.len() >= 3, "Expected >= 3 East Stone Gates, got {}", ws.east_stone_gates.len());
         assert!(ws.east_fragile_pillars.len() >= 9, "Expected >= 9 fragile moss pillars, got {}", ws.east_fragile_pillars.len());
         assert_eq!(ws.east_shortcut_logs.len(), 3);
         assert_eq!(ws.sprites.len(), SPRITE_TOTAL);
@@ -2674,8 +2708,13 @@ pub(crate) mod tests {
         let bramble = &ws.sprites[2];
         assert!(!walked_to(&shut, bramble.x, bramble.z, 1.0).is_finite(), "Sprite #3 must stay behind the bramble");
         assert!(!walked_to(&shut, -44.2, -51.4, 0.6).is_finite(), "Quick lane must stay behind the cracked wall");
-        // Everything else needs neither gate.
-        for s in ws.sprites.iter().filter(|s| s.id != 2) {
+        // Sprites #10 and #11 sit at the far tips of knocked-down East shortcut logs #0 and #1!
+        for &id in &[9usize, 10] {
+            let sp = &ws.sprites[id];
+            assert!(!walked_to(&shut, sp.x, sp.z, 1.0).is_finite(), "Sprite #{} must stay locked until its shortcut log falls", id + 1);
+        }
+        // Everything else needs neither gate nor kicked log.
+        for s in ws.sprites.iter().filter(|s| !matches!(s.id, 2 | 9 | 10)) {
             assert!(walked_to(&shut, s.x, s.z, 1.0).is_finite(), "Sprite #{} must not need a gate", s.id + 1);
         }
         // Opening them shortens the way.
