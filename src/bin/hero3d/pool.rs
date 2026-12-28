@@ -160,19 +160,49 @@ fn mother(enc: &Encounters) -> [Posed; 3] {
     let risen = smooth(0.0, 1.0, enc.water_mother_rise);
     let surge = (PI * enc.water_mother_rise).sin();
     let breath = (t * TAU / 3.8).sin();
-    let tint = mix([0.80, 0.85, 0.88], [1.10, 1.12, 1.12], enc.water_mother_glow);
+    let rp = enc.ritual_progress;
+    let bless_bow = if rp > 0.0 {
+        smooth(0.16, 0.36, rp) * (1.0 - smooth(0.74, 0.94, rp))
+    } else {
+        0.0
+    };
+    let bless_radiance = if rp > 0.0 {
+        smooth(0.08, 0.30, rp) * (1.0 - smooth(0.80, 1.0, rp))
+    } else {
+        0.0
+    };
+    let base_tint = mix([0.80, 0.85, 0.88], [1.10, 1.12, 1.12], enc.water_mother_glow);
+    let tint = mix(base_tint, [1.30, 1.38, 1.38], bless_radiance);
     // The whole of her, standing on the foot of her skirt. She looks south, where Hero wakes, as her model does.
     let whole = Frame::upright(V::new(SANCTUARY_POOL.0, WATER_LEVEL - MOTHER_DRAFT, SANCTUARY_POOL.1), 0.0);
-    let lift = V::new(0.0, MOTHER_LIFT * risen + 0.03 * risen * (t * 1.3).sin(), 0.0);
-    let (wide, tall) = (1.0 - 0.008 * breath - 0.03 * surge, 1.0 + 0.016 * breath + 0.05 * surge);
-    let body = Posed::new(PropKind::MotherBody, whole.at_point(BODY_AT).moved(lift), 3.0).sized(wide, tall, wide).tinted(tint);
-    let swell = 1.0 + 0.010 * (t * 1.1).sin() + 0.05 * surge;
+    let lift = V::new(
+        0.0,
+        MOTHER_LIFT * risen + 0.28 * bless_bow + 0.03 * risen * (t * 1.3).sin(),
+        0.0,
+    );
+    let (wide, tall) = (
+        1.0 - 0.008 * breath - 0.03 * surge - 0.02 * bless_bow,
+        1.0 + 0.016 * breath + 0.05 * surge + 0.04 * bless_bow,
+    );
+    // During the close-up teaching ritual she gently leans forward (`+pitch`) toward Hero on the south curb.
+    let body_frame = whole.at_point(BODY_AT).moved(lift).pitched(0.17 * bless_bow);
+    let body = Posed::new(PropKind::MotherBody, body_frame, 3.0).sized(wide, tall, wide).tinted(tint);
+    let swell = 1.0 + 0.010 * (t * 1.1).sin() + 0.05 * surge + 0.06 * bless_bow;
     let rocks = whole.at_point(SKIRT_AT).yawed(0.07 * (t * 0.45).sin()).pitched(0.013 * (t * 0.9).sin()).rolled(0.013 * (t * 0.73 + 1.0).sin());
     let skirt = Posed::new(PropKind::MotherSkirt, rocks, 2.4).sized(swell, 1.0, swell).tinted(tint);
-    // She breathes, and the ring with her: it hovers over the crown of her head.
-    let over_head = body.point(std::array::from_fn(|i| RING_AT[i] - BODY_AT[i])) + V::new(0.0, 0.025 * (t * 1.7).sin() + 0.06 * risen, 0.0);
-    let turns = Frame { at: over_head, ..whole }.pitched(0.05 * (t * 0.8).sin()).rolled(0.05 * (t * 0.8).cos()).yawed(enc.water_mother_spin);
-    let ring = Posed::new(PropKind::MotherRing, turns, 1.2).tinted(mix([0.92, 0.95, 0.97], [1.14, 1.15, 1.15], enc.water_mother_glow));
+    // She breathes, and the ring with her: it hovers over the crown of her head, tilting forward during blessing.
+    let over_head = body.point(std::array::from_fn(|i| RING_AT[i] - BODY_AT[i]))
+        + V::new(0.0, 0.025 * (t * 1.7).sin() + 0.06 * risen + 0.10 * bless_bow, 0.0);
+    let turns = Frame { at: over_head, ..whole }
+        .pitched(0.05 * (t * 0.8).sin() + 0.24 * bless_bow)
+        .rolled(0.05 * (t * 0.8).cos())
+        .yawed(enc.water_mother_spin + 2.4 * bless_bow);
+    let ring_tint = mix(
+        mix([0.92, 0.95, 0.97], [1.14, 1.15, 1.15], enc.water_mother_glow),
+        [1.36, 1.44, 1.40],
+        bless_radiance,
+    );
+    let ring = Posed::new(PropKind::MotherRing, turns, 1.2).tinted(ring_tint);
     [body, skirt, ring]
 }
 

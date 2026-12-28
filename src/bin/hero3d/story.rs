@@ -10,11 +10,11 @@ use super::{
     prompts::Act,
     save::Save,
     scene::{
-        lantern_positions, smooth, terrain, LANTERN_COUNT, RING_CENTER, SANCTUARY_POOL, UPPER_POOL_X, UPPER_POOL_Z,
-        WHEEL_WATER_LEVEL,
+        lantern_positions, smooth, terrain, CURB_RADIUS, CURB_TOP_Y, LANTERN_COUNT, RING_CENTER, SANCTUARY_POOL,
+        UPPER_POOL_X, UPPER_POOL_Z, WHEEL_WATER_LEVEL,
     },
-    sim::Hero,
-    sound::Sfx,
+    sim::{Form, Hero},
+    sound::{BgmTrack, Sfx},
     works::BASIN_FILLS,
     world_spec::{world_spec, SPRITE_GOAL},
 };
@@ -38,8 +38,16 @@ pub enum CutsceneKind {
     IgniteLantern(usize),
     PuzzleFocus(u8),
     WaterMotherAwakens,
+    /// Interactive close-up ritual at the Sanctuary Pool rim: Mother bows, pours a luminous water
+    /// stream into Hero, and Hero levitates & transforms into Form::Water for the first time.
+    WaterMotherTeaches,
     FinaleCleared,
 }
+
+/// Duration of the interactive close-up Water Spirit Mother teaching cutscene.
+pub const RITUAL_DURATION: f32 = 5.8;
+/// Sacred south curb spot where Hero stands facing the Water Spirit Mother during the blessing ritual.
+pub const RITUAL_HERO_SPOT: (f32, f32, f32) = (SANCTUARY_POOL.0, CURB_TOP_Y, SANCTUARY_POOL.1 + CURB_RADIUS - 0.12);
 
 impl CutsceneKind {
     /// The boulder smashes the bramble 60 m away from Hero: the camera cuts there and back instead of
@@ -153,6 +161,7 @@ pub struct Cutscene {
 pub struct CameraDirective {
     pub target: [f32; 3],
     pub zoom: f32,
+    pub tilt: f32,
 }
 
 fn smooth_damp(x: &mut f32, v: &mut f32, target: f32, omega: f32, dt: f32) {
@@ -239,6 +248,10 @@ pub struct Story {
     cam_vel: [f32; 3],
     cam_zoom: f32,
     cam_zoom_vel: f32,
+    cam_tilt: f32,
+    cam_tilt_vel: f32,
+    /// Monotonic cue stage (`0..=4`) inside `CutsceneKind::WaterMotherTeaches`.
+    ritual_stage: u8,
     /// Jump straight to the camera goal on the next frame.
     cam_snap: bool,
     lead: [f32; 2],
@@ -246,6 +259,7 @@ pub struct Story {
     post_cs_relax: f32,
 
     pub ambient_level: f32,
+    pub bgm_zone: BgmTrack,
     pub prompt: InteractivePrompt,
     pub vfx_fades: VfxFades,
     pub hud_droplet: HudDropletState,
@@ -282,11 +296,15 @@ impl Story {
             cam_vel: [0.0; 3],
             cam_zoom: 0.12,
             cam_zoom_vel: 0.0,
+            cam_tilt: 0.0,
+            cam_tilt_vel: 0.0,
+            ritual_stage: 0,
             cam_snap: false,
             lead: [0.0, 0.0],
             lead_vel: [0.0, 0.0],
             post_cs_relax: 0.0,
             ambient_level: 0.85,
+            bgm_zone: BgmTrack::Ch1Sanctuary,
             prompt: InteractivePrompt {
                 key: PromptKey::A,
                 act: Act::Light,
@@ -322,6 +340,8 @@ impl Story {
         self.cam_vel = [0.0; 3];
         self.cam_zoom = hero.zoom;
         self.cam_zoom_vel = 0.0;
+        self.cam_tilt = 0.0;
+        self.cam_tilt_vel = 0.0;
     }
 
     pub fn is_input_locked(&self) -> bool {
@@ -362,6 +382,7 @@ impl Story {
     }
 
     /// Back to the lantern lit or used last, behind clouds.
+    #[allow(dead_code)]
     pub fn return_to_checkpoint(&mut self) {
         if !self.crossing.holds() && !self.away {
             self.crossing.begin(Leap::Checkpoint);
@@ -378,10 +399,12 @@ impl Story {
                 hero.teleport_to_xyz(l.x + 1.2, l.y + 0.6, l.z + 1.2);
                 self.last_lantern = Some(i);
                 self.pending_lantern_save = true;
+                self.sync_bgm_zone_immediate(hero);
             }
             Leap::Checkpoint => {
                 hero.paused = false;
                 self.respawn_at_checkpoint(hero);
+                self.sync_bgm_zone_immediate(hero);
             }
             Leap::Mother => self.cutscene = Some(Self::mother_wakes()),
             Leap::Hero => self.cutscene = None,
@@ -529,9 +552,9 @@ impl Story {
             self.motes.restore_from_save(save, h);
             h.unlocked_platforms = self.encounters.unlocked_platforms;
             if let Some(uf) = save.get_world("v2_unlocked_forms").and_then(|s| s.parse::<usize>().ok()) {
-                h.unlocked_forms = uf.clamp(if self.encounters.water_mother_awakened { 2 } else { 1 }, 5);
+                h.unlocked_forms = uf.clamp(if self.encounters.water_blessing_received { 2 } else { 1 }, 5);
                 h.hud_brush_span = h.unlocked_forms as f32;
-            } else if self.encounters.water_mother_awakened {
+            } else if self.encounters.water_blessing_received {
                 h.unlocked_forms = h.unlocked_forms.max(2);
                 h.hud_brush_span = h.unlocked_forms as f32;
             }
@@ -547,6 +570,7 @@ impl Story {
                     self.skip_opening(h);
                 }
             }
+            self.sync_bgm_zone_immediate(h);
         }
     }
 
@@ -576,7 +600,7 @@ impl Story {
             return true;
         }
         if self.fast_travel_open {
-            if raw.pause_pressed || raw.fuse_pressed || raw.cycle_shape_pressed {
+            if raw.pause_pressed || raw.cancel_pressed || raw.map_pressed {
                 self.fast_travel_open = false;
                 play(Sfx::SwitchClick);
                 return true;
@@ -592,9 +616,9 @@ impl Story {
                     play(Sfx::SwitchClick);
                 }
             }
-            if raw.interact_pressed && self.can_travel() {
+            if (raw.confirm_pressed || raw.interact_pressed) && self.can_travel() {
                 self.crossing.begin(Leap::Lantern(self.fast_travel_cursor));
-                play(Sfx::StandingStone);
+                play(Sfx::UiConfirm);
             }
             return true;
         }
@@ -606,13 +630,21 @@ impl Story {
             return false;
         }
 
-        if raw.cycle_shape_pressed && self.can_open_map() {
+        if raw.map_pressed && self.can_open_map() {
             self.open_map(hero);
             play(Sfx::SwitchClick);
             return true;
         }
 
         if raw.interact_pressed {
+            // 0. Resonate with awakened Water Spirit Mother at the Sanctuary Pool rim -> close-up teaching ritual!
+            if self.encounters.water_mother_awakened
+                && !self.encounters.water_blessing_received
+                && self.encounters.near_mother_blessing
+            {
+                self.begin_water_blessing_ritual(play);
+                return true;
+            }
             // 1. Ignite nearby unlit Stone Lantern via A!
             if let Some(idx) = self.near_unlit_lantern {
                 self.lanterns_lit[idx] = true;
@@ -633,7 +665,7 @@ impl Story {
                     golden_shift: [0.0, 0.0],
                     chime_played: false,
                 });
-                play(Sfx::FireIgnite);
+                play(Sfx::LanternIgnite);
                 return true;
             }
             // 2. Kick mountain log shortcuts, flip West seesaw wedge, clear twigs or open sluices via A!
@@ -658,7 +690,8 @@ impl Story {
         if let Some(leap) = self.crossing.step(dt) {
             self.leap(leap, hero);
         }
-        let rests = |story: &Self| story.holds_still() || hero.paused;
+        let paused = hero.paused;
+        let rests = |story: &Self| story.holds_still() || paused;
         if !rests(self) {
             if any_move {
                 self.idle_time = 0.0;
@@ -677,10 +710,13 @@ impl Story {
             if !cs.chime_played && cs.age > 0.35 {
                 cs.chime_played = true;
                 if cs.kind == CutsceneKind::WaterMotherAwakens {
-                    play(Sfx::LearnChord);
+                    play(Sfx::LanternIgnite);
                 } else if cs.kind == CutsceneKind::FinaleCleared {
                     play(Sfx::StageClear);
                 }
+            }
+            if cs.kind == CutsceneKind::WaterMotherTeaches {
+                self.step_water_blessing_ritual(cs.age, cs.duration, dt, hero, env, play);
             }
             if cs.age >= cs.duration && self.away {
                 self.crossing.begin(Leap::Hero);
@@ -688,12 +724,17 @@ impl Story {
                 if cs.kind == CutsceneKind::Wake {
                     self.opening_done = true;
                 }
+                if cs.kind == CutsceneKind::WaterMotherTeaches {
+                    self.encounters.ritual_progress = 0.0;
+                }
                 self.cutscene = None;
                 self.cam_snap = cs.kind.is_hard_cut();
                 self.post_cs_relax = if self.cam_snap { 0.0 } else { 1.0 };
             } else {
                 self.cutscene = Some(cs);
             }
+        } else if self.encounters.ritual_progress > 0.0 {
+            self.encounters.ritual_progress = 0.0;
         }
 
         if rests(self) {
@@ -832,22 +873,30 @@ impl Story {
         }
 
         // Check North Upper Cliff Spring Pool entry (Water Morph finale exit -> Chapter 1 Cleared!)
-        if !self.chapter_cleared
-            && self.encounters.water_mother_awakened
-            && (hero.x - UPPER_POOL_X).hypot(hero.z - UPPER_POOL_Z) < 6.2
-            && hero.floor() > 13.0
-        {
-            self.chapter_cleared = true;
-            self.pending_lantern_save = true;
-            self.cutscene = Some(Cutscene {
-                kind: CutsceneKind::FinaleCleared,
-                age: 0.0,
-                duration: 3.2,
-                focus: [UPPER_POOL_X, 16.0, UPPER_POOL_Z],
-                zoom: 0.18,
-                golden_shift: [0.0, 0.0],
-                chime_played: false,
-            });
+        // Hero must merge into the spring in Water form; Origin Ink is gently nudged back onto the dry rim.
+        let dist_upper = (hero.x - UPPER_POOL_X).hypot(hero.z - UPPER_POOL_Z);
+        if !self.chapter_cleared && self.encounters.water_blessing_received && hero.floor() > 13.0 {
+            if dist_upper < 4.45 && hero.form != Form::Water {
+                let dx = hero.x - UPPER_POOL_X;
+                let dz = (hero.z - UPPER_POOL_Z).max(0.4);
+                let len = dx.hypot(dz).max(0.01);
+                hero.x = UPPER_POOL_X + (dx / len) * 4.85;
+                hero.z = UPPER_POOL_Z + (dz / len) * 4.85;
+                hero.vz = hero.vz.abs().max(2.4);
+                play(Sfx::WaterBarrier);
+            } else if dist_upper < 4.55 && hero.form == Form::Water {
+                self.chapter_cleared = true;
+                self.pending_lantern_save = true;
+                self.cutscene = Some(Cutscene {
+                    kind: CutsceneKind::FinaleCleared,
+                    age: 0.0,
+                    duration: 3.2,
+                    focus: [UPPER_POOL_X, 16.0, UPPER_POOL_Z],
+                    zoom: 0.18,
+                    golden_shift: [0.0, 0.0],
+                    chime_played: false,
+                });
+            }
         }
 
         // Update 5 Stone Lantern proximity & smooth hearth glow
@@ -897,7 +946,14 @@ impl Story {
     pub fn usables(&self) -> Vec<Usable> {
         let ws = world_spec();
         let enc = &self.encounters;
-        let mut out = Vec::with_capacity(12);
+        let mut out = Vec::with_capacity(13);
+        if enc.water_mother_awakened && !enc.water_blessing_received {
+            out.push(Usable {
+                pos: [SANCTUARY_POOL.0, CURB_TOP_Y + 2.25, SANCTUARY_POOL.1 + 1.85],
+                act: Act::ReceiveWater,
+                near: enc.near_mother_blessing,
+            });
+        }
         for (i, l) in ws.lanterns.iter().enumerate() {
             if !self.lanterns_lit[i] {
                 out.push(Usable { pos: [l.x, l.y + 1.85, l.z], act: Act::Light, near: self.near_unlit_lantern == Some(i) });
@@ -969,46 +1025,227 @@ impl Story {
             hero.camera[2] + self.lead[1],
         ];
 
-        let (goal_target, goal_zoom, omega_pos, omega_zoom) = if let Some(cs) = self.cutscene {
-            let tail = if cs.kind.is_hard_cut() || self.away { 0.0 } else { smooth(cs.duration - 1.0, cs.duration, cs.age) };
-            let cs_goal = [
-                cs.focus[0] + cs.golden_shift[0],
-                cs.focus[1],
-                cs.focus[2] + cs.golden_shift[1],
-            ];
-            let blended = [
-                cs_goal[0] + (follow_target[0] - cs_goal[0]) * tail,
-                cs_goal[1] + (follow_target[1] - cs_goal[1]) * tail,
-                cs_goal[2] + (follow_target[2] - cs_goal[2]) * tail,
-            ];
-            let zoom = cs.zoom + (hero.zoom - cs.zoom) * tail;
-            (blended, zoom, 1.85, 1.55)
+        let (goal_target, goal_zoom, goal_tilt, omega_pos, omega_zoom, omega_tilt) = if let Some(cs) = self.cutscene {
+            if cs.kind == CutsceneKind::WaterMotherTeaches {
+                // Four-beat choreographed close-up teaching ritual:
+                // 0.0..1.4s: smooth glide into low-angle intimate Hero + Mother two-shot
+                // 1.4..2.75s: Mother leans forward pouring aqua stream toward Hero
+                // 2.75..4.35s: Hero close-up levitation + first Water Morph transformation
+                // 4.35..5.80s: smooth continuous pull-back straight into player control
+                let beat2 = smooth(1.30, 2.70, cs.age);
+                let beat3 = smooth(2.65, 3.45, cs.age);
+                let tail = smooth(4.35, cs.duration, cs.age);
+
+                let two_shot_x = 0.0;
+                let two_shot_y = 1.88 - 0.14 * beat2;
+                let two_shot_z = -1.95 + 0.45 * beat2;
+                let close_x = 0.0;
+                let close_y = 1.42;
+                let close_z = -0.78;
+
+                let mid_t = [
+                    two_shot_x + (close_x - two_shot_x) * beat3,
+                    two_shot_y + (close_y - two_shot_y) * beat3,
+                    two_shot_z + (close_z - two_shot_z) * beat3,
+                ];
+                let mid_zoom = 0.46 + 0.06 * beat2 + 0.22 * beat3;
+                let target = [
+                    mid_t[0] + (follow_target[0] - mid_t[0]) * tail,
+                    mid_t[1] + (follow_target[1] - mid_t[1]) * tail,
+                    mid_t[2] + (follow_target[2] - mid_t[2]) * tail,
+                ];
+                let zoom = mid_zoom + (hero.zoom - mid_zoom) * tail;
+                let tilt = 1.0 - tail;
+                (target, zoom, tilt, 2.55, 2.25, 2.40)
+            } else {
+                let tail = if cs.kind.is_hard_cut() || self.away { 0.0 } else { smooth(cs.duration - 1.0, cs.duration, cs.age) };
+                let cs_goal = [
+                    cs.focus[0] + cs.golden_shift[0],
+                    cs.focus[1],
+                    cs.focus[2] + cs.golden_shift[1],
+                ];
+                let blended = [
+                    cs_goal[0] + (follow_target[0] - cs_goal[0]) * tail,
+                    cs_goal[1] + (follow_target[1] - cs_goal[1]) * tail,
+                    cs_goal[2] + (follow_target[2] - cs_goal[2]) * tail,
+                ];
+                let zoom = cs.zoom + (hero.zoom - cs.zoom) * tail;
+                (blended, zoom, 0.0, 1.85, 1.55, 2.4)
+            }
         } else {
             self.post_cs_relax = (self.post_cs_relax - dt * 0.55).max(0.);
             let relax = smooth(0., 1., self.post_cs_relax);
-            (follow_target, hero.zoom, 3.0 - 1.1 * relax, 2.1 - 0.65 * relax)
+            (follow_target, hero.zoom, 0.0, 3.0 - 1.1 * relax, 2.1 - 0.65 * relax, 2.8)
         };
 
         if std::mem::take(&mut self.cam_snap) {
             (self.cam_target, self.cam_vel) = (goal_target, [0.0; 3]);
             (self.cam_zoom, self.cam_zoom_vel) = (goal_zoom, 0.0);
+            (self.cam_tilt, self.cam_tilt_vel) = (goal_tilt, 0.0);
         }
         for k in 0..3 {
             smooth_damp(&mut self.cam_target[k], &mut self.cam_vel[k], goal_target[k], omega_pos, dt);
         }
         smooth_damp(&mut self.cam_zoom, &mut self.cam_zoom_vel, goal_zoom, omega_zoom, dt);
+        smooth_damp(&mut self.cam_tilt, &mut self.cam_tilt_vel, goal_tilt, omega_tilt, dt);
+    }
+
+    /// Start the interactive close-up Water Spirit Mother blessing ritual at the Sanctuary Pool rim.
+    pub fn begin_water_blessing_ritual(&mut self, play: &mut impl FnMut(Sfx)) {
+        self.ritual_stage = 0;
+        self.encounters.ritual_progress = 0.001;
+        self.cutscene = Some(Cutscene {
+            kind: CutsceneKind::WaterMotherTeaches,
+            age: 0.0,
+            duration: RITUAL_DURATION,
+            focus: [SANCTUARY_POOL.0, 1.4, SANCTUARY_POOL.1 + 2.8],
+            zoom: 0.68,
+            golden_shift: [0.0, 0.0],
+            chime_played: false,
+        });
+        play(Sfx::UiConfirm);
+    }
+
+    fn step_water_blessing_ritual(
+        &mut self,
+        age: f32,
+        duration: f32,
+        dt: f32,
+        hero: &mut Hero,
+        env: &mut Environment,
+        play: &mut impl FnMut(Sfx),
+    ) {
+        let p = (age / duration.max(0.1)).clamp(0.0, 1.0);
+        self.encounters.ritual_progress = p;
+
+        // 1. Gently guide Hero onto the south stone curb facing the Water Spirit Mother.
+        let (rx, ry, rz) = RITUAL_HERO_SPOT;
+        let step_k = 1.0 - (-6.8 * dt).exp();
+        hero.x += (rx - hero.x) * step_k;
+        hero.z += (rz - hero.z) * step_k;
+        hero.vx = 0.0;
+        hero.vz = 0.0;
+        let ground_y = terrain(hero.x, hero.z).max(ry - 0.02);
+        hero.base_floor_y += (ground_y - hero.base_floor_y) * (1.0 - (-10.0 * dt).exp());
+        hero.deck_floor = None;
+
+        // Gaze turns respectfully upward toward Mother, then rises slightly as Hero levitates.
+        let up_gaze = 0.28 + 0.16 * smooth(1.2, 2.8, age) * (1.0 - smooth(4.3, 5.2, age));
+        hero.gaze = [0.0, up_gaze];
+
+        // 2. Smooth levitation during the blessing transfer & transformation (2.50s .. 4.40s).
+        if age >= 2.50 && age < 4.40 {
+            let rise = smooth(2.50, 3.15, age);
+            let fall = 1.0 - smooth(3.92, 4.40, age);
+            let hover_bob = (age * 5.2).sin() * 0.035 * rise * fall;
+            hero.height = (0.50 * rise * fall + hover_bob).max(0.0);
+            hero.vy = 0.0;
+        } else if age < 2.50 {
+            hero.height = (hero.height * (1.0 - (-10.0 * dt).exp())).max(0.0);
+            hero.vy = 0.0;
+        }
+
+        // 3. Synchronized sound, burst, and Water Morph transformation cues.
+        if self.ritual_stage == 0 && age >= 1.15 {
+            self.ritual_stage = 1;
+            play(Sfx::LanternIgnite);
+            env.tread.shock(SANCTUARY_POOL.0, SANCTUARY_POOL.1, 0.9, 5.4, 0.9);
+        }
+        if self.ritual_stage == 1 && age >= 2.15 {
+            self.ritual_stage = 2;
+            play(Sfx::BurrBudBloom);
+        }
+        if self.ritual_stage == 2 && age >= 3.05 {
+            self.ritual_stage = 3;
+            self.encounters.water_blessing_received = true;
+            self.pending_lantern_save = true;
+            if hero.unlocked_forms < 2 {
+                hero.unlock_next_form();
+            }
+            hero.switch_form(Form::Water, false);
+            let hpos = [hero.x, hero.floor() + hero.height + 0.35, hero.z];
+            self.encounters.bursts.push(crate::encounters::Burst {
+                kind: crate::encounters::BurstKind::Droplets,
+                pos: hpos,
+                age: 0.0,
+            });
+            self.encounters.bursts.push(crate::encounters::Burst {
+                kind: crate::encounters::BurstKind::Chime,
+                pos: [hpos[0], hpos[1] + 0.15, hpos[2]],
+                age: 0.0,
+            });
+            env.tread.shock(hero.x, hero.z, 0.7, 3.6, 1.0);
+            play(Sfx::MorphWater);
+            play(Sfx::LearnChord);
+        }
+        if self.ritual_stage == 3 && age >= 4.40 {
+            self.ritual_stage = 4;
+            hero.height = 0.0;
+            hero.vy = 0.0;
+            hero.lift_speed = 9.2;
+            hero.splash = 0.9;
+            play(Sfx::WaterDrop);
+        }
     }
 
     pub fn camera_directive(&self, _hero: &Hero) -> CameraDirective {
         CameraDirective {
             target: self.cam_target,
             zoom: self.cam_zoom,
+            tilt: self.cam_tilt,
+        }
+    }
+
+    /// Resolve Chapter 1's 4 BGM spatial zones (Sanctuary+North / West Creek / NW Ruins / East Alpine)
+    /// with 8–10 m boundary hysteresis so walking across trail entrances never flaps tracks.
+    pub fn update_bgm_zone(&mut self, hero: &Hero) -> BgmTrack {
+        self.bgm_zone = bgm_zone_with_hysteresis(hero.x, hero.z, self.bgm_zone);
+        self.bgm_zone
+    }
+
+    /// Snap the active BGM zone without hysteresis (used on save restore or fast-travel landing).
+    pub fn sync_bgm_zone_immediate(&mut self, hero: &Hero) {
+        self.bgm_zone = bgm_zone_with_hysteresis(hero.x, hero.z, BgmTrack::Ch1Sanctuary);
+    }
+
+    /// Smooth BGM ducking factor for pause menu, cutscenes, fast-travel clouds, and NW chime demo.
+    pub fn bgm_duck_level(&self, paused: bool) -> f32 {
+        let chime_active = self.encounters.nw_music_demo.is_some()
+            || self.encounters.nw_music_pad_glow.iter().any(|&g| g > 0.15);
+        if chime_active {
+            0.20
+        } else if self.cutscene.is_some() || self.crossing.holds() {
+            0.28
+        } else if paused {
+            0.35
+        } else {
+            1.0
         }
     }
 
     pub fn draw(&self, hero: &Hero, focus: V, use_tripo_props: bool) {
         self.encounters.draw(hero.time, focus, use_tripo_props);
     }
+}
+
+fn bgm_zone_with_hysteresis(x: f32, z: f32, current: BgmTrack) -> BgmTrack {
+    let in_east = if current == BgmTrack::Ch1East { x > 26.0 } else { x > 36.0 };
+    if in_east {
+        return BgmTrack::Ch1East;
+    }
+    let in_nw = if current == BgmTrack::Ch1Nw {
+        x < -20.0 && (z < -42.0 || (x > -98.0 && z < -24.0))
+    } else {
+        x < -28.0 && (z < -48.0 || (x > -92.0 && z < -32.0))
+    };
+    if in_nw {
+        return BgmTrack::Ch1Nw;
+    }
+    let in_west = if current == BgmTrack::Ch1West { x < -26.0 } else { x < -36.0 };
+    if in_west {
+        return BgmTrack::Ch1West;
+    }
+    BgmTrack::Ch1Sanctuary
 }
 
 #[allow(dead_code)]
@@ -1071,6 +1308,44 @@ mod fog_tests {
         assert!(story2.map_visibility_at_uv(w_walk_u, w_walk_v) > 0.85, "Explored fog clearing must persist in Save");
         assert!(story2.map_visibility_at_uv(eu, ev) < 0.05, "Unexplored fog must remain shrouded after reload");
     }
+
+    #[test]
+    fn bgm_zones_cover_all_lanterns_sprites_and_hold_hysteresis() {
+        use crate::world_spec::SpriteWing;
+
+        let ws = world_spec();
+        let expected_lanterns = [
+            BgmTrack::Ch1Sanctuary,
+            BgmTrack::Ch1East,
+            BgmTrack::Ch1East,
+            BgmTrack::Ch1West,
+            BgmTrack::Ch1Nw,
+        ];
+        for (i, l) in ws.lanterns.iter().enumerate() {
+            let z = bgm_zone_with_hysteresis(l.x, l.z, BgmTrack::Ch1Sanctuary);
+            assert_eq!(z, expected_lanterns[i], "lantern {i} at ({:.1}, {:.1}) misclassified", l.x, l.z);
+        }
+        for sp in &ws.sprites {
+            let want = match sp.wing {
+                SpriteWing::Hub | SpriteWing::North => BgmTrack::Ch1Sanctuary,
+                SpriteWing::East => BgmTrack::Ch1East,
+                SpriteWing::West => BgmTrack::Ch1West,
+                SpriteWing::Nw => BgmTrack::Ch1Nw,
+            };
+            let got = bgm_zone_with_hysteresis(sp.x, sp.z, BgmTrack::Ch1Sanctuary);
+            assert_eq!(got, want, "sprite #{} ({:?}) at ({:.1}, {:.1}) misclassified", sp.id, sp.wing, sp.x, sp.z);
+        }
+        // Hysteresis stability across East & NW boundaries
+        let entered_east = bgm_zone_with_hysteresis(40.0, 0.0, BgmTrack::Ch1Sanctuary);
+        assert_eq!(entered_east, BgmTrack::Ch1East);
+        assert_eq!(bgm_zone_with_hysteresis(31.0, 0.0, entered_east), BgmTrack::Ch1East, "should hold East inside hysteresis band");
+        assert_eq!(bgm_zone_with_hysteresis(22.0, 0.0, entered_east), BgmTrack::Ch1Sanctuary, "should return to Sanctuary past exit threshold");
+
+        let entered_nw = bgm_zone_with_hysteresis(-38.0, -40.0, BgmTrack::Ch1Sanctuary);
+        assert_eq!(entered_nw, BgmTrack::Ch1Nw);
+        assert_eq!(bgm_zone_with_hysteresis(-24.0, -28.0, entered_nw), BgmTrack::Ch1Nw, "should hold NW inside hysteresis band");
+        assert_eq!(bgm_zone_with_hysteresis(-16.0, -20.0, entered_nw), BgmTrack::Ch1Sanctuary, "should return to Sanctuary past exit threshold");
+    }
 }
 
 #[cfg(test)]
@@ -1079,7 +1354,7 @@ mod travel_tests {
     use crate::{go_on, left_for_hero, world_spec::SPRITE_GOAL};
 
     const DT: f32 = 1. / 60.;
-    const MAP: ActionInput = ActionInput { cycle_shape_pressed: true, ..NOTHING };
+    const MAP: ActionInput = ActionInput { map_pressed: true, ..NOTHING };
     const A: ActionInput = ActionInput { interact_pressed: true, ..NOTHING };
     const NOTHING: ActionInput = ActionInput {
         move_x: 0.0,
@@ -1087,9 +1362,9 @@ mod travel_tests {
         jump_held: false,
         jump_pressed: false,
         interact_pressed: false,
-        mold_pressed: false,
-        fuse_pressed: false,
-        cycle_shape_pressed: false,
+        confirm_pressed: false,
+        cancel_pressed: false,
+        map_pressed: false,
         pause_pressed: false,
         restart_pressed: false,
         next_elem_pressed: false,
@@ -1221,7 +1496,7 @@ mod travel_tests {
                         play.story.write_to_save(&play.hero, &mut save);
                         let (mut story, mut hero) = (Story::new(), Hero::new());
                         story.restore_from_save(&save, Some(&mut hero));
-                        assert!(story.encounters.water_mother_awakened && hero.unlocked_forms >= 2 && !story.is_input_locked());
+                        assert!(story.encounters.water_mother_awakened && !story.encounters.water_blessing_received && hero.unlocked_forms == 1 && !story.is_input_locked());
                         assert!((hero.x - play.hero.x).hypot(hero.z - play.hero.z) < 0.1);
                     }
                 }
@@ -1229,10 +1504,22 @@ mod travel_tests {
             assert!(seen > 60, "she was in the picture for {seen} ticks only");
             assert_eq!(clouds > 0, far, "the camera sweeps there only if it is near");
             assert!(play.story.encounters.water_mother_awakened && !play.story.is_input_locked());
+            assert!(!play.story.encounters.water_blessing_received && play.hero.unlocked_forms == 1);
             // The ice of the summit lets him slide a little.
             assert!((play.hero.x - stood.0).hypot(play.hero.z - stood.1) < 2.0);
-            assert!(play.hero.unlocked_forms >= 2 && play.hero.form == crate::sim::Form::Water);
             assert!(play.camera_away() < 2.5, "{}", play.camera_away());
+
+            // Now Hero returns to the Sanctuary Pool rim and resonates to trigger the close-up teaching ritual!
+            play.hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.8);
+            play.tick(NOTHING);
+            assert!(play.story.encounters.near_mother_blessing, "pool rim offers blessing prompt");
+            play.tick(A);
+            assert!(matches!(play.story.cutscene.map(|c| c.kind), Some(CutsceneKind::WaterMotherTeaches)));
+            for _ in 0..60 * 7 {
+                play.tick(NOTHING);
+            }
+            assert!(!play.story.is_input_locked() && play.story.encounters.water_blessing_received);
+            assert!(play.hero.unlocked_forms >= 2 && play.hero.form == crate::sim::Form::Water);
         }
     }
 }

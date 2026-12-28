@@ -35,12 +35,26 @@ pub struct View {
 }
 
 impl View {
+    #[cfg(test)]
     pub fn of(target: [f32; 3], zoom: f32, aspect: f32) -> Self {
+        Self::of_tilted(target, zoom, 0.0, aspect)
+    }
+
+    /// Camera view with optional `tilt` (`0.0` = fixed gameplay angle, `1.0` = intimate low-angle close-up
+    /// used during the Water Spirit Mother blessing ritual).
+    pub fn of_tilted(target: [f32; 3], zoom: f32, tilt: f32, aspect: f32) -> Self {
         let [x, y, z] = target;
+        let u = smooth(0.0, 1.0, tilt);
+        let dir = V::new(
+            CAM_DIR_X + (2.3 - CAM_DIR_X) * u,
+            CAM_DIR_Y + (4.8 - CAM_DIR_Y) * u,
+            CAM_DIR_Z + (13.9 - CAM_DIR_Z) * u,
+        )
+        .normalize();
         let height = (7.9 - zoom * 4.4) * (1.15 / aspect).clamp(1., 2.);
         Self {
             target: V::new(x, y, z),
-            dir: V::new(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize(),
+            dir,
             height,
             usual: height * 0.5 / (FOVY.to_radians() * 0.5).tan(),
         }

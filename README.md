@@ -20,15 +20,14 @@ The oblique 3/4 perspective camera follows the hero through a **560m × 520m val
 
 | Desktop | Gizlet control | Action |
 | --- | --- | --- |
-| WASD or arrow keys | D-pad / left stick | Move across the valley / pick a lit lantern on the map |
-| I | X | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form |
-| Space, Enter or K | A | Interact (light Stone Lanterns, tip levers, kick logs, clear twigs, open sluices) / travel to the lantern picked on the map |
-| J or Backspace | B | Return to Origin black ink / close the map |
-| U | Y | Open the map, once a Stone Lantern burns / close it |
-| Q | L1 | Toggle close-up camera |
-| E | R1 | Hold to sprint (drains ring stamina; every 100 roadside light motes permanently expands stamina) |
-| Z / C | L2 / R2 | Cycle unlocked forms in either direction |
-| P / O | Start / Select | Pause or resume / respawn at latest Stone Lantern checkpoint |
+| WASD or arrow keys | D-pad / left stick | Move across the valley / navigate map & menu |
+| Space | B | Jump, double jump, Jump-Bump natural enemies, ascend in Wind form |
+| Double-tap direction & hold | Hold A + direction | Sprint (drains ring stamina; every 100 roadside light motes permanently expands stamina) |
+| F | Tap A | Interact (light Stone Lanterns, tip levers, kick logs, clear twigs, open sluices) |
+| Q / E | L1 / R1 | Cycle unlocked forms (including Origin Ink) in either direction |
+| M | Y | Open / close the map once a Stone Lantern burns |
+| Esc (or P) | Start | Open / close frosted-glass pause menu (Resume, Settings, Exit Game) |
+| Enter / Space / F (confirm), Esc / Backspace (back) | A (confirm), B (back) | Confirm or close in menus, welcome screen, map, and story film |
 
 Use `ELEMENT_WINDOW=1024x768` to set a desktop window size. To export a deterministic still, set `ELEMENT_CAPTURE` to a PNG path, optionally `HERO_SHOT` to a staged shot (the names are listed in `src/bin/hero3d/main.rs`; `at:x,z` or `at:x,z,y` puts the hero anywhere), `HERO_WALK` to spots he then walks to one after the other (`"0,-1.6 -2.9,-4.5 0,-7.4!"`, with a jump where a `!` stands), `HERO_CLOSE=1` for the close-up camera, `HERO_SOLVED` to the puzzles he has just set going (`"wheel spring"`, see `Encounters::solve`), and `HERO_FRAME` to the desired 60 Hz tick. A literal `{frame}` in the path exports a numbered sequence at 30 fps through that tick. `HERO_KEYS=handheld` or `controller` shows the prompts of that device in the still.
 
@@ -54,7 +53,7 @@ The web version is built from the same code and draws the same light tier as a h
 ## Key Files
 
 - `src/bin/hero3d/` — 3D Elements engine: movement simulation (`sim.rs`), multi-stage morph transitions & 3D FX (`morph.rs`), deformable character & shaders (`actor.rs`, `actor.vert`, `actor.frag`), world map and walkable lanes (`world_spec.rs`, `valley_paths.rs`), terrain & props (`scene.rs`, `garden.rs`, `shrine.rs`, `gouache.rs`, `glb.rs`, `water_fx.rs`), the meadow (`meadow.rs`) and how its grass gives way (`tread.rs`), what stands beside the lanes (`verges.rs`, `verge_shapes.rs`), the scenery whose models are made for one place, with what of it Hero walks on or bumps into (`scenery.rs`), the machines and barriers he sets going (`works.rs`), the brook that one of them lets loose (`brook.rs`), the small creatures (`critters.rs`), and how a part of a model stands at any moment (`pose.rs`), the see-through opening shared by all world shaders (`veil.glsl`), the camera that draws back behind the east mountain (`view.rs`) and the mist that fills the cut there (`mist.rs`), the light tier for handhelds and browsers (`quality.rs`, `lite.rs`), whose grass is worked out in advance (`sward.rs`), and what keeps it fluent (`pace.rs`, with `chip.rs` for the time the graphics chip takes, `beat.rs` for the refreshes of the screen and `depot.rs` for the memory that all meshes share), encounters & Jump-Bump system (`encounters.rs`) with the rolling boulder (`boulder.rs`) and the hide-and-seek wisp (`wisp.rs`), whole-chapter play-through tests (`play_tests.rs`), tests that hold the models themselves against what the game believes about them (`model_tests.rs`), Chapter 1 story & Stone Lantern fast travel (`story.rs`) with the painted map (`atlas.rs`) and the clouds that hide each leap (`crossing.rs`), 2D field physics (`physics.rs`), dry-brush & Wind stamina HUD (`hud.rs`), wordless button prompts (`prompts.rs`), what the web page does for the game (`page.rs`), and story film (`cinema/`)
-- `src/sound.rs` — Procedural 44.1 kHz stereo synthesized audio feedback, valley ambience, and optional seamless `.ogg` BGM streaming (`--bgm` / `ELEMENT_BGM`)
+- `src/sound.rs` — 44.1 kHz stereo audio engine playing 54 `earshot`-rendered SFX `.ogg` files and 5 local open-source AI BGM tracks (Magenta RT2 Base & ACE-Step-1.5) with strict non-overlapping sequential fade-out/breath/fade-in zone routing and persisted BGM toggle/volume settings
 - `scripts/assets.py` — Picks the art that goes along: textures, HUD pictures and props, with the props' colours at half size. The desktop and Gizlet OS packages share it as one pack, a `.gzla` that `scripts/pack.py` zips beside them and names in their manifests by its hash. For the web package (`--web`) the pictures become WebP, and everything goes into one file, `assets.data`
 - `web/` — The page around the browser build: `player.js` downloads the program and `assets.data` and fills a drop of water to show how far it is, `library.js` has what `page.rs` and `save.rs` call, and `handheld.js` & `handheld.css` draw a handheld with touch controls around the picture
 - `src/save.rs` — Atomic checkpoint persistence for lit Stone Lanterns, collected pebbles, and chapter completion

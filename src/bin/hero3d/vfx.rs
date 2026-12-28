@@ -14,9 +14,9 @@ use super::{
     pool,
     prompts::Act,
     quality,
-    scene::{smooth, terrain, SANCTUARY_POOL, WATER_LEVEL},
+    scene::{smooth, terrain, CURB_TOP_Y, SANCTUARY_POOL, WATER_LEVEL},
     sim::Hero,
-    story::Story,
+    story::{Story, RITUAL_HERO_SPOT},
     view::{CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z},
     world_spec::world_spec,
 };
@@ -84,6 +84,23 @@ impl VfxFrame {
 /// Deterministic lightweight hash for smooth per-mote offsets without RNG state drift.
 fn hash1(n: f32) -> f32 {
     (n.sin() * 43_758.547).fract().abs()
+}
+
+/// Divergence-free 3D analytical curl-noise eddy displacement (adapted from LinearAbiltyCastingThreeJS
+/// `USE_CURL` turbulence) for hovering organic mushroom & airy-spore vortex clouds.
+fn curl_vortex(p: V, t: f32, seed: f32) -> V {
+    let k1 = 1.45;
+    let k2 = 2.75;
+    let (x1, y1, z1) = (p.x * k1 + t * 0.72 + seed * 1.7, p.y * k1 - t * 0.55 + seed * 2.3, p.z * k1 + t * 0.64 + seed * 3.1);
+    let (x2, y2, z2) = (p.x * k2 - t * 1.10 + seed * 4.1, p.y * k2 + t * 0.88 + seed * 5.3, p.z * k2 - t * 0.95 + seed * 6.7);
+    // Curl of smooth trigonometric vector potential Psi = (sin(y)cos(z), sin(z)cos(x), sin(x)cos(y))
+    let cx1 = -x1.sin() * y1.sin() - z1.cos() * x1.cos();
+    let cy1 = -y1.sin() * z1.sin() - x1.cos() * y1.cos();
+    let cz1 = -z1.sin() * x1.sin() - y1.cos() * z1.cos();
+    let cx2 = -x2.sin() * y2.sin() - z2.cos() * x2.cos();
+    let cy2 = -y2.sin() * z2.sin() - x2.cos() * y2.cos();
+    let cz2 = -z2.sin() * x2.sin() - y2.cos() * z2.cos();
+    V::new(cx1 * 0.68 + cx2 * 0.32, cy1 * 0.52 + cy2 * 0.25, cz1 * 0.68 + cz2 * 0.32)
 }
 
 /// Emit all Scheme C + D particles and curling spirit-mist ribbons for the current frame.
@@ -392,6 +409,328 @@ pub fn emit_ch1_vfx(
     }
 
     // -------------------------------------------------------------------------
+    // 2c. Awakened Water Spirit Mother Calling Light Pillar (visible across the valley!)
+    //     & Close-Up Blessing Ritual Pouring Water Stream + Hero Levitation Aura!
+    // -------------------------------------------------------------------------
+    {
+        let enc = &story.encounters;
+        let rp = enc.ritual_progress;
+        let pillar_strength = if enc.water_mother_awakened && !enc.water_blessing_received {
+            let rise = smooth(0.15, 0.95, enc.water_mother_rise);
+            let contract = if rp > 0.0 { 1.0 - 0.65 * smooth(0.16, 0.45, rp) } else { 1.0 };
+            rise * contract
+        } else if rp > 0.0 {
+            1.0 - smooth(0.62, 0.88, rp)
+        } else {
+            0.0
+        };
+
+        let dist_pool = (SANCTUARY_POOL.0 - focus.x).hypot(SANCTUARY_POOL.1 - focus.z);
+        if pillar_strength > 0.02 && dist_pool <= 240.0 {
+            let breath = 0.90 + 0.10 * (t * 1.7).sin();
+            let base_y = WATER_LEVEL + 0.55;
+            // Outer turquoise veil shaft + bright ivory-aqua inner core shaft rising 40m into the sky.
+            for (layer, (hw0, hw1, col, max_h)) in [
+                (1.42_f32, 0.82_f32, Color::new(118, 244, 255, (162.0 * pillar_strength * breath) as u8), 40.0_f32),
+                (0.68, 0.34, Color::new(236, 255, 255, (212.0 * pillar_strength * breath) as u8), 36.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut pts = Vec::with_capacity(14);
+                for s in 0..=13 {
+                    let u = s as f32 / 13.0;
+                    let sway = (u * 3.8 - t * 0.95 + layer as f32 * 1.6).sin() * (0.08 + u * 0.28);
+                    let py = base_y + u * max_h;
+                    let taper = smooth(0.0, 0.10, u) * (1.0 - smooth(0.70, 1.0, u));
+                    let hw = (hw0 + (hw1 - hw0) * u) * (0.55 + 0.45 * taper);
+                    pts.push((V::new(SANCTUARY_POOL.0 + sway, py, SANCTUARY_POOL.1 - sway * 0.5), hw));
+                }
+                out.push_ribbon(VfxRibbon {
+                    points: pts,
+                    color: col,
+                    seed: 310.0 + layer as f32 * 7.1,
+                    scroll_speed: 0.72,
+                    additive: true,
+                });
+            }
+
+            // 3 helical spirit mist ribbons spiraling gently up the calling pillar.
+            let spiral_segs = if quality::lite() { 11 } else { 15 };
+            for r in 0..3 {
+                let fr = r as f32;
+                let mut pts = Vec::with_capacity(spiral_segs + 1);
+                let a0 = fr * (TAU / 3.0) + t * 0.78;
+                for s in 0..=spiral_segs {
+                    let u = s as f32 / spiral_segs as f32;
+                    let ang = a0 + u * 5.2;
+                    let rad = (2.15 * (1.0 - 0.68 * u) + 0.22 * (u * PI * 2.0 - t * 1.4).sin())
+                        * (0.65 + 0.35 * pillar_strength);
+                    let px = SANCTUARY_POOL.0 + ang.cos() * rad;
+                    let pz = SANCTUARY_POOL.1 + ang.sin() * rad;
+                    let py = base_y + u * 18.5;
+                    let hw = (0.14 + 0.16 * (u * PI).sin()) * pillar_strength;
+                    pts.push((V::new(px, py, pz), hw));
+                }
+                out.push_ribbon(VfxRibbon {
+                    points: pts,
+                    color: if r == 0 {
+                        Color::new(242, 254, 248, (132.0 * pillar_strength) as u8)
+                    } else {
+                        Color::new(118, 244, 255, (148.0 * pillar_strength) as u8)
+                    },
+                    seed: 330.0 + fr * 5.3,
+                    scroll_speed: 0.85,
+                    additive: true,
+                });
+            }
+
+            // Ascending luminous droplets & glints drifting upward inside the pillar.
+            let mote_n = if quality::lite() { 12 } else { 22 };
+            for k in 0..mote_n {
+                let seed = 355.0 + k as f32 * 4.3;
+                let u = (t * (0.20 + 0.10 * hash1(seed + 1.0)) + hash1(seed)).fract();
+                let ang = t * 0.95 + k as f32 * (TAU / mote_n as f32) + u * 3.2;
+                let rad = (0.45 + 1.55 * hash1(seed + 2.0)) * (1.0 - 0.55 * u);
+                let py = base_y + u * 20.0;
+                let fade = smooth(0.0, 0.16, u) * (1.0 - smooth(0.68, 1.0, u)) * pillar_strength;
+                let a = (fade * 238.0) as u8;
+                if a > 4 {
+                    out.push_billboard(VfxBillboard {
+                        pos: V::new(SANCTUARY_POOL.0 + ang.cos() * rad, py, SANCTUARY_POOL.1 + ang.sin() * rad),
+                        radius: 0.08 + 0.09 * hash1(seed + 3.0),
+                        color: if k % 3 == 0 {
+                            Color::new(255, 242, 184, a)
+                        } else {
+                            Color::new(152, 248, 255, a)
+                        },
+                        kind: if k % 4 == 0 { VFX_KIND_GLINT } else { VFX_KIND_MOTE },
+                        seed,
+                        rot: t * 1.3 + seed,
+                        additive: true,
+                    });
+                }
+            }
+
+            // Soft luminous halo & invitation wisps right at the south curb altar when Hero is nearby.
+            if dist_pool <= VFX_CULL_DIST && rp <= 0.0 {
+                let (rx, _, rz) = RITUAL_HERO_SPOT;
+                let pulse = 0.82 + 0.18 * (t * 2.4).sin();
+                out.push_billboard(VfxBillboard {
+                    pos: V::new(rx, CURB_TOP_Y + 0.22, rz),
+                    radius: 1.05 * pulse,
+                    color: Color::new(124, 244, 255, (108.0 * pillar_strength) as u8),
+                    kind: VFX_KIND_HEARTH_GLOW,
+                    seed: 392.0,
+                    rot: 0.0,
+                    additive: true,
+                });
+                for k in 0..8 {
+                    let seed = 402.0 + k as f32 * 3.1;
+                    let u = (t * 0.42 + hash1(seed)).fract();
+                    let ang = t * 1.15 + k as f32 * (TAU / 8.0) + u * 1.8;
+                    let rad = 0.65 * (1.0 - 0.35 * u);
+                    let a = (smooth(0.0, 0.2, u) * (1.0 - smooth(0.68, 1.0, u)) * 215.0 * pillar_strength) as u8;
+                    if a > 4 {
+                        out.push_billboard(VfxBillboard {
+                            pos: V::new(rx + ang.cos() * rad, CURB_TOP_Y + 0.10 + u * 1.25, rz + ang.sin() * rad),
+                            radius: 0.055 + 0.03 * hash1(seed + 1.5),
+                            color: Color::new(178, 250, 255, a),
+                            kind: VFX_KIND_MOTE,
+                            seed,
+                            rot: t + seed,
+                            additive: true,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Interactive Close-Up Blessing Ritual VFX:
+        // Mother pours spiraling water-light ribbons across the pool into levitating Hero -> radiant Water burst!
+        if rp > 0.0 && dist_pool <= VFX_CULL_DIST {
+            let hero_center = V::new(hero.x, hero.floor() + hero.height + 0.42, hero.z);
+            let mother_src = V::new(SANCTUARY_POOL.0, WATER_LEVEL + 2.75, SANCTUARY_POOL.1 + 0.62);
+            let arch_ctrl = V::new(SANCTUARY_POOL.0, WATER_LEVEL + 3.55, (SANCTUARY_POOL.1 + hero.z) * 0.5);
+
+            // Radiant crown glow around the bowing Water Spirit Mother
+            let mother_halo = smooth(0.08, 0.28, rp) * (1.0 - smooth(0.76, 0.98, rp));
+            if mother_halo > 0.02 {
+                out.push_billboard(VfxBillboard {
+                    pos: mother_src,
+                    radius: 1.75 + 0.35 * (t * 3.1).sin(),
+                    color: Color::new(140, 246, 255, (148.0 * mother_halo) as u8),
+                    kind: VFX_KIND_HEARTH_GLOW,
+                    seed: 420.0,
+                    rot: 0.0,
+                    additive: true,
+                });
+            }
+
+            // 4 spiraling water-energy ribbons curving along a quadratic Bezier from Mother into Hero
+            let stream_reach = smooth(0.14, 0.44, rp);
+            let stream_fade = 1.0 - smooth(0.68, 0.86, rp);
+            let stream_env = stream_reach * stream_fade;
+            if stream_env > 0.02 {
+                let segs = if quality::lite() { 14 } else { 20 };
+                let bezier = |u: f32| -> V {
+                    let inv = 1.0 - u;
+                    mother_src * (inv * inv) + arch_ctrl * (2.0 * inv * u) + hero_center * (u * u)
+                };
+                for r in 0..4 {
+                    let fr = r as f32;
+                    let mut pts = Vec::with_capacity(segs + 1);
+                    let twist_base = fr * (TAU / 4.0) + t * 2.8;
+                    for s in 0..=segs {
+                        let u = (s as f32 / segs as f32) * stream_reach;
+                        let p = bezier(u);
+                        let envelope = (u * PI).sin().max(0.0);
+                        let ang = twist_base + u * 7.5;
+                        let rad = (0.12 + 0.46 * envelope) * (0.7 + 0.3 * (t * 2.2 + fr).sin());
+                        let offset = V::new(ang.cos() * rad, ang.sin() * rad * 0.65, 0.0);
+                        let hw = (0.06 + 0.11 * envelope) * stream_fade;
+                        pts.push((p + offset, hw));
+                    }
+                    out.push_ribbon(VfxRibbon {
+                        points: pts,
+                        color: if r % 2 == 0 {
+                            Color::new(118, 244, 255, (195.0 * stream_fade) as u8)
+                        } else {
+                            Color::new(236, 254, 255, (175.0 * stream_fade) as u8)
+                        },
+                        seed: 430.0 + fr * 6.1,
+                        scroll_speed: 1.45,
+                        additive: true,
+                    });
+                }
+
+                // 22 luminous aqua-gold droplets cascading continuously along the blessing arc into Hero!
+                let drop_n = if quality::lite() { 12 } else { 22 };
+                for k in 0..drop_n {
+                    let seed = 455.0 + k as f32 * 3.7;
+                    let flow_u = (t * 0.92 + hash1(seed)).fract() * stream_reach;
+                    let p = bezier(flow_u);
+                    let ang = t * 3.4 + k as f32 * 1.9 + flow_u * 8.0;
+                    let rad = 0.08 + 0.42 * (flow_u * PI).sin();
+                    let fade = smooth(0.0, 0.12, flow_u) * (1.0 - smooth(0.90, 1.0, flow_u)) * stream_fade;
+                    let a = (fade * 250.0) as u8;
+                    if a > 4 {
+                        out.push_billboard(VfxBillboard {
+                            pos: p + V::new(ang.cos() * rad, ang.sin() * rad * 0.65, 0.0),
+                            radius: 0.055 + 0.048 * hash1(seed + 1.4),
+                            color: if k % 4 == 0 {
+                                Color::new(255, 242, 182, a)
+                            } else {
+                                Color::new(148, 248, 255, a)
+                            },
+                            kind: if k % 3 == 0 { VFX_KIND_GLINT } else { VFX_KIND_MOTE },
+                            seed,
+                            rot: t * 2.2 + seed,
+                            additive: true,
+                        });
+                    }
+                }
+            }
+
+            // Hero levitation vortex & Water-Morph blossom halo (peaks right at transformation rp ~ 0.53!)
+            let aura_env = smooth(0.38, 0.52, rp) * (1.0 - smooth(0.76, 0.95, rp));
+            if aura_env > 0.02 {
+                let burst_wave = smooth(0.51, 0.58, rp) * (1.0 - smooth(0.58, 0.84, rp));
+                out.push_billboard(VfxBillboard {
+                    pos: hero_center,
+                    radius: 1.05 + 1.25 * burst_wave,
+                    color: Color::new(136, 246, 255, ((138.0 * aura_env + 92.0 * burst_wave).min(245.0)) as u8),
+                    kind: VFX_KIND_HEARTH_GLOW,
+                    seed: 488.0,
+                    rot: 0.0,
+                    additive: true,
+                });
+
+                // 2 tight swirling aqua ribbons orbiting Hero's levitating body, blooming outward on morph!
+                let orbit_segs = if quality::lite() { 18 } else { 32 };
+                for r in 0..2 {
+                    let fr = r as f32;
+                    let mut pts = Vec::with_capacity(orbit_segs + 1);
+                    let a0 = fr * PI + t * 3.8;
+                    for s in 0..=orbit_segs {
+                        let u = s as f32 / orbit_segs as f32;
+                        let ang = a0 + u * TAU * 1.25;
+                        let rad = (0.58 + 0.72 * burst_wave) * (0.72 + 0.28 * (u * PI).sin());
+                        let py = hero_center.y - 0.35 + u * 0.75 + (u * TAU).sin() * 0.08;
+                        pts.push((
+                            V::new(hero_center.x + ang.cos() * rad, py, hero_center.z + ang.sin() * rad),
+                            (0.08 + 0.06 * burst_wave) * aura_env,
+                        ));
+                    }
+                    out.push_ribbon(VfxRibbon {
+                        points: pts,
+                        color: if r == 0 {
+                            Color::new(124, 246, 255, (210.0 * aura_env) as u8)
+                        } else {
+                            Color::new(255, 246, 198, (185.0 * aura_env) as u8)
+                        },
+                        seed: 494.0 + fr * 4.7,
+                        scroll_speed: 1.6,
+                        additive: true,
+                    });
+                }
+
+                // Curl-vortex sparkling droplets blooming around levitating Hero
+                let swirl_n = if quality::lite() { 10 } else { 18 };
+                for k in 0..swirl_n {
+                    let seed = 510.0 + k as f32 * 4.1;
+                    let ang = t * 2.6 + k as f32 * (TAU / swirl_n as f32);
+                    let rad = 0.52 + 0.48 * hash1(seed) + 0.95 * burst_wave;
+                    let base_p = hero_center
+                        + V::new(
+                            ang.cos() * rad,
+                            (hash1(seed + 1.1) - 0.45) * 0.95 + burst_wave * 0.35,
+                            ang.sin() * rad,
+                        );
+                    let pos = base_p + curl_vortex(base_p, t, seed) * 0.22;
+                    let a = (aura_env * 242.0) as u8;
+                    out.push_billboard(VfxBillboard {
+                        pos,
+                        radius: 0.055 + 0.055 * hash1(seed + 2.3),
+                        color: if k % 3 == 0 {
+                            Color::new(255, 244, 186, a)
+                        } else {
+                            Color::new(166, 250, 255, a)
+                        },
+                        kind: if k % 2 == 0 { VFX_KIND_GLINT } else { VFX_KIND_MOTE },
+                        seed,
+                        rot: t * 2.4 + seed,
+                        additive: true,
+                    });
+                }
+            }
+
+            // Expanding luminous shockwave ring rippling across the Sanctuary Pool surface on transformation!
+            let pool_ring_u = ((rp - 0.52) / 0.34).clamp(0.0, 1.0);
+            if pool_ring_u > 0.0 && pool_ring_u < 1.0 {
+                let rad = 1.2 + pool_ring_u * 5.2;
+                let a = (smooth(0.0, 0.12, pool_ring_u) * (1.0 - pool_ring_u).powi(2) * 215.0) as u8;
+                let segs = if quality::lite() { 18 } else { 32 };
+                out.push_ribbon(VfxRibbon {
+                    points: (0..=segs)
+                        .map(|k| {
+                            let ang = k as f32 * TAU / segs as f32;
+                            (
+                                V::new(SANCTUARY_POOL.0 + ang.cos() * rad, WATER_LEVEL + 0.08, SANCTUARY_POOL.1 + ang.sin() * rad),
+                                0.10 + 0.14 * (1.0 - pool_ring_u),
+                            )
+                        })
+                        .collect(),
+                    color: Color::new(164, 248, 255, a),
+                    seed: 550.0,
+                    scroll_speed: 0.9,
+                    additive: true,
+                });
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // 3. Unrescued Water Elemental Sprites: Scheme D sunlit crystalline glints + mist!
     // -------------------------------------------------------------------------
     for (i, sp) in story.encounters.sprites.iter().enumerate() {
@@ -522,68 +861,176 @@ pub fn emit_ch1_vfx(
     }
 
     // -------------------------------------------------------------------------
-    // 4. Bounce-Cap & Frost Mushroom Elastic Spore Bursts
+    // 4. Bounce-Cap, Frost Mushroom & Airy Spore-Bouncer Curl-Vortex Spore Clouds
+    //    (USE_CURL buoyant hovering spore eddies lingering gently over the pad)
     // -------------------------------------------------------------------------
+    const SHROOM_CLOUD_SECS: f32 = 1.65;
+    let shroom_spores = if quality::lite() { 20usize } else { 34usize };
     for (i, sh) in story.encounters.shrooms.iter().enumerate() {
         let age = sh.ring_age;
-        if age <= 0.0 || age > 1.05 || !in_range(sh.x, sh.z) {
+        if age <= 0.0 || age > SHROOM_CLOUD_SECS || !in_range(sh.x, sh.z) {
             continue;
         }
-        let u = age.clamp(0.0, 1.0);
-        let fade = 1.0 - smooth(0.28, 1.0, u);
+        let u = (age / SHROOM_CLOUD_SECS).clamp(0.0, 1.0);
+        let cloud_fade = smooth(0.0, 0.10, u) * (1.0 - smooth(0.42, 1.0, u));
+        let ribbon_u = (age / 1.05).clamp(0.0, 1.0);
+        let ribbon_fade = 1.0 - smooth(0.28, 1.0, ribbon_u);
         let cap_y = sh.cap_top_y();
         let (mx, mz) = (sh.x, sh.z);
 
-        for r in 0..3 {
-            let fr = r as f32;
-            let mut pts = Vec::with_capacity(10);
-            let base_ang = fr * (TAU / 3.0) + i as f32 * 1.1 + u * 2.4;
-            for s in 0..=9 {
-                let f = s as f32 / 9.0;
-                let ang = base_ang + f * 1.85;
-                let rad = 0.42 + u * 0.78 + f * 0.36;
-                let py = cap_y + 0.12 + u * 0.45 + f * (0.48 + u * 0.55);
-                let hw = (0.11 + 0.08 * (f * PI).sin()) * (1.0 - u * 0.35);
-                pts.push((V::new(mx + ang.cos() * rad, py, mz + ang.sin() * rad), hw));
-            }
-            out.push_ribbon(VfxRibbon {
-                points: pts,
+        // Soft buoyant gouache mist halo hovering right over the cap as the spore cloud blooms
+        if cloud_fade > 0.02 {
+            out.push_billboard(VfxBillboard {
+                pos: V::new(mx, cap_y + 0.36 + u * 0.42, mz),
+                radius: 0.72 + u * 0.58,
                 color: if sh.frost {
-                    Color::new(205, 242, 255, (168.0 * fade) as u8)
+                    Color::new(196, 240, 255, (76.0 * cloud_fade) as u8)
                 } else {
-                    Color::new(252, 238, 178, (168.0 * fade) as u8)
+                    Color::new(255, 226, 138, (72.0 * cloud_fade) as u8)
                 },
-                seed: 210.0 + i as f32 * 9.0 + fr * 3.7,
-                scroll_speed: 0.95,
+                kind: VFX_KIND_HEARTH_GLOW,
+                seed: 205.0 + i as f32 * 5.7,
+                rot: 0.0,
                 additive: false,
             });
         }
 
-        for k in 0..22 {
+        if ribbon_fade > 0.02 {
+            for r in 0..3 {
+                let fr = r as f32;
+                let mut pts = Vec::with_capacity(10);
+                let base_ang = fr * (TAU / 3.0) + i as f32 * 1.1 + ribbon_u * 2.6;
+                for s in 0..=9 {
+                    let f = s as f32 / 9.0;
+                    let ang = base_ang + f * 2.05;
+                    let rad = 0.40 + ribbon_u * 0.82 + f * 0.38;
+                    let py = cap_y + 0.12 + ribbon_u * 0.52 + f * (0.50 + ribbon_u * 0.52);
+                    let hw = (0.11 + 0.08 * (f * PI).sin()) * (1.0 - ribbon_u * 0.32);
+                    pts.push((V::new(mx + ang.cos() * rad, py, mz + ang.sin() * rad), hw));
+                }
+                out.push_ribbon(VfxRibbon {
+                    points: pts,
+                    color: if sh.frost {
+                        Color::new(205, 242, 255, (162.0 * ribbon_fade) as u8)
+                    } else {
+                        Color::new(252, 238, 178, (162.0 * ribbon_fade) as u8)
+                    },
+                    seed: 210.0 + i as f32 * 9.0 + fr * 3.7,
+                    scroll_speed: 0.95,
+                    additive: false,
+                });
+            }
+        }
+
+        for k in 0..shroom_spores {
             let fk = k as f32;
-            let seed = 250.0 + i as f32 * 31.0 + fk * 4.7;
-            let ang = fk * (TAU / 22.0) + (hash1(seed) - 0.5) * 0.35;
-            let spd_h = 0.80 + 1.20 * hash1(seed + 1.1);
-            let spd_v = 1.30 + 1.45 * hash1(seed + 2.3);
-            let drag_t = 1.0 - (-u * 2.6).exp();
-            let rad = 0.28 + spd_h * drag_t * 0.96;
-            let rise = spd_v * drag_t * 0.88 - 0.45 * u * u;
-            let pos = V::new(mx + ang.cos() * rad, (cap_y + 0.10 + rise).max(sh.base_y + 0.08), mz + ang.sin() * rad);
-            let a = (fade * (205.0 + 50.0 * hash1(seed + 3.5))).clamp(0.0, 255.0) as u8;
+            let seed = 250.0 + i as f32 * 37.0 + fk * 4.7;
+            let swirl_rate = 1.05 + 0.85 * hash1(seed + 0.7);
+            let ang = fk * (TAU / shroom_spores as f32) + (hash1(seed) - 0.5) * 0.45 + u * swirl_rate;
+            let spd_h = 0.62 + 0.95 * hash1(seed + 1.1);
+            let spd_v = 0.85 + 1.15 * hash1(seed + 2.3);
+            let ease = 1.0 - (-u * 3.1).exp();
+            let rad = 0.24 + spd_h * ease * 0.98;
+            let rise = spd_v * ease * 0.94 + u * (0.20 + 0.16 * hash1(seed + 6.3));
+            let base_p = V::new(mx + ang.cos() * rad, cap_y + 0.10 + rise, mz + ang.sin() * rad);
+            let eddy = curl_vortex(base_p, t, seed) * (0.38 * ease * (0.45 + 0.55 * u));
+            let pos = V::new(base_p.x + eddy.x, (base_p.y + eddy.y).max(sh.base_y + 0.08), base_p.z + eddy.z);
+            let a = (cloud_fade * (185.0 + 65.0 * hash1(seed + 3.5))).clamp(0.0, 255.0) as u8;
+            if a > 4 {
+                let puff = 0.82 + 0.58 * u;
+                out.push_billboard(VfxBillboard {
+                    pos,
+                    radius: (0.062 + 0.052 * hash1(seed + 5.1)) * puff,
+                    color: if sh.frost {
+                        if k % 3 == 0 {
+                            Color::new(236, 252, 255, a)
+                        } else {
+                            Color::new(190, 238, 255, a)
+                        }
+                    } else if k % 4 == 0 {
+                        Color::new(255, 245, 184, a)
+                    } else {
+                        Color::new(255, 212, 108, a)
+                    },
+                    kind: if k % 5 == 0 { VFX_KIND_GOLD_LEAF } else { VFX_KIND_POLLEN },
+                    seed,
+                    rot: u * 4.2 + seed,
+                    additive: false,
+                });
+            }
+        }
+    }
+
+    // 4b. East Mountain Airy Spore-Bouncers: buoyant pale-mint curl-vortex spore cloud on bounce
+    const SPORE_CLOUD_SECS: f32 = 1.50;
+    let airy_spores = if quality::lite() { 16usize } else { 26usize };
+    for (i, sp) in story.encounters.spores.iter().enumerate() {
+        let age = sp.stepped_on;
+        if age <= 0.0 || age > SPORE_CLOUD_SECS {
+            continue;
+        }
+        let (sx, sy, sz) = sp.pos(story.encounters.timer);
+        if !in_range(sx, sz) {
+            continue;
+        }
+        let u = (age / SPORE_CLOUD_SECS).clamp(0.0, 1.0);
+        let fade = smooth(0.0, 0.10, u) * (1.0 - smooth(0.40, 1.0, u));
+        let ease = 1.0 - (-u * 3.0).exp();
+
+        if fade > 0.02 {
+            out.push_billboard(VfxBillboard {
+                pos: V::new(sx, sy + 0.25 + u * 0.35, sz),
+                radius: 0.64 + u * 0.50,
+                color: Color::new(212, 248, 232, (68.0 * fade) as u8),
+                kind: VFX_KIND_HEARTH_GLOW,
+                seed: 510.0 + i as f32 * 7.3,
+                rot: 0.0,
+                additive: false,
+            });
+            for r in 0..2 {
+                let fr = r as f32;
+                let mut pts = Vec::with_capacity(9);
+                let base_ang = fr * PI + i as f32 * 1.4 + u * 2.5;
+                for s in 0..=8 {
+                    let f = s as f32 / 8.0;
+                    let ang = base_ang + f * 2.1;
+                    let rad = 0.34 + u * 0.68 + f * 0.28;
+                    let py = sy + 0.08 + u * 0.38 + f * 0.45;
+                    let hw = (0.09 + 0.07 * (f * PI).sin()) * (1.0 - u * 0.30);
+                    pts.push((V::new(sx + ang.cos() * rad, py, sz + ang.sin() * rad), hw));
+                }
+                out.push_ribbon(VfxRibbon {
+                    points: pts,
+                    color: Color::new(218, 250, 236, (148.0 * fade) as u8),
+                    seed: 520.0 + i as f32 * 11.0 + fr * 4.1,
+                    scroll_speed: 0.85,
+                    additive: false,
+                });
+            }
+        }
+
+        for k in 0..airy_spores {
+            let fk = k as f32;
+            let seed = 540.0 + i as f32 * 29.0 + fk * 5.3;
+            let ang = fk * (TAU / airy_spores as f32) + (hash1(seed) - 0.5) * 0.5 + u * (1.1 + 0.8 * hash1(seed + 0.8));
+            let rad = 0.22 + (0.55 + 0.82 * hash1(seed + 1.4)) * ease;
+            let lift = (0.45 + 0.90 * hash1(seed + 2.6)) * ease + u * 0.18;
+            let base_p = V::new(sx + ang.cos() * rad, sy + lift, sz + ang.sin() * rad);
+            let eddy = curl_vortex(base_p, t, seed) * (0.36 * ease * (0.4 + 0.6 * u));
+            let pos = base_p + eddy;
+            let a = (fade * (185.0 + 60.0 * hash1(seed + 3.9))).clamp(0.0, 255.0) as u8;
             if a > 4 {
                 out.push_billboard(VfxBillboard {
                     pos,
-                    radius: (0.056 + 0.044 * hash1(seed + 5.1)) * (1.0 - 0.30 * u),
-                    color: if sh.frost {
-                        Color::new(210, 245, 255, a)
-                    } else if k % 3 == 0 {
-                        Color::new(255, 240, 162, a)
+                    radius: (0.056 + 0.048 * hash1(seed + 5.1)) * (0.85 + 0.55 * u),
+                    color: if k % 3 == 0 {
+                        Color::new(248, 255, 240, a)
                     } else {
-                        Color::new(255, 206, 94, a)
+                        Color::new(196, 246, 224, a)
                     },
-                    kind: if k % 3 == 0 { VFX_KIND_GOLD_LEAF } else { VFX_KIND_POLLEN },
+                    kind: VFX_KIND_POLLEN,
                     seed,
-                    rot: u * 5.0 + seed,
+                    rot: u * 3.8 + seed,
                     additive: false,
                 });
             }
@@ -1067,13 +1514,23 @@ mod tests {
         emit_ch1_vfx(&mut frame, &hero, &env, &story, V::new(sp0.x, sp0.y, sp0.z));
         assert!(frame.billboards.iter().any(|b| b.kind == VFX_KIND_GLINT));
 
-        // 3. Bounce-Cap Mushroom launch -> emits spore burst & curling upward mist ribbons
+        // 3. Bounce-Cap Mushroom launch -> emits lingering curl-vortex spore cloud & ribbons
         let sh0 = story.encounters.shrooms[0];
-        story.encounters.shrooms[0].ring_age = 0.25;
+        story.encounters.shrooms[0].ring_age = 0.45;
         emit_ch1_vfx(&mut frame, &hero, &env, &story, V::new(sh0.x, sh0.base_y, sh0.z));
         assert!(frame.billboards.iter().filter(|b| b.kind == VFX_KIND_POLLEN).count() >= 15);
         assert!(frame.ribbons.len() >= 3);
         assert!(frame.billboards.len() < 1200 && frame.ribbons.len() < 96);
+
+        // 4. East Mountain Airy Spore-Bouncer launch -> emits mint curl-vortex spore cloud
+        if let Some(sp) = story.encounters.spores.first_mut() {
+            sp.stepped_on = 0.35;
+            let (sx, sy, sz) = sp.pos(story.encounters.timer);
+            emit_ch1_vfx(&mut frame, &hero, &env, &story, V::new(sx, sy, sz));
+            assert!(frame.billboards.iter().filter(|b| b.kind == VFX_KIND_POLLEN).count() >= 15);
+            assert!(frame.ribbons.len() >= 2);
+            assert!(frame.billboards.len() < 1200 && frame.ribbons.len() < 96);
+        }
     }
 
     /// Seen from where the camera is, no piece of a sprite's mist is folded over where it shows: its two triangles face the

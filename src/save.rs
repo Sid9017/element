@@ -18,6 +18,8 @@ pub struct Save {
     pub cleared_mask: u8,      // bit i = stage i+1 cleared
     pub rescued_counts: [u8; 6],
     pub muted: bool,
+    pub bgm_enabled: bool,
+    pub bgm_volume: f32, // 0.0..=1.0
     pub ch1_lantern_mask: u8,
     pub ch1_last_lantern: usize,
     pub ch1_pebbles: u8,
@@ -34,6 +36,8 @@ impl Default for Save {
             cleared_mask: 0,
             rescued_counts: [0; 6],
             muted: false,
+            bgm_enabled: true,
+            bgm_volume: 0.80,
             ch1_lantern_mask: 0,
             ch1_last_lantern: 0,
             ch1_pebbles: 0,
@@ -157,6 +161,12 @@ impl Save {
                 ["unlocked_stage", n] => self.unlocked_stage = n.parse::<usize>().unwrap_or(0).min(5),
                 ["cleared_mask", n] => self.cleared_mask = n.parse::<u8>().unwrap_or(0) & 0x3F,
                 ["muted", n] => self.muted = *n == "1",
+                ["bgm_enabled", n] => self.bgm_enabled = *n != "0",
+                ["bgm_volume", n] => {
+                    if let Ok(pct) = n.parse::<u8>() {
+                        self.bgm_volume = (pct.min(100) as f32) / 100.0;
+                    }
+                }
                 ["rescued", i, n] => {
                     if let (Ok(idx), Ok(val)) = (i.parse::<usize>(), n.parse::<u8>()) {
                         if idx < 6 {
@@ -174,11 +184,14 @@ impl Save {
     }
 
     fn render(&self) -> String {
+        let bgm_pct = (self.bgm_volume.clamp(0.0, 1.0) * 100.0).round() as u8;
         let mut out = format!(
-            "unlocked_stage {}\ncleared_mask {}\nmuted {}\n",
+            "unlocked_stage {}\ncleared_mask {}\nmuted {}\nbgm_enabled {}\nbgm_volume {}\n",
             self.unlocked_stage,
             self.cleared_mask,
-            if self.muted { 1 } else { 0 }
+            if self.muted { 1 } else { 0 },
+            if self.bgm_enabled { 1 } else { 0 },
+            bgm_pct
         );
         for (i, &c) in self.rescued_counts.iter().enumerate() {
             out.push_str(&format!("rescued {i} {c}\n"));
@@ -219,6 +232,8 @@ mod tests {
             cleared_mask: 0b001111,
             rescued_counts: [1, 2, 2, 2, 0, 0],
             muted: true,
+            bgm_enabled: false,
+            bgm_volume: 0.45,
             ..Save::default()
         };
         let rendered = s.render();
@@ -228,5 +243,7 @@ mod tests {
         assert_eq!(s.cleared_mask, 0b001111);
         assert_eq!(s.rescued_counts[2], 2);
         assert!(s.muted);
+        assert!(!s.bgm_enabled);
+        assert!((s.bgm_volume - 0.45).abs() < 1e-3);
     }
 }

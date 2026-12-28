@@ -246,7 +246,7 @@ impl MoteField {
                         m.state = MoteState::Collected;
                         self.collected_count += 1;
                         any_collected = true;
-                        play(Sfx::Droplet((self.streak_step + 7).min(14)));
+                        play(Sfx::MotePickup);
                         self.streak_step = (self.streak_step + 1) % 8;
                         self.streak_timer = STREAK_RESET_SECS;
                         self.hud_hold = 2.8;
@@ -345,7 +345,7 @@ mod tests {
             hero.teleport_to_xyz(mx, my - 0.5, mz);
             for _ in 0..25 {
                 field.step(1.0 / 60.0, &mut hero, i as f32 * 0.1, &mut |s| {
-                    if matches!(s, Sfx::Droplet(_)) {
+                    if s == Sfx::MotePickup {
                         heard_pickup = true;
                     }
                     if s == Sfx::LearnChord {
@@ -391,12 +391,12 @@ mod tests {
         let mut burst_sfx = false;
         for _ in 0..45 {
             hero.step(1.0 / 60.0, sprint_in, |s| {
-                if s == Sfx::WindWhoosh {
+                if s == Sfx::SprintBurst {
                     burst_sfx = true;
                 }
             });
         }
-        assert!(burst_sfx, "starting R1 sprint must play Sfx::WindWhoosh");
+        assert!(burst_sfx, "starting R1 sprint must play Sfx::SprintBurst");
         assert!(hero.sprinting);
         assert!(
             hero.vx > walker.vx * 1.40,

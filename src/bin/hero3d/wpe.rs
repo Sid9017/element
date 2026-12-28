@@ -3532,12 +3532,22 @@ mod tests {
         for i in 0..SPRITE_GOAL {
             story.encounters.sprites[i].rescued = true;
         }
-        hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.0);
+        hero.teleport_to(SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.5);
         for _ in 0..90 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
         assert!(story.encounters.water_mother_awakened, "Collecting >= 12 Water Sprites must awaken Water Spirit Mother");
-        assert!(hero.unlocked_forms >= 2, "Awakening Water Spirit Mother must unlock Form::Water!");
+        assert!(!story.encounters.water_blessing_received && hero.unlocked_forms == 1, "Water form waits for pool rim blessing ritual");
+        story.cutscene = None;
+        story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+        assert!(story.encounters.near_mother_blessing);
+        story.begin_water_blessing_ritual(&mut |_| {});
+        for _ in 0..380 {
+            hero.step(1. / 60., Default::default(), |_| {});
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+        }
+        assert!(story.encounters.water_blessing_received, "Resonating at Sanctuary Pool must grant the Water blessing");
+        assert!(hero.unlocked_forms >= 2, "Receiving Water Mother blessing must unlock Form::Water!");
         assert_eq!(hero.form, Form::Water, "Hero should morph into Water form upon receiving the skill");
 
         // Verify persistence round-trip preserves rescued sprites, awakened mother, unlocked forms & resting Burr-Bud!

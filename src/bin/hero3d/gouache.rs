@@ -439,6 +439,55 @@ void main() {
 }
 "#;
 
+/// Frosted-glass blur composite used behind the in-game pause menu on both desktop and handheld/web tiers.
+const FROST_FS: &str = r#"
+in vec2 vUv;
+uniform sampler2D uSceneColor;
+uniform vec4 uScreenSize; // xy = framebuffer px, z = dpiScale, w = blur (0..1)
+out vec4 finalColor;
+
+void main() {
+    float blur = clamp(uScreenSize.w, 0.0, 1.0);
+    vec2 texel = 1.0 / max(uScreenSize.xy, vec2(1.0));
+    float rad = 24.0 * max(1.0, uScreenSize.z) * blur;
+
+    // Interleaved gradient noise rotates the Vogel disk per pixel, turning fixed taps into silky frosted glass.
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float phase = ign * 6.2831853;
+
+    vec3 acc = texture(uSceneColor, vUv).rgb * 1.15;
+    float wSum = 1.15;
+    const int TAPS = 32;
+    const float GOLDEN = 2.39996323;
+    for (int i = 0; i < TAPS; i++) {
+        float fi = (float(i) + 0.5) / float(TAPS);
+        float r = sqrt(fi);
+        float ang = float(i) * GOLDEN + phase;
+        vec2 off = vec2(cos(ang), sin(ang)) * (r * rad) * texel;
+        vec2 uv = clamp(vUv + off, vec2(0.002), vec2(0.998));
+        float w = exp(-2.4 * fi);
+        acc += texture(uSceneColor, uv).rgb * w;
+        wSum += w;
+    }
+
+    vec3 col = vivid(acc / wSum);
+    // Gentle cool frosted-glass desaturation + translucent dark-mist glaze so white menu typography pops cleanly.
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(luma), 0.24 * blur);
+    col = mix(col, vec3(0.11, 0.16, 0.21), 0.30 * blur);
+
+    // Subtle frosted-glass micro-grain, soft central contrast cushion & serene vignette.
+    float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    col += (grain - 0.5) * 0.024 * blur;
+    vec2 centered = (vUv - 0.5) * vec2(1.0, 0.85);
+    float centerCushion = exp(-dot(centered * vec2(3.1, 3.6), centered * vec2(3.1, 3.6)));
+    col *= 1.0 - 0.16 * centerCushion * blur;
+    col *= 1.0 - (0.08 + 0.14 * blur) * smoothstep(0.42, 1.02, length(centered));
+
+    finalColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"#;
+
 // PropKind & PROP_COUNT are owned by `wpe.rs` so physics, grounding, anti-clipping, and rendering share one registry.
 
 struct PropAssetSpec {
@@ -1117,6 +1166,7 @@ pub struct GouachePipeline {
     /// In the light tier, a second one cuts an opening before Hero.
     prop: Vec<Material>,
     post: Material,
+    frost: Material,
     rt_shadow: rl::RenderTexture2D,
     rt_gbuf: Option<rl::RenderTexture2D>,
     rt_scene: rl::RenderTexture2D,
@@ -1171,6 +1221,7 @@ impl GouachePipeline {
             gbuf: (!lite).then(|| Material::new(GBUF_VS, &format!("{VEIL}{GBUF_FS}"))),
             prop,
             post: Material::new(POST_VS, &format!("{VIVID}{}", if lite { POST_LITE_FS } else { POST_FS })),
+            frost: Material::new(POST_VS, &format!("{VIVID}{FROST_FS}")),
             rt_shadow,
             rt_gbuf: (!lite).then(|| load_screen_rt(rw, rh)),
             rt_scene: load_screen_rt(rw, rh),
@@ -1566,18 +1617,25 @@ impl GouachePipeline {
         }
     }
 
-    /// PASS 4: Composite `rt_scene` onto the main window with delicate G-Buffer ink outline + gouache grading.
-    pub fn present_post_pass(&self, dpi_scale: f32) {
+    /// PASS 4: Composite `rt_scene` onto the main window with delicate G-Buffer ink outline + gouache grading,
+    /// or a silky frosted-glass blur when the pause menu is open (`blur > 0.0`).
+    pub fn present_post_pass(&self, dpi_scale: f32, blur: f32) {
         unsafe {
             rl::rlDisableDepthTest();
             rl::rlDisableBackfaceCulling();
             rl::rlDisableColorBlend();
-            self.post.set(c"uScreenSize", [self.rt_w as f32, self.rt_h as f32, dpi_scale, 0.0]);
-            self.post.bind_texture_slot(c"uSceneColor", 2, self.rt_scene.texture.id);
-            if let Some(gbuf) = self.rt_gbuf {
-                self.post.bind_texture_slot(c"uNormalDepth", 1, gbuf.texture.id);
+            if blur > 0.001 {
+                self.frost.set(c"uScreenSize", [self.rt_w as f32, self.rt_h as f32, dpi_scale, blur.clamp(0.0, 1.0)]);
+                self.frost.bind_texture_slot(c"uSceneColor", 2, self.rt_scene.texture.id);
+                self.frost.draw(&self.quad);
+            } else {
+                self.post.set(c"uScreenSize", [self.rt_w as f32, self.rt_h as f32, dpi_scale, 0.0]);
+                self.post.bind_texture_slot(c"uSceneColor", 2, self.rt_scene.texture.id);
+                if let Some(gbuf) = self.rt_gbuf {
+                    self.post.bind_texture_slot(c"uNormalDepth", 1, gbuf.texture.id);
+                }
+                self.post.draw(&self.quad);
             }
-            self.post.draw(&self.quad);
             flush();
             rl::rlEnableColorBlend();
             rl::rlEnableDepthTest();

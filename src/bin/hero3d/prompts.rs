@@ -3,7 +3,7 @@
 //! shows no text, so every action is a pictogram. `tools/ui/paint_keys.py` paints the sheet.
 
 use crate::{
-    input::{Button, Controls, Face},
+    input::{Controls, Face, PromptKey},
     sim::{Form, Hero},
     story::Story,
 };
@@ -11,6 +11,7 @@ use raylib_sys::{self as rl, Color, Rectangle, Texture2D, Vector2 as P};
 
 /// What a button does, in the order of the pictograms on the sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Act {
     Jump,
     JumpAgain,
@@ -30,8 +31,9 @@ pub enum Act {
     Close,
     Choose,
     Travel,
+    ReceiveWater,
 }
-const ACTS: usize = 18;
+const ACTS: usize = 19;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -44,62 +46,49 @@ pub enum Tone {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prompt {
-    pub buttons: &'static [Button],
+    pub key: PromptKey,
     pub act: Act,
     pub tone: Tone,
 }
-
-const A: &[Button] = &[Button::A];
-const B: &[Button] = &[Button::B];
-const X: &[Button] = &[Button::X];
-const Y: &[Button] = &[Button::Y];
-const L1: &[Button] = &[Button::L1];
-const PAD: &[Button] = &[Button::Up, Button::Left, Button::Down, Button::Right];
-const SHOULDERS: &[Button] = &[Button::L2, Button::R2];
-const START: &[Button] = &[Button::Start];
-const SELECT: &[Button] = &[Button::Select];
 
 /// A menu is open, so its prompts lie on a stroke of ink.
 fn in_menu(hero: &Hero, story: &Story) -> bool {
     story.fast_travel_open || hero.paused
 }
 
-/// What the buttons do right now, from left to right. Interactables show their own slip on A above them,
-/// while jumping stays on X so standing near a lantern or lever never hides Jump.
+/// What the buttons do right now, from left to right. Interactables show their own slip (`F` on desktop,
+/// `A` on handheld) above them, while jumping stays on `Space` / `B` so standing near a lantern or lever
+/// never hides Jump.
 pub fn offered(hero: &Hero, story: &Story) -> Vec<Prompt> {
-    let plain = |buttons, act| Prompt { buttons, act, tone: Tone::Plain };
+    let plain = |key, act| Prompt { key, act, tone: Tone::Plain };
     let mut row = Vec::with_capacity(4);
     if story.fast_travel_open {
         if story.lit_count() >= 2 {
-            row.push(plain(PAD, Act::Choose));
+            row.push(plain(PromptKey::Pad, Act::Choose));
         }
         if story.can_travel() {
-            row.push(plain(A, Act::Travel));
+            row.push(plain(PromptKey::Confirm, Act::Travel));
         }
-        row.push(plain(B, Act::Close));
+        row.push(plain(PromptKey::Close, Act::Close));
         return row;
     }
     if hero.paused {
-        return vec![plain(SELECT, Act::LastLantern), plain(START, Act::Resume)];
+        return row;
     }
     if story.is_input_locked() {
         return row;
     }
     if hero.unlocked_forms >= 2 {
-        row.push(plain(SHOULDERS, Act::ChangeForm));
+        row.push(plain(PromptKey::ChangeForm, Act::ChangeForm));
     }
-    if hero.form != Form::Ink {
-        row.push(plain(B, Act::BackToInk));
-    }
-    row.push(plain(L1, if hero.close { Act::LookWide } else { Act::LookCloser }));
     if story.can_open_map() {
-        row.push(plain(Y, Act::OpenMap));
+        row.push(plain(PromptKey::Map, Act::OpenMap));
     }
     row.push(match hero.jumps {
-        _ if hero.form == Form::Wind => plain(X, Act::Rise),
-        2.. => plain(X, Act::Jump),
-        1 => Prompt { buttons: X, act: Act::JumpAgain, tone: Tone::Gold },
-        0 => Prompt { buttons: X, act: Act::JumpAgain, tone: Tone::Faint },
+        _ if hero.form == Form::Wind => plain(PromptKey::Jump, Act::Rise),
+        2.. => plain(PromptKey::Jump, Act::Jump),
+        1 => Prompt { key: PromptKey::Jump, act: Act::JumpAgain, tone: Tone::Gold },
+        0 => Prompt { key: PromptKey::Jump, act: Act::JumpAgain, tone: Tone::Faint },
     });
     row
 }
@@ -126,20 +115,20 @@ impl Prompts {
             self.slots.clear();
             self.menu = menu;
         }
-        self.use_key = controls.face(Button::A);
+        self.use_key = controls.prompt_faces(PromptKey::Interact)[0];
         let row: Vec<Slot> = offered(hero, story)
             .into_iter()
             .map(|prompt| {
-                let face = |k: usize| prompt.buttons.get(k).and_then(|&b| controls.face(b));
+                let raw = controls.prompt_faces(prompt.key);
                 // One directional pad stands for all of its sides.
-                let faces = std::array::from_fn(|k| face(k).filter(|&one| !is_pad(one) || !(0..k).any(|j| face(j).is_some_and(is_pad))));
+                let faces = std::array::from_fn(|k| raw[k].filter(|&one| !is_pad(one) || !(0..k).any(|j| raw[j].is_some_and(is_pad))));
                 Slot { prompt, faces, shown: 0.0 }
             })
             .filter(|slot| slot.faces.iter().any(Option::is_some))
             .collect();
         let step = dt * 7.0;
         for old in &mut self.slots {
-            match row.iter().find(|new| new.prompt.buttons == old.prompt.buttons) {
+            match row.iter().find(|new| new.prompt.key == old.prompt.key) {
                 Some(new) => *old = Slot { shown: (old.shown + step).min(1.0), ..*new },
                 None => old.shown -= step,
             }
@@ -147,10 +136,10 @@ impl Prompts {
         self.slots.retain(|slot| slot.shown > 0.0);
         // A new entry goes in front of the first one that follows it in the row.
         for (i, new) in row.iter().enumerate().rev() {
-            if self.slots.iter().any(|old| old.prompt.buttons == new.prompt.buttons) {
+            if self.slots.iter().any(|old| old.prompt.key == new.prompt.key) {
                 continue;
             }
-            let next = row.get(i + 1).and_then(|n| self.slots.iter().position(|old| old.prompt.buttons == n.prompt.buttons));
+            let next = row.get(i + 1).and_then(|n| self.slots.iter().position(|old| old.prompt.key == n.prompt.key));
             self.slots.insert(next.unwrap_or(self.slots.len()), Slot { shown: step.min(1.0), ..*new });
         }
     }
@@ -222,8 +211,8 @@ pub fn draw_hero_mark(sheet: Texture2D, centre: P, side: f32) {
     put(sheet, HERO_MARK, centre, P::new(side, side), tint([255; 3], 1.0));
 }
 
-/// The cell behind the last pictogram
-const HERO_MARK: Rectangle = Rectangle { x: 576.0, y: 768.0, width: 96.0, height: 96.0 };
+/// The cell behind the last pictogram (`2 * ACTS = 38` -> col 8, row 3 below y=480)
+const HERO_MARK: Rectangle = Rectangle { x: 768.0, y: 768.0, width: 96.0, height: 96.0 };
 
 const INK: [u8; 3] = [46, 35, 28];
 /// Room for a pictogram in the row
@@ -320,21 +309,18 @@ mod tests {
     #[test]
     fn the_row_lists_only_what_works_right_now() {
         let (mut hero, mut story, _) = on_the_meadow();
-        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::Jump]);
-        hero.close = true;
-        assert_eq!(acts(&hero, &story), [Act::LookWide, Act::Jump]);
-        hero.close = false;
+        assert_eq!(acts(&hero, &story), [Act::Jump]);
 
-        // Another form can be left, and with two of them there is something to change to.
+        // With two forms unlocked, L1/R1 (or Q/E) cycles through all unlocked forms including Origin Ink.
         hero.unlocked_forms = 2;
         hero.form = Form::Water;
-        assert_eq!(acts(&hero, &story), [Act::ChangeForm, Act::BackToInk, Act::LookCloser, Act::Jump]);
+        assert_eq!(acts(&hero, &story), [Act::ChangeForm, Act::Jump]);
         hero.form = Form::Wind;
         assert_eq!(acts(&hero, &story).last(), Some(&Act::Rise));
         hero.form = Form::Ink;
 
         hero.paused = true;
-        assert_eq!(acts(&hero, &story), [Act::LastLantern, Act::Resume]);
+        assert!(offered(&hero, &story).is_empty(), "pause menu hides bottom-right prompts");
         hero.paused = false;
 
         story = Story::new();
@@ -370,12 +356,12 @@ mod tests {
         hero.teleport_to(lantern.x + 0.9, lantern.z + 0.9);
         walk(&mut story, &mut hero, 40);
         assert!(story.prompt.alpha > 0.9 && story.prompt.act == Act::Light);
-        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::Jump], "X stays Jump while A lights the lantern");
-        assert_eq!(offered(&hero, &story).last().unwrap().buttons, X);
-        assert!(!story.handle_ui_input(1.0 / 60.0, jump, &mut hero, &mut |_| {}), "X jumps instead of lighting");
+        assert_eq!(acts(&hero, &story), [Act::Jump], "Jump stays offered while interact lights the lantern");
+        assert_eq!(offered(&hero, &story).last().unwrap().key, PromptKey::Jump);
+        assert!(!story.handle_ui_input(1.0 / 60.0, jump, &mut hero, &mut |_| {}), "Jump does not light the lantern");
         assert!(!story.lanterns_lit[0]);
 
-        assert!(story.handle_ui_input(1.0 / 60.0, interact, &mut hero, &mut |_| {}), "A lights the lantern");
+        assert!(story.handle_ui_input(1.0 / 60.0, interact, &mut hero, &mut |_| {}), "Interact lights the lantern");
         assert!(offered(&hero, &story).is_empty(), "the lantern's cutscene");
         story.cutscene = None;
         walk(&mut story, &mut hero, 40);
@@ -383,11 +369,11 @@ mod tests {
 
         story.lanterns_lit[1] = true;
         walk(&mut story, &mut hero, 40);
-        // Beside an already-lit lantern, A has no slip and X remains Jump; Y opens the map.
+        // Beside an already-lit lantern, Interact has no slip and Jump stays offered; Map key opens the map.
         assert!(story.prompt.alpha < 0.1);
-        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap, Act::Jump]);
+        assert_eq!(acts(&hero, &story), [Act::OpenMap, Act::Jump]);
         assert!(!story.handle_ui_input(1.0 / 60.0, interact, &mut hero, &mut |_| {}));
-        let map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
+        let map = ActionInput { map_pressed: true, ..Default::default() };
         assert!(story.handle_ui_input(1.0 / 60.0, map, &mut hero, &mut |_| {}));
         assert_eq!(acts(&hero, &story), [Act::Choose, Act::Travel, Act::Close]);
     }
@@ -395,7 +381,7 @@ mod tests {
     #[test]
     fn the_map_opens_anywhere_once_a_lantern_burns() {
         let (mut hero, mut story, _) = on_the_meadow();
-        let map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
+        let map = ActionInput { map_pressed: true, ..Default::default() };
         let press = |story: &mut Story, hero: &mut Hero, input| story.handle_ui_input(1.0 / 60.0, input, hero, &mut |_| {});
         assert!(!press(&mut story, &mut hero, map) && !story.fast_travel_open, "there is nowhere to go yet");
         assert!(!acts(&hero, &story).contains(&Act::OpenMap));
@@ -403,7 +389,7 @@ mod tests {
         let far = world_spec().sprites[4];
         hero.teleport_to_xyz(far.x, far.y_hint, far.z);
         story.lanterns_lit[0] = true;
-        assert_eq!(acts(&hero, &story), [Act::LookCloser, Act::OpenMap, Act::Jump]);
+        assert_eq!(acts(&hero, &story), [Act::OpenMap, Act::Jump]);
         hero.paused = true;
         assert!(!press(&mut story, &mut hero, map) && !story.fast_travel_open, "not over the pause");
         hero.paused = false;
@@ -423,7 +409,7 @@ mod tests {
     fn the_whole_pad_takes_one_cap_and_the_arrow_keys_take_four() {
         let (mut hero, mut story, _) = on_the_meadow();
         story.lanterns_lit = [true; crate::scene::LANTERN_COUNT];
-        story.handle_ui_input(1.0 / 60.0, ActionInput { cycle_shape_pressed: true, ..Default::default() }, &mut hero, &mut |_| {});
+        story.handle_ui_input(1.0 / 60.0, ActionInput { map_pressed: true, ..Default::default() }, &mut hero, &mut |_| {});
         for (device, caps) in [(crate::input::Device::Handheld, 1), (crate::input::Device::Keyboard, 4)] {
             let mut controls = Controls::new();
             controls.pretend(device);
@@ -464,16 +450,16 @@ mod tests {
         for _ in 0..30 {
             prompts.follow(&hero, &story, &controls, 1.0 / 60.0);
         }
-        assert_eq!(order(&prompts), [Act::LookCloser, Act::Jump]);
+        assert_eq!(order(&prompts), [Act::Jump]);
         hero.unlocked_forms = 3;
         prompts.follow(&hero, &story, &controls, 1.0 / 60.0);
-        assert_eq!(order(&prompts), [Act::ChangeForm, Act::LookCloser, Act::Jump]);
-        assert!(prompts.slots[0].shown < 0.2 && prompts.slots[2].shown == 1.0);
+        assert_eq!(order(&prompts), [Act::ChangeForm, Act::Jump]);
+        assert!(prompts.slots[0].shown < 0.2 && prompts.slots[1].shown == 1.0);
         hero.unlocked_forms = 1;
         for _ in 0..30 {
             prompts.follow(&hero, &story, &controls, 1.0 / 60.0);
         }
-        assert_eq!(order(&prompts), [Act::LookCloser, Act::Jump]);
+        assert_eq!(order(&prompts), [Act::Jump]);
     }
 
     /// The sheet must hold paint for everything that can be asked of it: each key a player may map,
@@ -508,7 +494,7 @@ mod tests {
                 assert!(painted(part) > 900, "pictogram {act}");
             }
         }
-        assert_eq!(pictogram(Act::Travel, true).x as usize, (2 * ACTS - 1) % 10 * 96, "one cell for each act");
+        assert_eq!(pictogram(Act::ReceiveWater, true).x as usize, (2 * ACTS - 1) % 10 * 96, "one cell for each act");
         assert_eq!((HERO_MARK.x as usize, HERO_MARK.y as usize), (2 * ACTS % 10 * 96, 480 + 2 * ACTS / 10 * 96), "the next cell");
         assert!(painted(HERO_MARK) > 1800, "Hero's mark for the map");
         unsafe { rl::UnloadImage(image) };

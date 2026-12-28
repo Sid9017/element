@@ -301,6 +301,12 @@ pub struct EncounterEvents {
 pub struct Encounters {
     pub carried: CarriedProp,
     pub water_mother_awakened: bool,
+    /// Hero has returned to the Sanctuary Pool rim, resonated with Mother, and received Form::Water.
+    pub water_blessing_received: bool,
+    /// Hero is standing close enough to the Sanctuary Pool rim to trigger the Water Mother blessing ritual.
+    pub near_mother_blessing: bool,
+    /// `0..=1` progress of the close-up `WaterMotherTeaches` ritual (drives Mother bow & pouring light stream).
+    pub ritual_progress: f32,
     pub water_mother_glow: f32,
     /// How far she has risen since she woke, `0..1`.
     pub water_mother_rise: f32,
@@ -535,6 +541,9 @@ impl Encounters {
         let mut enc = Self {
             carried: CarriedProp::None,
             water_mother_awakened: false,
+            water_blessing_received: false,
+            near_mother_blessing: false,
+            ritual_progress: 0.0,
             water_mother_glow: 0.25,
             water_mother_rise: 0.0,
             water_mother_spin: 0.0,
@@ -812,17 +821,17 @@ impl Encounters {
         }
         if self.near_west_debris && !self.west_wheel_debris_cleared {
             self.west_wheel_debris_cleared = true;
-            play(Sfx::EarthThud);
+            play(Sfx::ClearTwigs);
             return true;
         }
         if self.near_west_sluice && !self.west_sluice_opened {
             self.west_sluice_opened = true;
-            play(Sfx::WaterDrop);
+            play(Sfx::SluiceOpen);
             return true;
         }
         if self.near_nw_sluice && !self.nw_sluice_opened {
             self.nw_sluice_opened = true;
-            play(Sfx::WaterDrop);
+            play(Sfx::SluiceOpen);
             return true;
         }
         false
@@ -967,7 +976,7 @@ impl Encounters {
                     if on_top {
                         fp.phase = FragilePhase::Trembling;
                         fp.timer = PILLAR_TREMBLES;
-                        play(Sfx::Land);
+                        play(Sfx::EarthRoll);
                     }
                 }
                 FragilePhase::Trembling => {
@@ -976,7 +985,7 @@ impl Encounters {
                         fp.phase = FragilePhase::Dropped;
                         fp.timer = PILLAR_GONE;
                         crumbs(BurstKind::Rubble);
-                        play(Sfx::EarthThud);
+                        play(Sfx::FragilePillar);
                     }
                 }
                 FragilePhase::Dropped => {
@@ -1000,7 +1009,7 @@ impl Encounters {
                 sp.cooldown = 0.35;
                 hero.bump_rebound(10.2);
                 hero.jumps = 2;
-                play(Sfx::SquishBoing);
+                play(Sfx::SporeBounce);
             }
         }
 
@@ -1014,7 +1023,7 @@ impl Encounters {
                 self.east_slalom_fail_flash = 0.0;
                 self.east_slalom_win_flash = 0.0;
                 self.east_slalom_pass_pulse = 1.0;
-                play(Sfx::StandingStone);
+                play(Sfx::TrialGate);
             }
             if self.east_slalom_active {
                 self.east_slalom_timer = (self.east_slalom_timer - dt).max(0.0);
@@ -1024,7 +1033,7 @@ impl Encounters {
                     if (hero.x - gx).hypot(hero.z - gz) < 2.8 && (sole - gy).abs() < 3.0 {
                         self.east_slalom_gates_passed += 1;
                         self.east_slalom_pass_pulse = 1.0;
-                        play(Sfx::Droplet((gidx as u8).min(14)));
+                        play(Sfx::TrialGate);
                         if self.east_slalom_gates_passed as usize >= ws.east_slalom_gates.len() {
                             self.east_slalom_completed = true;
                             self.east_slalom_active = false;
@@ -1070,6 +1079,10 @@ impl Encounters {
             && (hero.x - ws.west_sluice_pos.0).hypot(hero.z - ws.west_sluice_pos.1) < 2.4;
         self.near_nw_sluice = !self.nw_sluice_opened
             && (hero.x - ws.nw_sluice_pos.0).hypot(hero.z - ws.nw_sluice_pos.1) < 2.6;
+        let pool_dist = (hero.x - SANCTUARY_POOL.0).hypot(hero.z - SANCTUARY_POOL.1);
+        self.near_mother_blessing = self.water_mother_awakened
+            && !self.water_blessing_received
+            && pool_dist < CURB_RADIUS + 2.6;
 
         // 7. West Creek Dual Alternating Ferry Vine Rafts (#2) + Deep-Water Buoyant Return
         //    Raft 0 shuttles East Wooden Dock <-> Mid-Creek Transfer Reef;
@@ -1172,17 +1185,17 @@ impl Encounters {
         if roll.smashed_bramble {
             self.smash_bramble();
             ev.west_bramble_just_smashed = true;
-            play(Sfx::EarthThud);
+            play(Sfx::ObstacleSmash);
         }
         if self.west_boulder.shove(hero, sole) {
-            play(Sfx::SquishBoing);
+            play(Sfx::BurrBudBump);
         }
         // Dual-gate waterwheel activation (#4): debris cleared + sluice opened!
         if !self.west_waterwheel_active && self.west_wheel_debris_cleared && self.west_sluice_opened {
             self.west_waterwheel_active = true;
             ev.west_waterwheel_just_activated = true;
             ev.shortcut_unlocked = true;
-            play(Sfx::WaterDrop);
+            play(Sfx::SluiceOpen);
         }
         if self.west_waterwheel_active {
             self.west_waterwheel_spin += dt * works::WHEEL_SPEED * self.works.wheel;
@@ -1204,7 +1217,7 @@ impl Encounters {
                 self.west_rings_fail_flash = 0.0;
                 self.west_rings_win_flash = 0.0;
                 self.west_rings_pass_pulse = 1.0;
-                play(Sfx::StandingStone);
+                play(Sfx::TrialGate);
             }
             if self.west_rings_active {
                 self.west_rings_timer = (self.west_rings_timer - dt).max(0.0);
@@ -1214,7 +1227,7 @@ impl Encounters {
                     if Self::hero_jumped_through_ring(hero, sole, ring_pos) {
                         self.west_rings_passed += 1;
                         self.west_rings_pass_pulse = 1.0;
-                        play(Sfx::Droplet((ridx as u8).min(14)));
+                        play(Sfx::TrialGate);
                         if self.west_rings_passed as usize >= ws.west_rings.len() {
                             self.west_rings_completed = true;
                             self.west_rings_active = false;
@@ -1409,7 +1422,7 @@ impl Encounters {
                             pos: [hero.x, ground + 0.28, hero.z],
                             age: 0.0,
                         });
-                        play(Sfx::SquishBoing);
+                        play(Sfx::BeetleGrab);
                     }
                 }
                 BeetleMode::ShellIdle | BeetleMode::ShellSliding => {}
@@ -1444,7 +1457,7 @@ impl Encounters {
                                 pos: [b.x, terrain(b.x, b.z) + 0.4, b.z],
                                 age: 0.0,
                             });
-                            play(Sfx::SquishBoing);
+                            play(Sfx::BeetleStun);
                         } else if hero_targetable && beside {
                             // Grounded Hero failed to bump the beetle -> grabbed and physically carried back!
                             b.mode = BeetleMode::Carrying;
@@ -1478,7 +1491,7 @@ impl Encounters {
                                 pos: [hero.x, sole + 0.3, hero.z],
                                 age: 0.0,
                             });
-                            play(Sfx::EarthThud);
+                            play(Sfx::BeetleGrab);
                         }
                     }
                 }
@@ -1494,7 +1507,7 @@ impl Encounters {
                             } else {
                                 BeetleMode::Returning
                             };
-                            play(Sfx::SquishBoing);
+                            play(Sfx::BeetleStun);
                         }
                     } else if b.cooldown <= 0.0 && (under || beside) {
                         // Safe while stunned: touching it kicks the upside-down shell away!
@@ -1505,7 +1518,7 @@ impl Encounters {
                         b.vz = (dz / len) * 13.5;
                         b.mode = BeetleMode::ShellSliding;
                         b.cooldown = 0.30;
-                        play(Sfx::SquishBoing);
+                        play(Sfx::BeetleKick);
                     }
                 }
                 BeetleMode::ShellSliding => {
@@ -1521,18 +1534,18 @@ impl Encounters {
                         if r > rim {
                             (b.x, b.z) = (BOWL_CENTER.0 + rx / r * rim, BOWL_CENTER.1 + rz / r * rim);
                             if rebound(&mut b, (-rx / r, -rz / r)) {
-                                play(Sfx::Land);
+                                play(Sfx::BeetleKick);
                             }
                         }
                         // So do the chimes, and the cage as long as it stands.
                         let cage = (!self.nw_cage_broken).then_some((ws.nw_cage_pos, CAGE_RADIUS));
                         for (post, r) in ws.nw_chime_pos.map(|p| (p, CHIME_POST)).into_iter().chain(cage) {
                             if ricochet_off_post(&mut b, post, r + SHELL_RADIUS) {
-                                play(Sfx::Land);
+                                play(Sfx::BeetleKick);
                             }
                         }
                     } else if ricochet_off_lane(&mut b, self.unlocked_platforms) {
-                        play(Sfx::Land);
+                        play(Sfx::BeetleKick);
                     }
                     if !self.nw_wall_broken
                         && (b.x - ws.nw_cracked_wall_pos.0).hypot(b.z - ws.nw_cracked_wall_pos.1) < 2.6
@@ -1541,7 +1554,7 @@ impl Encounters {
                         ev.nw_wall_just_smashed = true;
                         let (x, z) = ws.nw_cracked_wall_pos;
                         self.bursts.push(Burst { kind: BurstKind::Rubble, pos: [x, terrain(x, z) + 0.8, z], age: 0.0 });
-                        play(Sfx::EarthThud);
+                        play(Sfx::ObstacleSmash);
                     }
                     for ci in 0..2 {
                         let (cx, cz) = ws.nw_chime_pos[ci];
@@ -1554,7 +1567,7 @@ impl Encounters {
                             if self.nw_chimes_rung[0] && self.nw_chimes_rung[1] && !self.nw_cage_broken {
                                 self.smash_cage();
                                 ev.nw_cage_just_smashed = true;
-                                play(Sfx::EarthThud);
+                                play(Sfx::ObstacleSmash);
                             }
                         }
                     }
@@ -1582,9 +1595,6 @@ impl Encounters {
         if self.nw_chase_stage < 3 {
             let was = [self.nw_wisp.x, self.nw_wisp.y, self.nw_wisp.z];
             let seen = self.nw_wisp.step(dt, (hero.x, sole, hero.z), hero.is_jump_bumping(), self.nw_chase_cooldown <= 0.0);
-            if seen.giggled || seen.bolted {
-                play(Sfx::Giggle);
-            }
             if seen.tagged {
                 self.nw_chase_stage = self.nw_wisp.stage;
                 self.nw_chase_cooldown = 0.45;
@@ -1662,7 +1672,7 @@ impl Encounters {
             if full >= 1.0 {
                 self.nw_basin_filled = true;
                 ev.nw_basin_just_filled = true;
-                play(Sfx::WaterDrop);
+                play(Sfx::SluiceOpen);
             }
         }
 
@@ -1696,7 +1706,7 @@ impl Encounters {
                     self.bud_bloomed[1] = true;
                     ev.bud_just_bloomed = Some((1, [bud.x, bud.y + 0.4, bud.z]));
                     self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [bud.x, basin_water, bud.z], age: 0.0 });
-                    play(Sfx::WaterDrop);
+                    play(Sfx::BurrBudBloom);
                 }
                 continue;
             }
@@ -1717,16 +1727,17 @@ impl Encounters {
                 if hero.is_jump_bumping() {
                     hero.bump_rebound(4.8);
                 }
-                play(Sfx::SquishBoing);
+                play(Sfx::BurrBudBump);
             }
             // Allow NW Burr-Bud #1 to bounce off any red bounce mushroom across the gully toward the basin!
             if is_nw {
-                for sh in &self.shrooms {
+                for sh in &mut self.shrooms {
                     if !sh.frost && (bud.x - sh.x).hypot(bud.z - sh.z) < 1.15 && (bud.y - sh.cap_top_y()).abs() < 0.75 {
                         let tx = basin_x - bud.x;
                         let tz = basin_z - bud.z;
                         let tlen = tx.hypot(tz).max(0.01);
                         bud.launch((bud.x, bud.y + 0.25, bud.z), (tx / tlen * 7.8, 7.6, tz / tlen * 7.8));
+                        sh.ring_age = 0.0;
                         play(Sfx::SquishBoing);
                         break;
                     }
@@ -1744,7 +1755,7 @@ impl Encounters {
                     self.bud_bloomed[0] = true;
                     ev.bud_just_bloomed = Some((0, [bud.x, bud.y.max(0.18) + 0.4, bud.z]));
                     self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [bud.x, WATER_LEVEL, bud.z], age: 0.0 });
-                    play(Sfx::WaterDrop);
+                    play(Sfx::BurrBudBloom);
                 }
             }
         }
@@ -1759,7 +1770,7 @@ impl Encounters {
             hero.z = nwz + nz * 4.25;
             hero.vx = nx * 3.2;
             hero.vz = nz * 3.2;
-            play(Sfx::WaterDrop);
+            play(Sfx::WaterBarrier);
         }
 
         // 15. The Water Elemental Sprites that still wait somewhere: a touch collects them.
@@ -1810,18 +1821,14 @@ impl Encounters {
         }
         self.step_pool(dt, (hero.x, sole, hero.z));
 
-        // 16. Water Spirit Mother Awakening (>= 12 collected AND East/West/NW each >= 3 -> teaches Form::Water!)
-        // She waits a moment, so that the last droplet reaches the counter first.
+        // 16. Water Spirit Mother Awakening (>= 12 collected AND East/West/NW each >= 3)
+        // She wakes and raises a Calling Light Pillar over the Sanctuary Pool; Hero returns to
+        // the pool rim and resonates (F / A) to trigger the close-up teaching ritual for Form::Water.
         if !self.water_mother_awakened && self.can_awaken_mother() {
             self.mother_stirs += dt;
             if self.mother_stirs >= MOTHER_STIRS {
                 self.water_mother_awakened = true;
                 ev.water_mother_just_awakened = true;
-                if hero.unlocked_forms < 2 {
-                    hero.unlock_next_form();
-                }
-                hero.switch_form(Form::Water, false);
-                play(Sfx::LearnChord);
             }
         }
 
@@ -1831,7 +1838,7 @@ impl Encounters {
             hero.z = gz + 1.05;
             hero.vz = hero.vz.abs().max(2.6);
             ev.water_gate_blocked = true;
-            play(Sfx::WaterDrop);
+            play(Sfx::WaterBarrier);
         }
 
         ev
@@ -1917,6 +1924,7 @@ impl Encounters {
         }
         save.set_world("v2_sprites_rescued", res_mask.to_string());
         save.set_world("v2_mother_awake", if self.water_mother_awakened { "1" } else { "0" });
+        save.set_world("v2_water_blessing", if self.water_blessing_received { "1" } else { "0" });
         // A log on its way down has fallen by the time the game is loaded.
         let falling = (0..2).map(|i| (self.east_log_kicked[i] as u8) << (i + 1)).sum::<u8>();
         save.set_world("v2_unlocked_plat", (self.unlocked_platforms | falling).to_string());
@@ -1974,6 +1982,11 @@ impl Encounters {
             self.water_mother_glow = 1.0;
             self.water_mother_rise = 1.0;
         }
+        self.water_blessing_received = match save.get_world("v2_water_blessing") {
+            Some("1") => true,
+            Some("0") => false,
+            _ => self.water_mother_awakened,
+        };
         if let Some(v) = save.get_world("v2_unlocked_plat").and_then(|s| s.parse::<u8>().ok()) {
             self.unlocked_platforms = v;
             self.east_log_kicked[0] = (v & (1 << 1)) != 0;
@@ -2497,8 +2510,9 @@ mod tests {
         let waited = (1..=120).find(|_| enc.step(1. / 60., &mut hero, [0.0, 0.0], &mut |_| {}).water_mother_just_awakened);
         assert!((60..=90).contains(&waited.expect("she wakes")), "{waited:?}");
         assert!(enc.water_mother_awakened);
-        assert_eq!(hero.unlocked_forms, 2);
-        assert_eq!(hero.form, Form::Water);
+        assert!(!enc.water_blessing_received, "blessing waits until Hero resonates at the Sanctuary Pool");
+        assert_eq!(hero.unlocked_forms, 1);
+        assert_eq!(hero.form, Form::Ink);
     }
 
     #[test]

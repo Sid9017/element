@@ -513,7 +513,7 @@ fn the_wisp_is_caught_three_times_by_running_after_it() {
             secs > 8.0,
             "diving {diving}: caught within {secs:.1} s, no chase at all"
         );
-        assert!(bot.heard.contains(&Sfx::Giggle));
+        assert!(bot.heard.contains(&Sfx::NpcCheer));
         let perch = (bot.enc().sprites[6].x, bot.enc().sprites[6].z);
         bot.travel(perch, 1.4).unwrap();
         assert!(bot.enc().sprites[6].rescued);

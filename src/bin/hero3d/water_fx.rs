@@ -183,7 +183,7 @@ impl WaterFx {
         let mut gate_curtain = Triangles::default();
 
         // 1. North Towering Double Waterfall tumbling from Upper Spring Pool (0, -56, +15.1m) -> Plunge (3, -46, +6.2m)
-        let top = V::new(UPPER_POOL_X + 2.2, UPPER_WATER_LEVEL - 0.1, UPPER_POOL_Z + 4.5);
+        let top = V::new(UPPER_POOL_X + 1.9, UPPER_WATER_LEVEL - 0.1, UPPER_POOL_Z + 4.0);
         let bot = V::new(CASCADE_PLUNGE.0, terrain(CASCADE_PLUNGE.0, CASCADE_PLUNGE.1) + 0.1, CASCADE_PLUNGE.1);
         let mut wf_pts = Vec::new();
         for i in 0..=14 {

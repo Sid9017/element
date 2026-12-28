@@ -1448,7 +1448,7 @@ impl WorldSpec {
             WaterBodySpec { tier: 1, level: 0.08, ax: sanctuary_pool.0, az: sanctuary_pool.1, bx: 0.0, bz: 0.0, radius: 4.8, is_circle: true },
             WaterBodySpec { tier: 2, level: -0.35, ax: -49.2, az: 17.8, bx: -86.6, bz: 27.2, radius: 3.9, is_circle: false },
             WaterBodySpec { tier: 3, level: 1.85, ax: -114.0, az: 5.0, bx: -124.0, bz: 12.0, radius: 5.6, is_circle: false },
-            WaterBodySpec { tier: 4, level: 15.10, ax: upper_spring_pool.0, az: upper_spring_pool.1, bx: 0.0, bz: 0.0, radius: 5.4, is_circle: true },
+            WaterBodySpec { tier: 4, level: 15.10, ax: upper_spring_pool.0, az: upper_spring_pool.1, bx: 0.0, bz: 0.0, radius: 4.55, is_circle: true },
         ];
 
         // =====================================================================
