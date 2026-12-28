@@ -270,8 +270,14 @@ def pictograms():
     head(head(choose, 3.6, 17, 180, 4.0), 28.4, 17, 0, 4.0)
     go = lantern(Drawing(), 16, 30, 0.80)
     head(go.stroke("M 16 2.6 V 5", 1.5), 16, 7.6, 90, 4.2)
+    # ReceiveWater: luminous water droplet framed by concentric blessing ripples & crown rays
+    bless = Drawing()
+    bless.fill("M 16 6.2 C 19.6 11.8 22.0 15.2 22.0 18.4 C 22.0 21.8 19.3 24.4 16 24.4 C 12.7 24.4 10.0 21.8 10.0 18.4 C 10.0 15.2 12.4 11.8 16 6.2 Z")
+    bless.fill("M 14.3 15.4 C 13.4 16.9 13.2 18.6 14.0 20.0 C 14.6 18.6 14.9 17.0 14.3 15.4 Z", 0.0, cut=True)
+    bless.stroke(arc(16, 23.4, 11.0, 4.6, -15, 195), 1.35)
+    bless.stroke("M 7.0 8.6 L 9.8 10.6 M 25.0 8.6 L 22.2 10.6 M 16 2.2 V 4.4", 1.25)
     return [jump, twice, rise, magnifier("M 9.6 13.4 H 17.2 M 13.4 9.6 V 17.2"), magnifier("M 9.6 13.4 H 17.2"), chart, light, lever, log,
-            twigs, sluice, ink, swap, resume, home, back, choose, go]
+            twigs, sluice, ink, swap, resume, home, back, choose, go, bless]
 
 
 # --- paint ------------------------------------------------------------------------------------------------

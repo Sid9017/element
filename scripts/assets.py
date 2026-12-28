@@ -25,6 +25,7 @@ import zlib
 
 SOURCE = Path("assets")
 WHOLE = ["textures/*.png", "ui/*.png"]
+AUDIO = ["audio/sfx/*.ogg", "audio/bgm/*.ogg"]
 SHAPES = "scene/props/*.glb"
 COLOURS = "scene/props/*_rgba.png"
 
@@ -159,8 +160,8 @@ def webp(picture: bytes, quality: int) -> bytes:
 def for_web(source: Path) -> tuple[str, bytes]:
     """What becomes of a file on the web, name first."""
     data, name = source.read_bytes(), Path("assets") / source.relative_to(SOURCE)
-    if source.match(SHAPES):
-        return name.as_posix(), bare(data)
+    if source.match(SHAPES) or source.suffix == ".ogg":
+        return name.as_posix(), bare(data) if source.match(SHAPES) else data
     if source.match(COLOURS):
         data = webp(stacked(bled(halved(read_png(data)[1]))), 85)
     else:
@@ -169,7 +170,7 @@ def for_web(source: Path) -> tuple[str, bytes]:
 
 
 def pack(target: Path) -> None:
-    sources = [path for pattern in (*WHOLE, SHAPES, COLOURS) for path in sorted(SOURCE.glob(pattern))]
+    sources = [path for pattern in (*WHOLE, *AUDIO, SHAPES, COLOURS) for path in sorted(SOURCE.glob(pattern))]
     with ProcessPoolExecutor() as pool:
         files = list(pool.map(for_web, sources))
     # Without a date the same files always make the same pack.
@@ -191,7 +192,7 @@ def main() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
-    for source in (path for pattern in WHOLE for path in sorted(SOURCE.glob(pattern))):
+    for source in (path for pattern in (*WHOLE, *AUDIO) for path in sorted(SOURCE.glob(pattern))):
         shutil.copyfile(source, place(source))
     for source in sorted(SOURCE.glob(SHAPES)):
         place(source).write_bytes(bare(source.read_bytes()))

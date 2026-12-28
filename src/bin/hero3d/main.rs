@@ -105,6 +105,9 @@ fn draw(
     story: &Story,
     hud_assets: &hud::HudAssets,
     prompts: &prompts::Prompts,
+    pause_menu: &welcome::PauseMenu,
+    bgm_enabled: bool,
+    bgm_volume: f32,
     garden: &mut garden::Garden,
     gouache: &mut gouache::GouachePipeline,
     water_fx: &water_fx::WaterFx,
@@ -126,7 +129,7 @@ fn draw(
         let dpi_scale = if cfg!(target_os = "macos") { (rw / w).max(1.0) } else { 1.0 };
 
         let dir = story.camera_directive(hero);
-        let view = View::of(dir.target, dir.zoom, w / h);
+        let view = View::of_tilted(dir.target, dir.zoom, dir.tilt, w / h);
         gouache.place_moving(hero, story);
         let behind = gouache.hero_occlusion_target(hero, view.usual_place());
         let veil_step = if capture.is_some() || hidden { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() };
@@ -182,13 +185,15 @@ fn draw(
             gouache.end_scene_pass();
         }
 
-        // PASS 4: Matte Gouache Storybook post-process (delicate micro-silhouette + vignette + ACES) + sharp HUD
+        // PASS 4: Matte Gouache Storybook post-process (delicate micro-silhouette + vignette + ACES,
+        // or frosted-glass blur when paused) + sharp HUD
         rl::BeginDrawing();
         rl::ClearBackground(rl::Color::BLACK);
         if !hidden {
             let (w, h) = if cfg!(target_os = "macos") { (rw, rh) } else { (w, h) };
-            gouache.present_post_pass(dpi_scale);
-            hud::draw(hero, story, hud_assets, prompts, cam, w, h, dpi_scale);
+            let blur = if hero.paused { pause_menu.blur_alpha() } else { 0.0 };
+            gouache.present_post_pass(dpi_scale, blur);
+            hud::draw(hero, story, hud_assets, prompts, pause_menu, bgm_enabled, bgm_volume, cam, w, h, dpi_scale);
             hud::draw_fast_travel(hero, story, hud_assets, prompts, w, h);
         }
         hud::draw_clouds(story, hud_assets, hero.time, w, h);
@@ -381,16 +386,19 @@ fn main() {
         let _depot = depot::Keeper::open();
         let actor = actor::Actor::new();
 
-        // Fast deterministic capture path for Welcome Screen & 5-form White Loading Screen stills!
+        // Fast deterministic capture path for Welcome Screen, Settings & 5-form White Loading Screen stills!
         if let Some(ref path) = capture {
             if let Some(shot) = capture_shot.as_deref() {
-                if shot == "welcome" {
+                if shot == "welcome" || shot == "welcome_settings" {
                     let wa = welcome::WelcomeAssets::load();
-                    let ws_ui = welcome::WelcomeScreen::new(false);
+                    let mut ws_ui = welcome::WelcomeScreen::new(false);
+                    if shot == "welcome_settings" {
+                        ws_ui.open_settings_for_shot(1, 0.80);
+                    }
                     unsafe {
                         let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
                         rl::BeginDrawing();
-                        ws_ui.draw(&wa, vw, vh);
+                        ws_ui.draw(&wa, true, 0.80, vw, vh);
                         gpu::flush();
                         let file = std::ffi::CString::new(path.as_str()).unwrap();
                         let image = rl::LoadImageFromScreen();
@@ -433,7 +441,7 @@ fn main() {
             while let Some(took) = next_frame(60) {
                 let dt = took.clamp(0.0, 0.05);
                 controls.poll(dt, unsafe { rl::GetTime() });
-                if controls.pressed(input::Button::B) {
+                if controls.cancel_pressed() {
                     break;
                 }
                 ls.step(dt);
@@ -447,256 +455,350 @@ fn main() {
             return;
         }
 
+        struct CpuPreload {
+            props: Option<Vec<gouache::DecodedProp>>,
+            hud: assets::Pictures,
+            garden: garden::PreloadedGarden,
+        }
+
         let mut save_data = if autoplay_flag { Save::default() } else { Save::load() };
-        let show_welcome = capture.is_none()
+        let mut show_welcome = capture.is_none()
             && !autoplay_flag
             && replay.is_none()
             && !all_forms
             && start_from.is_none()
             && !skip_welcome;
 
-        let mut chosen = welcome::Choice::Continue;
-        let mut white_enter_fade = 0.0_f32;
+        let mut welcome_assets: Option<welcome::WelcomeAssets> = None;
         let mut gouache_slot: Option<gouache::GouachePipeline> = None;
         let mut hud_slot: Option<hud::HudAssets> = None;
         let mut garden_slot: Option<garden::Garden> = None;
         let mut water_slot: Option<water_fx::WaterFx> = None;
         let mut vfx_slot: Option<vfx::VfxRenderer> = None;
+        let mut cpu_job: Option<jobs::Job<CpuPreload>> = None;
+        let mut preloaded: Option<CpuPreload> = None;
+        let mut pending_props: Option<std::collections::VecDeque<gouache::DecodedProp>> = None;
+        #[cfg(target_os = "emscripten")]
+        let mut first_welcome_frame = true;
 
-        if show_welcome {
-            struct CpuPreload {
-                props: Option<Vec<gouache::DecodedProp>>,
-                hud: assets::Pictures,
-                garden: garden::PreloadedGarden,
-            }
+        'session: loop {
+            let mut chosen = welcome::Choice::Continue;
+            let mut white_enter_fade = 0.0_f32;
 
-            let welcome_assets = welcome::WelcomeAssets::load();
-            let mut welcome_ui = welcome::WelcomeScreen::new(save_data.has_ch1_progress());
-            // Start all CPU-heavy decoding (world_spec, scene, 64 Tripo GLBs/PNGs, HUD & terrain PNGs,
-            // far-horizon heightfield & prop geometry) on background cores right away so the loading
-            // screen NEVER freezes on disk I/O or PNG decoding!
-            let mut cpu_job = Some(jobs::Job::start(|| {
-                let _ = world_spec::world_spec();
-                let _ = scene::scene();
-                let props = gouache::decode_tripo_assets();
-                let hud = hud::HudAssets::decode();
-                let garden = garden::Garden::preload_cpu(props.is_some());
-                CpuPreload { props, hud, garden }
-            }));
-            let mut preloaded: Option<CpuPreload> = None;
-            let mut pending_props: Option<std::collections::VecDeque<gouache::DecodedProp>> = None;
-            #[cfg(target_os = "emscripten")]
-            let mut first_welcome_frame = true;
-
-            'menu_loop: loop {
-                // Phase 1: Welcome Screen (flat ELEMENTS logo + 新的旅程 / 继续冒险 / 回溯记忆 -> fade to white)
-                let mut picked: Option<welcome::Choice> = None;
-                while let Some(took) = next_frame(60) {
-                    let dt = took.clamp(0.0, 0.05);
-                    if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
-                        if let Some(job) = score.take() {
-                            sounds = Some(sound::Sounds::new(job.take(), bgm_path.as_deref()));
-                        }
-                    }
-                    controls.poll(dt, unsafe { rl::GetTime() });
-                    picked = welcome_ui.step(dt, &controls, &mut |effect| {
-                        if let Some(s) = &sounds {
-                            s.play(effect);
-                        }
-                    });
-                    unsafe {
-                        let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
-                        rl::BeginDrawing();
-                        welcome_ui.draw(&welcome_assets, vw, vh);
-                        rl::EndDrawing();
-                    }
-                    #[cfg(target_os = "emscripten")]
-                    if first_welcome_frame {
-                        first_welcome_frame = false;
-                        page::playing();
-                    }
-                    if picked.is_some() {
-                        break;
-                    }
+            if show_welcome {
+                let w_assets = welcome_assets.get_or_insert_with(welcome::WelcomeAssets::load);
+                let mut welcome_ui = welcome::WelcomeScreen::new(save_data.has_ch1_progress());
+                let already_loaded = gouache_slot.is_some()
+                    && hud_slot.is_some()
+                    && garden_slot.is_some()
+                    && water_slot.is_some()
+                    && vfx_slot.is_some();
+                if !already_loaded && cpu_job.is_none() && preloaded.is_none() {
+                    // Start all CPU-heavy decoding (world_spec, scene, 64 Tripo GLBs/PNGs, HUD & terrain PNGs,
+                    // far-horizon heightfield & prop geometry) on background cores right away so the loading
+                    // screen NEVER freezes on disk I/O or PNG decoding!
+                    cpu_job = Some(jobs::Job::start(|| {
+                        let _ = world_spec::world_spec();
+                        let _ = scene::scene();
+                        let props = gouache::decode_tripo_assets();
+                        let hud = hud::HudAssets::decode();
+                        let garden = garden::Garden::preload_cpu(props.is_some());
+                        CpuPreload { props, hud, garden }
+                    }));
                 }
-                let Some(choice) = picked else {
-                    return; // Window closed on welcome screen
-                };
 
-                // Phase 2: Pure-White Loading Screen with compact bottom-right 3D Hero walking, jumping & morphing every 3s!
-                let mut loading = welcome::LoadingScreen::new();
-                if choice == welcome::Choice::Memories {
+                'menu_loop: loop {
+                    // Phase 1: Welcome Screen (flat ELEMENTS logo + 新的旅程 / 继续冒险 / 回溯记忆 / 设置 -> fade to white)
+                    let mut picked: Option<welcome::Choice> = None;
+                    while let Some(took) = next_frame(60) {
+                        let dt = took.clamp(0.0, 0.05);
+                        if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
+                            if let Some(job) = score.take() {
+                                let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
+                                s.muted = save_data.muted;
+                                s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                                sounds = Some(s);
+                            }
+                        }
+                        controls.poll(dt, unsafe { rl::GetTime() });
+                        match welcome_ui.step(
+                            dt,
+                            &controls,
+                            &mut save_data.bgm_enabled,
+                            &mut save_data.bgm_volume,
+                            &mut |effect| {
+                                if let Some(s) = &sounds {
+                                    s.play(effect);
+                                }
+                            },
+                        ) {
+                            welcome::WelcomeEvent::SettingsChanged => {
+                                if let Some(s) = &mut sounds {
+                                    s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                                }
+                                save_data.store();
+                            }
+                            welcome::WelcomeEvent::Confirmed(c) => picked = Some(c),
+                            welcome::WelcomeEvent::None => {}
+                        }
+                        if let Some(s) = &mut sounds {
+                            let target = if welcome_ui.confirmed.is_some() {
+                                None
+                            } else {
+                                Some(sound::BgmTrack::Welcome)
+                            };
+                            let fade_out = if welcome_ui.confirmed.is_some() {
+                                welcome::WHITE_FADE_SECS
+                            } else {
+                                0.35
+                            };
+                            let fade_in = if welcome_ui.settings_open { 0.65 } else { 1.35 };
+                            s.update_bgm(target, 1.0, fade_out, 0.25, fade_in, dt);
+                        }
+                        unsafe {
+                            let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                            rl::BeginDrawing();
+                            welcome_ui.draw(w_assets, save_data.bgm_enabled, save_data.bgm_volume, vw, vh);
+                            rl::EndDrawing();
+                        }
+                        #[cfg(target_os = "emscripten")]
+                        if first_welcome_frame {
+                            first_welcome_frame = false;
+                            page::playing();
+                        }
+                        if picked.is_some() {
+                            break;
+                        }
+                    }
+                    let Some(choice) = picked else {
+                        break 'session; // Window closed on welcome screen
+                    };
+
+                    // Phase 2: Pure-White Loading Screen with compact bottom-right 3D Hero walking, jumping & morphing every 3s!
+                    let mut loading = welcome::LoadingScreen::new();
+                    if choice == welcome::Choice::Memories {
+                        while let Some(took) = next_frame(60) {
+                            let dt = took.clamp(0.0, 0.05);
+                            controls.poll(dt, unsafe { rl::GetTime() });
+                            loading.step(dt);
+                            if let Some(s) = &mut sounds {
+                                s.update_bgm(None, 1.0, 0.35, 0.0, 1.0, dt);
+                            }
+                            unsafe {
+                                let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
+                                rl::BeginDrawing();
+                                loading.draw(&actor, vw, vh);
+                                rl::EndDrawing();
+                            }
+                            if loading.elapsed >= 1.5
+                                || (loading.elapsed >= 0.5 && (controls.confirm_pressed() || controls.pressed(input::Button::Start)))
+                            {
+                                break;
+                            }
+                        }
+                        if let Some(s) = &mut sounds {
+                            s.update_bgm(None, 1.0, 0.05, 0.0, 1.0, 0.1);
+                        }
+                        #[cfg(not(target_os = "emscripten"))]
+                        {
+                            cinema::play_in_window(&mut controls);
+                            if unsafe { rl::WindowShouldClose() } {
+                                break 'session;
+                            }
+                            welcome_ui.reset_after_memories(save_data.has_ch1_progress());
+                            continue 'menu_loop;
+                        }
+                        #[cfg(target_os = "emscripten")]
+                        {
+                            chosen = welcome::Choice::NewJourney;
+                            white_enter_fade = 1.0;
+                            break 'menu_loop;
+                        }
+                    }
+
+                    // Returning to gameplay after already loading GPU assets: enter cleanly without cold showcase delay.
+                    if already_loaded {
+                        if let Some(s) = &mut sounds {
+                            s.update_bgm(None, 1.0, 0.05, 0.0, 1.0, 0.1);
+                        }
+                        chosen = choice;
+                        white_enter_fade = 1.0;
+                        break 'menu_loop;
+                    }
+
+                    // Non-blocking background poll + time-sliced GPU upload (<= 3 props/frame) so Hero runs at a
+                    // locked 60 FPS with zero stutters or freezes!
+                    let mut upload_stage: u8 = 0;
+                    let mut loading_done = false;
                     while let Some(took) = next_frame(60) {
                         let dt = took.clamp(0.0, 0.05);
                         controls.poll(dt, unsafe { rl::GetTime() });
                         loading.step(dt);
+                        if let Some(s) = &mut sounds {
+                            s.update_bgm(None, 1.0, 0.35, 0.0, 1.0, dt);
+                        }
                         unsafe {
                             let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
                             rl::BeginDrawing();
                             loading.draw(&actor, vw, vh);
                             rl::EndDrawing();
                         }
-                        if loading.elapsed >= 1.5
-                            || (loading.elapsed >= 0.5 && (controls.pressed(input::Button::A) || controls.pressed(input::Button::Start)))
-                        {
-                            break;
-                        }
-                    }
-                    #[cfg(not(target_os = "emscripten"))]
-                    {
-                        cinema::play_in_window(&mut controls);
-                        if unsafe { rl::WindowShouldClose() } {
-                            return;
-                        }
-                        welcome_ui.reset_after_memories(save_data.has_ch1_progress());
-                        continue 'menu_loop;
-                    }
-                    #[cfg(target_os = "emscripten")]
-                    {
-                        chosen = welcome::Choice::NewJourney;
-                        white_enter_fade = 1.0;
-                        break 'menu_loop;
-                    }
-                }
 
-                // Non-blocking background poll + time-sliced GPU upload (<= 3 props/frame) so Hero runs at a
-                // locked 60 FPS with zero stutters or freezes!
-                let mut upload_stage: u8 = 0;
-                let mut loading_done = false;
-                while let Some(took) = next_frame(60) {
-                    let dt = took.clamp(0.0, 0.05);
-                    controls.poll(dt, unsafe { rl::GetTime() });
-                    loading.step(dt);
-                    unsafe {
-                        let (vw, vh) = (rl::GetScreenWidth() as f32, rl::GetScreenHeight() as f32);
-                        rl::BeginDrawing();
-                        loading.draw(&actor, vw, vh);
-                        rl::EndDrawing();
-                    }
-
-                    // Non-blocking check for background audio + CPU asset decode jobs.
-                    if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
-                        if let Some(job) = score.take() {
-                            sounds = Some(sound::Sounds::new(job.take(), bgm_path.as_deref()));
-                        }
-                    }
-                    if preloaded.is_none() && cpu_job.as_ref().is_some_and(jobs::Job::is_done) {
-                        if let Some(job) = cpu_job.take() {
-                            let mut data = job.take();
-                            pending_props = data.props.take().map(std::collections::VecDeque::from);
-                            preloaded = Some(data);
-                        }
-                    }
-
-                    // Small time-sliced GPU uploads once CPU pre-decoding is finished (~2-4 ms/frame).
-                    if !loading_done && preloaded.is_some() {
-                        match upload_stage {
-                            0 => {
-                                if gouache_slot.is_none() {
-                                    gouache_slot = Some(gouache::GouachePipeline::new_shell());
-                                }
-                                upload_stage = 1;
+                        // Non-blocking check for background audio + CPU asset decode jobs.
+                        if sounds.is_none() && score.as_ref().is_some_and(jobs::Job::is_done) {
+                            if let Some(job) = score.take() {
+                                let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
+                                s.muted = save_data.muted;
+                                s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                                sounds = Some(s);
                             }
-                            1 => {
-                                let done_props = match (gouache_slot.as_mut(), pending_props.as_mut()) {
-                                    (Some(g), Some(q)) => g.upload_props_batch(q, 3),
-                                    _ => true,
-                                };
-                                if done_props {
-                                    pending_props = None;
-                                    upload_stage = 2;
-                                }
+                        }
+                        if preloaded.is_none() && cpu_job.as_ref().is_some_and(jobs::Job::is_done) {
+                            if let Some(job) = cpu_job.take() {
+                                let mut data = job.take();
+                                pending_props = data.props.take().map(std::collections::VecDeque::from);
+                                preloaded = Some(data);
                             }
-                            2 => {
-                                if hud_slot.is_none() {
-                                    if let Some(pre) = preloaded.as_mut() {
-                                        let pics = std::mem::replace(&mut pre.hud, assets::Pictures::read(&[]));
-                                        hud_slot = Some(hud::HudAssets::from_pictures(pics));
+                        }
+
+                        // Small time-sliced GPU uploads once CPU pre-decoding is finished (~2-4 ms/frame).
+                        if !loading_done && preloaded.is_some() {
+                            match upload_stage {
+                                0 => {
+                                    if gouache_slot.is_none() {
+                                        gouache_slot = Some(gouache::GouachePipeline::new_shell());
+                                    }
+                                    upload_stage = 1;
+                                }
+                                1 => {
+                                    let done_props = match (gouache_slot.as_mut(), pending_props.as_mut()) {
+                                        (Some(g), Some(q)) => g.upload_props_batch(q, 3),
+                                        _ => true,
+                                    };
+                                    if done_props {
+                                        pending_props = None;
+                                        upload_stage = 2;
                                     }
                                 }
-                                upload_stage = 3;
-                            }
-                            3 => {
-                                if water_slot.is_none() {
-                                    water_slot = Some(water_fx::WaterFx::new());
-                                }
-                                if vfx_slot.is_none() {
-                                    vfx_slot = Some(vfx::VfxRenderer::new());
-                                }
-                                upload_stage = 4;
-                            }
-                            4 => {
-                                if garden_slot.is_none() {
-                                    if let Some(pre) = preloaded.take() {
-                                        garden_slot = Some(garden::Garden::from_preloaded(pre.garden));
+                                2 => {
+                                    if hud_slot.is_none() {
+                                        if let Some(pre) = preloaded.as_mut() {
+                                            let pics = std::mem::replace(&mut pre.hud, assets::Pictures::read(&[]));
+                                            hud_slot = Some(hud::HudAssets::from_pictures(pics));
+                                        }
                                     }
+                                    upload_stage = 3;
                                 }
-                                loading_done = true;
+                                3 => {
+                                    if water_slot.is_none() {
+                                        water_slot = Some(water_fx::WaterFx::new());
+                                    }
+                                    if vfx_slot.is_none() {
+                                        vfx_slot = Some(vfx::VfxRenderer::new());
+                                    }
+                                    upload_stage = 4;
+                                }
+                                4 => {
+                                    if garden_slot.is_none() {
+                                        if let Some(pre) = preloaded.take() {
+                                            garden_slot = Some(garden::Garden::from_preloaded(pre.garden));
+                                        }
+                                    }
+                                    loading_done = true;
+                                }
+                                _ => loading_done = true,
                             }
-                            _ => loading_done = true,
+                        }
+
+                        let skip_pressed = loading_done
+                            && loading.elapsed >= 0.8
+                            && (controls.confirm_pressed() || controls.pressed(input::Button::Start));
+                        if loading_done && (loading.elapsed >= welcome::MIN_LOADING_SHOWCASE_SECS || skip_pressed) {
+                            chosen = choice;
+                            white_enter_fade = 1.0;
+                            break 'menu_loop;
                         }
                     }
-
-                    let skip_pressed = loading_done
-                        && loading.elapsed >= 0.8
-                        && (controls.pressed(input::Button::A)
-                            || controls.pressed(input::Button::X)
-                            || controls.pressed(input::Button::Start));
-                    if loading_done && (loading.elapsed >= welcome::MIN_LOADING_SHOWCASE_SECS || skip_pressed) {
-                        chosen = choice;
-                        white_enter_fade = 1.0;
-                        break 'menu_loop;
-                    }
+                    break 'session; // Window closed during loading
                 }
-                return; // Window closed during loading
             }
-        }
 
-        let mut gouache = gouache_slot.unwrap_or_else(gouache::GouachePipeline::new);
-        let hud_assets = hud_slot.unwrap_or_else(hud::HudAssets::load);
-        let mut prompts = prompts::Prompts::default();
-        let mut garden = garden_slot.unwrap_or_else(|| garden::Garden::new(gouache.has_tripo_props()));
-        let water_fx = water_slot.unwrap_or_else(water_fx::WaterFx::new);
-        let mut vfx_fx = vfx_slot.unwrap_or_else(vfx::VfxRenderer::new);
-        let mut hero = Hero::new();
-        if all_forms {
-            hero.unlocked_forms = 5;
-            hero.hud_brush_span = 5.0;
-        }
-        let mut env = Environment::new();
-        let mut story = Story::new();
-        if capture.is_none() && !autoplay_flag {
-            if chosen == welcome::Choice::NewJourney {
-                save_data.reset_ch1();
-            } else {
-                story.restore_from_save(&save_data, Some(&mut hero));
+            let gouache = gouache_slot.get_or_insert_with(gouache::GouachePipeline::new);
+            let hud_assets = hud_slot.get_or_insert_with(hud::HudAssets::load);
+            let mut prompts = prompts::Prompts::default();
+            let mut pause_menu = welcome::PauseMenu::default();
+            let garden = garden_slot.get_or_insert_with(|| garden::Garden::new(gouache.has_tripo_props()));
+            let water_fx = water_slot.get_or_insert_with(water_fx::WaterFx::new);
+            let vfx_fx = vfx_slot.get_or_insert_with(vfx::VfxRenderer::new);
+            let mut hero = Hero::new();
+            if all_forms {
+                hero.unlocked_forms = 5;
+                hero.hud_brush_span = 5.0;
             }
-        }
-        if all_forms {
-            story.skip_opening(&hero);
-        }
-        if let Some(stage_seed) = start_from.as_deref() {
-            autoplay::seed_start_from(stage_seed, &mut hero, &mut story);
-            if let Some(ap) = autoplay.as_mut() {
-                ap.sync_stage(&hero, &story);
+            let mut env = Environment::new();
+            let mut story = Story::new();
+            if capture.is_none() && !autoplay_flag {
+                if chosen == welcome::Choice::NewJourney {
+                    save_data.reset_ch1();
+                } else {
+                    story.restore_from_save(&save_data, Some(&mut hero));
+                }
             }
-        }
+            if all_forms {
+                story.skip_opening(&hero);
+            }
+            if let Some(stage_seed) = start_from.as_deref() {
+                autoplay::seed_start_from(stage_seed, &mut hero, &mut story);
+                if let Some(ap) = autoplay.as_mut() {
+                    ap.sync_stage(&hero, &story);
+                }
+            }
+            story.sync_bgm_zone_immediate(&hero);
 
-        if sounds.is_none() {
-            sounds = score.take().map(|job| sound::Sounds::new(job.take(), bgm_path.as_deref()));
-        }
+            if sounds.is_none() {
+                sounds = score.take().map(|job| {
+                    let mut s = sound::Sounds::new(job.take(), bgm_path.as_deref());
+                    s.muted = save_data.muted;
+                    s.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                    s
+                });
+            }
 
-        if let Some(path) = capture {
-            // Stills show the keyboard's prompts unless told otherwise.
-            controls.pretend(match std::env::var("HERO_KEYS").as_deref() {
-                Ok("handheld") => input::Device::Handheld,
-                Ok("controller") => input::Device::Controller,
-                _ => input::Device::Keyboard,
-            });
-            let ws = world_spec::world_spec();
-            if let Some(shot) = capture_shot.as_deref() {
-                match shot {
-                    "hub" | "ring" => {
+            if let Some(path) = capture.as_deref() {
+                // Stills show the keyboard's prompts unless told otherwise.
+                controls.pretend(match std::env::var("HERO_KEYS").as_deref() {
+                    Ok("handheld") => input::Device::Handheld,
+                    Ok("controller") => input::Device::Controller,
+                    _ => input::Device::Keyboard,
+                });
+                let ws = world_spec::world_spec();
+                if let Some(shot) = capture_shot.as_deref() {
+                    match shot {
+                        "pause" => {
+                            hero.teleport_to(0.0, 2.8);
+                            story.lanterns_lit[0] = true;
+                            story.skip_opening(&hero);
+                            hero.paused = true;
+                            pause_menu.open();
+                            pause_menu.snap_selected(2);
+                            pause_menu.saved_flash = 1.2;
+                        }
+                        "pause_settings" | "pause_settings_off" => {
+                            hero.teleport_to(0.0, 2.8);
+                            story.lanterns_lit[0] = true;
+                            story.skip_opening(&hero);
+                            hero.paused = true;
+                            if shot == "pause_settings_off" {
+                                save_data.bgm_enabled = false;
+                                save_data.bgm_volume = 0.65;
+                                pause_menu.open_settings_for_shot(0, save_data.bgm_volume);
+                            } else {
+                                save_data.bgm_enabled = true;
+                                save_data.bgm_volume = 0.80;
+                                pause_menu.open_settings_for_shot(1, save_data.bgm_volume);
+                            }
+                        }
+                        "hub" | "ring" => {
                         hero.teleport_to(0.0, 2.8);
                         story.encounters.sprites[0].rescued = true;
                         story.hud_droplet.sync_count(story.encounters.rescued_count());
@@ -794,6 +896,27 @@ fn main() {
                         }
                         story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
                     }
+                    "mother_beacon" | "mother_teaches_pour" | "mother_teaches_morph" => {
+                        hero.teleport_to(0.0, 1.35);
+                        story.skip_opening(&hero);
+                        for i in 0..world_spec::SPRITE_GOAL {
+                            story.encounters.sprites[i].rescued = true;
+                            story.encounters.sprites[i].home = 1.0;
+                            story.encounters.sprites[i].seat = 1.0;
+                        }
+                        story.encounters.water_mother_awakened = true;
+                        story.encounters.water_mother_glow = 1.0;
+                        story.encounters.water_mother_rise = 1.0;
+                        story.hud_droplet.sync_count(world_spec::SPRITE_GOAL);
+                        if shot != "mother_beacon" {
+                            story.begin_water_blessing_ritual(&mut |_| {});
+                            let ticks = if shot == "mother_teaches_pour" { 142 } else { 206 };
+                            for _ in 0..ticks {
+                                go_on(1. / 60., &mut hero, &mut env, &story, Default::default(), |_| {});
+                                story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+                            }
+                        }
+                    }
                     "east_alpine" => {
                         // East Band 3 Alpine Gold Ridge (~66m altitude) slope & dense golden grass audit!
                         let cp = ws.mountain_layers[20];
@@ -834,6 +957,16 @@ fn main() {
                     }
                     "north_gate" => {
                         hero.teleport_to(scene::GATE_POS.0, scene::GATE_POS.1 + 3.2);
+                        story.skip_opening(&hero);
+                    }
+                    "upper_pool" => {
+                        hero.unlocked_forms = 2;
+                        hero.hud_brush_span = 2.0;
+                        hero.switch_form(Form::Water, true);
+                        hero.teleport_to_xyz(-0.5, 15.15, -55.2);
+                        story.encounters.water_mother_awakened = true;
+                        story.encounters.water_blessing_received = true;
+                        story.chapter_cleared = true;
                         story.skip_opening(&hero);
                     }
                     // Puzzles in motion: how far they have come depends on the captured frame
@@ -934,15 +1067,17 @@ fn main() {
                 prompts.follow(&hero, &story, &controls, 1. / 60.);
                 if sequence && i % 2 == 0 {
                     let filename = path.replace("{frame}", &format!("{:04}", i / 2));
-                    draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, 1. / 60., Some(&filename));
+                    draw(&hero, &env, &story, hud_assets, &prompts, &pause_menu, save_data.bgm_enabled, save_data.bgm_volume, garden, gouache, water_fx, vfx_fx, &actor, &mut veil, 1. / 60., Some(&filename));
                     unsafe { rl::EndDrawing() };
                 }
             }
             if !sequence {
-                draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, 1. / 60., Some(&path));
+                draw(&hero, &env, &story, hud_assets, &prompts, &pause_menu, save_data.bgm_enabled, save_data.bgm_volume, garden, gouache, water_fx, vfx_fx, &actor, &mut veil, 1. / 60., Some(path));
                 unsafe { rl::EndDrawing() };
             }
+            break 'session;
         } else {
+            let mut return_to_welcome = false;
             #[cfg(target_os = "emscripten")]
             let mut framebuffer = unsafe { (rl::GetScreenWidth(), rl::GetScreenHeight()) };
             let mut tick = 0;
@@ -1014,11 +1149,10 @@ fn main() {
                     || input.jump_pressed
                     || input.interact_pressed
                     || input.sprint_held
-                    || input.mold_pressed
-                    || input.fuse_pressed
-                    || input.cycle_shape_pressed
-                    || input.pause_pressed
-                    || input.restart_pressed;
+                    || input.map_pressed
+                    || input.prev_elem_pressed
+                    || input.next_elem_pressed
+                    || input.pause_pressed;
                 if tick >= 1110 || user_active {
                     replay = None;
                 }
@@ -1038,47 +1172,116 @@ fn main() {
                         }
                     }
                 }
-                if input.restart_pressed {
-                    story.return_to_checkpoint();
-                }
                 let ap_active = autoplay.is_some() && !autoplay_paused;
                 let substeps = if ap_active { autoplay_speed } else { 1 };
                 let step_dt = if replay.is_some() || ap_active { 1. / 60. } else { dt };
-                for _ in 0..substeps {
-                    let raw = if ap_active {
-                        autoplay.as_mut().unwrap().next_input(&hero, &story, step_dt)
-                    } else {
-                        replay.map_or(input, |f| f(tick))
-                    };
-                    let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed || raw.interact_pressed;
-                    let action = left_for_hero(step_dt, raw, &mut hero, &mut story, &mut |effect| {
-                        if let Some(sound) = &sounds {
-                            sound.play(effect);
-                        }
-                    });
-                    go_on(step_dt, &mut hero, &mut env, &story, action, |effect| {
-                        if let Some(sound) = &sounds {
-                            sound.play(effect);
-                        }
-                    });
-                    let save_slot = (!autoplay_flag).then_some(&mut save_data);
-                    story.step(
-                        step_dt,
-                        &mut hero,
-                        &mut env,
-                        any_move,
-                        save_slot,
+
+                if hero.paused {
+                    if let Some(action) = pause_menu.step(
+                        dt,
+                        &controls,
+                        &mut save_data.bgm_enabled,
+                        &mut save_data.bgm_volume,
                         &mut |effect| {
                             if let Some(sound) = &sounds {
                                 sound.play(effect);
                             }
                         },
-                    );
+                    ) {
+                        match action {
+                            welcome::PauseAction::Resume => {
+                                hero.paused = false;
+                            }
+                            welcome::PauseAction::Save | welcome::PauseAction::SaveBeforeWelcome => {
+                                if !autoplay_flag {
+                                    story.write_to_save(&hero, &mut save_data);
+                                    save_data.store();
+                                }
+                            }
+                            welcome::PauseAction::SettingsChanged => {
+                                if let Some(sound) = &mut sounds {
+                                    sound.set_bgm_settings(save_data.bgm_enabled, save_data.bgm_volume);
+                                }
+                                if !autoplay_flag {
+                                    save_data.store();
+                                }
+                            }
+                            welcome::PauseAction::ReturnWelcome => {
+                                if !autoplay_flag {
+                                    story.write_to_save(&hero, &mut save_data);
+                                    save_data.store();
+                                }
+                                return_to_welcome = true;
+                                break;
+                            }
+                        }
+                    }
+                } else if !story.fast_travel_open && !story.crossing.holds() && input.pause_pressed {
+                    hero.paused = true;
+                    pause_menu.open();
+                    if let Some(sound) = &sounds {
+                        sound.play(sound::Sfx::SwitchClick);
+                    }
+                } else {
+                    for _ in 0..substeps {
+                        let raw = if ap_active {
+                            autoplay.as_mut().unwrap().next_input(&hero, &story, step_dt)
+                        } else {
+                            replay.map_or(input, |f| f(tick))
+                        };
+                        let any_move = raw.move_x != 0. || raw.move_y != 0. || raw.jump_pressed || raw.interact_pressed;
+                        let action = left_for_hero(step_dt, raw, &mut hero, &mut story, &mut |effect| {
+                            if let Some(sound) = &sounds {
+                                sound.play(effect);
+                            }
+                        });
+                        go_on(step_dt, &mut hero, &mut env, &story, action, |effect| {
+                            if let Some(sound) = &sounds {
+                                sound.play(effect);
+                            }
+                        });
+                        let save_slot = (!autoplay_flag).then_some(&mut save_data);
+                        story.step(
+                            step_dt,
+                            &mut hero,
+                            &mut env,
+                            any_move,
+                            save_slot,
+                            &mut |effect| {
+                                if let Some(sound) = &sounds {
+                                    sound.play(effect);
+                                }
+                            },
+                        );
+                    }
                 }
                 let dt = step_dt;
                 if let Some(sound) = &mut sounds {
+                    let bgm_target = if pause_menu.exiting_to_welcome {
+                        None
+                    } else {
+                        Some(story.update_bgm_zone(&hero))
+                    };
+                    let bgm_duck = if hero.paused && pause_menu.settings_open {
+                        0.92
+                    } else {
+                        story.bgm_duck_level(hero.paused)
+                    };
+                    let fade_out = if pause_menu.exiting_to_welcome {
+                        welcome::WHITE_FADE_SECS
+                    } else if hero.paused && pause_menu.settings_open {
+                        0.35
+                    } else {
+                        1.60
+                    };
+                    let fade_in = if hero.paused && pause_menu.settings_open {
+                        0.65
+                    } else {
+                        2.00
+                    };
+                    sound.update_bgm(bgm_target, bgm_duck, fade_out, 0.32, fade_in, dt);
                     sound.update_ambience(!hero.paused, story.ambient_level, dt);
-                    if env.take_breeze_started() {
+                    if !hero.paused && env.take_breeze_started() {
                         sound.play_breeze(0.86);
                     }
                 }
@@ -1086,7 +1289,7 @@ fn main() {
                 // The first picture finds everything in its place.
                 let settle = if tick == 0 { 1.0 } else { dt };
                 pace::lap(Part::World);
-                let painted = draw(&hero, &env, &story, &hud_assets, &prompts, &mut garden, &mut gouache, &water_fx, &mut vfx_fx, &actor, &mut veil, settle, None);
+                let painted = draw(&hero, &env, &story, hud_assets, &prompts, &pause_menu, save_data.bgm_enabled, save_data.bgm_volume, garden, gouache, water_fx, vfx_fx, &actor, &mut veil, settle, None);
                 if white_enter_fade > 0.0 {
                     white_enter_fade = (white_enter_fade - dt / welcome::WHITE_FADE_SECS).max(0.0);
                     let u = white_enter_fade * white_enter_fade * (3.0 - 2.0 * white_enter_fade);
@@ -1124,11 +1327,21 @@ fn main() {
                 depot::Keeper::next_picture();
                 tick += 1;
             }
+            if return_to_welcome {
+                if let Some(sound) = &mut sounds {
+                    sound.update_bgm(None, 1.0, 0.05, 0.0, 1.0, 0.1);
+                    sound.update_ambience(false, 0.0, 1.0);
+                }
+                show_welcome = true;
+                continue 'session;
+            }
             // Persist final modified world state (including resting buds, puzzles, motes, and hero pos) cleanly on exit!
             if !autoplay_flag {
                 story.write_to_save(&hero, &mut save_data);
                 save_data.store();
             }
+            break 'session;
+        }
         }
     }
     unsafe {

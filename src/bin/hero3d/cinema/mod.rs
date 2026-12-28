@@ -401,7 +401,7 @@ pub fn run() {
                 if !paused {
                     t += dt
                 }
-                if input.pause_pressed || input.interact_pressed || input.jump_pressed {
+                if input.pause_pressed || input.confirm_pressed || input.interact_pressed || input.jump_pressed {
                     paused = !paused;
                     if let Some(track) = &audio {
                         track.pause(paused)
@@ -428,7 +428,8 @@ pub fn run() {
 }
 
 /// Play the 100-second *一碗春水* story film inside an already-open raylib window (for 「回溯记忆」).
-/// Press B (`fuse_pressed`) to return to the welcome screen; Start/A/X pauses, Select restarts.
+/// Press Back (`Esc`/`Backspace` on PC, `B` on handheld) to return to the welcome screen;
+/// Start/Confirm/Space pauses, Select restarts.
 pub fn play_in_window(controls: &mut super::Controls) {
     let (w, h) = unsafe { (rl::GetRenderWidth().max(320), rl::GetRenderHeight().max(240)) };
     let aspect = 20.0_f32 / 8.5;
@@ -453,13 +454,13 @@ pub fn play_in_window(controls: &mut super::Controls) {
             last = now;
             controls.poll(dt.min(0.08), now);
             let input = controls.sample_action();
-            if input.fuse_pressed {
+            if input.cancel_pressed {
                 break;
             }
             if !paused {
                 t += dt;
             }
-            if input.pause_pressed || input.interact_pressed || input.jump_pressed {
+            if input.pause_pressed || input.confirm_pressed || input.interact_pressed || input.jump_pressed {
                 paused = !paused;
                 if let Some(track) = &audio {
                     track.pause(paused);

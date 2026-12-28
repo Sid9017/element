@@ -66,23 +66,18 @@ entry = "index.html"
 
 [[controls]]
 button = "dpad"
-action = "Move across the valley; pick a lantern on the map"
-actions = { zh-CN = "在山谷草地与浅溪中移动 / 在地图上选石灯" }
-
-[[controls]]
-button = "a"
-action = "Jump, light lanterns, work levers, travel by map"
-actions = { zh-CN = "跳跃 / 二段跳 / 跳顶敌人 / 点亮石灯 / 撬动机关 / 传送到选中的石灯" }
+action = "Move across the valley; navigate map and menus"
+actions = { zh-CN = "在山谷移动 / 导航地图、暂停菜单与设置" }
 
 [[controls]]
 button = "b"
-action = "Return to Origin Ink form or close the map"
-actions = { zh-CN = "退回原初黑质形态 / 关闭地图" }
+action = "Jump, double jump, Jump-Bump, ascend in Wind, or back"
+actions = { zh-CN = "跳跃 / 二段跳 / 跳顶自然生物 / 风形态上升 / 返回" }
 
 [[controls]]
-button = "x"
-action = "Toggle close-up camera"
-actions = { zh-CN = "切换近景视角" }
+button = "a"
+action = "Tap to interact or confirm; hold while moving to sprint"
+actions = { zh-CN = "短按交互与确认 / 长按配合方向冲刺" }
 
 [[controls]]
 button = "y"
@@ -91,20 +86,15 @@ actions = { zh-CN = "打开 / 关闭地图（点亮任一石灯后）" }
 
 [[controls]]
 button = "l"
-action = "Previous unlocked element"
-actions = { zh-CN = "切换上一个已解锁形态" }
+action = "Previous unlocked form (including Origin Ink)"
+actions = { zh-CN = "切换上一个已解锁形态（含原初黑质）" }
 
 [[controls]]
 button = "r"
-action = "Next unlocked element"
-actions = { zh-CN = "切换下一个已解锁形态" }
+action = "Next unlocked form (including Origin Ink)"
+actions = { zh-CN = "切换下一个已解锁形态（含原初黑质）" }
 
 [[controls]]
 button = "start"
-action = "Pause or resume"
-actions = { zh-CN = "暂停 / 继续" }
-
-[[controls]]
-button = "select"
-action = "Respawn at latest lit Stone Lantern checkpoint"
-actions = { zh-CN = "回到最近点亮的石灯存档点" }
+action = "Open or close pause menu and BGM settings"
+actions = { zh-CN = "打开 / 关闭磨砂暂停菜单与音乐设置" }

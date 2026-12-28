@@ -84,11 +84,11 @@ const fn path(kind: TrailKind, hw: f32, role: PathRole, verge: Verge, nodes: &'s
 use PathRole::*;
 use Verge::*;
 
-/// The climb to the upper spring: two runs of dry-stone steps (#40) with a landing between them. The second one goes
-/// straight for the middle of the water, so that its last step lies in it.
+/// The climb to the upper spring: two runs of dry-stone steps (#40) with a landing between them. The second run stops
+/// cleanly on the dry summit rim just outside the spring's shoreline so no stone step or rail ever clips the water.
 pub const STAIRS: [[(f32, f32, f32); 2]; 2] = [
     [(-1.5, -38.8, 5.2), (-6.95, -43.37, 10.2)],
-    [(-7.29, -46.69, 10.2), (-2.91, -52.29, 15.2)],
+    [(-7.81, -46.02, 10.2), (-3.43, -51.62, 15.2)],
 ];
 /// So many flights make up each run.
 pub const FLIGHTS: usize = 3;
@@ -189,6 +189,8 @@ pub const ROOMS: &[RoomSpec] = &[
     RoomSpec { kind: HubPlaza, x: 0.0, z: -4.5, y: 0.28, r: 8.6 },
     RoomSpec { kind: HubPlaza, x: -3.0, z: 4.6, y: 0.25, r: 5.4 },
     RoomSpec { kind: HubPlaza, x: 3.0, z: 4.6, y: 0.25, r: 5.4 },
+    // North upper spring summit terrace: smooth dry mossy rim framing the r=4.55m spring pool cleanly
+    RoomSpec { kind: NorthFinale, x: 0.0, z: -56.0, y: 15.28, r: 5.8 },
     // Reed island (#2)
     RoomSpec { kind: WestCreekBank, x: -70.6, z: 45.0, y: 0.65, r: 3.6 },
     // Hollow-trunk landing, boulder head, bramble court (#3) and source shrine

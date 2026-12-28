@@ -424,7 +424,7 @@ impl Autoplay {
             if self.map_cd <= 0.0 && story.can_open_map() {
                 self.map_cd = 0.25;
                 return ActionInput {
-                    cycle_shape_pressed: true,
+                    map_pressed: true,
                     ..Default::default()
                 };
             }
@@ -439,7 +439,7 @@ impl Autoplay {
             }
             // Already standing at target lantern; close map.
             return ActionInput {
-                cycle_shape_pressed: true,
+                map_pressed: true,
                 ..Default::default()
             };
         }
@@ -1357,7 +1357,20 @@ impl Autoplay {
                 self.steer_fast_travel(story, 0, dt)
             }
             Stage::SwitchToWater => {
-                if !enc.water_mother_awakened || hero.unlocked_forms < 2 {
+                if !enc.water_mother_awakened {
+                    return ActionInput::default();
+                }
+                if !enc.water_blessing_received {
+                    if enc.near_mother_blessing {
+                        if self.press_cd <= 0.0 {
+                            self.press_cd = 0.35;
+                            return ActionInput { interact_pressed: true, ..Default::default() };
+                        }
+                        return ActionInput::default();
+                    }
+                    return self.steer_route(hero, story, (SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.9), 1.4, dt);
+                }
+                if hero.unlocked_forms < 2 {
                     return ActionInput::default();
                 }
                 if hero.form == Form::Water {
@@ -1542,6 +1555,7 @@ pub fn seed_start_from(which: &str, hero: &mut Hero, story: &mut Story) {
                 enc.east_slalom_completed = true;
                 enc.east_slalom_reveal = 1.0;
                 enc.water_mother_awakened = true;
+                enc.water_blessing_received = true;
                 enc.water_mother_glow = 1.0;
                 enc.water_mother_rise = 1.0;
                 hero.unlocked_forms = 2;

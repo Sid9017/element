@@ -140,7 +140,7 @@ impl AutoPlayer {
         });
     }
 
-    /// Real player map fast travel: press Y (`cycle_shape_pressed`), steer cursor to `target`, press A.
+    /// Real player map fast travel: open map (`map_pressed`), steer cursor to `target`, confirm travel.
     fn fast_travel_to_lantern(&mut self, target: usize) -> Result<(), String> {
         self.wait_until_free(10.0)?;
         if !self.story.lanterns_lit[target] {
@@ -150,11 +150,11 @@ impl AutoPlayer {
             return Err("cannot open map right now".to_string());
         }
         self.step_input(ActionInput {
-            cycle_shape_pressed: true,
+            map_pressed: true,
             ..Default::default()
         });
         if !self.story.fast_travel_open {
-            return Err("map failed to open on Y press".to_string());
+            return Err("map failed to open on map key press".to_string());
         }
         // Navigate cursor toward target lantern using real map UV directions.
         let ws = world_spec();
@@ -164,7 +164,7 @@ impl AutoPlayer {
             if tries > 15 {
                 // Close map cleanly before reporting failure
                 self.step_input(ActionInput {
-                    cycle_shape_pressed: true,
+                    map_pressed: true,
                     ..Default::default()
                 });
                 return Err(format!(
@@ -187,7 +187,7 @@ impl AutoPlayer {
         }
         if !self.story.can_travel() {
             self.step_input(ActionInput {
-                cycle_shape_pressed: true,
+                map_pressed: true,
                 ..Default::default()
             });
             return Ok(()); // already standing right next to that lantern
@@ -198,19 +198,9 @@ impl AutoPlayer {
         Ok(())
     }
 
-    /// Switch elemental form using real Q/E/B inputs.
+    /// Switch elemental form (including Origin Ink) using real Q/E or L1/R1 inputs.
     fn switch_to_form(&mut self, target: Form) -> Result<(), String> {
         self.wait_until_free(8.0)?;
-        if target == Form::Ink {
-            if self.hero.form != Form::Ink {
-                self.step_input(ActionInput {
-                    fuse_pressed: true,
-                    ..Default::default()
-                });
-                self.wait(0.4);
-            }
-            return Ok(());
-        }
         for _ in 0..6 {
             if self.hero.form == target {
                 self.wait(0.35);
@@ -715,6 +705,12 @@ fn run_east_slalom(p: &mut AutoPlayer) -> (bool, u8, f32, f32, Vec<String>) {
     let ws = world_spec();
     let mut log = Vec::new();
     let (sx, sy, sz) = ws.east_slalom_start;
+    // If climbing L24 already tripped the 26s slalom clock, let the stale run expire before starting fresh at gate 0.
+    let mut wait_t = 0.0;
+    while p.enc().east_slalom_active && wait_t < 28.0 {
+        p.frame(None, false);
+        wait_t += DT;
+    }
     if let Err(e) = p.travel((sx, sz), 2.2) {
         log.push(format!("Could not reach east_slalom_start: {e}"));
         return (false, 0, 0.0, 0.0, log);
@@ -895,12 +891,14 @@ fn ch1_full_15_sprite_continuous_playthrough() {
         &ring_note,
     );
 
-    // Climb back up to Root Bridge -> West Ridge -> Lantern #3 -> Lever (#3)
+    // Climb back up to Root Bridge -> West Ridge -> skirt held boulder -> Lantern #3 -> Lever (#3)
     let t0 = p.sim_secs;
     let to_ridge = p
         .travel((-148.0, -10.6), 1.5)
         .and_then(|_| p.walk_direct((-134.0, -16.0), 2.0, 2.0))
         .and_then(|_| p.walk_direct((-120.2, -21.6), 2.0, 2.0))
+        .and_then(|_| p.travel((-161.2, -45.2), 1.8))
+        .and_then(|_| p.walk_direct((-166.4, -45.4), 1.6, 2.0))
         .and_then(|_| p.light_lantern(3));
     log_split(&mut findings, "Lantern #3 (West Source)", t0, &p, p.story.lanterns_lit[3], &format!("{to_ridge:?}"));
 
@@ -1198,16 +1196,23 @@ fn ch1_full_15_sprite_continuous_playthrough() {
     let ft_hub3 = p.fast_travel_to_lantern(0);
     log_split(&mut findings, "Fast Travel: Summit -> Hub (#0)", t0, &p, ft_hub3.is_ok(), &format!("{ft_hub3:?}"));
 
-    // Check Mother awakening status
+    // Check Mother awakening status, then walk to the Sanctuary Pool rim and resonate to receive Form::Water!
     p.wait(1.5);
     let _ = p.wait_until_free(10.0);
+    let ritual_walk = p.travel((SANCTUARY_POOL.0, SANCTUARY_POOL.1 + 5.8), 1.4);
+    p.wait(0.2);
+    p.press_a();
+    let ritual_free = p.wait_until_free(8.0);
     log_split(
         &mut findings,
-        "Water Spirit Mother Awakened",
+        "Water Spirit Mother Blessing Ritual",
         t0,
         &p,
-        p.enc().water_mother_awakened && p.hero.unlocked_forms >= 2,
-        &format!("awoke={:?}, forms={}", mother_awoke_at, p.hero.unlocked_forms),
+        p.enc().water_mother_awakened && p.enc().water_blessing_received && p.hero.unlocked_forms >= 2,
+        &format!(
+            "awoke={:?}, walk={ritual_walk:?}, ritual={ritual_free:?}, forms={}",
+            mother_awoke_at, p.hero.unlocked_forms
+        ),
     );
 
     // Switch to Water form and cross North Water Curtain -> #15★ Waterfall Cleft -> Upper Spring Pool
@@ -1649,7 +1654,10 @@ fn ch1_audit_mother_awakening_mid_climb() {
         "  Hero pos before=({:.1},{:.2},{:.1}) -> after=({:.1},{:.2},{:.1}), unlocked_forms={}",
         before_pos.0, before_pos.1, before_pos.2, after_pos.0, after_pos.1, after_pos.2, p.hero.unlocked_forms
     );
-    assert!(woke && p.hero.unlocked_forms >= 2 && free_res.is_ok());
+    assert!(
+        woke && !p.enc().water_blessing_received && p.hero.unlocked_forms == 1 && free_res.is_ok(),
+        "mid-climb awakening raises the beacon without granting Water until Hero visits the Sanctuary Pool"
+    );
 }
 
 // ============================================================================

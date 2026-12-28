@@ -160,6 +160,8 @@ pub struct HudAssets {
     pub cursor_ring: Texture2D,
     pub keys: Texture2D,
     pub pause_seal: Texture2D,
+    pub pause_menu: Texture2D,
+    pub settings_ui: Texture2D,
     pub digits: [Texture2D; 10],
     pub digit_slash: Texture2D,
     pub flying_orb: Texture2D,
@@ -170,7 +172,7 @@ impl HudAssets {
         "ui/digit_0.png", "ui/digit_1.png", "ui/digit_2.png", "ui/digit_3.png", "ui/digit_4.png",
         "ui/digit_5.png", "ui/digit_6.png", "ui/digit_7.png", "ui/digit_8.png", "ui/digit_9.png",
     ];
-    const PICTURES: [&'static str; 14] = [
+    const PICTURES: [&'static str; 16] = [
         "ui/ch1_fast_travel_map.png",
         "ui/map_fog_clouds.png",
         "ui/hud_droplet.png",
@@ -183,6 +185,8 @@ impl HudAssets {
         "ui/map_cursor_ring.png",
         "ui/hud_keys.png",
         "ui/hud_pause_seal.png",
+        "ui/pause_menu.png",
+        "ui/settings_ui.png",
         "ui/digit_slash.png",
         "ui/hud_flying_orb.png",
     ];
@@ -212,6 +216,8 @@ impl HudAssets {
             cursor_ring: art.texture("ui/map_cursor_ring.png", false, false),
             keys: art.texture("ui/hud_keys.png", false, true),
             pause_seal: art.texture("ui/hud_pause_seal.png", false, false),
+            pause_menu: art.texture("ui/pause_menu.png", false, true),
+            settings_ui: art.texture("ui/settings_ui.png", false, true),
             digits,
             digit_slash: art.texture("ui/digit_slash.png", false, false),
             flying_orb: art.texture("ui/hud_flying_orb.png", false, false),
@@ -243,6 +249,8 @@ impl Drop for HudAssets {
         unload(self.cursor_ring);
         unload(self.keys);
         unload(self.pause_seal);
+        unload(self.pause_menu);
+        unload(self.settings_ui);
         for d in self.digits {
             unload(d);
         }
@@ -392,7 +400,19 @@ fn prompt_size(lines: f32) -> f32 {
     (900.0 / lines).clamp(1.0, 1.22)
 }
 
-pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, cam: Camera3D, w: f32, h: f32, dpi_scale: f32) {
+pub fn draw(
+    hero: &Hero,
+    story: &Story,
+    assets: &HudAssets,
+    prompts: &Prompts,
+    pause_menu: &crate::welcome::PauseMenu,
+    bgm_enabled: bool,
+    bgm_volume: f32,
+    cam: Camera3D,
+    w: f32,
+    h: f32,
+    dpi_scale: f32,
+) {
     // Let the illustrated botanical parchment map own the full viewport cleanly while open!
     if story.fast_travel_open {
         return;
@@ -406,6 +426,22 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, c
             zoom: scale,
             ..Default::default()
         });
+    }
+    if hero.paused {
+        pause_menu.draw_overlay(
+            assets.pause_seal,
+            assets.pause_menu,
+            assets.settings_ui,
+            bgm_enabled,
+            bgm_volume,
+            w / scale,
+            h / scale,
+        );
+        pause_menu.draw_white_fade(w / scale, h / scale);
+        unsafe {
+            rl::EndMode2D();
+        }
+        return;
     }
     let span = hero.hud_brush_span.clamp(1.0, 5.0);
     brush(span);
@@ -456,12 +492,6 @@ pub fn draw(hero: &Hero, story: &Story, assets: &HudAssets, prompts: &Prompts, c
         } else {
             glyph(p, base_sz * pop, form, colors[i].alpha(reveal_u.min(1.)));
         }
-    }
-
-    if hero.paused {
-        let center = P::new(w / (2. * scale), h / (2. * scale));
-        draw_tex_centered(assets.pause_seal, center + P::new(2.0, 4.0), 96.0, 96.0, 0.0, Color::new(10, 16, 24, 95));
-        draw_tex_centered(assets.pause_seal, center, 96.0, 96.0, 0.0, Color::WHITE);
     }
 
     if hero.wind_ring_alpha > 0.01 || hero.stamina_ring_alpha > 0.01 {
@@ -1186,6 +1216,21 @@ pub fn draw_fast_travel(hero: &Hero, story: &Story, assets: &HudAssets, prompts:
         }
         let selected = story.fast_travel_cursor == i;
         let current = story.near_lit_lantern == Some(i);
+
+        // Pulsing aqua-gold beacon ring on the Central Hub whenever awakened Mother is calling Hero home!
+        if i == 0 && story.encounters.water_mother_awakened && !story.encounters.water_blessing_received {
+            let wave = (time * 1.15).fract();
+            let ring_sz = 52.0 + wave * 54.0;
+            let ring_a = ((1.0 - wave).powi(2) * 235.0) as u8;
+            draw_tex_centered(
+                assets.cursor_ring,
+                p,
+                ring_sz,
+                ring_sz,
+                (time * 36.0) % 360.0,
+                Color::new(118, 244, 255, ring_a),
+            );
+        }
 
         // Rotating hand-painted brush-gold calligraphy ring around selected teleport destination
         if selected {

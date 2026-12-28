@@ -90,6 +90,7 @@ pub struct Hero {
     pub stone_quat: [f32; 4],
     stone_roll_dist: f32,
     stone_clunk_step: i32,
+    footstep_dist: f32,
     /// Wind form stamina countdown (1.0 -> 0.0 over `WIND_DURATION_SECS`), lagging drain tail & ring alpha.
     pub wind_stamina: f32,
     pub wind_drain_tail: f32,
@@ -226,6 +227,7 @@ impl Hero {
         self.surface_mat = Some(crate::wpe::surface_material_from_kind(surf));
         self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, by);
         self.jumps = 2;
+        self.footstep_dist = 0.0;
         let fy = self.floor();
         self.camera = [self.x, fy, self.z];
     }
@@ -483,14 +485,9 @@ impl Hero {
             self.hitstop = (self.hitstop - dt).max(0.0);
             return;
         }
-        if input.mold_pressed {
-            self.close = !self.close;
-        }
         let count = self.unlocked_forms.clamp(1, 5);
         let cur = (self.form as usize).min(count - 1);
-        let next = if input.fuse_pressed {
-            Form::Ink
-        } else if input.next_elem_pressed {
+        let next = if input.next_elem_pressed {
             FORMS[(cur + 1) % count]
         } else if input.prev_elem_pressed {
             FORMS[(cur + count - 1) % count]
@@ -501,7 +498,7 @@ impl Hero {
             self.switch_form(next, false);
             play(match next {
                 Form::Ink => Sfx::SwitchElem,
-                Form::Water => Sfx::WaterDrop,
+                Form::Water => Sfx::MorphWater,
                 Form::Wind => Sfx::WindWhoosh,
                 Form::Fire => Sfx::FireIgnite,
                 Form::Earth => Sfx::EarthThud,
@@ -581,7 +578,7 @@ impl Hero {
         let want_sprint = input.sprint_held && moving && !wind_draining && !self.stamina_exhausted && self.stamina > 0.005;
         if want_sprint {
             if !self.sprinting {
-                play(Sfx::WindWhoosh);
+                play(Sfx::SprintBurst);
             }
             self.sprinting = true;
             self.sprint_delay = STAMINA_REGEN_DELAY;
@@ -688,7 +685,18 @@ impl Hero {
                         self.lift_speed -= 1.35 * earth;
                         self.morph
                             .emit_roll_dust((self.x, self.floor(), self.z), (self.vx, self.vz));
+                        play(Sfx::EarthRoll);
                     }
+                }
+            }
+        } else if grounded && wind <= 0.35 && !was_wet {
+            let walk_speed = self.vx.hypot(self.vz);
+            if walk_speed > 0.65 {
+                const STEP_STRIDE: f32 = 1.15;
+                self.footstep_dist += walk_speed * dt;
+                if self.footstep_dist >= STEP_STRIDE {
+                    self.footstep_dist -= STEP_STRIDE;
+                    play(Sfx::Footstep);
                 }
             }
         }
@@ -778,6 +786,7 @@ impl Hero {
                 }
                 play(Sfx::WaterDrop);
             } else if landed {
+                self.footstep_dist = 0.35;
                 play(Sfx::Land);
             }
             self.jumps = 2;
@@ -901,10 +910,25 @@ mod tests {
             }
         }
         assert!(peak > 1.7 && squash < -0.15);
-        assert_eq!(sounds, [Sfx::Jump, Sfx::DoubleJump, Sfx::Land]);
+        let jump_cues: Vec<Sfx> = sounds.iter().copied().filter(|&s| s != Sfx::Footstep).collect();
+        assert_eq!(jump_cues, [Sfx::Jump, Sfx::DoubleJump, Sfx::Land]);
+        assert!(sounds.contains(&Sfx::Footstep), "running after landing should emit Sfx::Footstep");
         assert_eq!(h.jumps, 2);
         assert_eq!(h.height, 0.);
         assert!(h.drops.is_empty());
+    }
+
+    #[test]
+    fn earth_boulder_rolling_emits_earth_roll_sfx() {
+        let mut h = Hero::new();
+        h.unlocked_forms = 5;
+        h.switch_form(Form::Earth, true);
+        let mut sounds = vec![];
+        let walk = ActionInput { move_x: 1.0, ..Default::default() };
+        for _ in 0..90 {
+            h.step(1. / 60., walk, |s| sounds.push(s));
+        }
+        assert!(sounds.contains(&Sfx::EarthRoll), "rolling in Earth form should emit Sfx::EarthRoll");
     }
 
     #[test]
@@ -929,7 +953,8 @@ mod tests {
             assert!(h.weights.iter().all(|v| *v >= 0.));
             assert!(h.weights.iter().sum::<f32>() <= 1.0001);
         }
-        run(&mut h, 1, ActionInput { fuse_pressed: true, ..Default::default() });
+        // Cycling forward from Earth wraps directly back into Origin Ink (no separate revert button).
+        run(&mut h, 1, next);
         assert_eq!(h.form, Form::Ink);
         run(&mut h, 48, ActionInput::default());
         assert!(h.weights.iter().sum::<f32>() < 0.001);
@@ -1087,7 +1112,7 @@ mod tests {
         // Beside an already-lit lantern, A does not hijack Jump; press Y to open the map and A to travel!
         assert!(!story.handle_ui_input(1. / 60., press_a, &mut hero, &mut |_| {}));
         assert!(!story.fast_travel_open);
-        let press_map = ActionInput { cycle_shape_pressed: true, ..Default::default() };
+        let press_map = ActionInput { map_pressed: true, ..Default::default() };
         assert!(story.handle_ui_input(1. / 60., press_map, &mut hero, &mut |_| {}));
         assert!(story.fast_travel_open);
         story.fast_travel_cursor = 0;
@@ -1115,20 +1140,40 @@ mod tests {
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         assert!(hero.z > crate::scene::GATE_POS.1 + 0.9, "Water-curtain must gently bounce back Ink form");
 
-        // Collect >= 12 sprites -> Water Spirit Mother wakes -> unlock Form::Water -> clear Chapter 1!
+        // Collect >= 12 sprites -> Water Spirit Mother wakes -> Hero resonates at pool rim -> unlock Form::Water -> clear Chapter 1!
         for i in 0..SPRITE_GOAL {
             story.encounters.sprites[i].rescued = true;
         }
-        hero.teleport_to(crate::scene::SANCTUARY_POOL.0, crate::scene::SANCTUARY_POOL.1 + 4.8);
+        hero.teleport_to(crate::scene::SANCTUARY_POOL.0, crate::scene::SANCTUARY_POOL.1 + 5.5);
         for _ in 0..90 {
             story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
         }
         assert!(story.encounters.water_mother_awakened);
-        assert!(hero.unlocked_forms >= 2 && hero.form == Form::Water);
         assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::WaterMotherAwakens));
+        assert!(!story.encounters.water_blessing_received && hero.unlocked_forms == 1);
         story.cutscene = None;
+        story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+        assert!(story.encounters.near_mother_blessing);
+        assert!(story.handle_ui_input(
+            1. / 60.,
+            crate::input::ActionInput { interact_pressed: true, ..Default::default() },
+            &mut hero,
+            &mut |_| {},
+        ));
+        assert!(matches!(story.cutscene.unwrap().kind, CutsceneKind::WaterMotherTeaches));
+        for _ in 0..380 {
+            hero.step(1. / 60., Default::default(), |_| {});
+            story.step(1. / 60., &mut hero, &mut env, false, None, &mut |_| {});
+        }
+        assert!(story.encounters.water_blessing_received && hero.unlocked_forms >= 2 && hero.form == Form::Water);
+        assert!(story.cutscene.is_none());
 
-        // Glide through North Water-Curtain into Upper Spring Pool -> Chapter 1 Cleared!
+        // Glide through North Water-Curtain into Upper Spring Pool -> must be Water form to clear Chapter 1!
+        hero.switch_form(Form::Ink, true);
+        hero.teleport_to(crate::scene::UPPER_POOL_X, crate::scene::UPPER_POOL_Z + 1.0);
+        story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
+        assert!(!story.chapter_cleared, "Origin Ink must NOT clear Chapter 1 at Upper Spring Pool");
+        hero.switch_form(Form::Water, true);
         hero.teleport_to(crate::scene::UPPER_POOL_X, crate::scene::UPPER_POOL_Z + 1.0);
         story.step(1. / 60., &mut hero, &mut env, true, None, &mut |_| {});
         assert!(story.chapter_cleared);

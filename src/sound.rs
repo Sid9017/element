@@ -1,7 +1,12 @@
-//! Procedural 44.1 kHz Stereo synthesized audio for Elements:
-//! - Jump / Double-Jump / Land: Style A (Organic Kalimba & Soft Gel)
-//! - Valley Ambience & Periodic Sweeping Breeze: Style C (Ethereal Dewdrop & Meadow Harp)
-//! - World & Hero Interactions: Style B (Pure Tactile Nature Foley)
+//! Audio for Elements:
+//! - One-shot interaction SFX: rendered offline with Leonxlnx/earshot into `assets/audio/sfx/*.ogg`
+//!   (reproducible via `tools/audio/render_sfx.py`), decoded into 44.1 kHz stereo PCM with a
+//!   pure-Rust procedural fallback if an asset pack is absent.
+//! - Music (BGM): 5 seamless-loop 48 kHz `.ogg` tracks under `assets/audio/bgm/` (Welcome theme +
+//!   4 Chapter 1 spatial zones), driven by a strict non-overlapping sequential fade engine
+//!   (fade-out to complete silence -> brief breath -> fade-in) with smooth ducking and live
+//!   enable/volume control.
+//! - Valley Ambience & Periodic Sweeping Breeze: Style C procedural stereo beds.
 
 use raylib_sys as ffi;
 use std::f32::consts::{PI, TAU};
@@ -14,7 +19,11 @@ pub enum Sfx {
     Land,
     SwitchElem,
     WaterDrop,
+    MorphWater,
     WindWhoosh,
+    SprintBurst,
+    Footstep,
+    EarthRoll,
     FireIgnite,
     BlazeRoar,
     EarthThud,
@@ -24,16 +33,29 @@ pub enum Sfx {
     ShapePlace,
     MudCollapse,
     SwitchClick,
+    UiConfirm,
     NpcCheer,
     BossCore,
     StageClear,
     StoneRoll,
     LogSeesaw,
+    ClearTwigs,
+    SluiceOpen,
+    ObstacleSmash,
+    FragilePillar,
     StandingStone,
+    WaterBarrier,
     SquishBoing,
+    SporeBounce,
+    BeetleStun,
+    BeetleKick,
+    BeetleGrab,
+    BurrBudBump,
+    BurrBudBloom,
+    LanternIgnite,
+    MotePickup,
+    TrialGate,
     CliffDrop,
-    /// Water-bell giggle of the hide-and-seek wisp.
-    Giggle,
     /// One of the five moss chime pads, `0..5`: gong, shang, jue, zhi, yu on D.
     PadTone(u8),
     /// The rescued droplet landing in the corner, `0..15`: one pentatonic step up each time.
@@ -52,13 +74,79 @@ fn pitch(s: Sfx) -> Option<f32> {
     }
 }
 
-const ALL: [Sfx; 44] = [
+/// Relative path below `assets/` for earshot-rendered `.ogg` SFX.
+fn asset_name(s: Sfx) -> Option<&'static str> {
+    Some(match s {
+        // First jump reuses the finalized DoubleJump scheme.
+        Sfx::Jump | Sfx::DoubleJump => "audio/sfx/jump.ogg",
+        Sfx::Land => "audio/sfx/land_soft.ogg",
+        Sfx::WaterDrop => "audio/sfx/water_splash.ogg",
+        Sfx::SprintBurst => "audio/sfx/sprint_burst.ogg",
+        Sfx::Footstep => "audio/sfx/footstep.ogg",
+        Sfx::EarthRoll => "audio/sfx/earth_roll.ogg",
+        Sfx::SwitchElem => "audio/sfx/morph_ink.ogg",
+        Sfx::MorphWater => "audio/sfx/morph_water.ogg",
+        Sfx::WindWhoosh => "audio/sfx/morph_wind.ogg",
+        Sfx::FireIgnite => "audio/sfx/morph_fire.ogg",
+        Sfx::EarthThud => "audio/sfx/morph_earth.ogg",
+        Sfx::SquishBoing => "audio/sfx/mushroom_bounce.ogg",
+        Sfx::SporeBounce => "audio/sfx/spore_bounce.ogg",
+        Sfx::BeetleStun => "audio/sfx/beetle_stun.ogg",
+        Sfx::BeetleKick => "audio/sfx/beetle_kick.ogg",
+        Sfx::BeetleGrab => "audio/sfx/beetle_grab.ogg",
+        Sfx::BurrBudBump => "audio/sfx/burr_bud_bump.ogg",
+        Sfx::BurrBudBloom => "audio/sfx/burr_bud_bloom.ogg",
+        Sfx::LanternIgnite => "audio/sfx/lantern_ignite.ogg",
+        Sfx::LogSeesaw => "audio/sfx/log_lever.ogg",
+        Sfx::ClearTwigs => "audio/sfx/clear_twigs.ogg",
+        Sfx::SluiceOpen => "audio/sfx/sluice_open.ogg",
+        Sfx::StoneRoll => "audio/sfx/boulder_roll.ogg",
+        Sfx::ObstacleSmash => "audio/sfx/obstacle_smash.ogg",
+        Sfx::FragilePillar => "audio/sfx/fragile_pillar.ogg",
+        Sfx::StandingStone => "audio/sfx/chime_pillar.ogg",
+        Sfx::WaterBarrier => "audio/sfx/water_barrier.ogg",
+        Sfx::MotePickup => "audio/sfx/mote_pickup.ogg",
+        Sfx::NpcCheer => "audio/sfx/sprite_rescue.ogg",
+        Sfx::TrialGate => "audio/sfx/trial_gate.ogg",
+        Sfx::LearnChord => "audio/sfx/milestone_chord.ogg",
+        Sfx::StageClear => "audio/sfx/stage_clear.ogg",
+        Sfx::SwitchClick => "audio/sfx/ui_cursor_click.ogg",
+        Sfx::UiConfirm => "audio/sfx/ui_confirm_travel.ogg",
+        Sfx::PadTone(0) => "audio/sfx/pad_tone_0.ogg",
+        Sfx::PadTone(1) => "audio/sfx/pad_tone_1.ogg",
+        Sfx::PadTone(2) => "audio/sfx/pad_tone_2.ogg",
+        Sfx::PadTone(3) => "audio/sfx/pad_tone_3.ogg",
+        Sfx::PadTone(4) => "audio/sfx/pad_tone_4.ogg",
+        Sfx::Droplet(0) => "audio/sfx/droplet_0.ogg",
+        Sfx::Droplet(1) => "audio/sfx/droplet_1.ogg",
+        Sfx::Droplet(2) => "audio/sfx/droplet_2.ogg",
+        Sfx::Droplet(3) => "audio/sfx/droplet_3.ogg",
+        Sfx::Droplet(4) => "audio/sfx/droplet_4.ogg",
+        Sfx::Droplet(5) => "audio/sfx/droplet_5.ogg",
+        Sfx::Droplet(6) => "audio/sfx/droplet_6.ogg",
+        Sfx::Droplet(7) => "audio/sfx/droplet_7.ogg",
+        Sfx::Droplet(8) => "audio/sfx/droplet_8.ogg",
+        Sfx::Droplet(9) => "audio/sfx/droplet_9.ogg",
+        Sfx::Droplet(10) => "audio/sfx/droplet_10.ogg",
+        Sfx::Droplet(11) => "audio/sfx/droplet_11.ogg",
+        Sfx::Droplet(12) => "audio/sfx/droplet_12.ogg",
+        Sfx::Droplet(13) => "audio/sfx/droplet_13.ogg",
+        Sfx::Droplet(14) => "audio/sfx/droplet_14.ogg",
+        _ => return None,
+    })
+}
+
+const ALL: [Sfx; 62] = [
     Sfx::Jump,
     Sfx::DoubleJump,
     Sfx::Land,
     Sfx::SwitchElem,
     Sfx::WaterDrop,
+    Sfx::MorphWater,
     Sfx::WindWhoosh,
+    Sfx::SprintBurst,
+    Sfx::Footstep,
+    Sfx::EarthRoll,
     Sfx::FireIgnite,
     Sfx::BlazeRoar,
     Sfx::EarthThud,
@@ -68,15 +156,29 @@ const ALL: [Sfx; 44] = [
     Sfx::ShapePlace,
     Sfx::MudCollapse,
     Sfx::SwitchClick,
+    Sfx::UiConfirm,
     Sfx::NpcCheer,
     Sfx::BossCore,
     Sfx::StageClear,
     Sfx::StoneRoll,
     Sfx::LogSeesaw,
+    Sfx::ClearTwigs,
+    Sfx::SluiceOpen,
+    Sfx::ObstacleSmash,
+    Sfx::FragilePillar,
     Sfx::StandingStone,
+    Sfx::WaterBarrier,
     Sfx::SquishBoing,
+    Sfx::SporeBounce,
+    Sfx::BeetleStun,
+    Sfx::BeetleKick,
+    Sfx::BeetleGrab,
+    Sfx::BurrBudBump,
+    Sfx::BurrBudBloom,
+    Sfx::LanternIgnite,
+    Sfx::MotePickup,
+    Sfx::TrialGate,
     Sfx::CliffDrop,
-    Sfx::Giggle,
     Sfx::PadTone(0),
     Sfx::PadTone(1),
     Sfx::PadTone(2),
@@ -107,11 +209,179 @@ fn slot(s: Sfx) -> Option<usize> {
 const RATE: u32 = 44_100;
 const SR: f32 = 44_100.0;
 
+/// Decode an `.ogg` sound effect from `assets/` into 44.1 kHz stereo `i16` PCM (CPU-only, no audio device needed).
+fn load_ogg_pcm(rel_path: &str) -> Option<Vec<i16>> {
+    let path = crate::assets::find(rel_path)?;
+    let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    let mut wave = unsafe { ffi::LoadWave(cpath.as_ptr()) };
+    if wave.data.is_null() || wave.frameCount == 0 {
+        return None;
+    }
+    unsafe {
+        if wave.sampleRate != RATE || wave.sampleSize != 16 || wave.channels != 2 {
+            ffi::WaveFormat(&mut wave, RATE as i32, 16, 2);
+        }
+        let len = (wave.frameCount as usize).saturating_mul(2);
+        let out = if !wave.data.is_null() && len > 0 {
+            std::slice::from_raw_parts(wave.data.cast::<i16>(), len).to_vec()
+        } else {
+            Vec::new()
+        };
+        ffi::UnloadWave(wave);
+        (!out.is_empty()).then_some(out)
+    }
+}
+
+/// Load the finalized earshot `.ogg` asset for `s`, falling back to procedural synthesis if absent.
+fn effect_pcm(s: Sfx) -> Vec<i16> {
+    asset_name(s)
+        .and_then(load_ogg_pcm)
+        .unwrap_or_else(|| samples(s))
+}
+
+/// All built-in seamless-loop BGM tracks (Welcome Screen + 4 Chapter 1 spatial zones).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BgmTrack {
+    Welcome,
+    Ch1Sanctuary,
+    Ch1West,
+    Ch1Nw,
+    Ch1East,
+}
+
+impl BgmTrack {
+    pub const ALL: [Self; 5] = [
+        Self::Welcome,
+        Self::Ch1Sanctuary,
+        Self::Ch1West,
+        Self::Ch1Nw,
+        Self::Ch1East,
+    ];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Welcome => 0,
+            Self::Ch1Sanctuary => 1,
+            Self::Ch1West => 2,
+            Self::Ch1Nw => 3,
+            Self::Ch1East => 4,
+        }
+    }
+
+    pub const fn asset_path(self) -> &'static str {
+        match self {
+            Self::Welcome => "audio/bgm/bgm_welcome.ogg",
+            Self::Ch1Sanctuary => "audio/bgm/bgm_ch1_sanctuary.ogg",
+            Self::Ch1West => "audio/bgm/bgm_ch1_west_creek.ogg",
+            Self::Ch1Nw => "audio/bgm/bgm_ch1_nw_ruins.ogg",
+            Self::Ch1East => "audio/bgm/bgm_ch1_east_alpine.ogg",
+        }
+    }
+}
+
+/// Master headroom so calibrated -18..-19.6 LUFS BGM sits warmly beneath interaction SFX.
+const BGM_MASTER_GAIN: f32 = 0.88;
+
+/// Strict non-overlapping sequential BGM fader:
+/// old track always fades completely to silence (`0.0`) and waits a brief breath before the next
+/// track begins fading in, guaranteeing zero musical overlap on every scene or zone transition.
+#[derive(Clone, Debug)]
+struct BgmFader {
+    enabled: bool,
+    volume: f32,
+    current: Option<BgmTrack>,
+    env: f32,
+    breath: f32,
+    duck: f32,
+}
+
+impl Default for BgmFader {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            volume: 0.80,
+            current: None,
+            env: 0.0,
+            breath: 0.0,
+            duck: 1.0,
+        }
+    }
+}
+
+impl BgmFader {
+    /// Advance by `dt` seconds. Returns `(active_track, gain, just_started_track)`.
+    fn step(
+        &mut self,
+        target: Option<BgmTrack>,
+        muted: bool,
+        target_duck: f32,
+        fade_out_secs: f32,
+        breath_secs: f32,
+        fade_in_secs: f32,
+        dt: f32,
+    ) -> (Option<BgmTrack>, f32, bool) {
+        let dt = dt.clamp(0.0, 0.1);
+        let effective_target = if self.enabled && !muted { target } else { None };
+        let duck_goal = target_duck.clamp(0.0, 1.0);
+        self.duck += (duck_goal - self.duck) * (1.0 - (-4.5 * dt).exp());
+
+        let mut just_started = false;
+        if self.current != effective_target {
+            if self.current.is_some() && self.env > 0.0 {
+                self.env = (self.env - dt / fade_out_secs.max(0.05)).max(0.0);
+                if self.env <= 0.0 {
+                    self.current = None;
+                    self.breath = if effective_target.is_some() {
+                        breath_secs.max(0.0)
+                    } else {
+                        0.0
+                    };
+                }
+            } else {
+                self.current = None;
+                self.env = 0.0;
+                if effective_target.is_some() {
+                    if self.breath > 0.0 {
+                        self.breath = (self.breath - dt).max(0.0);
+                    }
+                    if self.breath <= 0.0 {
+                        self.current = effective_target;
+                        self.env = (dt / fade_in_secs.max(0.05)).min(1.0);
+                        just_started = true;
+                    }
+                } else {
+                    self.breath = 0.0;
+                }
+            }
+        } else if self.current.is_some() {
+            self.breath = 0.0;
+            self.env = (self.env + dt / fade_in_secs.max(0.05)).min(1.0);
+        } else {
+            self.env = 0.0;
+            self.breath = 0.0;
+        }
+
+        let gain = if self.current.is_some() {
+            smoothstep(0.0, 1.0, self.env) * self.duck * self.volume.clamp(0.0, 1.0) * BGM_MASTER_GAIN
+        } else {
+            0.0
+        };
+        (self.current, gain, just_started)
+    }
+}
+
+/// Sentinel index indicating `Sounds::custom_bgm` is currently playing.
+const CUSTOM_BGM_SLOT: usize = usize::MAX;
+
 pub struct Sounds {
     sounds: Vec<ffi::Sound>,
     ambient: Option<ffi::Sound>,
     breeze: Option<ffi::Sound>,
-    bgm: Option<ffi::Music>,
+    bgm_streams: [Option<ffi::Music>; 5],
+    custom_bgm: Option<ffi::Music>,
+    playing_bgm_slot: Option<usize>,
+    bgm_fader: BgmFader,
+    bgm_active_gain: f32,
     ambient_vol: f32,
     pub muted: bool,
 }
@@ -124,41 +394,58 @@ pub struct Score {
 }
 
 pub fn compose() -> Score {
-    let long: [fn() -> Vec<i16>; 2] = [ambient_samples, breeze_samples];
-    let mut all = crate::jobs::all(long.len() + ALL.len(), |k| match long.get(k) {
-        Some(make) => make(),
-        None => samples(ALL[k - long.len()]),
+    // Run the two long procedural beds in parallel with sequential OGG decoding so raylib's
+    // C wave loader is never invoked concurrently across threads.
+    let mut parts: Vec<Vec<Vec<i16>>> = crate::jobs::all(3, |k| match k {
+        0 => vec![ambient_samples()],
+        1 => vec![breeze_samples()],
+        _ => ALL.iter().map(|&s| effect_pcm(s)).collect(),
     });
-    let effects = all.split_off(long.len());
-    let [ambient, breeze] = all.try_into().expect("two long pieces");
+    let effects = parts.pop().expect("effects");
+    let breeze = parts.pop().expect("breeze").pop().expect("breeze pcm");
+    let ambient = parts.pop().expect("ambient").pop().expect("ambient pcm");
     Score { effects, breeze, ambient }
 }
 
+fn load_music_file(path: &std::path::Path) -> Option<ffi::Music> {
+    if !path.is_file() {
+        return None;
+    }
+    let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    let mut music = unsafe { ffi::LoadMusicStream(cpath.as_ptr()) };
+    if unsafe { ffi::IsMusicValid(music) } {
+        music.looping = true;
+        Some(music)
+    } else {
+        None
+    }
+}
+
 impl Sounds {
-    /// Loads the sound effects, the valley breeze and an optional seamless `.ogg` BGM stream.
-    /// Falls back cleanly to the procedural ambient bed when no external BGM file is loaded.
+    /// Loads sound effects, valley air bed, sweeping breeze, built-in seamless `.ogg` BGM tracks,
+    /// and an optional CLI `--bgm` override stream.
     pub fn new(score: Score, bgm_path: Option<&str>) -> Self {
-        let mut s = Self {
+        let bgm_streams = BgmTrack::ALL.map(|track| {
+            crate::assets::find(track.asset_path()).and_then(|p| load_music_file(&p))
+        });
+        let custom_bgm = bgm_path.and_then(|p| load_music_file(std::path::Path::new(p)));
+        Self {
             sounds: score.effects.iter().map(|pcm| load_stereo_wave(pcm)).collect(),
-            ambient: None,
+            ambient: Some(load_stereo_wave(&score.ambient)),
             breeze: Some(load_stereo_wave(&score.breeze)),
-            bgm: None,
+            bgm_streams,
+            custom_bgm,
+            playing_bgm_slot: None,
+            bgm_fader: BgmFader::default(),
+            bgm_active_gain: 0.0,
             ambient_vol: 0.0,
             muted: false,
-        };
-        if let Some(path) = bgm_path.filter(|p| std::path::Path::new(p).is_file()) {
-            if let Ok(cpath) = std::ffi::CString::new(path) {
-                let mut music = unsafe { ffi::LoadMusicStream(cpath.as_ptr()) };
-                if unsafe { ffi::IsMusicValid(music) } {
-                    music.looping = true;
-                    s.bgm = Some(music);
-                }
-            }
         }
-        if s.bgm.is_none() {
-            s.ambient = Some(load_stereo_wave(&score.ambient));
-        }
-        s
+    }
+
+    pub fn set_bgm_settings(&mut self, enabled: bool, volume: f32) {
+        self.bgm_fader.enabled = enabled;
+        self.bgm_fader.volume = volume.clamp(0.0, 1.0);
     }
 
     pub fn play(&self, s: Sfx) {
@@ -170,27 +457,100 @@ impl Sounds {
         }
     }
 
-    /// Maintain the seamless valley ambient bed or external `.ogg` BGM stream with smooth fade-in/out.
-    #[allow(dead_code)]
-    pub fn update_ambience(&mut self, active: bool, target_vol: f32, dt: f32) {
-        let goal = if self.muted || !active { 0.0 } else { target_vol.clamp(0.0, 1.0) };
-        let rate = if goal > self.ambient_vol { 0.85 } else { 2.2 };
-        self.ambient_vol += (goal - self.ambient_vol) * (1.0 - (-rate * dt).exp());
-
-        if let Some(bgm) = self.bgm {
-            unsafe {
-                if self.ambient_vol > 0.005 {
-                    ffi::SetMusicVolume(bgm, self.ambient_vol);
-                    if !ffi::IsMusicStreamPlaying(bgm) {
-                        ffi::PlayMusicStream(bgm);
+    fn stop_active_bgm_stream(&mut self) {
+        if let Some(slot) = self.playing_bgm_slot.take() {
+            let stream = if slot == CUSTOM_BGM_SLOT {
+                self.custom_bgm
+            } else {
+                self.bgm_streams.get(slot).copied().flatten()
+            };
+            if let Some(m) = stream {
+                unsafe {
+                    if ffi::IsMusicStreamPlaying(m) {
+                        ffi::StopMusicStream(m);
                     }
-                    ffi::UpdateMusicStream(bgm);
-                } else if ffi::IsMusicStreamPlaying(bgm) {
-                    ffi::PauseMusicStream(bgm);
                 }
             }
-            return;
         }
+    }
+
+    /// Drive BGM playback with strict non-overlapping sequential fade-out -> breath -> fade-in.
+    /// `target = None` fades the current track cleanly down to silence.
+    pub fn update_bgm(
+        &mut self,
+        target: Option<BgmTrack>,
+        duck: f32,
+        fade_out_secs: f32,
+        breath_secs: f32,
+        fade_in_secs: f32,
+        dt: f32,
+    ) {
+        let (active, gain, just_started) = self.bgm_fader.step(
+            target,
+            self.muted,
+            duck,
+            fade_out_secs,
+            breath_secs,
+            fade_in_secs,
+            dt,
+        );
+
+        let desired_slot = active.and_then(|track| {
+            if self.custom_bgm.is_some() && track != BgmTrack::Welcome {
+                Some(CUSTOM_BGM_SLOT)
+            } else {
+                self.bgm_streams[track.index()].map(|_| track.index())
+            }
+        });
+
+        if desired_slot != self.playing_bgm_slot {
+            self.stop_active_bgm_stream();
+        }
+
+        let Some(slot) = desired_slot else {
+            self.bgm_active_gain = 0.0;
+            return;
+        };
+
+        let Some(music) = (if slot == CUSTOM_BGM_SLOT {
+            self.custom_bgm
+        } else {
+            self.bgm_streams[slot]
+        }) else {
+            self.bgm_active_gain = 0.0;
+            return;
+        };
+
+        self.bgm_active_gain = gain;
+        unsafe {
+            if just_started || self.playing_bgm_slot != Some(slot) {
+                ffi::StopMusicStream(music);
+                ffi::SetMusicVolume(music, gain);
+                ffi::PlayMusicStream(music);
+                self.playing_bgm_slot = Some(slot);
+            } else {
+                ffi::SetMusicVolume(music, gain);
+                if !ffi::IsMusicStreamPlaying(music) && gain > 0.001 {
+                    ffi::PlayMusicStream(music);
+                }
+            }
+            ffi::UpdateMusicStream(music);
+        }
+    }
+
+    /// Maintain the subtle procedural valley air bed (automatically softened while BGM is playing,
+    /// and rising softly if BGM is muted/disabled so the valley still breathes).
+    #[allow(dead_code)]
+    pub fn update_ambience(&mut self, active: bool, target_vol: f32, dt: f32) {
+        let bgm_presence = (self.bgm_active_gain / 0.35).clamp(0.0, 1.0);
+        let mix_scale = 0.85 * (1.0 - 0.72 * bgm_presence);
+        let goal = if self.muted || !active {
+            0.0
+        } else {
+            (target_vol * mix_scale).clamp(0.0, 1.0)
+        };
+        let rate = if goal > self.ambient_vol { 0.85 } else { 2.2 };
+        self.ambient_vol += (goal - self.ambient_vol) * (1.0 - (-rate * dt).exp());
 
         let Some(amb) = self.ambient else {
             return;
@@ -224,6 +584,7 @@ impl Sounds {
 
 impl Drop for Sounds {
     fn drop(&mut self) {
+        self.stop_active_bgm_stream();
         for s in self.sounds.drain(..) {
             unsafe { ffi::UnloadSound(s) };
         }
@@ -233,7 +594,12 @@ impl Drop for Sounds {
         if let Some(brz) = self.breeze.take() {
             unsafe { ffi::UnloadSound(brz) };
         }
-        if let Some(bgm) = self.bgm.take() {
+        for slot in &mut self.bgm_streams {
+            if let Some(bgm) = slot.take() {
+                unsafe { ffi::UnloadMusicStream(bgm) };
+            }
+        }
+        if let Some(bgm) = self.custom_bgm.take() {
             unsafe { ffi::UnloadMusicStream(bgm) };
         }
     }
@@ -877,19 +1243,17 @@ pub(crate) fn samples(s: Sfx) -> Vec<i16> {
             buf.apply_valley_reverb(0.42, 0.68, 0.52);
             buf.finish(0.84)
         }
-        // Wisp giggle: a quick run of water bells that tumbles up and trails off
-        Sfx::Giggle => {
-            let mut buf = StereoBuf::new(0.95);
-            let run = [(0.0, 7), (0.085, 9), (0.165, 8), (0.25, 10), (0.345, 9), (0.45, 11)];
-            for (i, &(ts, n)) in run.iter().enumerate() {
-                let f = PENTATONIC[n % 5] * (1 << (n / 5)) as f32;
-                let (loud, pan) = (1.0 - i as f32 * 0.11, if i % 2 == 0 { -0.22 } else { 0.22 });
-                add_bubble(&mut buf, ts, f * 0.5, 0.9, 24.0, 0.30 * loud, pan);
-                add_modal(&mut buf, ts + 0.012, f, &[(1.0, 0.8, 13.0), (2.76, 0.2, 26.0)], 0.34 * loud, -pan, &mut rng);
-            }
-            buf.apply_valley_reverb(0.26, 0.48, 0.48);
-            buf.finish(0.70)
+        // Fallback synthesis for dedicated earshot interaction variants when assets are absent
+        Sfx::MorphWater | Sfx::SluiceOpen | Sfx::BurrBudBloom | Sfx::WaterBarrier => samples(Sfx::WaterDrop),
+        Sfx::SprintBurst => samples(Sfx::WindWhoosh),
+        Sfx::Footstep => samples(Sfx::Land),
+        Sfx::EarthRoll | Sfx::ObstacleSmash | Sfx::FragilePillar | Sfx::ClearTwigs => samples(Sfx::EarthThud),
+        Sfx::SporeBounce | Sfx::BeetleStun | Sfx::BeetleKick | Sfx::BeetleGrab | Sfx::BurrBudBump => {
+            samples(Sfx::SquishBoing)
         }
+        Sfx::LanternIgnite => samples(Sfx::FireIgnite),
+        Sfx::MotePickup => samples(Sfx::Droplet(7)),
+        Sfx::TrialGate | Sfx::UiConfirm => samples(Sfx::StandingStone),
         // Moss chime pads: a struck stone bar with a soft water ring around it
         Sfx::PadTone(_) => {
             let f = pitch(s).unwrap_or(PENTATONIC[0]);
@@ -1032,12 +1396,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_synthesized_sfx_are_audible() {
+    fn all_sfx_assets_and_synthesized_fallbacks_are_audible() {
+        assert_eq!(asset_name(Sfx::Jump), asset_name(Sfx::DoubleJump), "Jump must reuse DoubleJump asset");
         for s in ALL {
+            if let Some(rel) = asset_name(s) {
+                assert!(crate::assets::find(rel).is_some(), "missing earshot SFX asset assets/{rel}");
+                let ogg_pcm = load_ogg_pcm(rel).unwrap_or_else(|| panic!("failed to decode assets/{rel}"));
+                assert!(!ogg_pcm.is_empty() && ogg_pcm.len() % 2 == 0);
+                let peak = ogg_pcm.iter().map(|x| x.unsigned_abs()).max().unwrap();
+                assert!(peak > 1500, "{s:?} ({rel}) peak too quiet: {peak}");
+            }
             let pcm = samples(s);
             assert!(!pcm.is_empty() && pcm.len() % 2 == 0);
             let peak = pcm.iter().map(|x| x.unsigned_abs()).max().unwrap();
-            assert!(peak > 1500, "{s:?} peak too quiet: {peak}");
+            assert!(peak > 1500, "{s:?} fallback peak too quiet: {peak}");
         }
         for (name, pcm) in [("ambient", ambient_samples()), ("breeze", breeze_samples())] {
             assert!(!pcm.is_empty() && pcm.len() % 2 == 0);
@@ -1063,7 +1435,7 @@ mod tests {
     fn chime_pads_and_rescue_notes_sound_the_pentatonic_scale_in_order() {
         let scale: Vec<f32> = (0..20).map(|n| PENTATONIC[n % 5] * (1 << (n / 5)) as f32).collect();
         let heard = |s: Sfx| {
-            let pcm = samples(s);
+            let pcm = effect_pcm(s);
             (0..15).max_by(|&a, &b| strength(&pcm, scale[a]).total_cmp(&strength(&pcm, scale[b]))).unwrap()
         };
         let pads: Vec<usize> = (0..5).map(|n| heard(Sfx::PadTone(n))).collect();
@@ -1071,5 +1443,88 @@ mod tests {
         let notes: Vec<usize> = (0..15).map(|n| heard(Sfx::Droplet(n))).collect();
         assert_eq!(notes, (0..15).collect::<Vec<_>>(), "each rescue sounds one step higher");
         assert!(ALL.iter().all(|&s| slot(s).is_some_and(|i| ALL[i] == s)));
+    }
+
+    #[test]
+    fn all_bgm_assets_exist_and_are_valid_ogg() {
+        for track in BgmTrack::ALL {
+            let rel = track.asset_path();
+            let path = crate::assets::find(rel).unwrap_or_else(|| panic!("missing BGM asset assets/{rel}"));
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("failed reading {}: {e}", path.display()));
+            assert!(bytes.len() > 200_000, "BGM asset {rel} unexpectedly small ({} bytes)", bytes.len());
+            assert_eq!(&bytes[0..4], b"OggS", "BGM asset {rel} must have OggS header");
+        }
+    }
+
+    #[test]
+    fn bgm_fader_switches_strictly_without_overlap_and_obeys_settings() {
+        let mut fader = BgmFader::default();
+        let dt = 1.0 / 60.0;
+
+        // 1. Fade in Welcome from silence
+        let mut first_gain = 0.0;
+        let mut started_count = 0;
+        for i in 0..90 {
+            let (trk, g, started) = fader.step(Some(BgmTrack::Welcome), false, 1.0, 1.0, 0.30, 1.2, dt);
+            assert_eq!(trk, Some(BgmTrack::Welcome));
+            if i == 0 {
+                first_gain = g;
+            }
+            if started {
+                started_count += 1;
+            }
+        }
+        assert_eq!(started_count, 1, "Welcome starts exactly once");
+        assert!(first_gain < 0.05, "Welcome must fade in from near silence, got {first_gain}");
+        assert!(fader.env > 0.99, "Welcome reached full envelope");
+
+        // 2. Switch to Ch1Sanctuary: must fade Welcome ALL THE WAY to 0, observe silent breath, then fade in Sanctuary
+        let mut saw_welcome_fading = false;
+        let mut silent_ticks = 0;
+        let mut saw_sanctuary_start = false;
+        let mut prev_welcome_gain = f32::MAX;
+        for _ in 0..240 {
+            let (trk, g, started) = fader.step(Some(BgmTrack::Ch1Sanctuary), false, 1.0, 1.0, 0.30, 1.5, dt);
+            match trk {
+                Some(BgmTrack::Welcome) => {
+                    assert!(!saw_sanctuary_start, "old track must never resume after new track starts");
+                    assert!(g <= prev_welcome_gain + 1e-5, "old track must monotonically fade out");
+                    prev_welcome_gain = g;
+                    saw_welcome_fading = true;
+                }
+                None => {
+                    assert_eq!(g, 0.0, "silent breath must output zero gain");
+                    assert!(!saw_sanctuary_start, "breath happens strictly before new track starts");
+                    silent_ticks += 1;
+                }
+                Some(BgmTrack::Ch1Sanctuary) => {
+                    if started {
+                        assert!(silent_ticks >= 15, "must pause in silence before starting new track ({silent_ticks} ticks)");
+                        assert!(g < 0.05, "new track must begin fading in from near silence, got {g}");
+                        saw_sanctuary_start = true;
+                    }
+                }
+                other => panic!("unexpected track {other:?}"),
+            }
+        }
+        assert!(saw_welcome_fading && saw_sanctuary_start && fader.env > 0.99);
+
+        // 3. Disabling BGM fades cleanly to silence; re-enabling fades back in; volume scales gain live
+        fader.enabled = false;
+        for _ in 0..45 {
+            fader.step(Some(BgmTrack::Ch1Sanctuary), false, 1.0, 0.4, 0.0, 0.8, dt);
+        }
+        let (trk, g, _) = fader.step(Some(BgmTrack::Ch1Sanctuary), false, 1.0, 0.4, 0.0, 0.8, dt);
+        assert_eq!(trk, None);
+        assert_eq!(g, 0.0);
+
+        fader.enabled = true;
+        fader.volume = 0.50;
+        let mut last_g = 0.0;
+        for _ in 0..80 {
+            let (_, g, _) = fader.step(Some(BgmTrack::Ch1Sanctuary), false, 1.0, 0.4, 0.0, 0.8, dt);
+            last_g = g;
+        }
+        assert!((last_g - 0.50 * BGM_MASTER_GAIN).abs() < 0.02, "live volume scaling mismatch: {last_g}");
     }
 }
