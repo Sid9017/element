@@ -1,11 +1,14 @@
-//! The mist on the court of the altar: a shallow layer of cool cloud that the mother of the winds breathes out. It lies over all of
-//! the paving, held by the ring of stones, and gives way to whatever moves in it.
+//! The mist on the court of the altar: a shallow layer of cool cloud that the mother of the winds breathes out. It is the floor of
+//! the court, and gives way to whatever moves in it. Like the fog of dry ice it never lies still: it runs off to the rim, out
+//! through the gaps where the roads come in and a little over the stones, down the land, and is gone after a few metres.
 //!
 //! It is worked out as what it is, a thin layer a little heavier than the air: how thick it lies in each cell of a grid, and how it
 //! flows. All numbers are those of `wpe::Mist`. Nothing here reaches back into the game. But it shows what else could not be seen:
 //! the breath of the frog before it blows, the way its wind takes, and where the wind over the altar rises.
 use super::{
+    garden::{gorge_land::{ground, RING}, CHUNK_STEP},
     gorge_foes::{Frog, GUST, GUST_REACH},
+    gorge_scene::ROADS,
     gorge_story::MOTHER,
     gorge_world::{level, Greybox, ALTAR},
     gouache::{see_through, sun_dir, GouachePipeline},
@@ -16,14 +19,15 @@ use super::{
     wpe::Mist as Rule,
 };
 use raylib_sys::{self as rl, Color, Matrix, Vector3 as V};
-use std::f32::consts::TAU;
 
 /// Cells along one side of the grid, and how large they are.
-pub const SIDE: usize = 96;
-pub const CELL: f32 = 0.2;
-/// The paving ends here, and here at the latest the mist does.
-const FULL: f32 = 7.9;
-const ENDS: f32 = 9.0;
+pub const SIDE: usize = 104;
+pub const CELL: f32 = 0.24;
+/// Up to here she keeps the court full, and from here on there is only what runs off.
+const FULL: f32 = 8.2;
+const ENDS: f32 = 9.3;
+/// Nothing of it gets farther than this.
+const LAST: f32 = 12.2;
 /// Within so many metres of her middle the mother herself is.
 const HER: f32 = 1.2;
 const STEP: f32 = 1.0 / 60.0;
@@ -46,11 +50,28 @@ struct Breath {
     reach: f32,
 }
 
+/// What never changes about a cell.
+#[derive(Clone, Copy, Default)]
+struct Bed {
+    /// How thick the mist lies there when nothing stirs it and none runs off.
+    rest: f32,
+    /// Whether the mist can be in it at all.
+    open: bool,
+    /// How it runs off, in metres a second, and how much she has to breathe out there to make up for that.
+    drift: [f32; 2],
+    gives: f32,
+    /// Which way the land rises, in metres per metre.
+    slope: [f32; 2],
+    /// Which share of it gets through, and which share is lost in a second.
+    lets: f32,
+    dries: f32,
+    /// Sine and cosine of the place in each of the two swells.
+    swell: [f32; 4],
+}
+
 pub struct Mist {
     cells: Vec<Cell>,
-    rest: Vec<f32>,
-    /// Cells the mist can be in.
-    open: Vec<bool>,
+    bed: Vec<Bed>,
     left: f32,
     time: f32,
     /// What Hero was doing a moment ago: how hard he had landed, and whether he was changing his form.
@@ -76,24 +97,76 @@ fn place(k: usize) -> (f32, f32) {
 fn rest((x, z): (f32, f32)) -> f32 {
     let out = (x - ALTAR.0).hypot(z - ALTAR.1);
     let her = (x - MOTHER.0).hypot(z - MOTHER.1);
-    // Its rim lies in bays and tongues, none of which gets over the stones.
+    // Its rim lies in bays and tongues.
     let a = (z - ALTAR.1).atan2(x - ALTAR.0);
-    let bays = 0.42 * (a * 5.0 + 0.7).sin() + 0.30 * (a * 9.0 + 2.1).sin() + 0.18 * (a * 17.0).sin();
-    Rule::DEPTH * smooth(ENDS, FULL, out + bays * smooth(5.0, 7.5, out)) * smooth(9.25, 8.75, out) * (1.0 + 0.22 * smooth(3.6, 1.9, her))
+    let bays = 0.22 * (a * 5.0 + 0.7).sin() + 0.16 * (a * 9.0 + 2.1).sin() + 0.10 * (a * 17.0).sin();
+    Rule::DEPTH * smooth(ENDS, FULL, out + bays * smooth(5.0, 7.5, out)) * (1.0 + 0.22 * smooth(3.6, 1.9, her))
+}
+
+/// How it runs off: away from her, faster and faster towards the rim.
+fn drift((x, z): (f32, f32)) -> [f32; 2] {
+    let (dx, dz) = (x - MOTHER.0, z - MOTHER.1);
+    let away = dx.hypot(dz).max(0.01);
+    let pace = Rule::runs_off() * (Rule::LEAVES + (1.0 - Rule::LEAVES) * smooth(1.0, FULL, level((x, z, 0.0), ALTAR)));
+    [dx / away * pace, dz / away * pace]
+}
+
+/// Whether a road comes in through the ring in this direction: `1` in the gap, `0` where stones stand.
+fn gap(a: f32) -> f32 {
+    ROADS.iter().fold(0.0_f32, |most, &(middle, half)| {
+        let off = (a.to_degrees() - middle + 540.0).rem_euclid(360.0) - 180.0;
+        most.max(smooth(half + 3.0, half - 3.0, off.abs()))
+    })
+}
+
+/// Two swells travel outwards with the mist, a broad one and a shorter one: how many arms each has, waves per metre in radians.
+const SWELLS: [(f32, f32); 2] = [(3.0, 1.25), (5.0, 2.2)];
+
+fn beds() -> Vec<Bed> {
+    let mut beds: Vec<Bed> = (0..SIDE * SIDE)
+        .map(|k| {
+            let (i, j) = (k % SIDE, k / SIDE);
+            let p = place(k);
+            let out = level((p.0, p.1, 0.0), ALTAR);
+            let a = (p.1 - ALTAR.1).atan2(p.0 - ALTAR.0);
+            let inside = (1..SIDE - 1).contains(&i) && (1..SIDE - 1).contains(&j);
+            let land = |dx: f32, dz: f32| ground(p.0 + dx, p.1 + dz);
+            let slope = |a: f32, b: f32| ((a - b) / (2.0 * CELL)).clamp(-1.2, 1.2);
+            // Only outside the ring does the land have a say.
+            let wild = smooth(RING - 0.3, RING + 0.4, out);
+            let stones = smooth(0.75, 0.35, (out - RING).abs()) * (1.0 - gap(a));
+            let [s1, c1, s2, c2] = { let [(s1, c1), (s2, c2)] = SWELLS.map(|(arms, tight)| (arms * a - tight * out).sin_cos()); [s1, c1, s2, c2] };
+            Bed {
+                rest: rest(p),
+                open: inside && out < LAST && level((p.0, p.1, 0.0), MOTHER) > HER,
+                drift: drift(p),
+                gives: 0.0,
+                slope: [slope(land(CELL, 0.0), land(-CELL, 0.0)) * wild, slope(land(0.0, CELL), land(0.0, -CELL)) * wild],
+                lets: 1.0 - (1.0 - Rule::SEEPS) * stones,
+                dries: wild * (3.0 * smooth(0.15, Rule::CLIMBS, land(0.0, 0.0) - ALTAR.2) + 1.6 * smooth(LAST - 1.4, LAST, out)),
+                swell: [s1, c1, s2, c2],
+            }
+        })
+        .collect();
+    for k in (0..SIDE * SIDE).filter(|&k| beds[k].open).collect::<Vec<_>>() {
+        let runs = |n: usize, c: usize| if beds[n].open { beds[n].drift[c] * beds[n].rest } else { 0.0 };
+        let leaves = (runs(k + 1, 0) - runs(k - 1, 0) + runs(k + SIDE, 1) - runs(k - SIDE, 1)) / (2.0 * CELL);
+        beds[k].gives = leaves.max(0.0);
+    }
+    beds
 }
 
 impl Mist {
     pub fn new() -> Self {
-        let rest: Vec<f32> = (0..SIDE * SIDE).map(|k| rest(place(k))).collect();
-        let open = (0..SIDE * SIDE)
-            .map(|k| {
-                let (i, j) = (k % SIDE, k / SIDE);
-                let p = place(k);
-                (1..SIDE - 1).contains(&i) && (1..SIDE - 1).contains(&j) && level((p.0, p.1, 0.0), MOTHER) > HER
-            })
-            .collect();
-        let cells = rest.iter().map(|&deep| Cell { deep, ..Default::default() }).collect();
-        let mut mist = Self { cells, rest, open, left: 0.0, time: 0.0, impact: 0.0, turn: 0.0, rings: Vec::new(), texels: vec![[0; 4]; SIDE * SIDE] };
+        let bed = beds();
+        // It has been running off for as long as anyone can remember: some of it lies beyond the ring already.
+        let cells = bed.iter().enumerate().map(|(k, bed)| {
+            let p = place(k);
+            let beyond = level((p.0, p.1, 0.0), ALTAR) - 8.8;
+            let ran = 0.7 * Rule::DEPTH * bed.lets * (-beyond.max(0.0) / 2.6).exp() * smooth(-0.6, 0.0, beyond) / (1.0 + bed.dries);
+            Cell { deep: if bed.open { bed.rest.max(ran) } else { bed.rest }, v: bed.drift, churn: 0.0 }
+        }).collect();
+        let mut mist = Self { cells, bed, left: 0.0, time: 0.0, impact: 0.0, turn: 0.0, rings: Vec::new(), texels: vec![[0; 4]; SIDE * SIDE] };
         mist.write();
         mist
     }
@@ -127,7 +200,7 @@ impl Mist {
 
     /// He lands, or turns into something else: that drives the mist out in a ring.
     fn feel(&mut self, hero: &Hero) {
-        let low = hero.floor() + hero.height - ALTAR.2;
+        let low = hero.floor() + hero.height - ground(hero.x, hero.z);
         let hit = hero.impact > self.impact + 0.3;
         let changed = hero.turn > self.turn + 0.3;
         if low < 0.6 && (hit || changed) {
@@ -146,7 +219,7 @@ impl Mist {
                 let p = place(k);
                 let (dx, dz) = (p.0 - x, p.1 - z);
                 let away = dx.hypot(dz);
-                if away < reach && self.open[k] {
+                if away < reach && self.bed[k].open {
                     let way = if away > 1e-3 { [dx / away, dz / away] } else { [0.0; 2] };
                     act(&mut self.cells[k], way, away);
                 }
@@ -156,7 +229,7 @@ impl Mist {
 
     /// Hero is in it: where he is there is no mist, what lies before him is pushed aside, and what is behind follows him.
     fn part(&mut self, hero: &Hero) {
-        let low = hero.floor() + hero.height - ALTAR.2;
+        let low = hero.floor() + hero.height - ground(hero.x, hero.z);
         if !(-0.6..3.0).contains(&low) {
             return;
         }
@@ -208,7 +281,8 @@ impl Mist {
         });
     }
 
-    /// The wind over the middle of the altar draws the mist in, winds it round and takes it up. Where it rises the paving lies bare.
+    /// The wind over the middle of the altar draws the mist in, winds it round and takes it up. Where it rises only the
+    /// bottom of the mist is left.
     fn rise(&mut self, share: f32) {
         let hold = 1.0 - (-STEP / Rule::GIVES).exp();
         self.around((ALTAR.0, ALTAR.1), Rule::EYE * 4.0, |cell, out, away| {
@@ -247,21 +321,27 @@ impl Mist {
         }
     }
 
-    /// The layer runs down from where it is thick to where it is thin, carries itself along, and comes to rest.
+    /// The layer runs down from where it is thick to where it is thin, and down the land, carries itself along, and falls back into
+    /// its slow way outwards.
     fn flow(&mut self) {
         let old = self.cells.clone();
         let at = |i: usize, j: usize| j * SIDE + i;
         // Its breath comes and goes with hers.
         let breath = 1.0 + 0.08 * (self.time * 1.05).sin();
         let slows = (-STEP / Rule::TIRES).exp();
-        let comes = STEP / Rule::RETURNS;
+        let (comes, fades) = (STEP / Rule::RETURNS, STEP / Rule::FADES);
+        // The swells go outwards with it.
+        let turns = SWELLS.map(|(_, tight)| (tight * Rule::runs_off() * self.time).sin_cos());
         for j in 1..SIDE - 1 {
             for i in 1..SIDE - 1 {
                 let k = at(i, j);
-                if !self.open[k] {
+                let bed = &self.bed[k];
+                if !bed.open {
                     continue;
                 }
                 let me = old[k];
+                let [s1, c1, s2, c2] = bed.swell;
+                let swell = 0.6 * (s1 * turns[0].1 + c1 * turns[0].0) + 0.4 * (s2 * turns[1].1 + c2 * turns[1].0);
                 // Carried along: what is here now was a little way back a moment ago.
                 let (u, v) = (i as f32 - me.v[0] * STEP / CELL, j as f32 - me.v[1] * STEP / CELL);
                 let (u, v) = (u.clamp(0.0, SIDE as f32 - 1.001), v.clamp(0.0, SIDE as f32 - 1.001));
@@ -272,23 +352,27 @@ impl Mist {
                     row(b) * (1.0 - q) + row(b + 1) * q
                 };
                 // Against a wall it is as thick as before it.
-                let high = |n: usize| if self.open[n] { old[n].deep - self.rest[n] * breath } else { me.deep - self.rest[k] * breath };
+                let high = |n: usize| if self.bed[n].open { old[n].deep - self.bed[n].rest * breath } else { me.deep - bed.rest * breath };
                 let fall = [(high(k + 1) - high(k - 1)) / (2.0 * CELL), (high(k + SIDE) - high(k - SIDE)) / (2.0 * CELL)];
                 let mut new = [mean(&|c| c.v[0]), mean(&|c| c.v[1])];
                 for c in 0..2 {
-                    new[c] = ((new[c] - Rule::PULL * fall[c] * STEP) * slows).clamp(-6.0, 6.0);
+                    let drift = bed.drift[c] * (1.0 + 0.30 * swell);
+                    let pushed = new[c] - Rule::PULL * (fall[c] + bed.slope[c]) * STEP;
+                    new[c] = (drift + (pushed - drift) * slows).clamp(-6.0, 6.0);
                 }
                 // What flows in and out over each of its four sides
                 let over = |n: usize, c: usize, way: f32| {
-                    if !self.open[n] {
+                    if !self.bed[n].open {
                         return 0.0;
                     }
-                    let pace = 0.5 * (me.v[c] + old[n].v[c]) * way;
-                    pace * if pace > 0.0 { me.deep } else { old[n].deep }
+                    let pace = 0.5 * (me.v[c] + old[n].v[c]) * way * bed.lets.min(self.bed[n].lets);
+                    let mixes = (Rule::MIXES[0] + Rule::MIXES[1] * 0.5 * (me.churn + old[n].churn)) * (me.deep - old[n].deep) / CELL;
+                    pace * if pace > 0.0 { me.deep } else { old[n].deep } + mixes
                 };
                 let out = over(k + 1, 0, 1.0) + over(k - 1, 0, -1.0) + over(k + SIDE, 1, 1.0) + over(k - SIDE, 1, -1.0);
-                let deep = me.deep - out * STEP / CELL;
-                let deep = (deep + (self.rest[k] * breath - deep) * comes).clamp(0.0, 2.2 * Rule::DEPTH);
+                let deep = me.deep + (bed.gives - out / CELL - me.deep * bed.dries) * STEP;
+                let full = bed.rest * (breath + 0.22 * swell);
+                let deep = (deep + (full - deep) * if bed.rest > 0.0 { comes } else { fades }).clamp(0.0, 2.2 * Rule::DEPTH);
                 self.cells[k] = Cell { deep, v: new, churn: mean(&|c| c.churn) * (1.0 - STEP / 1.6) };
             }
         }
@@ -300,7 +384,7 @@ impl Mist {
         }
         // Under her it is as thick as round her, so that no edge shows at her skirt.
         for k in (0..SIDE * SIDE).filter(|&k| level({ let p = place(k); (p.0, p.1, 0.0) }, MOTHER) <= HER) {
-            self.texels[k] = [self.rest[k], 0.0, 0.0, 0.0].map(half);
+            self.texels[k] = [self.bed[k].rest, 0.0, 0.0, 0.0].map(half);
         }
     }
 
@@ -320,7 +404,8 @@ fn breath(f: &Frog) -> Breath {
 
 // ---------------------------------------------------------------------------------------------------------- the picture
 
-/// The mist is painted as thin sheets one above the other, from the paving up. Each shows it wherever it reaches that high, so
+/// The mist is painted as thin sheets one above the other, from the ground up. The lowest is the floor of the court and lets nothing
+/// through; beyond the ring all of them follow the land. Each shows it wherever it reaches that high, so
 /// whatever stands in it is hidden just as far as it stands in it.
 pub struct Painted {
     sheets: Mesh,
@@ -331,7 +416,7 @@ pub struct Painted {
 
 /// How many sheets, and how high the topmost lies.
 fn sheets() -> (usize, f32) {
-    (if quality::lite() { 5 } else { 18 }, if quality::lite() { 0.55 } else { 0.80 })
+    if quality::lite() { (5, 0.55) } else { (18, 0.80) }
 }
 
 impl Painted {
@@ -339,19 +424,20 @@ impl Painted {
     pub fn new(mist: &Mist) -> Self {
         let (count, tall) = sheets();
         let mut all = Triangles::default();
-        const ROUND: usize = 40;
+        // They lie on the very lattice the land is made of, so that no slope cuts through one of them.
+        let first = [ALTAR.0, ALTAR.1].map(|middle| ((middle - LAST) / CHUNK_STEP).floor());
+        let wide = (2.0 * LAST / CHUNK_STEP).ceil() as usize + 2;
+        let spot = |i: usize, j: usize| ((first[0] + i as f32) * CHUNK_STEP, (first[1] + j as f32) * CHUNK_STEP);
+        let land: Vec<V> = (0..wide * wide).map(|k| { let (x, z) = spot(k % wide, k / wide); V::new(x, ground(x, z), z) }).collect();
         for k in 0..count {
             let share = (k as f32 + 0.5) / count as f32;
-            let on = |n: usize| {
-                let (s, c) = (n as f32 * TAU / ROUND as f32).sin_cos();
-                V::new(ALTAR.0 + c * 9.5, ALTAR.2 + 0.02 + share * tall, ALTAR.1 + s * 9.5)
-            };
-            let middle = V::new(ALTAR.0, ALTAR.2 + 0.02 + share * tall, ALTAR.1);
-            for n in 0..ROUND {
-                for p in [middle, on(n + 1), on(n)] {
-                    all.lit(p, V::new(0.0, 1.0, 0.0), Color::WHITE, [share, 0.0]);
-                }
+            for p in &land {
+                all.lit(V::new(p.x, p.y + 0.02 + share * tall, p.z), V::new(0.0, 1.0, 0.0), Color::WHITE, [share, share * tall]);
             }
+            all.knit(wide, |i, j| {
+                let (x, z) = spot(i, j);
+                level((x + 0.5 * CHUNK_STEP, z + 0.5 * CHUNK_STEP, 0.0), ALTAR) < LAST + 0.6 * CHUNK_STEP
+            });
         }
         Self {
             sheets: all.upload(),
@@ -436,6 +522,7 @@ mod tests {
         chapter::{within, Chapter},
         sim::Form,
     };
+    use std::f32::consts::TAU;
 
     /// The gorge with Hero on the court at `(x, z)`, and the frog beside it out of the way.
     fn court(x: f32, z: f32) -> (Greybox, Mist) {
@@ -460,19 +547,70 @@ mod tests {
     }
 
     #[test]
-    fn it_covers_the_paving_and_nothing_else() {
+    fn it_covers_the_whole_court() {
         within(Chapter::Gorge, || {
             let (world, mut mist) = court(0.0, 48.0);
-            waits(&mut mist, &world, 6.0);
-            for k in 0..200 {
-                let (a, r) = (k as f32 * 2.4, 7.6 * (k as f32 / 200.0).sqrt());
-                let (x, z) = (ALTAR.0 + a.cos() * r, ALTAR.1 + a.sin() * r);
-                let clear = (x - world.hero.x).hypot(z - world.hero.z) < 1.8 || (x - MOTHER.0).hypot(z - MOTHER.1) < 1.6;
-                assert!(clear || mist.deep(x, z) > 0.7 * Rule::DEPTH, "bare at ({x:.1}, {z:.1}): {}", mist.deep(x, z));
+            // Whatever swell is passing: she makes up for what runs off.
+            for _ in 0..8 {
+                waits(&mut mist, &world, 3.0);
+                for k in 0..200 {
+                    let (a, r) = (k as f32 * 2.4, 7.6 * (k as f32 / 200.0).sqrt());
+                    let (x, z) = (ALTAR.0 + a.cos() * r, ALTAR.1 + a.sin() * r);
+                    let clear = (x - world.hero.x).hypot(z - world.hero.z) < 1.8 || (x - MOTHER.0).hypot(z - MOTHER.1) < 1.6;
+                    assert!(clear || mist.deep(x, z) > 0.5 * Rule::DEPTH, "thin at ({x:.1}, {z:.1}): {}", mist.deep(x, z));
+                }
             }
-            for k in 0..32 {
-                let (s, c) = (k as f32 * TAU / 32.0).sin_cos();
-                assert!(mist.deep(ALTAR.0 + c * 9.45, ALTAR.1 + s * 9.45) < 0.03, "it stays behind the stones");
+        });
+    }
+
+    /// The mean depth over half a minute at each spot: its direction in degrees, and how far out from the middle it is.
+    fn usual(spots: &[(f32, f32)]) -> Vec<f32> {
+        within(Chapter::Gorge, || {
+            let (world, mut mist) = court(-2.0, 44.0);
+            waits(&mut mist, &world, 10.0);
+            let mut sums = vec![0.0; spots.len()];
+            for _ in 0..30 {
+                waits(&mut mist, &world, 1.0);
+                for (sum, &(a, out)) in sums.iter_mut().zip(spots) {
+                    let (s, c) = a.to_radians().sin_cos();
+                    *sum += mist.deep(ALTAR.0 + c * out, ALTAR.1 + s * out) / 30.0;
+                }
+            }
+            sums
+        })
+    }
+
+    #[test]
+    fn left_alone_it_runs_out_through_every_gap_and_is_soon_gone() {
+        let at = |out: f32| usual(&ROADS.map(|(a, _)| (a, out)));
+        let (near, far, last) = (at(RING + 0.3), at(RING + 1.3), at(LAST));
+        for (k, (a, _)) in ROADS.iter().enumerate() {
+            assert!(near[k] > 0.10, "road at {a}: {} m of it in the gap", near[k]);
+            assert!(far[k] > 0.03 && far[k] < near[k], "road at {a}: {} m of it a metre on, {} in the gap", far[k], near[k]);
+            assert!(last[k] < 0.02, "road at {a}: it ends in the air, {} m deep", last[k]);
+        }
+    }
+
+    #[test]
+    fn the_stones_and_the_banks_hold_it() {
+        // Between two roads each, a metre behind the stones, where the land rises
+        for (a, deep) in [127.0, 201.0, 325.0].into_iter().zip(usual(&[127.0, 201.0, 325.0].map(|a| (a, RING + 1.2)))) {
+            assert!(deep < 0.03, "{deep} m of it lies on the bank at {a}");
+        }
+    }
+
+    #[test]
+    fn it_never_lies_still() {
+        within(Chapter::Gorge, || {
+            let (world, mut mist) = court(-2.0, 44.0);
+            waits(&mut mist, &world, 12.0);
+            for k in 0..24 {
+                let (s, c) = (k as f32 * TAU / 24.0).sin_cos();
+                let (x, z) = (ALTAR.0 + c * 7.0, ALTAR.1 + s * 7.0);
+                let cell = (0..SIDE * SIDE).min_by(|&a, &b| { let d = |k: usize| { let p = place(k); (p.0 - x).hypot(p.1 - z) }; d(a).total_cmp(&d(b)) }).unwrap();
+                let v = mist.cells[cell].v;
+                let out = v[0] * c + v[1] * s;
+                assert!((0.08..0.60).contains(&out), "it leaves at {out} m/s in the direction {k}");
             }
         });
     }
@@ -512,7 +650,7 @@ mod tests {
                 let (mut world, mut mist) = court(-4.5, 46.5);
                 world.hero.form = form;
                 waits(&mut mist, &world, 3.0);
-                mist.cells.iter().zip(&mist.rest).filter(|(c, rest)| **rest > 0.9 * Rule::DEPTH && c.deep < 0.4 * Rule::DEPTH).count() as f32 * CELL * CELL
+                mist.cells.iter().zip(&mist.bed).filter(|(c, bed)| bed.rest > 0.9 * Rule::DEPTH && c.deep < 0.4 * Rule::DEPTH).count() as f32 * CELL * CELL
             };
             let (ink, wind, water) = (bare(Form::Ink), bare(Form::Wind), bare(Form::Water));
             assert!(wind > 2.0 * ink, "{wind} m2 against {ink}");

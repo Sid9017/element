@@ -4297,7 +4297,7 @@ pub struct Stir {
     pub drags: f32,
     /// So far beyond its skin it is felt.
     pub reach: f32,
-    /// Up to this height over the paving.
+    /// Up to this height over the ground.
     pub over: f32,
     /// Metres a second it blows out to all sides.
     pub blows: f32,
@@ -4314,6 +4314,20 @@ impl Mist {
     pub const TIRES: f32 = 1.1;
     /// Seconds in which she breathes out as much as is missing. Real mist would take minutes.
     pub const RETURNS: f32 = 5.0;
+    /// How its eddies wear down every edge, in square metres a second: left alone, and so much more where it is all stirred up.
+    pub const MIXES: [f32; 2] = [0.012, 0.14];
+    /// Even undisturbed it runs off: she goes on breathing it out, and it leaves for the rim as fast as such a layer spreads.
+    /// So many metres a second there, and which share of that right beside her.
+    pub fn runs_off() -> f32 {
+        Self::spreads(Self::DEPTH)
+    }
+    pub const LEAVES: f32 = 0.30;
+    /// How much of it gets over the stones of the ring. Through the gaps where the roads come in all of it does.
+    pub const SEEPS: f32 = 0.45;
+    /// Seconds in which two thirds of what has run off are gone, dissolved in the warmer air over the grass.
+    pub const FADES: f32 = 14.0;
+    /// It cannot climb: on land so much higher than the court nothing of it is left.
+    pub const CLIMBS: f32 = 0.55;
     /// Seconds in which it takes on the speed of what pushes it: it has next to no mass.
     pub const GIVES: f32 = 0.045;
     /// So much more than his own size stays free round Hero.

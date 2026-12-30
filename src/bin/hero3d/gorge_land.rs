@@ -22,8 +22,8 @@ use crate::{
 use raylib_sys::{Color, Vector3 as V};
 use std::{f32::consts::TAU, sync::OnceLock};
 
-/// Radius of the paved court of the altar, and of the ring of bells round it: just out of Hero's reach.
-const PAVED: f32 = 8.5;
+/// So far the court of the altar lies under its mist and nothing grows. Then the ring of bells round it: just out of Hero's reach.
+const MISTED: f32 = 8.3;
 pub const RING: f32 = 9.35;
 /// So far beyond the outermost road there is still ground.
 const MARGIN: f32 = 44.0;
@@ -258,13 +258,8 @@ fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
         y = if out < 0.0 { y.min(top - BED) } else { y.min(top + 0.25 * out) };
     }
     let ragged = 0.16 * (x * 1.7 + z * 0.9).sin() + 0.14 * (x * 0.8 - z * 2.1).cos();
-    let court = (x - ALTAR.0).hypot(z - ALTAR.1);
-    let paved = (y - ALTAR.2).abs() < 1.0 && court < RING;
-    // Under the slabs of the altar lies dark, damp earth.
-    let worn = if paved { 0.52 * smooth(PAVED + 0.5, PAVED - 0.2, court) } else { smooth(0.35, 1.45, -clear + ragged) };
-    if paved && court < PAVED + 0.3 {
-        y -= 0.10;
-    }
+    // The roads run on into the mist of the altar, and between them its rim is turf.
+    let worn = smooth(0.35, 1.45, -clear + ragged);
     Cell { y, clear, worn, turf: smooth(0.62, 0.40, rocky) * smooth(5.0, 1.5, clear) }
 }
 
@@ -320,7 +315,7 @@ fn growth(x: f32, z: f32, cell: &Cell, steep: f32) -> Growth {
     let wet = pools().iter().map(|pool| pool.at(x, z)).any(|(level, out)| out < 0.45 && (cell.y - level).abs() < 1.5)
         || channel(x, z).is_some_and(|(out, top)| out < 0.45 && (cell.y - top).abs() < 1.0);
     let court = (x - ALTAR.0).hypot(z - ALTAR.1);
-    if !holds || wet || court < PAVED + 0.25 && (cell.y - ALTAR.2).abs() < 1.0 {
+    if !holds || wet || court < MISTED && (cell.y - ALTAR.2).abs() < 1.0 {
         return bare;
     }
     const LANE: f32 = 0.40;
@@ -400,7 +395,7 @@ fn draft(cx: i32, cz: i32, unlocked_mask: u8, _: bool) -> ChunkDraft {
         chute(&mut verge, f);
     }
     if (ALTAR.0 / CHUNK_SIZE).floor() as i32 == cx && (ALTAR.1 / CHUNK_SIZE).floor() as i32 == cz {
-        pave(&mut verge);
+        curb_stones(&mut verge);
     }
     let some = |triangles: Triangles, pack: fn(Triangles) -> Packed| (!triangles.is_empty()).then(|| pack(triangles));
     ChunkDraft {
@@ -669,32 +664,16 @@ fn sector((r0, r1): (f32, f32), turn: f32, half: f32, gap: f32, y: f32) -> Vec<V
     arc(r1 - gap, 1.0).chain(arc(r0 + gap, -1.0)).collect()
 }
 
-/// The court of the altar: slabs in rings round one round stone, each a little different.
-fn pave(m: &mut Triangles) {
-    const RINGS: [(f32, f32, usize); 6] = [(1.15, 2.35, 7), (2.35, 3.65, 11), (3.65, 4.95, 15), (4.95, 6.20, 19), (6.20, 7.40, 24), (7.40, PAVED, 28)];
+/// Low stones close the ring of bells wherever no road comes in. The court itself has no floor of stone: there lies the mist.
+fn curb_stones(m: &mut Triangles) {
     let tone = |n: usize| {
         let light = 0.93 + 0.14 * chance(n, 1.0);
         let warm = 0.97 + 0.06 * chance(n, 2.0);
         let paint = |v: f32| (v * light).clamp(0.0, 255.0) as u8;
         Color::new(paint(208.0 * warm), paint(200.0), paint(176.0 / warm), 255)
     };
-    let hub: Vec<V> = (0..28).map(|k| k as f32 * TAU / 28.0).map(|a| V::new(ALTAR.0 + a.cos() * 1.11, ALTAR.2 + 0.006, ALTAR.1 + a.sin() * 1.11)).collect();
-    block(m, &hub, 0.22, 0.05, tone(0), 0.3);
-    let mut n = 1;
-    for (ring, &(r0, r1, count)) in RINGS.iter().enumerate() {
-        // Joints never run on from one ring into the next.
-        let mut a = 0.37 * ring as f32 + 0.2;
-        let shares: Vec<f32> = (0..count).map(|k| 0.80 + 0.40 * chance(n + k, 3.0)).collect();
-        let all: f32 = shares.iter().sum();
-        for share in shares {
-            let half = share / all * TAU * 0.5;
-            let y = ALTAR.2 - 0.022 * chance(n, 4.0);
-            block(m, &sector((r0, r1), a + half, half, 0.035 + 0.02 * chance(n, 5.0), y), 0.24, 0.05, tone(n), 0.35 + 0.65 * chance(n, 8.0));
-            a += 2.0 * half;
-            n += 1;
-        }
-    }
-    // Low stones close the ring of bells wherever no road comes in.
+    // Each stone keeps the look its number gives it.
+    let mut n = 105;
     for &(from, to) in &super::super::gorge_scene::rim_gaps() {
         let count = (((to - from) * RING / 0.85).round() as usize).max(1);
         let half = (to - from) / count as f32 * 0.5;

@@ -50,7 +50,7 @@ const CURB_MIDDLE: f32 = 0.34;
 const HOOKS: [([f32; 3], f32); 2] = [([-0.196, 0.345, -0.076], 32.0), ([0.191, 0.345, -0.085], -30.0)];
 const BELL: f32 = 0.125;
 /// The roads into the altar: their direction, and half their width, in degrees as seen from its middle.
-const ROADS: [(f32, f32); 6] = [(1.0, 16.5), (41.0, 10.5), (80.0, 15.0), (173.0, 12.6), (229.0, 11.5), (291.0, 13.5)];
+pub const ROADS: [(f32, f32); 6] = [(1.0, 16.5), (41.0, 10.5), (80.0, 15.0), (173.0, 12.6), (229.0, 11.5), (291.0, 13.5)];
 
 /// What else stands in the ring: the lantern, and the heap of stones over the slope to the west.
 const TAKEN: [(f32, f32); 2] = [(67.2, 6.0), (158.0, 3.5)];
