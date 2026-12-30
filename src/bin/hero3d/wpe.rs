@@ -8,7 +8,9 @@
 //! 5. Unified runtime solid collider table & circle depenetration for Hero and dynamic bodies;
 //! 6. Two-phase elastic Bounce-Cap Mushroom simulation (`ElasticPadState`);
 //! 7. Floaty, bouncy, persistent dynamic world bodies (`WpeBody`) that settle on the map and
-//!    never vanish into thin air.
+//!    never vanish into thin air;
+//! 8. What happens when two moving things meet (`contact`), are thrown, blown or bounced. Game code reads the result and
+//!    never works out a collision of its own.
 //!
 //! Full agent-readable specification: `docs/WPE.md`.
 
@@ -3801,7 +3803,437 @@ impl WpeBody {
 }
 
 // ============================================================================
-// 8. Mandatory WPE Unit Test Suite (`./scripts/dev.sh test` — Headless CI Gate!)
+// 8. Moving things that meet, are thrown, bounced and blown (docs/WPE.md 4.1 and 9)
+// ============================================================================
+
+/// What a moving thing is to the others it may meet. Whoever comes first here gives way to whoever comes later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DynamicClass {
+    /// A shell that slides on its back.
+    Shell,
+    /// A stone of a cairn that has come down, a hand to two hands wide.
+    Stone,
+    Hero,
+    /// A beetle or a turtle on its feet, or lying still.
+    Beetle,
+    Frog,
+    /// A stone ball.
+    Ball,
+    /// A guard, the shaft of a lift, a post: nothing here moves it.
+    Rooted,
+}
+
+/// What two that meet do to each other, always told from the one that gives way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ContactRule {
+    /// Alike in weight they swap the speed they had towards each other and keep that share of it.
+    Swap { keeps: f32 },
+    /// The first springs back with that share of its speed. The other flies off with at least `launch` metres a second,
+    /// or is moved on by `nudge` more.
+    Strike { back: f32, launch: f32, nudge: f32 },
+    /// Each starts back that fast.
+    Recoil { speed: f32 },
+    /// The first pushes the other along, so many times as fast as it runs itself.
+    Drive { gain: f32 },
+    /// The first stops.
+    Block,
+}
+
+/// The table of docs/WPE.md 4.1. There is no arm for "all others": a new class does not compile before each of its
+/// meetings has been thought about.
+pub const fn contact_rule(a: DynamicClass, b: DynamicClass) -> ContactRule {
+    use ContactRule::*;
+    use DynamicClass::*;
+    match a {
+        Shell => match b {
+            Shell => Swap { keeps: 0.90 },
+            Stone => Strike { back: 0.50, launch: 0.0, nudge: 4.0 },
+            Hero => Strike { back: 0.80, launch: 0.0, nudge: 2.4 },
+            Beetle => Strike { back: 0.65, launch: 11.5, nudge: 0.0 },
+            Frog => Strike { back: 0.65, launch: 0.0, nudge: 0.0 },
+            Ball => Strike { back: 0.50, launch: 0.0, nudge: 0.0 },
+            Rooted => Strike { back: 0.80, launch: 0.0, nudge: 0.0 },
+        },
+        Stone => match b {
+            Shell => contact_rule(b, a),
+            Stone => Swap { keeps: 0.50 },
+            Hero => Strike { back: 0.30, launch: 0.0, nudge: 0.4 },
+            Beetle => Strike { back: 0.25, launch: 0.0, nudge: 2.0 },
+            Frog => Strike { back: 0.30, launch: 0.0, nudge: 0.0 },
+            Ball | Rooted => Strike { back: STONE_BOUNCE, launch: 0.0, nudge: 0.0 },
+        },
+        Hero => match b {
+            Shell | Stone => contact_rule(b, a),
+            Ball => Drive { gain: 1.12 },
+            Hero | Beetle | Frog | Rooted => Block,
+        },
+        Beetle => match b {
+            Shell | Stone | Hero => contact_rule(b, a),
+            Beetle => Recoil { speed: 3.2 },
+            Frog | Ball | Rooted => Block,
+        },
+        Frog => match b {
+            Shell | Stone | Hero | Beetle => contact_rule(b, a),
+            Frog | Ball | Rooted => Block,
+        },
+        Ball => match b {
+            Shell | Stone | Hero | Beetle | Frog => contact_rule(b, a),
+            Ball | Rooted => Block,
+        },
+        Rooted => match b {
+            Shell | Stone | Hero | Beetle | Frog | Ball => contact_rule(b, a),
+            Rooted => Block,
+        },
+    }
+}
+
+/// A moving thing as `contact` sees it: a post of that radius and height with its foot at `y`.
+#[derive(Clone, Copy, Debug)]
+pub struct Mover {
+    pub class: DynamicClass,
+    pub x: f32,
+    pub z: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vz: f32,
+    pub radius: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Impact {
+    /// From the first to the second, level.
+    pub n: (f32, f32),
+    /// How fast they came together.
+    pub closing: f32,
+}
+
+/// So much of a body's top another may graze without touching it.
+pub const GRAZE: f32 = 0.25;
+
+impl Mover {
+    /// Whether their heights overlap at all.
+    pub fn is_level_with(&self, o: &Mover) -> bool {
+        self.y < o.y + o.height - GRAZE && o.y < self.y + self.height - GRAZE
+    }
+
+    /// How deep one is in the other.
+    #[cfg(test)]
+    pub fn overlap(&self, o: &Mover) -> f32 {
+        if self.is_level_with(o) { (self.radius + o.radius - (o.x - self.x).hypot(o.z - self.z)).max(0.0) } else { 0.0 }
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.vx.hypot(self.vz)
+    }
+
+    fn shift(&mut self, (nx, nz): (f32, f32), by: f32) {
+        (self.x, self.z) = (self.x + nx * by, self.z + nz * by);
+    }
+
+    fn kick(&mut self, (nx, nz): (f32, f32), by: f32) {
+        (self.vx, self.vz) = (self.vx + nx * by, self.vz + nz * by);
+    }
+}
+
+/// Whether one body came within `reach` of another during the last `dt`, and which way the other lay at that moment.
+/// `apart` leads from the one to the other now, `v` is its speed as seen from the other. A shell that has shot right
+/// through in one long frame is caught as well. `None` if they were parting.
+fn meeting(apart: (f32, f32), v: (f32, f32), reach: f32, dt: f32) -> Option<(f32, f32)> {
+    let before = (apart.0 + v.0 * dt, apart.1 + v.1 * dt);
+    let closing = before.0 * v.0 + before.1 * v.1;
+    let speed2 = v.0 * v.0 + v.1 * v.1;
+    if closing <= 0.0 || speed2 < 1e-6 {
+        return None;
+    }
+    let c = before.0 * before.0 + before.1 * before.1 - reach * reach;
+    let t = if c <= 0.0 {
+        0.0
+    } else {
+        let root = closing * closing - speed2 * c;
+        if root < 0.0 {
+            return None;
+        }
+        (closing - root.sqrt()) / speed2
+    };
+    if t > dt {
+        return None;
+    }
+    let n = (before.0 - v.0 * t, before.1 - v.1 * t);
+    let long = n.0.hypot(n.1);
+    Some(if long > 1e-3 { (n.0 / long, n.1 / long) } else { (v.0 / speed2.sqrt(), v.1 / speed2.sqrt()) })
+}
+
+/// Two moving things after a step of `dt`: parts them if they lie in one another, and if they have met changes their
+/// speeds as `contact_rule` says. The only place where that is worked out.
+pub fn contact(a: &mut Mover, b: &mut Mover, dt: f32) -> Option<Impact> {
+    if a.class > b.class {
+        return contact(b, a, dt).map(|i| Impact { n: (-i.n.0, -i.n.1), ..i });
+    }
+    if !a.is_level_with(b) {
+        return None;
+    }
+    let reach = a.radius + b.radius;
+    let (apart, v) = ((b.x - a.x, b.z - a.z), (a.vx - b.vx, a.vz - b.vz));
+    let d = apart.0.hypot(apart.1);
+    let met = meeting(apart, v, reach, dt);
+    let n = match met {
+        Some(n) => n,
+        None if d >= reach => return None,
+        None if d > 1e-3 => (apart.0 / d, apart.1 / d),
+        None => (1.0, 0.0),
+    };
+    // Apart along that way, until their rims touch
+    let (deep, aside) = (apart.0 * n.0 + apart.1 * n.1, apart.0 * n.1 - apart.1 * n.0);
+    let lack = ((reach * reach - aside * aside).max(0.0).sqrt() - deep).max(0.0) + 1e-4;
+    let share = if a.class == b.class { 0.5 } else { 1.0 };
+    a.shift(n, -lack * share);
+    b.shift(n, lack * (1.0 - share));
+    let closing = v.0 * n.0 + v.1 * n.1;
+    met?;
+    match contact_rule(a.class, b.class) {
+        ContactRule::Swap { keeps } => {
+            a.kick(n, -0.5 * (1.0 + keeps) * closing);
+            b.kick(n, 0.5 * (1.0 + keeps) * closing);
+        }
+        ContactRule::Strike { back, launch, nudge } => {
+            let fast = a.speed();
+            a.kick(n, -(1.0 + back) * closing);
+            if launch > 0.0 {
+                (b.vx, b.vz) = (n.0 * fast.max(launch), n.1 * fast.max(launch));
+            }
+            b.kick(n, nudge);
+        }
+        ContactRule::Recoil { speed } => {
+            (a.vx, a.vz) = (-n.0 * speed, -n.1 * speed);
+            (b.vx, b.vz) = (n.0 * speed, n.1 * speed);
+        }
+        ContactRule::Drive { gain } => {
+            let (pace, has) = (a.vx * n.0 + a.vz * n.1, b.vx * n.0 + b.vz * n.1);
+            // Rolling at him while he backs away it comes to rest against him.
+            let goal = if pace > 0.0 { gain * pace } else { pace };
+            b.kick(n, (goal - has).max(0.0));
+        }
+        ContactRule::Block => a.kick(n, -closing),
+    }
+    Some(Impact { n, closing })
+}
+
+/// How fast a shell that slides slows down, per second.
+pub const SHELL_DRAG: f32 = 0.30;
+/// Share of its speed into a wall that a shell keeps on the rebound.
+pub const SHELL_BOUNCE: f32 = 0.95;
+
+/// Turns a speed against the normal `n` of something that stands fast. `true` if it was.
+pub fn rebound(v: &mut (f32, f32), n: (f32, f32), keeps: f32) -> bool {
+    let into = v.0 * n.0 + v.1 * n.1;
+    if into < 0.0 {
+        *v = (v.0 - (1.0 + keeps) * into * n.0, v.1 - (1.0 + keeps) * into * n.1);
+    }
+    into < 0.0
+}
+
+/// Share of its speed a stone of a cairn keeps when it hits something that stands fast.
+pub const STONE_BOUNCE: f32 = 0.35;
+/// Rolling resistance of such a stone, which is far from round.
+pub const STONE_DRAG: f32 = 0.16;
+/// So fast a stone has to come to turn a turtle over, and to crack brittle bamboo.
+pub const STONE_TURNS: f32 = 2.4;
+pub const STONE_CRACKS: f32 = 3.0;
+
+/// A stone that rolls over ground which rises `grade` metres a metre towards +x and +z. Two sevenths of what pulls it
+/// down go into its turning. On the flat it comes to rest, on a slope steeper than its resistance it gathers speed.
+pub fn roll(v: &mut (f32, f32), grade: (f32, f32), dt: f32) {
+    const PULL: f32 = 19.0 * 5.0 / 7.0;
+    let steep = grade.0 * grade.0 + grade.1 * grade.1;
+    *v = (v.0 - grade.0 * PULL / (1.0 + steep) * dt, v.1 - grade.1 * PULL / (1.0 + steep) * dt);
+    let (fast, held) = (v.0.hypot(v.1), PULL * STONE_DRAG / (1.0 + steep).sqrt() * dt);
+    let keeps = if fast > held { 1.0 - held / fast } else { 0.0 };
+    *v = (v.0 * keeps, v.1 * keeps);
+}
+
+/// A long arm that turns close over the ground: too heavy for him to slow it down.
+#[derive(Clone, Copy, Debug)]
+pub struct Arm {
+    pub post: (f32, f32),
+    pub reach: f32,
+    pub angle: f32,
+    /// Radians a second.
+    pub turns: f32,
+}
+
+impl Arm {
+    pub const THICK: f32 = 0.10;
+    /// Feet higher than that pass over it.
+    pub const TOP: f32 = 0.30;
+
+    /// How long until its front side reaches a body of that radius there, if it does not stop; `None` out of its reach.
+    pub fn arrives(&self, (x, z): (f32, f32), radius: f32) -> Option<f32> {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        let (dx, dz) = (x - self.post.0, z - self.post.1);
+        let r = dx.hypot(dz);
+        if r > self.reach + radius || r < 1e-3 {
+            return None;
+        }
+        let half = ((Self::THICK + radius) / r).min(1.0).asin().min(FRAC_PI_2);
+        let ahead = ((dz.atan2(dx) - self.angle) * self.turns.signum()).rem_euclid(TAU);
+        Some((ahead - half).max(0.0) / self.turns.abs())
+    }
+
+    /// Whether it has run into him during the last `dt`, and which way that sends him: on with the arm and a little
+    /// outwards. Who follows behind it is not hit.
+    pub fn hits(&self, him: &Mover, ground: f32, dt: f32) -> Option<(f32, f32)> {
+        if him.y - ground > Self::TOP {
+            return None;
+        }
+        // From where it was a frame ago
+        let was = Self { angle: self.angle - self.turns * dt, ..*self };
+        was.arrives((him.x, him.z), him.radius).filter(|&t| t <= dt)?;
+        let (dx, dz) = (him.x - self.post.0, him.z - self.post.1);
+        let r = dx.hypot(dz);
+        let ((ox, oz), way) = ((dx / r, dz / r), self.turns.signum());
+        Some((0.6 * ox - 0.8 * oz * way, 0.6 * oz + 0.8 * ox * way))
+    }
+}
+
+/// A wind that comes and goes.
+pub struct Gusts;
+
+impl Gusts {
+    pub const PACE: f32 = 7.0;
+    pub const CALM: f32 = 2.0;
+    pub const WARNS: f32 = 0.8;
+    pub const BLOWS: f32 = 1.8;
+    pub const ROUND: f32 = Self::CALM + Self::WARNS + Self::BLOWS;
+
+    /// `0` calm, up to `1` while it announces itself, and more than that while it blows.
+    pub fn phase(time: f32) -> f32 {
+        let t = time.rem_euclid(Self::ROUND) - Self::CALM;
+        if t < 0.0 { 0.0 } else { t / Self::WARNS }
+    }
+
+    pub fn blows(time: f32) -> bool {
+        Self::phase(time) >= 1.0
+    }
+}
+
+/// Whether something of that radius at `rock` keeps the wind, which blows that way, off `(x, z)`.
+pub fn in_lee(rock: (f32, f32), radius: f32, (wx, wz): (f32, f32), (x, z): (f32, f32)) -> bool {
+    let (dx, dz) = (x - rock.0, z - rock.1);
+    let (behind, aside) = (dx * wx + dz * wz, (dz * wx - dx * wz).abs());
+    (0.0..4.0 * radius).contains(&behind) && aside < radius + 0.25
+}
+
+/// The speeds of the four stones of a cairn, from the lowest to the top one, when something runs into it that way at
+/// `pace` metres a second: the higher and smaller, the faster, and each a little to one side.
+pub fn topple((x, z): (f32, f32), pace: f32) -> [(f32, f32); 4] {
+    let pace = pace.clamp(4.5, 7.0);
+    [(0.55, -0.10), (0.70, 0.13), (0.85, -0.05), (1.0, 0.03)].map(|(share, aside): (f32, f32)| {
+        let ((s, c), v) = (aside.sin_cos(), share * pace);
+        ((x * c - z * s) * v, (x * s + z * c) * v)
+    })
+}
+
+/// Off the back of whatever he stamps on, up from a flat frog, and up from the crown of a dandelion bug.
+pub const STOMP_HOP: f32 = 5.6;
+pub const FROG_SPRING: f32 = 15.4;
+pub const CROWN_SPRING: f32 = 10.6;
+
+/// What of the wind's pace a body of that form takes on: ink stands firm, but not in the air.
+pub fn wind_share(form: super::sim::Form, airborne: bool) -> f32 {
+    use super::sim::Form;
+    match form {
+        Form::Ink if airborne => 0.55,
+        Form::Ink => 0.08,
+        Form::Earth => 0.02,
+        _ => 0.94,
+    }
+}
+
+/// Hero after a blow: 2.4 m back whatever he would like, with a small hop, and never over the edge.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Throw {
+    dir: (f32, f32),
+    speed: f32,
+    left: f32,
+}
+
+impl Throw {
+    const SPEED: f32 = 6.7;
+    const SECS: f32 = 0.36;
+    pub const HOP: f32 = 3.4;
+    /// Off a round back while he hops: 1.25 m, more than the shell and he need to be clear of each other.
+    const SLIP: (f32, f32) = (2.5, 0.5);
+
+    pub fn new(dir: (f32, f32)) -> Self {
+        Self { dir, speed: Self::SPEED, left: Self::SECS }
+    }
+
+    /// Down the side of a dome on which he came down that way from its middle. Where `stays` says there is no road, he
+    /// takes the side nearest to it that has one.
+    pub fn slip(dir: (f32, f32), stays: impl Fn(f32, f32) -> bool) -> Self {
+        let (speed, left) = Self::SLIP;
+        let side = |eighths: f32| {
+            let (s, c) = (eighths * std::f32::consts::FRAC_PI_4).sin_cos();
+            (dir.0 * c - dir.1 * s, dir.0 * s + dir.1 * c)
+        };
+        let dir = [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0].map(side).into_iter().find(|d| stays(d.0 * speed * left, d.1 * speed * left));
+        Self { dir: dir.unwrap_or_default(), speed, left }
+    }
+
+    pub fn flies(&self) -> bool {
+        self.left > 0.0
+    }
+
+    /// Where he is after `dt`; `stays` says whether a place is still on the road.
+    pub fn step(&mut self, dt: f32, (x, z): (f32, f32), stays: impl Fn(f32, f32) -> bool) -> (f32, f32) {
+        let t = dt.min(self.left.max(0.0)) * self.speed;
+        self.left -= dt;
+        let (dx, dz) = (self.dir.0 * t, self.dir.1 * t);
+        // At the edge he slides along it.
+        [(x + dx, z + dz), (x + dx, z), (x, z + dz)].into_iter().find(|p| stays(p.0, p.1)).unwrap_or((x, z))
+    }
+}
+
+/// How a model of the layer `DynamicBody` moves. Something new without an answer fails a test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Motion {
+    /// Meets others through `contact`.
+    Meets(DynamicClass),
+    /// Goes with another model.
+    PartOf(PropKind),
+    /// Flies, bounces and floats as a `WpeBody`.
+    Flies,
+    /// Its pose follows from what has happened to a mechanism; nothing pushes it.
+    Works,
+    /// Still has formulas of its own: listed in docs/WPE.md 9.3 under that name.
+    NotYet(&'static str),
+}
+
+#[allow(dead_code)]
+pub const fn motion_of(kind: PropKind) -> Option<Motion> {
+    use PropKind::*;
+    Some(match kind {
+        BeetleShell => Motion::Meets(DynamicClass::Beetle),
+        BeetleHead | BeetleLegsA | BeetleLegsB => Motion::PartOf(BeetleShell),
+        BurrBud => Motion::Flies,
+        BudPetal | BudSepals | BudPollen => Motion::PartOf(BurrBud),
+        ResonantStone | PedestalBlossom | SlalomIcicles | SluiceDisc | WaterSprite => Motion::Works,
+        RollingBoulder => Motion::NotYet("巨石"),
+        PineconeRoller => Motion::NotYet("松果滚子"),
+        WindToad => Motion::NotYet("风蟾蜍"),
+        BambooBossTurtle => Motion::Meets(DynamicClass::Rooted),
+        WindMother | WindSprite | AltarBell | CeilingLatch | StalactiteChimes | HangingChime | DandelionBug => Motion::Works,
+        DewJellyfish => Motion::NotYet("小蛸"),
+        MatriarchJellyfish => Motion::NotYet("母蛸"),
+        SnapShrimp => Motion::NotYet("弹石虾"),
+        _ => return None,
+    })
+}
+
+// ============================================================================
+// 9. Mandatory WPE Unit Test Suite (`./scripts/dev.sh test` — Headless CI Gate!)
 // ============================================================================
 
 #[cfg(test)]
@@ -3815,6 +4247,184 @@ mod tests {
     use crate::scene::RING_CENTER;
     use crate::world_spec::{world_spec, SPRITE_GOAL, SPRITE_TOTAL};
     use std::path::Path;
+
+    const CLASSES: [DynamicClass; 7] = [DynamicClass::Shell, DynamicClass::Stone, DynamicClass::Hero, DynamicClass::Beetle, DynamicClass::Frog, DynamicClass::Ball, DynamicClass::Rooted];
+
+    fn mover(class: DynamicClass, at: (f32, f32), v: (f32, f32)) -> Mover {
+        Mover { class, x: at.0, z: at.1, y: 0.0, vx: v.0, vz: v.1, radius: 0.46, height: 0.75 }
+    }
+
+    /// Whoever meets whomever, head on, aslant or from behind, at any frame rate and whichever of the two is asked first:
+    /// they meet, they do not lie in one another, and they no longer come closer.
+    #[test]
+    fn every_pair_of_movers_parts_after_it_meets() {
+        for (i, j) in (0..49).map(|k| (k / 7, k % 7)) {
+            for fps in [20.0, 30.0, 60.0, 144.0] {
+                for (aside, other_v) in [(0.0, 0.0), (0.4, 0.0), (-0.7, 0.0), (0.0, -9.0), (0.3, 4.0)] {
+                    let dt = 1.0 / fps;
+                    let mut a = mover(CLASSES[i], (-3.0, aside), (13.5, 0.0));
+                    let mut b = mover(CLASSES[j], (0.0, 0.0), (other_v, 0.0));
+                    let mut met = None;
+                    for _ in 0..(1.2 * fps) as usize {
+                        for m in [&mut a, &mut b] {
+                            (m.x, m.z) = (m.x + m.vx * dt, m.z + m.vz * dt);
+                        }
+                        met = contact(&mut a, &mut b, dt);
+                        if met.is_some() {
+                            break;
+                        }
+                    }
+                    let what = format!("{:?} into {:?}, {aside} m aside, {other_v} m/s, {fps} fps", a.class, b.class);
+                    let met = met.unwrap_or_else(|| panic!("{what}: it goes right through"));
+                    assert!(a.overlap(&b) < 1e-3, "{what}: {} m deep", a.overlap(&b));
+                    assert!((b.x - a.x) * met.n.0 + (b.z - a.z) * met.n.1 > 0.0, "{what}: they have changed sides");
+                    let closing = (a.vx - b.vx) * met.n.0 + (a.vz - b.vz) * met.n.1;
+                    assert!(closing < 1e-3, "{what}: still {closing} m/s closer");
+                }
+            }
+        }
+    }
+
+    /// A shell comes back from whatever it hits, and nobody gains speed for nothing.
+    #[test]
+    fn a_shell_comes_back_from_everything_it_hits() {
+        for class in CLASSES {
+            let mut shell = mover(DynamicClass::Shell, (-0.8, 0.0), (13.5, 0.0));
+            let mut other = mover(class, (0.0, 0.0), if class == DynamicClass::Shell { (-13.5, 0.0) } else { (0.0, 0.0) });
+            contact(&mut shell, &mut other, 1.0 / 60.0).unwrap();
+            assert!(shell.vx < -5.0 && shell.speed() < 13.5, "off {class:?}: {}", shell.vx);
+        }
+        // Over a jump it slides on, and what parts already is left alone.
+        let mut shell = mover(DynamicClass::Shell, (-0.8, 0.0), (13.5, 0.0));
+        let mut hero = Mover { y: 0.55, ..mover(DynamicClass::Hero, (0.0, 0.0), (0.0, 0.0)) };
+        assert!(contact(&mut shell, &mut hero, 1.0 / 60.0).is_none() && shell.vx == 13.5);
+        (hero.y, shell.vx) = (0.0, -13.5);
+        assert!(contact(&mut shell, &mut hero, 1.0 / 60.0).is_none() && shell.vx == -13.5);
+    }
+
+    #[test]
+    fn a_blow_throws_him_as_far_at_any_rate_and_never_over_the_edge() {
+        for fps in [20.0, 30.0, 60.0, 144.0] {
+            for edge in [f32::MAX, 1.0] {
+                let mut t = Throw::new((1.0, 0.0));
+                let mut at = (0.0, 0.0);
+                while t.flies() {
+                    at = t.step(1.0 / fps, at, |x, _| x < edge);
+                }
+                assert!(if edge > 9.0 { (at.0 - 2.4).abs() < 0.05 } else { (0.6..1.0).contains(&at.0) }, "{at:?} at {fps}");
+            }
+        }
+    }
+
+    /// It hits whoever stands before it exactly once a turn, at any rate, never from behind and never over his feet, and
+    /// the jump he has is long enough to let it pass.
+    #[test]
+    fn a_sweeping_arm_hits_from_its_front_only() {
+        for (fps, turns) in [20.0, 30.0, 60.0, 144.0].into_iter().flat_map(|f| [(f, 1.7), (f, 2.3), (f, -2.3)]) {
+            let dt = 1.0 / fps;
+            for r in [0.6, 1.2, 1.9] {
+                let him = mover(DynamicClass::Hero, (r, 0.0), (0.0, 0.0));
+                let mut arm = Arm { post: (0.0, 0.0), reach: 2.0, angle: std::f32::consts::PI, turns };
+                let (mut hits, mut last) = (0, -9.0f32);
+                for t in 0..(std::f32::consts::TAU / turns.abs() * fps) as usize {
+                    arm.angle += turns * dt;
+                    if let Some((x, z)) = arm.hits(&him, 0.0, dt) {
+                        // The same stroke may touch him for several frames.
+                        hits += (t as f32 * dt - last > 0.5) as u8;
+                        last = t as f32 * dt;
+                        assert!(x > 0.0 && z * turns > 0.0 && (x.hypot(z) - 1.0).abs() < 1e-3, "sent {x} {z}");
+                    }
+                }
+                assert_eq!(hits, 1, "{r} m from the post at {fps}, {turns}");
+                assert!(arm.hits(&Mover { y: 0.35, ..him }, 0.0, 10.0).is_none(), "over his jump");
+                // Just behind it nothing happens.
+                arm.angle = 0.6 * turns.signum() + ((Arm::THICK + him.radius) / r).min(1.0).asin() * turns.signum();
+                assert!(arm.hits(&him, 0.0, dt).is_none());
+            }
+        }
+        // From when it touches him to when it has passed, 1.2 m out: shorter than his jump stays over it
+        let passes = 2.0 * (0.5f32 / 1.2).asin() / 1.7;
+        assert!(passes < 0.53, "{passes} s");
+    }
+
+    #[test]
+    fn a_gust_announces_itself_and_a_rock_keeps_it_off() {
+        let at = |t: f32| Gusts::phase(t);
+        assert!(at(0.5) == 0.0 && (0.0..1.0).contains(&at(2.4)) && at(2.9) >= 1.0 && at(4.65) == 0.0);
+        assert!(!Gusts::blows(2.7) && Gusts::blows(3.0));
+        let wind = (0.0, 1.0);
+        assert!(in_lee((0.0, 0.0), 0.6, wind, (0.2, 1.5)), "behind the rock");
+        assert!(!in_lee((0.0, 0.0), 0.6, wind, (0.2, -1.0)), "before it");
+        assert!(!in_lee((0.0, 0.0), 0.6, wind, (1.2, 1.5)) && !in_lee((0.0, 0.0), 0.6, wind, (0.0, 3.0)));
+    }
+
+    /// On the flat it comes to rest where friction says, down a slope it gathers speed as an inclined plane says, and the
+    /// frame rate has no say in either.
+    #[test]
+    fn a_stone_rolls_as_the_slope_says_at_any_rate() {
+        let run = |v: f32, grade: f32, metres: f32, fps: f32| {
+            let (mut v, mut x, mut t) = ((v, 0.0), 0.0f32, 0.0f32);
+            while x < metres && t < 20.0 && (v.0 != 0.0 || t == 0.0) {
+                roll(&mut v, (grade, 0.0), 1.0 / fps);
+                (x, t) = (x + v.0 / fps, t + 1.0 / fps);
+            }
+            (x, v.0)
+        };
+        let pull = 19.0 * 5.0 / 7.0;
+        for fps in [30.0, 60.0, 144.0] {
+            let (far, _) = run(5.0, 0.0, 99.0, fps);
+            assert!((far - 25.0 / (2.0 * pull * STONE_DRAG)).abs() < 0.12, "{far} m on the flat at {fps}");
+            let (_, end) = run(3.0, -0.357, 4.0, fps);
+            let a = pull * (0.357 / 1.1274 - STONE_DRAG / 1.0618);
+            assert!((end - (9.0 + 8.0 * a).sqrt()).abs() < 0.12, "{end} m/s down the slope at {fps}");
+            assert!(run(3.0, 0.357, 99.0, fps).0 < 1.0, "uphill it does not get far");
+        }
+        // Left alone on a gentle slope it stays where it is.
+        let mut v = (0.0, 0.0);
+        (0..60).for_each(|_| roll(&mut v, (0.10, 0.05), 1.0 / 60.0));
+        assert_eq!(v, (0.0, 0.0));
+        for (x, z) in topple((0.6, 0.8), 6.0) {
+            assert!(x * 0.6 + z * 0.8 > 3.2 && x.hypot(z) <= 6.01, "all of it falls away from the blow");
+        }
+    }
+
+    #[test]
+    fn he_slips_off_a_dome_to_a_side_that_has_a_road() {
+        for fps in [20.0, 30.0, 60.0, 144.0] {
+            for (road, goal) in [(-9.0, (1.25, 0.0)), (0.5, (0.0, 1.25)), (2.0, (0.0, 0.0))] {
+                // The road lies on this side of that line, or nowhere.
+                let stays = |x: f32, _: f32| road < 1.0 && x < if road < 0.0 { 9.0 } else { road };
+                let mut t = Throw::slip((1.0, 0.0), stays);
+                let mut at = (0.0, 0.0);
+                while t.flies() {
+                    at = t.step(1.0 / fps, at, stays);
+                }
+                assert!((at.0 - goal.0).hypot(at.1 - goal.1) < 0.05, "{at:?} at {fps}, not {goal:?}");
+            }
+        }
+    }
+
+    /// Every model of the layer `DynamicBody` is either known to `contact` or says why not, and what is still to do is
+    /// written down for whoever comes next.
+    #[test]
+    fn every_dynamic_model_says_how_it_moves() {
+        let spec = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/WPE.md")).unwrap();
+        let debts = spec.split("### 9.3").nth(1).expect("the list of what is still to do");
+        for p in PROP_PHYSICS.iter() {
+            let dynamic = p.layer == CollisionLayer::DynamicBody;
+            assert_eq!(motion_of(p.kind).is_some(), dynamic, "{:?} is in the layer {:?}: say in `motion_of` how it moves", p.kind, p.layer);
+            if let Some(Motion::NotYet(name)) = motion_of(p.kind) {
+                assert!(debts.contains(name), "{:?} is missing from docs/WPE.md 9.3 as {name}", p.kind);
+            }
+            if let Some(Motion::PartOf(whole)) = motion_of(p.kind) {
+                assert!(!matches!(motion_of(whole), None | Some(Motion::PartOf(_))), "{:?}", p.kind);
+            }
+        }
+        // The document names every class in its table.
+        for class in CLASSES {
+            assert!(spec.contains(&format!("`{class:?}`")), "docs/WPE.md 4.1 does not know {class:?}");
+        }
+    }
 
     #[test]
     fn every_tripo_prop_has_a_valid_wpe_spec_and_matches_the_catalog() {

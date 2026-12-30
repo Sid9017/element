@@ -454,6 +454,7 @@ impl MorphFx {
         // Advance 3D morph particles
         let floor_at = |x: f32, z: f32| match flat_floor {
             Some(y) => y,
+            None if crate::chapter::current() == crate::chapter::Chapter::Gorge => crate::chapter::ground(x, z, hero_pos.1),
             None => scene().floor(x, z),
         };
         for p in &mut self.particles {
@@ -468,6 +469,7 @@ impl MorphFx {
                     p.z += p.vz * dt;
                     let floor = match flat_floor {
                         Some(y) => y,
+                        None if crate::chapter::current() == crate::chapter::Chapter::Gorge => floor_at(p.x, p.z),
                         None => floor_at(p.x, p.z).max(WATER_LEVEL),
                     };
                     if p.y < floor + 0.02 {

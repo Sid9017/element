@@ -3,6 +3,7 @@
 use super::{
     boulder::{BoulderPhase, ChuteBoulder},
     camera,
+    critters::SHELL_RADIUS,
     encounters::{BeetleMode, Encounters},
     gouache::{terrain_occludes_hero, PropInstance},
     input::ActionInput,
@@ -938,6 +939,171 @@ fn hero_frees_the_caged_sprite_with_aimed_shells() {
     bot.wait(2.0);
     bot.travel(ws.nw_cage_pos, 1.4).unwrap();
     assert!(bot.enc().sprites[5].rescued);
+}
+
+/// The empty bowl with `n` beetles in it, and a line through it that keeps clear of the stones: `(bot, middle, way)`.
+fn bowling_green(n: usize) -> (Bot, (f32, f32), (f32, f32)) {
+    let ws = world_spec();
+    let mut bot = Bot::at(0.0, 5.2);
+    let enc = &mut bot.story.encounters;
+    enc.beetles.truncate(n);
+    (enc.nw_cage_broken, enc.nw_wall_broken, enc.nw_chimes_rung) = (true, true, [true; 2]);
+    let posts = [ws.nw_chime_pos[0], ws.nw_chime_pos[1]];
+    let room = |a: f32| {
+        let away = |p: (f32, f32)| ((p.0 - BOWL_CENTER.0) * a.sin() - (p.1 - BOWL_CENTER.1) * a.cos()).abs();
+        away(posts[0]).min(away(posts[1]))
+    };
+    let a = kick_angles().max_by(|a, b| room(*a).total_cmp(&room(*b))).unwrap();
+    assert!(room(a) > 1.5);
+    for b in &mut enc.beetles {
+        (b.arena_id, b.kind, b.cooldown) = (1, crate::world_spec::BeetleKind::Mossy, 0.0);
+        (b.home_x, b.home_z) = BOWL_CENTER;
+        (b.patrol_dx, b.patrol_dz) = (0.2 * a.cos(), 0.2 * a.sin());
+    }
+    (bot, BOWL_CENTER, (a.cos(), a.sin()))
+}
+
+const RATES: [f32; 4] = [20.0, 30.0, 60.0, 144.0];
+
+/// A kicked shell sends the beetle it meets on, and springs back itself. They never lie in one another.
+#[test]
+fn a_shell_springs_back_from_the_beetle_it_hits() {
+    for fps in RATES {
+        let others = [BeetleMode::ShellIdle, BeetleMode::Patrol, BeetleMode::Chase, BeetleMode::Returning];
+        // Whichever of the two comes first in the list
+        for (other, s, o) in others.into_iter().flat_map(|m| [(m, 0, 1), (m, 1, 0)]) {
+            let (mut bot, (x, z), (dx, dz)) = bowling_green(2);
+            let enc = &mut bot.story.encounters;
+            (enc.beetles[s].x, enc.beetles[s].z, enc.beetles[s].mode) = (x - 4.0 * dx, z - 4.0 * dz, BeetleMode::ShellSliding);
+            (enc.beetles[s].vx, enc.beetles[s].vz) = (13.5 * dx, 13.5 * dz);
+            (enc.beetles[o].x, enc.beetles[o].z, enc.beetles[o].mode) = (x, z, other);
+            let along = |b: &crate::encounters::BeetleState| b.vx * dx + b.vz * dz;
+            let mut ticks = 0;
+            while enc.beetles[o].mode != BeetleMode::ShellSliding {
+                enc.step(1.0 / fps, &mut bot.hero, [0.0; 2], &mut |_| {});
+                ticks += 1;
+                assert!(ticks as f32 / fps < 0.6, "at {fps} it slides right through a beetle in {other:?}");
+            }
+            let (a, b) = (&enc.beetles[s], &enc.beetles[o]);
+            let (nx, nz) = (b.x - a.x, b.z - a.z);
+            let d = nx.hypot(nz);
+            // Back from where the other was, and the other away from it. One on its beat may be hit off its middle.
+            assert!((a.vx * nx + a.vz * nz) / d < -3.0 && (b.vx * nx + b.vz * nz) / d > 9.0, "({} {}) and ({} {}) at {fps}", a.vx, a.vz, b.vx, b.vz);
+            assert!(along(b) > 6.0);
+            assert!(d > 2.0 * SHELL_RADIUS - 0.02, "one lies in the other at {fps}");
+        }
+    }
+}
+
+/// Two shells on the way to each other both turn round, and nothing is won by it: no motes, no speed.
+#[test]
+fn two_shells_part_after_they_meet() {
+    for fps in RATES {
+        for aside in [0.0, 0.5] {
+            let (mut bot, (x, z), (dx, dz)) = bowling_green(2);
+            let enc = &mut bot.story.encounters;
+            for (k, s) in [-1.0, 1.0].into_iter().enumerate() {
+                let b = &mut enc.beetles[k];
+                (b.x, b.z, b.mode) = (x + 3.0 * s * dx - 0.5 * aside * s * dz, z + 3.0 * s * dz + 0.5 * aside * s * dx, BeetleMode::ShellSliding);
+                (b.vx, b.vz) = (-13.0 * s * dx, -13.0 * s * dz);
+            }
+            let (mut near, mut paid) = (f32::MAX, 0);
+            for _ in 0..(0.45 * fps) as usize {
+                paid += enc.step(1.0 / fps, &mut bot.hero, [0.0; 2], &mut |_| {}).bonus_motes.len();
+                near = near.min((enc.beetles[0].x - enc.beetles[1].x).hypot(enc.beetles[0].z - enc.beetles[1].z));
+            }
+            let along = |b: &crate::encounters::BeetleState| b.vx * dx + b.vz * dz;
+            let (a, b) = (&enc.beetles[0], &enc.beetles[1]);
+            assert!(near > 2.0 * SHELL_RADIUS - 0.02, "{near} m apart at {fps}");
+            assert!(along(a) < 0.0 && along(b) > 0.0, "{} and {} at {fps}", along(a), along(b));
+            assert!(a.vx.hypot(a.vz) < 13.0 && b.vx.hypot(b.vz) < 13.0 && paid == 0);
+        }
+    }
+}
+
+/// A shell springs back from Hero, who is nudged and no more. Over his jump it slides away.
+#[test]
+fn a_shell_springs_back_from_hero_unless_he_jumps_it() {
+    for fps in RATES {
+        for jumps in [false, true] {
+            let (mut bot, (x, z), (dx, dz)) = bowling_green(1);
+            bot.hero.teleport_to(x, z);
+            let b = &mut bot.story.encounters.beetles[0];
+            (b.x, b.z, b.mode) = (x - 4.0 * dx, z - 4.0 * dz, BeetleMode::ShellSliding);
+            (b.vx, b.vz) = (13.5 * dx, 13.5 * dz);
+            let mut near = f32::MAX;
+            for _ in 0..(0.5 * fps) as usize {
+                if jumps {
+                    (bot.hero.height, bot.hero.vy) = (1.4, 0.0);
+                }
+                bot.hero.step(1.0 / fps, ActionInput::default(), |_| {});
+                bot.story.encounters.step(1.0 / fps, &mut bot.hero, [0.0; 2], &mut |_| {});
+                let b = &bot.enc().beetles[0];
+                near = near.min((b.x - bot.hero.x).hypot(b.z - bot.hero.z));
+            }
+            let b = &bot.enc().beetles[0];
+            let along = b.vx * dx + b.vz * dz;
+            if jumps {
+                assert!(along > 9.0, "it slides on under him at {fps}: {along}");
+            } else {
+                assert!(along < -4.0, "it springs back at {fps}: {along}");
+                assert!(near > SHELL_RADIUS + bot.hero.radius() - 0.05, "{near} m from his middle at {fps}");
+                assert!((0.02..1.2).contains(&bot.distance((x, z))), "he is nudged {} m at {fps}", bot.distance((x, z)));
+                assert!(bot.enc().grabbed_by.is_none());
+            }
+        }
+    }
+}
+
+/// Ten seconds of shells all over the bowl, with Hero in the middle of it: whoever has met is apart again at once.
+#[test]
+fn nothing_that_moves_stays_inside_another() {
+    for fps in RATES {
+        let (mut bot, (x, z), _) = bowling_green(5);
+        bot.hero.teleport_to(x, z);
+        let mut inside = 0;
+        for tick in 0..(10.0 * fps) as usize {
+            // All of them set off again every two seconds.
+            if tick % (2.0 * fps) as usize == 0 {
+                for (k, b) in bot.story.encounters.beetles.iter_mut().enumerate() {
+                    let a = k as f32 * 1.257 + tick as f32;
+                    if tick == 0 {
+                        (b.x, b.z) = (x + 3.5 * a.cos(), z + 3.5 * a.sin());
+                    }
+                    (b.mode, b.vx, b.vz) = (BeetleMode::ShellSliding, 13.0 * (a * 2.3).cos(), 13.0 * (a * 2.3).sin());
+                }
+            }
+            bot.story.encounters.grab_grace = 1.0;
+            bot.hero.step(1.0 / fps, ActionInput::default(), |_| {});
+            bot.story.encounters.step(1.0 / fps, &mut bot.hero, [0.0; 2], &mut |_| {});
+            let all: Vec<_> = bot.enc().beetles.iter().map(|b| b.mover()).collect();
+            let deep = (0..all.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| all[i].overlap(&all[j])).fold(0.0, f32::max);
+            // Three at once, or two against a stone, take a moment longer.
+            inside = if deep > 0.06 { inside + 1 } else { 0 };
+            assert!((inside as f32) < 2.0 + 0.10 * fps, "{deep} m deep for {inside} frames at {fps}");
+        }
+    }
+}
+
+/// Beetles on their feet bump into each other and part; neither walks through the other.
+#[test]
+fn walking_beetles_bump_and_part() {
+    for fps in RATES {
+        let (mut bot, (x, z), (dx, dz)) = bowling_green(2);
+        // Both after Hero, who stands aside of the line between them
+        bot.hero.teleport_to(x - 5.0 * dz, z + 5.0 * dx);
+        let enc = &mut bot.story.encounters;
+        for (k, s) in [-1.0, 1.0].into_iter().enumerate() {
+            let b = &mut enc.beetles[k];
+            (b.x, b.z, b.mode) = (x + 1.2 * s * dx, z + 1.2 * s * dz, BeetleMode::Chase);
+        }
+        let mut near = f32::MAX;
+        for _ in 0..(1.2 * fps) as usize {
+            enc.step(1.0 / fps, &mut bot.hero, [0.0; 2], &mut |_| {});
+            near = near.min((enc.beetles[0].x - enc.beetles[1].x).hypot(enc.beetles[0].z - enc.beetles[1].z));
+        }
+        assert!(near > 2.0 * SHELL_RADIUS - 0.08, "{near} m apart at {fps}");
+    }
 }
 
 #[test]

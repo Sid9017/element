@@ -15,9 +15,11 @@ pub enum Form {
 
 pub const FORMS: [Form; 5] = [Form::Ink, Form::Water, Form::Wind, Form::Fire, Form::Earth];
 
+use crate::chapter::{self, Chapter};
+#[cfg(test)]
+use crate::scene::RING_CENTER;
 use crate::scene::{
-    scene, smooth, water_level_at, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, RING_CENTER, WATER_LEVEL, WORLD_MAX_X,
-    WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z,
+    scene, smooth, BEAM_BOTTOM, LAMP_BASE, POST, POST_BASE, WATER_LEVEL, WORLD_MAX_X, WORLD_MAX_Z, WORLD_MIN_X, WORLD_MIN_Z,
 };
 
 // Keep the shader's local coordinates independent of gameplay units. All
@@ -135,8 +137,8 @@ impl Hero {
     pub fn new() -> Self {
         // Chapter 1 opening spawn: Origin Black resting inside the Stone Still Ring morning-dew basin,
         // with only 1 unlocked form (short dry-brush ink HUD, zero spoilers).
-        let (x, z) = RING_CENTER;
-        let (floor, surf) = scene().floor_below(x, z, scene().terrain(x, z) + 1.0, 0);
+        let (x, z, above) = chapter::spawn();
+        let (floor, surf) = chapter::floor_below(x, z, above, 0);
         Self {
             x,
             z,
@@ -222,14 +224,36 @@ impl Hero {
         self.height = 0.0;
         // What carried him a moment ago has stayed behind.
         self.extra_floor = None;
-        let (by, surf) = scene().floor_below(self.x, self.z, y_hint, self.unlocked_platforms);
+        let (by, surf) = chapter::floor_below(self.x, self.z, y_hint, self.unlocked_platforms);
         self.base_floor_y = by;
         self.surface_mat = Some(crate::wpe::surface_material_from_kind(surf));
-        self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, by);
+        self.deck_floor = chapter::deck_floor(self.x, self.z, by);
         self.jumps = 2;
         self.footstep_dist = 0.0;
         let fy = self.floor();
         self.camera = [self.x, fy, self.z];
+    }
+
+    /// Something carries him to `(x, z, y)`: he neither walks nor falls, and the camera comes along.
+    pub fn carry_to(&mut self, (x, z, y): (f32, f32, f32), dt: f32) {
+        (self.x, self.z, self.base_floor_y) = (x, z, y);
+        (self.vx, self.vz, self.vy, self.height) = (0.0, 0.0, 0.0, 0.0);
+        (self.extra_floor, self.deck_floor) = (None, None);
+        self.time += dt;
+        self.morph.step(dt, self.time, self.form, &mut self.weights, (x, y, z), (0.0, 0.0));
+        let follow = 1.0 - (-6.8 * dt).exp();
+        for (v, goal) in self.camera.iter_mut().zip([x, y, z]) {
+            *v += (goal - *v) * follow;
+        }
+    }
+
+    /// What carried him lets him go, with that speed upwards.
+    pub fn let_go(&mut self, vy: f32) {
+        let y = self.base_floor_y;
+        let (floor, surf) = chapter::floor_below(self.x, self.z, y - 0.3, self.unlocked_platforms);
+        self.base_floor_y = floor;
+        self.surface_mat = Some(crate::wpe::surface_material_from_kind(surf));
+        (self.height, self.vy, self.jumps) = ((y - floor).max(0.0), vy, 1);
     }
 
     pub fn current_surface_material(&self) -> crate::wpe::WpeMaterialId {
@@ -276,7 +300,7 @@ impl Hero {
     }
 
     pub fn water_level(&self) -> Option<f32> {
-        water_level_at(self.x, self.z)
+        chapter::water_level(self.x, self.z, self.floor() + self.height)
     }
 
     pub fn wet(&self) -> bool {
@@ -299,7 +323,9 @@ impl Hero {
 
     /// Wind stamina drain multiplier: 1.0x near ground hover, accelerating smoothly the higher you fly.
     pub fn wind_drain_rate(&self) -> f32 {
-        let h = self.height.max(0.);
+        // Over a chasm there is no ground to measure from.
+        let most = if chapter::current() == Chapter::Gorge { 1.5 } else { f32::MAX };
+        let h = self.height.clamp(0., most);
         1.0 + 0.42 * h + 0.16 * h * h
     }
 
@@ -324,6 +350,9 @@ impl Hero {
     }
 
     fn move_across(&mut self, dt: f32, sole: f32) -> f32 {
+        if chapter::current() == Chapter::Gorge {
+            return self.move_through_gorge(dt, sole);
+        }
         let map = scene();
         let radius = self.radius();
         let (old_x, old_z) = (self.x, self.z);
@@ -435,6 +464,35 @@ impl Hero {
         ceiling
     }
 
+    /// The same between the layered roads of chapter 2, where nothing stands in the way but the edge of the road and
+    /// the road above.
+    fn move_through_gorge(&mut self, dt: f32, sole: f32) -> f32 {
+        /// Hero may lean so far over the edge.
+        const MARGIN: f32 = 0.28;
+        let mask = self.unlocked_platforms;
+        let (old_x, old_z) = (self.x, self.z);
+        let outside = |x: f32, z: f32| chapter::clearance(x, z, sole, mask);
+        self.x = (self.x + self.vx * dt).clamp(WORLD_MIN_X, WORLD_MAX_X);
+        self.z = (self.z + self.vz * dt).clamp(WORLD_MIN_Z, WORLD_MAX_Z);
+        let out = outside(self.x, self.z);
+        if out > MARGIN {
+            let eps = 0.2;
+            let gx = outside(self.x + eps, self.z) - outside(self.x - eps, self.z);
+            let gz = outside(self.x, self.z + eps) - outside(self.x, self.z - eps);
+            let steep = gx.hypot(gz);
+            if steep > 0.001 {
+                let (nx, nz) = (-gx / steep, -gz / steep);
+                let push = (out - MARGIN + 0.005).min(1.8);
+                self.x += nx * push;
+                self.z += nz * push;
+                self.stop_into(nx, nz);
+            } else {
+                (self.x, self.z, self.vx, self.vz) = (old_x, old_z, 0.0, 0.0);
+            }
+        }
+        crate::world_spec_ch2::gorge().roof_above(self.x, self.z, sole, mask) - SCALE * (1.55 + 0.6 * self.weights[2])
+    }
+
     // Detach small beads from the trailing edge and let them land independently.
     fn droplets(&mut self, dt: f32) {
         self.drops.retain_mut(|d| {
@@ -443,7 +501,11 @@ impl Hero {
             d.vy -= dt * 11.;
             d.y += dt * d.vy;
             d.remaining -= dt;
-            d.remaining > 0. && d.y > scene().floor(d.x, d.z).max(WATER_LEVEL)
+            let floor = match chapter::current() {
+                Chapter::Valley => scene().floor(d.x, d.z).max(WATER_LEVEL),
+                Chapter::Gorge => chapter::ground(d.x, d.z, d.y),
+            };
+            d.remaining > 0. && d.y > floor
         });
         self.drip -= dt;
         if self.drip > 0. || !matches!(self.form, Form::Ink | Form::Water) || self.water_merge > 0.35 {
@@ -622,7 +684,7 @@ impl Hero {
         let [water, wind, fire, earth] = self.weights;
         let old_floor = self.floor();
         let sole = old_floor + self.height;
-        let (probe_y, probe_surf) = scene().floor_below(self.x, self.z, sole + 0.12, self.unlocked_platforms);
+        let (probe_y, probe_surf) = chapter::floor_below(self.x, self.z, sole + 0.12, self.unlocked_platforms);
         self.base_floor_y = probe_y;
         self.surface_mat = Some(crate::wpe::surface_material_from_kind(probe_surf));
         let surface_props = self.current_surface_material().props();
@@ -661,11 +723,11 @@ impl Hero {
             self.vz += self.air_velocity[1] * dt * drag;
         }
         let ceiling = self.move_across(dt, sole);
-        let (new_base_y, new_surf) = scene().floor_below(self.x, self.z, sole + 0.12, self.unlocked_platforms);
+        let (new_base_y, new_surf) = chapter::floor_below(self.x, self.z, sole + 0.12, self.unlocked_platforms);
         self.base_floor_y = new_base_y;
         self.surface_mat = Some(crate::wpe::surface_material_from_kind(new_surf));
         // Update WPE walkable static deck support
-        self.deck_floor = crate::wpe::static_deck_floor(self.x, self.z, sole);
+        self.deck_floor = chapter::deck_floor(self.x, self.z, sole);
         // Physical no-slip rolling for polygonal Earth stone boulder!
         if earth > 0.05 {
             let roll_speed = self.vx.hypot(self.vz);
@@ -705,7 +767,9 @@ impl Hero {
         // follows the surface; stepping off a ledge starts a genuine fall.
         let descending = old_floor - floor;
         let (u, v) = scene().gate.local(self.x, self.z);
-        let on_steps = (u - crate::scene::path_center(v)).abs() < 0.72 && (-5.5..3.75).contains(&v);
+        let on_steps = chapter::current() == Chapter::Valley
+            && (u - crate::scene::path_center(v)).abs() < 0.72
+            && (-5.5..3.75).contains(&v);
         let fall = grounded && !on_steps && descending > 1.35 * dt * self.vx.hypot(self.vz) + 0.002;
         if !grounded || fall {
             self.height = sole - floor;

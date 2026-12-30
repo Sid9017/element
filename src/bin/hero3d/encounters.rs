@@ -40,15 +40,11 @@ use super::{
     },
     wisp::Wisp,
     works::{self, Works, PILLAR_RADIUS},
-    wpe::{ElasticPadState, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_LOCAL_CAP_Y},
+    wpe::{self, DynamicClass, ElasticPadState, Mover, WpeBody, WpeMaterialId, MUSHROOM_BASE_SCALE_Y, MUSHROOM_LOCAL_CAP_Y},
 };
 use raylib_sys::{Color, Vector3 as V};
 use std::f32::consts::{PI, TAU};
 
-/// How fast a kicked shell slows down, per second.
-const SHELL_DRAG: f32 = 0.30;
-/// Share of its speed into a wall that a shell keeps on the rebound.
-const SHELL_BOUNCE: f32 = 0.95;
 /// Mossy Shell-Beetle chase, airborne-stun, and direct trail carry-back tuning.
 pub const BEETLE_AGGRO_RANGE: f32 = 8.5;
 const BEETLE_AGGRO_DY: f32 = 2.4;
@@ -293,6 +289,8 @@ pub struct BeetleState {
     pub bounce_age: f32,
     /// Active Shell Bowling combo depth (for rising pentatonic chime & bonus mote fountains).
     pub bowling_combo: u8,
+    /// How fast it still starts back from a beetle it has bumped into.
+    pub recoil: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -669,6 +667,7 @@ impl Encounters {
                 charge_timer: 0.0,
                 bounce_age: 5.0,
                 bowling_combo: 0,
+                recoil: [0.0; 2],
             })
             .collect();
 
@@ -1736,6 +1735,16 @@ impl Encounters {
             let hero_targetable =
                 self.grabbed_by.is_none() && self.spore_grabbing.is_none() && self.grab_grace <= 0.0;
 
+            if matches!(b.mode, BeetleMode::Patrol | BeetleMode::Chase | BeetleMode::Returning) && b.recoil != [0.0; 2] {
+                if let Some(at) = clamp_beetle(b.x + b.recoil[0] * dt, b.z + b.recoil[1] * dt) {
+                    (b.x, b.z) = at;
+                }
+                let fade = (-7.0 * dt).exp();
+                b.recoil = b.recoil.map(|v| if v.abs() < 0.05 { 0.0 } else { v * fade });
+            } else {
+                b.recoil = [0.0; 2];
+            }
+
             match b.mode {
                 BeetleMode::Patrol => {
                     if hero_targetable && dist_before < BEETLE_AGGRO_RANGE && dy_before < BEETLE_AGGRO_DY {
@@ -1987,8 +1996,19 @@ impl Encounters {
                 }
                 BeetleMode::ShellSliding => {
                     critters::slide(&mut b, dt);
-                    b.vx *= (-SHELL_DRAG * dt).exp();
-                    b.vz *= (-SHELL_DRAG * dt).exp();
+                    // Hero stands in its way, unless he is in the air over it.
+                    if self.grabbed_by.is_none() {
+                        let mut him = Mover { class: DynamicClass::Hero, x: hero.x, z: hero.z, y: sole, vx: hero.vx, vz: hero.vz, radius: hero.radius() + 0.03, height: 1.0 };
+                        let mut shell = b.mover();
+                        if wpe::contact(&mut shell, &mut him, dt).is_some() {
+                            b.follow(&shell);
+                            (hero.vx, hero.vz) = (him.vx, him.vz);
+                            hero.impact = hero.impact.max(0.6);
+                            play(Sfx::BeetleKick);
+                        }
+                    }
+                    b.vx *= (-wpe::SHELL_DRAG * dt).exp();
+                    b.vz *= (-wpe::SHELL_DRAG * dt).exp();
                     if b.arena_id == 1 {
                         // Sunken bowl: shells curve back off the round rim.
                         let rim = BOWL_RADIUS - SHELL_RADIUS;
@@ -2076,50 +2096,56 @@ impl Encounters {
             self.beetles[idx] = b;
         }
 
-        // 10b. Shell Bowling Chain Reaction: sliding shells knock other beetles flying & award combo motes!
+        // 10b. Beetles meet. What that does to them is up to `wpe::contact`; here follows who lies on its back after it,
+        //      and what Shell Bowling pays.
         for i in 0..self.beetles.len() {
-            if self.beetles[i].mode != BeetleMode::ShellSliding {
-                continue;
-            }
-            let (sx, sz, svx, svz, combo) = (
-                self.beetles[i].x,
-                self.beetles[i].z,
-                self.beetles[i].vx,
-                self.beetles[i].vz,
-                self.beetles[i].bowling_combo,
-            );
-            for j in 0..self.beetles.len() {
-                if i == j || self.beetles[j].mode == BeetleMode::Carrying {
+            for j in i + 1..self.beetles.len() {
+                let (a, b) = (self.beetles[i], self.beetles[j]);
+                if [a.mode, b.mode].contains(&BeetleMode::Carrying) {
                     continue;
                 }
-                let (bx, bz) = (self.beetles[j].x, self.beetles[j].z);
-                if self.beetles[j].cooldown > 0.0 && self.beetles[j].mode == BeetleMode::ShellSliding {
-                    continue;
-                }
-                let dx = bx - sx;
-                let dz = bz - sz;
-                let d = dx.hypot(dz);
-                if d < 1.15 && d > 0.001 {
-                    let next_combo = (combo + 1).min(12);
-                    let launch = svx.hypot(svz).max(11.5);
-                    {
-                        let bj = &mut self.beetles[j];
-                        bj.mode = BeetleMode::ShellSliding;
-                        bj.tucked = 1.0;
-                        bj.flip = 1.0;
-                        bj.vx = (dx / d) * launch;
-                        bj.vz = (dz / d) * launch;
-                        bj.cooldown = 0.25;
-                        bj.bowling_combo = next_combo;
+                let (mut ma, mut mb) = (a.mover(), b.mover());
+                let met = wpe::contact(&mut ma, &mut mb, dt);
+                let slide = [a.mode, b.mode].map(|m| m == BeetleMode::ShellSliding);
+                if slide == [false; 2] {
+                    for (k, m) in [(i, &ma), (j, &mb)] {
+                        let bk = &mut self.beetles[k];
+                        let stays = match bk.arena_id {
+                            1 => (m.x - BOWL_CENTER.0).hypot(m.z - BOWL_CENTER.1) < BOWL_RADIUS - SHELL_RADIUS,
+                            _ => ws.playable_corridor_clearance(m.x, m.z, self.unlocked_platforms) <= 0.18,
+                        };
+                        if stays {
+                            (bk.x, bk.z) = (m.x, m.z);
+                        }
+                        if met.is_some() && bk.mode != BeetleMode::ShellIdle {
+                            bk.recoil = [m.vx, m.vz];
+                        }
                     }
-                    self.beetles[i].bowling_combo = next_combo;
-                    let gy = terrain(bx, bz);
-                    self.bursts.push(Burst { kind: BurstKind::Dust, pos: [bx, gy + 0.4, bz], age: 0.0 });
-                    self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [bx, gy + 0.6, bz], age: 0.0 });
-                    ev.bonus_motes.push((4, [bx, gy + 0.5, bz]));
-                    play(Sfx::BeetleKick);
-                    play(Sfx::Droplet(next_combo.min(14)));
+                    if met.is_some() {
+                        play(Sfx::BurrBudBump);
+                    }
+                    continue;
                 }
+                self.beetles[i].follow(&ma);
+                self.beetles[j].follow(&mb);
+                let Some(impact) = met else { continue };
+                let (x, z) = (a.x + impact.n.0 * SHELL_RADIUS, a.z + impact.n.1 * SHELL_RADIUS);
+                let gy = terrain(x, z);
+                self.bursts.push(Burst { kind: BurstKind::Dust, pos: [x, gy + 0.4, z], age: 0.0 });
+                play(Sfx::BeetleKick);
+                if slide == [true; 2] {
+                    continue;
+                }
+                let (shell, other) = if slide[0] { (i, j) } else { (j, i) };
+                let combo = (self.beetles[shell].bowling_combo + 1).min(12);
+                self.beetles[shell].bowling_combo = combo;
+                let o = &mut self.beetles[other];
+                (o.mode, o.tucked, o.flip) = (BeetleMode::ShellSliding, 1.0, 1.0);
+                (o.cooldown, o.bowling_combo) = (0.25, combo);
+                let (x, z) = (o.x, o.z);
+                self.bursts.push(Burst { kind: BurstKind::Droplets, pos: [x, gy + 0.6, z], age: 0.0 });
+                ev.bonus_motes.push((4, [x, gy + 0.5, z]));
+                play(Sfx::Droplet(combo.min(14)));
             }
         }
 
@@ -3176,14 +3202,11 @@ fn ricochet_off_post(b: &mut BeetleState, post: (f32, f32), keep: f32) -> bool {
 }
 
 /// Turn a shell moving against the normal `n` back. Returns `true` if it was.
-fn rebound(b: &mut BeetleState, (nx, nz): (f32, f32)) -> bool {
-    let vn = b.vx * nx + b.vz * nz;
-    if vn >= 0.0 {
-        return false;
-    }
-    b.vx -= (1.0 + SHELL_BOUNCE) * vn * nx;
-    b.vz -= (1.0 + SHELL_BOUNCE) * vn * nz;
-    true
+fn rebound(b: &mut BeetleState, n: (f32, f32)) -> bool {
+    let mut v = (b.vx, b.vz);
+    let turned = wpe::rebound(&mut v, n, wpe::SHELL_BOUNCE);
+    (b.vx, b.vz) = v;
+    turned
 }
 
 /// Protagonist-style minimalist vertical-oval eye (solid matte single-tone oval; no pupils, specular dots, mouth, or blush).

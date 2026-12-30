@@ -9,7 +9,7 @@ use super::{
     pose::{Frame, Posed},
     scene::{smooth, terrain, CURB_HALF_WIDTH, CURB_RADIUS, SANCTUARY_POOL},
     world_spec::BeetleKind,
-    wpe::{terrain_normal, PropKind, WpeBody, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, MUSHROOM_LOCAL_CAP_Y},
+    wpe::{terrain_normal, DynamicClass, Mover, PropKind, WpeBody, MUSHROOM_BASE_SCALE_XZ, MUSHROOM_BASE_SCALE_Y, MUSHROOM_EMBED_M, MUSHROOM_LOCAL_CAP_Y},
 };
 use raylib_sys::Vector3 as V;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -44,6 +44,16 @@ pub const SHELL_TOP: f32 = 0.75;
 const SHELL_MID: f32 = SHELL_TOP * 0.5;
 
 impl BeetleState {
+    /// The beetle as the physics engine sees it.
+    pub fn mover(&self) -> Mover {
+        let class = if self.mode == BeetleMode::ShellSliding { DynamicClass::Shell } else { DynamicClass::Beetle };
+        Mover { class, x: self.x, z: self.z, y: terrain(self.x, self.z), vx: self.vx, vz: self.vz, radius: SHELL_RADIUS, height: SHELL_TOP }
+    }
+
+    pub fn follow(&mut self, m: &Mover) {
+        (self.x, self.z, self.vx, self.vz) = (m.x, m.z, m.vx, m.vz);
+    }
+
     /// Whether Hero, `away` metres from its middle and with his sole `over` the ground, comes down on its shell.
     pub fn is_under(&self, away: f32, over: f32) -> bool {
         // His foot is that broad.
