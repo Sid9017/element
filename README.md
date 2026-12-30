@@ -37,6 +37,8 @@ The web version is built from the same code and draws the same light tier as a h
 
 ## Development
 
+Models, pictures and sound are in [Git LFS](https://git-lfs.com). Install it once with `git lfs install` before cloning, or run `git lfs pull` in a clone made without it.
+
 ```bash
 ./scripts/dev.sh run                        # Run 3D Elements (Chapter 1)
 ./scripts/dev.sh run -- --all-forms         # Run with all 5 elemental forms unlocked

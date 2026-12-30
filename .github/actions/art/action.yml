@@ -1,0 +1,20 @@
+name: Fetch the art
+description: Gets the models, pictures and sound from Git LFS. They are cached, since each download counts against the quota of the account.
+runs:
+  using: composite
+  steps:
+    - id: art
+      shell: bash
+      run: |
+        # What only the workshop needs: concept sheets, single parts of the models, old music
+        unused="assets/scene/concepts,assets/scene/parts,assets/audio/ch1"
+        git config lfs.fetchexclude "$unused"
+        echo "key=$(git lfs ls-files --long --exclude "$unused" | cut -d ' ' -f 1 | sort | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: .git/lfs/objects
+        key: art-${{ steps.art.outputs.key }}
+        restore-keys: art-
+        enableCrossOsArchive: true
+    - shell: bash
+      run: git lfs pull

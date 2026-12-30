@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - uses: ./.github/actions/art
       - run: ./scripts/dev.sh package art
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -44,6 +45,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - uses: ./.github/actions/art
       - uses: gizlet/.github/.github/actions/version@latest
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -110,6 +112,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - uses: ./.github/actions/art
       - uses: gizlet/.github/.github/actions/version@latest
       - run: rustup target add x86_64-pc-windows-msvc
       - run: ./scripts/dev.sh test
@@ -139,6 +142,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - uses: ./.github/actions/art
       - uses: gizlet/.github/.github/actions/version@latest
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: ./scripts/dev.sh test
@@ -164,6 +168,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - uses: ./.github/actions/art
       - uses: gizlet/.github/.github/actions/version@latest
       - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021
         with:
