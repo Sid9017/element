@@ -102,16 +102,20 @@ fn in_the_valley(x: f32, z: f32) -> (f32, f32) {
 }
 
 /// The lit lantern that lies in the direction `(dx, dy)` on the picture, seen from the lantern `from`.
-pub fn lantern_towards(from: usize, (dx, dy): (f32, f32), lit: &[bool; LANTERN_COUNT]) -> Option<usize> {
-    let at = |i: usize| (MAP_LANTERN_UV[i].0 * PICTURE.0, MAP_LANTERN_UV[i].1 * PICTURE.1);
-    let (x0, y0) = at(from);
+pub fn lantern_towards(from: usize, way: (f32, f32), lit: &[bool; LANTERN_COUNT]) -> Option<usize> {
+    towards(from, way, &MAP_LANTERN_UV.map(|(u, v)| (u * PICTURE.0, v * PICTURE.1)), lit)
+}
+
+/// Of the places on a map that are `open`, the next one in the direction `(dx, dy)` from the place `from`.
+pub fn towards<const N: usize>(from: usize, (dx, dy): (f32, f32), places: &[(f32, f32); N], open: &[bool; N]) -> Option<usize> {
+    let (x0, y0) = places[from];
     let far = |i: usize| {
-        let (x, y) = at(i);
+        let (x, y) = places[i];
         let along = (x - x0) * dx + (y - y0) * dy;
         let aside = ((x - x0) * dy - (y - y0) * dx).abs();
         (along > 0.0 && aside <= along * 2.4).then_some(along + 2.0 * aside)
     };
-    let others = (0..LANTERN_COUNT).filter(|&i| i != from && lit[i]);
+    let others = (0..N).filter(|&i| i != from && open[i]);
     others.filter_map(|i| Some((far(i)?, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
 }
 

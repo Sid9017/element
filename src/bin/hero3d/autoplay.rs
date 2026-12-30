@@ -132,6 +132,8 @@ pub struct Autoplay {
     beetle_ignore_cd: [f32; 64],
     beetle_kick_cd: [f32; 64],
     pinecone_ignore_cd: [f32; 16],
+    /// Seconds he has run after each pinecone in all: one that rolls round him just out of reach is not worth it.
+    pinecone_chased: [f32; 16],
     toad_ignore_cd: [f32; 16],
     pillar_ignore_cd: [f32; 16],
     log_wait_secs: f32,
@@ -169,6 +171,7 @@ impl Autoplay {
             beetle_ignore_cd: [0.0; 64],
             beetle_kick_cd: [0.0; 64],
             pinecone_ignore_cd: [0.0; 16],
+            pinecone_chased: [0.0; 16],
             toad_ignore_cd: [0.0; 16],
             pillar_ignore_cd: [0.0; 16],
             log_wait_secs: 0.0,
@@ -760,9 +763,16 @@ impl Autoplay {
             .min_by(|a, b| Self::dist2d(hero, (a.1.x, a.1.z)).total_cmp(&Self::dist2d(hero, (b.1.x, b.1.z))));
         if let Some((pi, pc)) = best_pinecone {
             let secs = self.set_combat_target(EastTarget::Pinecone(pi), dt);
-            if secs > 3.8 {
+            let chased = self.pinecone_chased.get_mut(pi).map_or(0.0, |s| {
+                *s += dt;
+                *s
+            });
+            if secs > 3.8 || chased > 12.0 {
                 if pi < self.pinecone_ignore_cd.len() {
-                    self.pinecone_ignore_cd[pi] = 6.0;
+                    self.pinecone_ignore_cd[pi] = if chased > 12.0 { 45.0 } else { 6.0 };
+                    if chased > 12.0 {
+                        self.pinecone_chased[pi] = 0.0;
+                    }
                 }
                 self.combat_target = None;
             } else {

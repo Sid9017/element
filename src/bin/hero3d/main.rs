@@ -1,11 +1,13 @@
 //! Fixed-angle 3D fluid character & Chapter 1 winding single-spine valley for Elements.
 mod actor;
+mod adhesion;
 mod assets;
 mod atlas;
 mod autoplay;
 mod beat;
 mod boulder;
 mod brook;
+mod chapter;
 mod chip;
 /// A browser cannot ask for the film, and its scenery would more than double the download.
 #[cfg(not(target_os = "emscripten"))]
@@ -17,15 +19,29 @@ mod encounters;
 mod flat;
 mod garden;
 mod glb;
+mod gorge;
+mod gorge_cairns;
+mod gorge_cast;
+mod gorge_pilot;
+mod gorge_tour;
+mod gorge_foes;
+mod gorge_story;
+mod gorge_tale;
+mod gorge_trail;
+mod gorge_travel;
+mod gorge_works;
+mod gorge_world;
 mod gouache;
 mod gpu;
 mod hud;
+mod hydro_surge;
 #[allow(dead_code)]
 #[path = "../../input.rs"]
 mod input;
 mod jobs;
 mod meadow;
 mod mist;
+mod moisture_bloom;
 mod morph;
 mod motes;
 mod pace;
@@ -42,6 +58,7 @@ mod save;
 mod scene;
 mod scenery;
 use physics::Environment;
+mod seep_flume;
 mod sim;
 #[path = "../../sound.rs"]
 mod sound;
@@ -50,10 +67,13 @@ mod tread;
 mod vfx;
 mod view;
 mod water_fx;
+mod waterfall_climb;
 mod welcome;
+mod wind_draft;
 mod wisp;
 mod works;
 mod world_spec;
+mod world_spec_ch2;
 mod wpe;
 
 use input::{ActionInput, Controls};
@@ -274,6 +294,16 @@ fn main() {
         println!("element 3d check passed: moved to x={:.2}.", hero.x);
         return;
     }
+    // `--gorge-map` prints the map of chapter 2, `--chapter 2` walks through its greybox. Until that chapter is finished
+    // nothing in the game itself leads there.
+    if std::env::args().any(|arg| arg == "--gorge-map") {
+        println!("{}", world_spec_ch2::gorge().to_json());
+        return;
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--chapter=2") || args.windows(2).any(|pair| pair == ["--chapter", "2"]) {
+        chapter::enter(chapter::Chapter::Gorge);
+    }
     quality::tune_driver();
     #[cfg(not(target_os = "emscripten"))]
     if std::env::args().any(|arg| arg == "--film") {
@@ -335,7 +365,7 @@ fn main() {
         }
         s
     };
-    let mut autoplay = autoplay_flag.then(autoplay::Autoplay::new);
+    let mut autoplay = (autoplay_flag && chapter::current() == chapter::Chapter::Valley).then(autoplay::Autoplay::new);
     let mut autoplay_paused = false;
     let mut autoplay_idle = 0.0_f32;
     let kms = cfg!(feature = "gizlet-os");
@@ -385,6 +415,10 @@ fn main() {
         let _gatherer = gpu::Gatherer::new();
         let _depot = depot::Keeper::open();
         let actor = actor::Actor::new();
+        if chapter::current() == chapter::Chapter::Gorge {
+            gorge::run(&actor, &mut controls, capture.as_deref(), frame, autoplay_speed);
+            return;
+        }
 
         // Fast deterministic capture path for Welcome Screen, Settings & 5-form White Loading Screen stills!
         if let Some(ref path) = capture {
@@ -1517,6 +1551,8 @@ mod model_tests;
 mod play_tests;
 #[cfg(test)]
 mod ch1_audit_tests;
+#[cfg(test)]
+mod ch2_audit_tests;
 
 #[cfg(test)]
 mod camera_tests {
