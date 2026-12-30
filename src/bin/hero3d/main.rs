@@ -26,6 +26,7 @@ mod gorge_cast;
 mod gorge_motion;
 mod gorge_mist;
 mod gorge_paint;
+mod gorge_rig;
 mod gorge_scene;
 mod gorge_pilot;
 mod gorge_tour;

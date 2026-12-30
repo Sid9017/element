@@ -77,7 +77,7 @@ pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, painted: bool) {
         crown(at(g) + V::new(x, y, 0.0), world.guides[k], time + k as f32);
     }
     for (k, &(n, p)) in CAGES.iter().enumerate().filter(|(_, c)| seen(c.1)) {
-        if all.cages[k] {
+        if all.cages[k] && !(painted && k == 0) {
             cage(at(p), n == 2);
         }
     }
@@ -98,7 +98,7 @@ pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, painted: bool) {
         }
     }
     draw_trail(world, seen, painted);
-    if seen(FENCE.0) {
+    if seen(FENCE.0) && !painted {
         fence(world);
     }
     for s in &all.spits {

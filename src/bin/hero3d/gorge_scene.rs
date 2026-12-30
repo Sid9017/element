@@ -12,6 +12,7 @@ use super::{
     gorge::{at, up},
     gorge_cairns::RADII,
     gorge_foes::{FIRST, SECOND},
+    gorge_rig as rig,
     gorge_story::{Scene, MOTHER, PUPIL, RISES},
     gorge_trail::{heart, SLOPES},
     gorge_travel::LAMPS,
@@ -30,11 +31,12 @@ use raylib_sys::{self as rl, Color, Vector3 as V};
 use std::f32::consts::{PI, TAU};
 
 /// Everything that is loaded for it.
-pub const KINDS: [PropKind; 25] = [
+pub const KINDS: [PropKind; 31] = [
     PropKind::WindMother, PropKind::WindSprite, PropKind::SpriteCrown, PropKind::AltarCurb, PropKind::AltarBell, PropKind::ShrineLantern,
     PropKind::WindToad, PropKind::ElasticMossPad, PropKind::Bellflower, PropKind::BambooClump, PropKind::CanopyTree, PropKind::CliffTree,
     PropKind::GreenPine, PropKind::DustedPine, PropKind::SnowPine, PropKind::MossyBoulder, PropKind::SnowBoulder, PropKind::CliffButtress,
     PropKind::RiverPebble, PropKind::FernBush, PropKind::HedgeShrub, PropKind::Wildflower, PropKind::GrassTuft, PropKind::MossVines, PropKind::LilyPad,
+    PropKind::BambooViaduct, PropKind::BrittleBamboo, PropKind::Drawbridge, PropKind::BambooFlume, PropKind::DiverterDisc, PropKind::HydraulicPillar,
 ];
 
 // ------------------------------------------------------------------------------------------------------------ the altar
@@ -252,19 +254,21 @@ fn moss(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
     })
 }
 
+/// A stone of the radius `size` round `middle`, that has rolled by the angle `turn` on its way.
+pub fn stone(middle: V, size: f32, way: (f32, f32), turn: f32, k: usize) -> Posed {
+    /// Half as high as the model of a boulder is, and its half width.
+    const MIDDLE: f32 = 0.51;
+    const HALF: f32 = 0.77;
+    let s = size / HALF;
+    let frame = Frame::upright(middle, way.0.atan2(way.1)).pitched(turn).yawed(k as f32 * 1.7).at_point([0.0, -MIDDLE * 0.93 * s, 0.0]);
+    let light = 0.94 + 0.12 * (k as f32 * 0.618).fract();
+    Posed::new(PropKind::MossyBoulder, frame, size * 1.3).sized(s, 0.93 * s, s).tinted([light; 3])
+}
+
 /// The heaps above the slopes, which tremble before they let go of a stone, and the stones on their way down. A stone turns about
 /// its own middle as it rolls.
 fn stones(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
     let (trail, time) = (&world.trail, world.trail.time);
-    /// Half as high as the model of a boulder is, and its half width.
-    const MIDDLE: f32 = 0.51;
-    const HALF: f32 = 0.77;
-    let stone = |middle: V, size: f32, way: (f32, f32), turn: f32, k: usize| {
-        let s = size / HALF;
-        let frame = Frame::upright(middle, way.0.atan2(way.1)).pitched(turn).yawed(k as f32 * 1.7).at_point([0.0, -MIDDLE * 0.93 * s, 0.0]);
-        let light = 0.94 + 0.12 * (k as f32 * 0.618).fract();
-        Posed::new(PropKind::MossyBoulder, frame, size * 1.3).sized(s, 0.93 * s, s).tinted([light; 3])
-    };
     SLOPES.iter().enumerate().flat_map(move |(k, slope)| {
         let shake = trail.shake(k);
         let heaps = slope.heaps().into_iter().enumerate().flat_map(move |(h, heap)| {
@@ -305,7 +309,7 @@ fn frogs(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
 pub fn moving(world: &Greybox, focus: P, reach: f32) -> impl Iterator<Item = Posed> + '_ {
     let near = move |p: &Posed| (p.frame.at.x - focus.0).hypot(p.frame.at.z - focus.1) < reach;
     let altar = std::iter::once(mother(world)).chain(bells(world));
-    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).filter(near)
+    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).filter(near)
 }
 
 /// The flames of the lanterns, `[x, y, z, glow]`.
@@ -315,7 +319,7 @@ pub fn flames(world: &Greybox) -> impl Iterator<Item = [f32; 4]> + '_ {
 
 // ------------------------------------------------------------------------------------------------------- what stands
 
-fn put(kind: PropKind, at: V, turn: f32, scale: [f32; 3]) -> PropPlacement {
+pub fn put(kind: PropKind, at: V, turn: f32, scale: [f32; 3]) -> PropPlacement {
     let [wide, _, deep] = prop_spec(kind).bounds_m;
     PropPlacement {
         kind,
@@ -348,6 +352,7 @@ pub fn standing() -> Vec<PropPlacement> {
         let y = if (foot - p.2).abs() < 1.2 { foot } else { p.2 };
         all.push(put(PropKind::Bellflower, V::new(p.0, y - 0.05, p.1), s.s, [1.05; 3]));
     }
+    all.extend(rig::standing());
     all.extend(growth());
     all
 }
@@ -382,7 +387,8 @@ fn is_taken(x: f32, z: f32, tall: f32, r: f32) -> bool {
         across < f.half + 0.9 + r && (-3.0..5.0).contains(&into) && y < f.top.2 + 2.0 && y > f.foot.2 - 2.0
     });
     let lamp = LAMPS.iter().any(|&l| level(l, (x, z, 0.0)) < 1.1 + r);
-    let wet = gorge().waters().iter().any(|&(a, b, half)| super::world_spec_ch2::project(a, b, x, z).1 < half + 0.5 + r * 0.6);
+    let wet = gorge().waters().iter().any(|&(a, b, half)| super::world_spec_ch2::project(a, b, x, z).1 < half + 0.5 + r * 0.6)
+        || rig::CATCHES.iter().any(|&(p, half)| level(p, (x, z, 0.0)) < half + 1.6 + r);
     let altar = level(ALTAR, (x, z, 0.0)) < RING + 0.55 + r;
     over || leaps || falls || lamp || wet || altar
 }
@@ -464,7 +470,7 @@ fn growth() -> Vec<PropPlacement> {
 // --------------------------------------------------------------------------------------------------- wind to be seen
 
 /// A ribbon of wind through these points: thin at both ends, as the brush leaves it.
-fn stroke(points: &[V], wide: f32, eye: V, colour: impl Fn(f32) -> Color) {
+pub fn stroke(points: &[V], wide: f32, eye: V, colour: impl Fn(f32) -> Color) {
     let last = (points.len() - 1) as f32;
     let rung = |k: usize| {
         let (before, after) = (points[k.saturating_sub(1)], points[(k + 1).min(points.len() - 1)]);
@@ -486,7 +492,7 @@ fn stroke(points: &[V], wide: f32, eye: V, colour: impl Fn(f32) -> Color) {
 }
 
 const MINT: u32 = 0xBDF7DF;
-const FOAM: u32 = 0xF7FFFA;
+pub const FOAM: u32 = 0xF7FFFA;
 const GOLD: u32 = 0xFFE08A;
 
 /// The wind round the altar. Asleep she breathes out a few slow curls, awake it rises over the middle of the court, and in the

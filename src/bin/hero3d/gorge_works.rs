@@ -107,6 +107,15 @@ const BASKET_STAYS: f32 = 6.0;
 /// The lever beside the upper station.
 pub const CALL: P = (-58.3, -28.2, 68.0);
 
+/// Whether water drives the pillar `n`.
+pub fn runs(world: &super::gorge_world::Greybox, n: usize) -> bool {
+    match STRETCHES[lift(n).stretch].name {
+        "E-02" => world.works.mill,
+        "W-02" => world.latches[1] >= super::gorge_world::LATCH_SWINGS,
+        _ => true,
+    }
+}
+
 pub fn lift(n: usize) -> &'static Link {
     &gorge().links[gorge().lifts[n]]
 }

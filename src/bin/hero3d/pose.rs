@@ -83,11 +83,13 @@ pub struct Posed {
     pub cull: f32,
     /// Whether it is painted with its eyes shut, if there is such a picture of it.
     pub shut: bool,
+    /// Which piece of the model this is, as `rig_gorge.py` numbers them. A model in one piece has only the first.
+    pub piece: u8,
 }
 
 impl Posed {
     pub fn new(kind: PropKind, frame: Frame, cull: f32) -> Self {
-        Self { kind, frame, scale: V::new(1.0, 1.0, 1.0), tint: [1.0; 3], cull, shut: false }
+        Self { kind, frame, scale: V::new(1.0, 1.0, 1.0), tint: [1.0; 3], cull, shut: false, piece: 0 }
     }
 
     pub fn sized(self, x: f32, y: f32, z: f32) -> Self {
@@ -100,6 +102,19 @@ impl Posed {
 
     pub fn eyes_shut(self, shut: bool) -> Self {
         Self { shut, ..self }
+    }
+
+    pub fn piece(self, piece: u8) -> Self {
+        Self { piece, ..self }
+    }
+
+    /// Turned by `a` about the line along `axis` through `pivot`, both in the model's own space.
+    pub fn swung(self, pivot: [f32; 3], axis: [f32; 3], a: f32) -> Self {
+        let (hold, f) = (self.point(pivot), self.frame);
+        let line = (f.x * axis[0] + f.y * axis[1] + f.z * axis[2]).normalize();
+        let (s, c) = a.sin_cos();
+        let turn = |v: V| v * c + line.cross(v) * s + line * (line.dot(v) * (1.0 - c));
+        Self { frame: Frame { at: hold + turn(f.at - hold), x: turn(f.x), y: turn(f.y), z: turn(f.z) }, ..self }
     }
 
     /// Where a point of this model is in the world, however it is stretched.

@@ -8,6 +8,7 @@ use super::{
     gorge_cast as cast,
     gorge_foes::{self as foes, CAGES},
     gorge_paint::Painted,
+    gorge_rig::{ball as rolls, rope_end},
     gorge_scene::where_it_waits,
     gorge_story::Shot,
     gorge_tale::{self as tale, count},
@@ -602,7 +603,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
         let (ax, az) = way(l);
         match l.how {
             How::Flume => {
-                for side in [-0.55_f32, -0.3, 0.0, 0.3, 0.55] {
+                for side in [-0.55_f32, -0.3, 0.0, 0.3, 0.55].into_iter().filter(|_| !painted) {
                     let q = V::new(-az * side, side * side * 0.9 - 0.10, ax * side);
                     flat::peg(a + q, b + q, 0.17, 0.17, 6, if side == 0.0 { rgb(0x4DB9DC) } else { rgb(0xA9BE62) });
                 }
@@ -615,19 +616,19 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
                 let turn = 1.25 * (1.0 - t);
                 let long = level(l.from, l.to);
                 // Its root lies on the far side.
-                for side in [-0.9, -0.45, 0.0, 0.45, 0.9] {
+                for side in [-0.9, -0.45, 0.0, 0.45, 0.9].into_iter().filter(|_| !painted) {
                     let q = V::new(-az * side, 0.02, ax * side);
                     flat::peg(b + q, b + q + V::new(-ax * long * turn.cos(), long * turn.sin(), -az * long * turn.cos()), 0.22, 0.20, 8, rgb(0x9A7440));
                 }
                 let (post, fly) = (at(wedge(l)), world.bridges[k].min(1.2));
                 let shake = if fly == 0.0 && world.works.shake > 0.0 { 0.08 * (time * 60.0).sin() } else { 0.0 };
-                if fly < 1.2 {
+                if fly < 1.2 && !painted {
                     let p = post + V::new(ax * 5.0 * fly + shake, 5.0 * fly - 7.0 * fly * fly, az * 5.0 * fly);
                     flat::peg(p, p + up(0.62), 0.32, 0.18, 6, rgb(0xE7D3A0));
                 }
                 if fly == 0.0 {
                     // The rope the wedge holds
-                    let tip = b + V::new(-ax * long * turn.cos(), long * turn.sin(), -az * long * turn.cos());
+                    let tip = if painted { rope_end(world, k) } else { b + V::new(-ax * long * turn.cos(), long * turn.sin(), -az * long * turn.cos()) };
                     flat::peg(post + up(0.5), tip, 0.035, 0.035, 5, rgb(0x7D5A34));
                     if close(l.from, 2.0) {
                         sign(post, time, Some(Form::Water));
@@ -658,7 +659,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
                 }
                 debug_assert!(t <= UNROLL);
             }
-            How::Lock | How::Pillar | How::Basket => draw_lift(world, map.lifts.iter().position(|&n| n == k).unwrap(), close(l.from, 2.6)),
+            How::Lock | How::Pillar | How::Basket => draw_lift(world, map.lifts.iter().position(|&n| n == k).unwrap(), close(l.from, 2.6), painted),
             _ => {}
         }
     }
@@ -723,7 +724,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
             flat::ball(p + V::new(0.18 * (n as f32 - 1.0), -2.4 * fall * fall, 0.0), 0.06 * (1.2 - fall), rgb(0x6FD3EE));
         }
     }
-    draw_works(world, &seen, &close);
+    draw_works(world, &seen, &close, painted);
     cast::draw(world, &seen, painted);
     for (k, &ring) in LATCHES.iter().enumerate().filter(|(_, r)| seen(**r)) {
         let t = world.latches[k];
@@ -864,7 +865,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
 }
 
 /// The shaft or the ropes of a lift, and the plate he stands on.
-fn draw_lift(world: &Greybox, n: usize, close: bool) {
+fn draw_lift(world: &Greybox, n: usize, close: bool, painted: bool) {
     let (l, time, all) = (lift(n), world.time, &world.works);
     let (a, risen) = (at(l.from), all.risen(n));
     let p = a + up(risen);
@@ -916,11 +917,10 @@ fn draw_lift(world: &Greybox, n: usize, close: bool) {
             }
         }
         _ => {
-            let runs = match STRETCHES[l.stretch].name {
-                "E-02" => all.mill,
-                "W-02" => world.latches[1] >= super::gorge_world::LATCH_SWINGS,
-                _ => true,
-            };
+            if painted {
+                return;
+            }
+            let runs = works::runs(world, n);
             disc(p + up(0.02), 1.15, 0.10, if runs { rgb(0x8FC2CF) } else { rgb(0xA5A79E) });
             if risen > 0.0 {
                 flat::peg(a - up(0.4), p, 0.95, 0.95, 16, rgb(0x8E968E));
@@ -959,7 +959,7 @@ fn boulder(p: P, turn: f32) {
 }
 
 /// Everything of `gorge_works` that is not a lift.
-fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32) -> bool) {
+fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32) -> bool, painted: bool) {
     let (all, time, here) = (&world.works, world.time, world.here());
     let drop = |a: V, b: V, n: usize| {
         let u = (time * 0.9 + n as f32 / 7.0).fract();
@@ -968,6 +968,12 @@ fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32
     // The dials: a groove points where the water runs, and there it falls.
     for (k, dial) in all.dials.iter().enumerate().filter(|(k, _)| seen(works::DIALS[*k])) {
         let c = at(works::DIALS[k]);
+        if close(works::DIALS[k], 1.8) && dial.at != 1 {
+            sign(c, time, None);
+        }
+        if painted {
+            continue;
+        }
         disc(c + up(0.02), 0.95, 0.22, rgb(0x9AA39A));
         let a = (dial.at as f32 - 1.0 + smooth(0.0, works::DIAL_TURNS, dial.since)) * TAU * 0.25 + if k == works::EAST { 2.6 } else { 0.2 };
         flat::peg(c + up(0.27), c + V::new(a.cos() * 0.9, 0.27, a.sin() * 0.9), 0.14, 0.14, 6, rgb(0x55B7DA));
@@ -983,21 +989,20 @@ fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32
             flat::peg(out, end, 0.16, if dial.flows() { 0.34 } else { 0.05 }, 9, rgb(0x6CC9E6).alpha(0.75));
             (0..7).for_each(|n| drop(out, end, n));
         }
-        if close(works::DIALS[k], 1.8) && dial.at != 1 {
-            sign(c, time, None);
-        }
     }
     // What stops up the lower channel, seen from the bridge
     if seen(works::PLUG) {
         let p = at(works::PLUG);
         let broken = all.is_unplugged();
-        flat::peg(p - up(1.0), p + up(0.02), 1.25, 1.15, 12, rgb(0x7E8478));
-        for n in 0..5 {
+        if !painted {
+            flat::peg(p - up(1.0), p + up(0.02), 1.25, 1.15, 12, rgb(0x7E8478));
+        }
+        for n in 0..if painted { 0 } else { 5 } {
             let x = (n as f32 - 2.0) * 0.34;
             let lean = if broken { 1.2 * (n as f32 - 2.0) } else { 0.0 };
             flat::peg(p + V::new(x, 0.0, 0.0), p + V::new(x + lean, if broken { 0.25 } else { 1.3 }, if broken { 0.9 } else { 0.0 }), 0.17, 0.17, 8, rgb(0xC9A55A));
         }
-        if broken {
+        if broken && !painted {
             flat::peg(p + V::new(0.0, 0.2, -0.6), p + V::new(-1.2, -1.6, 3.0), 0.30, 0.5, 9, rgb(0x6CC9E6).alpha(0.75));
         }
     }
@@ -1005,14 +1010,9 @@ fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32
         for w in TRACKS[k].way.windows(2) {
             flat::peg(at(w[0]) + up(0.02), at(w[1]) + up(0.02), 0.13, 0.13, 6, rgb(0x7E8478));
         }
-        let (mut p, _) = TRACKS[k].at(ball.s);
-        if k == works::BRIDGE_BALL && ball.home > 0.0 {
-            p.2 = (p.2 - 9.5 * ball.home * ball.home).max(works::PLUG.2);
-            p.1 += 0.5 * ball.home.min(1.0);
-        } else if k == works::CAVE_BALL && ball.home > 0.0 {
-            p.2 -= 0.12;
+        if !painted {
+            boulder(rolls(world, k), ball.s / works::BALL);
         }
-        boulder(p, ball.s / works::BALL);
     }
     for (k, scale) in works::SCALES.iter().enumerate().filter(|(_, s)| seen(**s)) {
         let s = at(*scale);

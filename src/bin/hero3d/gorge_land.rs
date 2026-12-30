@@ -8,6 +8,8 @@
 //! what comes between him and the camera ask the same lattice.
 use super::{noise, shape, smooth, ChunkDraft, Garden, Plan, Pictures, PreloadedGarden, Spot, TerrainTextures, CHUNK_SIZE, CHUNK_STEP, SAMPLES};
 use crate::{
+    gorge_rig::{is_planked, is_spanned, CATCHES},
+    gorge_works::PLUG,
     gorge_world::ALTAR,
     gouache::sun_dir,
     gpu::{Packed, Triangles},
@@ -17,7 +19,7 @@ use crate::{
     waterfall_climb::{faces, Face},
     wpe::{is_turf, runs, Stream, FALL_GAP, ROAD_GAP, SHORE, TURF_GRADE},
     world_spec::CAMERA_SIDE,
-    world_spec_ch2::{gorge, project, DeckLayer, Role, P, STEP_UP, STRETCHES},
+    world_spec_ch2::{gorge, project, DeckLayer, How, Role, P, STEP_UP, STRETCHES},
 };
 use raylib_sys::{Color, Vector3 as V};
 use std::{f32::consts::TAU, sync::OnceLock};
@@ -178,6 +180,8 @@ impl Land {
 /// Still water of one level: `(from, to, half width)` of each piece, and how high it stands as it is drawn.
 struct Pool {
     pieces: Vec<(P, P, f32)>,
+    /// Dug for falling water beside the roads, however the ground lies there.
+    dug: bool,
 }
 
 impl Pool {
@@ -217,11 +221,18 @@ fn pools() -> &'static [Pool] {
             };
             match all.iter_mut().find_map(|pool| pool.pieces.iter().find_map(link).map(|link| (pool, link))) {
                 Some((pool, link)) => pool.pieces.extend([(a, b, half), link]),
-                None => all.push(Pool { pieces: vec![(a, b, half)] }),
+                None => all.push(Pool { pieces: vec![(a, b, half)], dug: false }),
             }
         }
+        all.extend(CATCHES.iter().map(|&(p, half)| Pool { pieces: vec![(p, p, half)], dug: true }));
         all
     })
+}
+
+/// Whether water stands or runs at `(x, z)`, at about the height `y`.
+#[cfg(test)]
+pub fn is_water(x: f32, z: f32, y: f32) -> bool {
+    pools().iter().map(|p| p.at(x, z)).any(|(level, out)| out < 0.0 && (level - y).abs() < 1.0) || channel(x, z).is_some_and(|(out, top)| out < 0.0 && (top - y).abs() < 1.0)
 }
 
 /// How far outside the bed above a fall `(x, z)` lies, and the height of the rock there, if it is near one.
@@ -231,6 +242,27 @@ fn channel(x: f32, z: f32) -> Option<(f32, f32)> {
         let (into, across) = (dx * f.into.0 + dz * f.into.1, (dx * f.along().0 + dz * f.along().1).abs());
         let out = (across - f.half * 0.9).max(into - SPRING);
         (into > LIP - 1.2 && out < 1.5).then_some((out, f.top.2))
+    })
+}
+
+/// How high the ground may be at most where something else needs the room: under the flumes, which run free from bank to bank, in
+/// the cut that a drawbridge crosses, and in the niche below the bridge where bamboo stops up the lower channel, open to the lower road and up to the ball.
+fn hollow(x: f32, z: f32, clear: f32) -> f32 {
+    let (px, pz) = (x - PLUG.0, z - PLUG.1);
+    let niche = if px.abs() < 1.35 && (-1.25..2.6).contains(&pz) { PLUG.2 } else { f32::INFINITY };
+    let cut = gorge().links.iter().filter(|l| l.how == How::Bridge).fold(niche, |most, l| {
+        let out = project(l.from, l.to, x, z).1;
+        // It falls off steeply from the round end of either road.
+        let from_road = [l.from, l.to].map(|p| (x - p.0).hypot(z - p.1) - 2.0).into_iter().fold(f32::INFINITY, f32::min);
+        if out < 5.0 && from_road > 0.0 { most.min(l.from.2 - (2.4 * from_road).min(3.2) + 0.9 * (out - 2.2).max(0.0)) } else { most }
+    });
+    if clear < 0.0 {
+        return cut;
+    }
+    gorge().links.iter().filter(|l| l.how == How::Flume).fold(cut, |most, l| {
+        let (u, out) = project(l.from, l.to, x, z);
+        let line = l.from.2 + (l.to.2 - l.from.2) * u;
+        if out < 5.0 { most.min(line - 0.85 * smooth(0.0, 0.10, u) + 0.9 * (out - 1.2).max(0.0)) } else { most }
     })
 }
 
@@ -245,13 +277,18 @@ fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
         y += bank + hill;
         y += (y.min(most) - y) * smooth(0.3, 1.1, clear);
     }
+    y = y.min(hollow(x, z, clear));
     for pool in pools() {
         let (level, out) = pool.at(x, z);
         // Where a road is still on its way down to it nobody digs a bed.
-        if out < 1.8 && (-1.6..if out < 0.10 && clear < 0.0 { 0.40 } else { 1.6 }).contains(&(road - level)) {
+        if out < 1.8 && (pool.dug || (-1.6..if out < 0.10 && clear < 0.0 { 0.40 } else { 1.6 }).contains(&(road - level))) {
             let bed = level - 0.60 * smooth(0.10, -1.1, out);
             // Whatever lies round it stands higher than the water.
             y = if out < 0.10 { y.min(bed) } else { y.max(level + SHORE + 0.07) };
+            // Beside one that was dug the ground comes down to its shore.
+            if pool.dug && clear > 0.0 && out >= 0.10 {
+                y = y.min(level + SHORE + 0.07 + 1.1 * (out - 0.10));
+            }
         }
     }
     if let Some((out, top)) = channel(x, z).filter(|(_, top)| (road - top).abs() < 0.8) {
@@ -315,6 +352,7 @@ fn growth(x: f32, z: f32, cell: &Cell, steep: f32) -> Growth {
     let wet = pools().iter().map(|pool| pool.at(x, z)).any(|(level, out)| out < 0.45 && (cell.y - level).abs() < 1.5)
         || channel(x, z).is_some_and(|(out, top)| out < 0.45 && (cell.y - top).abs() < 1.0);
     let court = (x - ALTAR.0).hypot(z - ALTAR.1);
+    let wet = wet || is_planked(x, z, cell.y);
     if !holds || wet || court < MISTED && (cell.y - ALTAR.2).abs() < 1.0 {
         return bare;
     }
@@ -466,7 +504,7 @@ impl Pieces {
         };
         all.wanted = each(&all, &|i, j| {
             let (x, z) = middle(&all, i, j);
-            hangs_at(l, x, z)
+            hangs_at(l, x, z) && !is_spanned(x, z, l.at(x, z).0)
         });
         let grown = each(&all, &|i, j| {
             let near = (-1..=1).any(|di| (-1..=1).any(|dj| all.there(i + di, j + dj)));

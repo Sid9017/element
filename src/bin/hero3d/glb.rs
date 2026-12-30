@@ -5,7 +5,22 @@ use super::gpu::Triangles;
 use raylib_sys::Vector3 as V;
 
 /// The mesh in `file`, or `None` if that is not a GLB holding a single plain mesh.
+#[cfg(test)]
 pub fn read(file: &[u8]) -> Option<Triangles> {
+    Some(numbered(file)?.0)
+}
+
+/// The same mesh in the pieces that `tools/scene/rig_gorge.py` has numbered: each at the place of its number, `None` where a
+/// number is not used. A mesh without numbers is one piece.
+pub fn pieces(file: &[u8]) -> Option<Vec<Option<Triangles>>> {
+    let (whole, numbers) = numbered(file)?;
+    let Some(numbers) = numbers else { return Some(vec![Some(whole)]) };
+    let most = numbers.iter().copied().max()?;
+    Some((0..=most).map(|n| whole.only(|corner| numbers[corner] == n)).collect())
+}
+
+/// The whole mesh, and the number of the piece each of its points belongs to.
+fn numbered(file: &[u8]) -> Option<(Triangles, Option<Vec<u8>>)> {
     let size = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?) as usize);
     if file.get(..4)? != b"glTF" {
         return None;
@@ -41,7 +56,9 @@ pub fn read(file: &[u8]) -> Option<Triangles> {
     let threes = |name| Some(floats(name, 3)?.chunks_exact(3).map(|p| V::new(p[0], p[1], p[2])).collect::<Vec<V>>());
     let uv = floats("TEXCOORD_0", 2)?.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
     let corners = column(parts[0].get("indices")?, SHORTS, 2)?.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-    Triangles::joined(threes("POSITION")?, threes("NORMAL")?, uv, corners)
+    let numbers = floats("_PART", 1).map(|all| all.into_iter().map(|n| n as u8).collect::<Vec<u8>>());
+    let mesh = Triangles::joined(threes("POSITION")?, threes("NORMAL")?, uv, corners)?;
+    (numbers.as_ref().is_none_or(|all| all.len() == mesh.len())).then_some((mesh, numbers))
 }
 
 /// As much of JSON as the description holds.

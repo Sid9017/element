@@ -619,10 +619,16 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
     PropAssetSpec { glb: "77_dandelion_rotor_bug.glb", rgba: "77_dandelion_rotor_bug_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
 ];
 
-struct LoadedProp {
+/// One piece of a model that moves as a whole. Most models have only one.
+struct Piece {
     mesh: Mesh,
     /// Middle and radius of the ball around it.
     ball: (V, f32),
+}
+
+struct LoadedProp {
+    /// At the place of their numbers.
+    pieces: Vec<Option<Piece>>,
     rgba_tex: Option<rl::Texture2D>,
     /// The same with its eyes shut.
     shut_tex: Option<rl::Texture2D>,
@@ -654,18 +660,20 @@ pub struct PropInstance {
     loose: bool,
     /// Its eyes are shut.
     shut: bool,
+    /// Which piece of the model it is.
+    piece: u8,
 }
 
 impl PropInstance {
-    /// Whether `sight` holds any of it, made from `asset`.
-    fn is_seen(&self, asset: &LoadedProp, sight: &Frustum) -> bool {
-        let (at, radius) = self.ball(asset);
+    /// Whether `sight` holds any of it, made from `piece`.
+    fn is_seen(&self, piece: &Piece, sight: &Frustum) -> bool {
+        let (at, radius) = self.ball(piece);
         sight.holds_ball(at, radius)
     }
 
     /// Middle and radius of a ball around it.
-    fn ball(&self, asset: &LoadedProp) -> (V, f32) {
-        let (m, (at, radius)) = (&self.xform, asset.ball);
+    fn ball(&self, piece: &Piece) -> (V, f32) {
+        let (m, (at, radius)) = (&self.xform, piece.ball);
         let (x, y, z) = (V::new(m.m0, m.m1, m.m2), V::new(m.m4, m.m5, m.m6), V::new(m.m8, m.m9, m.m10));
         let grown = x.length().max(y.length()).max(z.length());
         (x * at.x + y * at.y + z * at.z + V::new(m.m12, m.m13, m.m14), radius * grown)
@@ -674,13 +682,13 @@ impl PropInstance {
 
 impl From<&PropPlacement> for PropInstance {
     fn from(p: &PropPlacement) -> Self {
-        Self { kind: p.kind, pos: V::new(p.x, p.y, p.z), xform: p.matrix(), tint: p.tint, moss: p.moss, cull_radius: p.cull_radius, loose: false, shut: false }
+        Self { kind: p.kind, pos: V::new(p.x, p.y, p.z), xform: p.matrix(), tint: p.tint, moss: p.moss, cull_radius: p.cull_radius, loose: false, shut: false, piece: 0 }
     }
 }
 
 impl From<Posed> for PropInstance {
     fn from(p: Posed) -> Self {
-        Self { kind: p.kind, pos: p.frame.at, xform: p.matrix(), tint: p.tint, moss: 0.0, cull_radius: p.cull, loose: p.kind.moves(), shut: p.shut }
+        Self { kind: p.kind, pos: p.frame.at, xform: p.matrix(), tint: p.tint, moss: 0.0, cull_radius: p.cull, loose: p.kind.moves(), shut: p.shut, piece: p.piece }
     }
 }
 
@@ -769,7 +777,7 @@ fn bleed_islands(tex: &mut BakedPixels) {
 /// CPU-decoded Tripo prop ready for incremental GPU upload without stalling the render loop.
 pub struct DecodedProp {
     idx: usize,
-    packed: crate::gpu::Packed,
+    pieces: Vec<Option<crate::gpu::Packed>>,
     broad: bool,
     baked: Option<BakedPixels>,
     shut: Option<BakedPixels>,
@@ -791,14 +799,14 @@ pub fn decode_props(kinds: impl IntoIterator<Item = PropKind>) -> Option<Vec<Dec
     let read = jobs::all(indices.len(), |at| {
         let i = indices[at];
         let file = std::fs::read(assets::find(&format!("scene/props/{}", PROP_SPECS[i].glb))?).ok()?;
-        let mut shape = glb::read(&file)?;
+        let mut shapes = glb::pieces(&file)?;
         if PROP_SPECS[i].glb.starts_with("71_altar_bamboo") {
-            shape = shape.moved(super::gorge_scene::bend_curb);
+            shapes = shapes.into_iter().map(|shape| Some(shape?.moved(super::gorge_scene::bend_curb))).collect();
         }
-        let broad = shape.longest_side() > SMALL_SIDE;
+        let broad = shapes.iter().flatten().any(|shape| shape.longest_side() > SMALL_SIDE);
         Some(DecodedProp {
             idx: i,
-            packed: shape.pack(),
+            pieces: shapes.into_iter().map(|shape| Some(shape?.pack())).collect(),
             broad,
             baked: read_baked_pixels(&format!("scene/props/{}", PROP_SPECS[i].rgba)),
             shut: (i == PropKind::WindMother as usize).then(|| read_baked_pixels(SHUT_EYES)).flatten(),
@@ -809,12 +817,14 @@ pub fn decode_props(kinds: impl IntoIterator<Item = PropKind>) -> Option<Vec<Dec
 
 fn upload_decoded_prop(decoded: DecodedProp) -> LoadedProp {
     let spec = &PROP_SPECS[decoded.idx];
-    let mesh = decoded.packed.upload();
-    let (low, high) = mesh.bounds;
-    let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
+    let load = |packed: crate::gpu::Packed| {
+        let mesh = packed.upload();
+        let (low, high) = mesh.bounds;
+        let (low, high) = (V::new(low[0], low[1], low[2]), V::new(high[0], high[1], high[2]));
+        Piece { mesh, ball: ((low + high) * 0.5, (high - low).length() * 0.5) }
+    };
     LoadedProp {
-        mesh,
-        ball: ((low + high) * 0.5, (high - low).length() * 0.5),
+        pieces: decoded.pieces.into_iter().map(|packed| packed.map(load)).collect(),
         rgba_tex: decoded.baked.and_then(upload_baked_pixels),
         shut_tex: decoded.shut.and_then(upload_baked_pixels),
         mat_class: spec.mat_class,
@@ -880,6 +890,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
             cull_radius: cull,
             loose: kind.moves(),
             shut: false,
+            piece: 0,
         });
     };
 
@@ -914,6 +925,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         cull_radius: 3.5,
         loose: true,
         shut: false,
+        piece: 0,
     });
 
     // West Gorge Boulder (`12_rolling_counterweight_stone`): tumbles about its own centre along its heading
@@ -934,6 +946,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         cull_radius: 3.2,
         loose: true,
         shut: false,
+        piece: 0,
     });
 }
 
@@ -1545,12 +1558,13 @@ impl GouachePipeline {
     }
 
     /// Every prop that stands within `reach` metres of `(x, z)` and that `sight` holds.
-    fn props_near(&self, (x, z): (f32, f32), reach: f32, sight: Frustum) -> impl Iterator<Item = (&PropInstance, &LoadedProp)> {
+    fn props_near(&self, (x, z): (f32, f32), reach: f32, sight: Frustum) -> impl Iterator<Item = (&PropInstance, &LoadedProp, &Piece)> {
         let assets = self.props.as_deref().unwrap_or_default();
         self.instances.iter().chain(&self.dynamic_instances).filter_map(move |ins| {
             let far = reach + ins.cull_radius;
             let asset = assets.get(ins.kind as usize)?.as_ref()?;
-            ((ins.pos.x - x).powi(2) + (ins.pos.z - z).powi(2) <= far * far && ins.is_seen(asset, &sight)).then_some((ins, asset))
+            let piece = asset.pieces.get(ins.piece as usize)?.as_ref()?;
+            ((ins.pos.x - x).powi(2) + (ins.pos.z - z).powi(2) <= far * far && ins.is_seen(piece, &sight)).then_some((ins, asset, piece))
         })
     }
 
@@ -1573,9 +1587,9 @@ impl GouachePipeline {
             rl::rlDisableColorBlend();
             self.shadow.set_mat(c"lightVP", light_vp);
             others(&self.shadow, &sight);
-            for (ins, asset) in self.props_near(middle, reach, sight) {
+            for (ins, asset, piece) in self.props_near(middle, reach, sight) {
                 if asset.casts_shadow && !(stay && ins.loose) {
-                    self.shadow.draw_at(&asset.mesh, ins.xform, 0);
+                    self.shadow.draw_at(&piece.mesh, ins.xform, 0);
                 }
             }
             flush();
@@ -1643,11 +1657,11 @@ impl GouachePipeline {
                 gbuf.set(name, value);
             }
             garden.draw_props_with(gbuf, &sight, focus, SHADOW_EXTENT);
-            for (ins, asset) in self.props_near((focus.x, focus.z), 44.0, sight) {
+            for (ins, asset, piece) in self.props_near((focus.x, focus.z), 44.0, sight) {
                 if asset.writes_gbuf {
                     let (name, value) = veil.pass(hero, 1.0, ins.pos.y);
                     gbuf.set(name, value);
-                    gbuf.draw_at(&asset.mesh, ins.xform, 0);
+                    gbuf.draw_at(&piece.mesh, ins.xform, 0);
                 }
             }
             flush();
@@ -1682,8 +1696,8 @@ impl GouachePipeline {
         time: f32,
     ) {
         self.prepare_tripo_pass(cam_pos, cam_target, hero, veil, 1.0, time);
-        for (ins, asset) in self.props_in_pass(cam_target, hero, 1.0).filter(|(_, asset)| !asset.is_water()) {
-            self.draw_prop(ins, asset, cam_target, hero, veil, 1.0);
+        for (ins, asset, piece) in self.props_in_pass(cam_target, hero, 1.0).filter(|(_, asset, _)| !asset.is_water()) {
+            self.draw_prop(ins, asset, piece, cam_target, hero, veil, 1.0);
         }
     }
 
@@ -1693,8 +1707,8 @@ impl GouachePipeline {
         let ahead = cam_target - cam_pos;
         let mut seen: Vec<_> = self
             .props_in_pass(cam_target, hero, 1.0)
-            .filter(|(_, asset)| asset.is_water())
-            .map(|(ins, asset)| ((ins.ball(asset).0 - cam_pos).dot(ahead), ins, asset))
+            .filter(|(_, asset, _)| asset.is_water())
+            .map(|(ins, asset, piece)| ((ins.ball(piece).0 - cam_pos).dot(ahead), ins, asset, piece))
             .collect();
         if seen.is_empty() {
             return;
@@ -1702,10 +1716,10 @@ impl GouachePipeline {
         seen.sort_by(|a, b| b.0.total_cmp(&a.0));
         self.prepare_tripo_pass(cam_pos, cam_target, hero, veil, 1.0, time);
         see_through(|| {
-            for (_, ins, asset) in seen {
+            for (_, ins, asset, piece) in seen {
                 for visible in [false, true] {
                     unsafe { rl::rlColorMask(visible, visible, visible, visible) };
-                    self.draw_prop(ins, asset, cam_target, hero, veil, 1.0);
+                    self.draw_prop(ins, asset, piece, cam_target, hero, veil, 1.0);
                 }
             }
         });
@@ -1725,8 +1739,8 @@ impl GouachePipeline {
             return;
         }
         self.prepare_tripo_pass(cam_pos, cam_target, hero, veil, pass, time);
-        for (ins, asset) in self.props_in_pass(cam_target, hero, pass) {
-            self.draw_prop(ins, asset, cam_target, hero, veil, pass);
+        for (ins, asset, piece) in self.props_in_pass(cam_target, hero, pass) {
+            self.draw_prop(ins, asset, piece, cam_target, hero, veil, pass);
         }
     }
 
@@ -1755,7 +1769,7 @@ impl GouachePipeline {
     }
 
     /// The props that a pass has to draw.
-    fn props_in_pass(&self, cam_target: V, hero: &Hero, pass_mode: f32) -> impl Iterator<Item = (&PropInstance, &LoadedProp)> {
+    fn props_in_pass(&self, cam_target: V, hero: &Hero, pass_mode: f32) -> impl Iterator<Item = (&PropInstance, &LoadedProp, &Piece)> {
         let (middle, reach) = if pass_mode > 1.5 { ((hero.x, hero.z), 14.0) } else { ((cam_target.x, cam_target.z), 56.0) };
         self.props_near(middle, reach, Frustum::current())
     }
@@ -1790,20 +1804,20 @@ impl GouachePipeline {
         }
     }
 
-    fn draw_prop(&self, ins: &PropInstance, asset: &LoadedProp, cam_target: V, hero: &Hero, veil: Veil, pass_mode: f32) {
+    fn draw_prop(&self, ins: &PropInstance, asset: &LoadedProp, piece: &Piece, cam_target: V, hero: &Hero, veil: Veil, pass_mode: f32) {
         let cut = self.prop.len() > 1 && {
-            let (at, radius) = ins.ball(asset);
+            let (at, radius) = ins.ball(piece);
             self.opening.touches([at.x - radius, at.y - radius, at.z - radius], [at.x + radius, at.y + radius, at.z + radius])
         };
         let prop = &self.prop[cut as usize];
         let (name, value) = veil.pass(hero, pass_mode, ins.pos.y);
         prop.set(name, value);
-        let more = if asset.is_water() { asset.ball.1 } else { ins.moss };
+        let more = if asset.is_water() { piece.ball.1 } else { ins.moss };
         prop.set(c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], more]);
         let paint = asset.shut_tex.filter(|_| ins.shut).or(asset.rgba_tex).map(|t| t.id);
         let painted = if asset.broad { 2.0 } else { 1.0 };
         prop.set(c"uParams", [asset.mat_class, if paint.is_some() { painted } else { 0.0 }, cam_target.x, cam_target.z]);
-        prop.draw_at(&asset.mesh, ins.xform, paint.unwrap_or_else(|| unsafe { rl::rlGetTextureIdDefault() }));
+        prop.draw_at(&piece.mesh, ins.xform, paint.unwrap_or_else(|| unsafe { rl::rlGetTextureIdDefault() }));
     }
 
     pub fn end_scene_pass(&self) {

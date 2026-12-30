@@ -6,6 +6,7 @@ use super::{
     garden::{gorge_land, Garden, Haste},
     gorge::at,
     gorge_mist::{self, Mist},
+    gorge_rig as rig,
     gorge_scene as scene,
     gorge_world::Greybox,
     gouache::{decode_props, GouachePipeline, Veil},
@@ -110,6 +111,7 @@ impl Painted {
             rl::rlDisableDepthMask();
             rl::rlDisableBackfaceCulling();
             scene::wind(world, cam.position);
+            rig::water(world, cam.position);
             flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();

@@ -75,6 +75,27 @@ impl Triangles {
         fits.then(|| Self { colors: vec![Color::WHITE; count], shared: count, points, uv, roots: normals, corners })
     }
 
+    /// Those of the joined triangles all of whose corners are `wanted`, with only the points they need. `None` if there are none.
+    pub fn only(&self, wanted: impl Fn(usize) -> bool) -> Option<Self> {
+        let mut new = vec![u16::MAX; self.points.len()];
+        let mut mine = Self::default();
+        for t in self.corners.chunks_exact(3).filter(|t| t.iter().all(|&k| wanted(k as usize))) {
+            for &k in t {
+                let k = k as usize;
+                if new[k] == u16::MAX {
+                    new[k] = mine.points.len() as u16;
+                    mine.points.push(self.points[k]);
+                    mine.colors.push(self.colors[k]);
+                    mine.uv.push(self.uv[k]);
+                    mine.roots.push(self.roots[k]);
+                }
+                mine.corners.push(new[k]);
+            }
+        }
+        mine.shared = mine.points.len();
+        (!mine.corners.is_empty()).then_some(mine)
+    }
+
     /// Where the points of the joined triangles lie, to pick some of these later.
     pub fn sheet(&self) -> Sheet {
         assert_eq!(self.shared, self.points.len(), "all of them have to be joined");
