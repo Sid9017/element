@@ -8,6 +8,7 @@
 //!   4. Fullscreen Matte Gouache post-process (warm-slate micro-outline + storybook vignette + gentle ACES)
 use super::{
     assets,
+    chapter::{self, Chapter},
     boulder::{lever_heading, BOULDER_FLAT, BOULDER_RADIUS},
     critters, flat,
     garden::Garden,
@@ -578,8 +579,8 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
     PropAssetSpec { glb: "27_wooden_waterwheel_mill_forks.glb", rgba: "27_wooden_waterwheel_mill_forks_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "66_spiky_pinecone_roller.glb", rgba: "66_spiky_pinecone_roller_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "67_wind_puff_moss_toad.glb", rgba: "67_wind_puff_moss_toad_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
-    PropAssetSpec { glb: "68_wind_spirit_mother.glb", rgba: "68_wind_spirit_mother_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
-    PropAssetSpec { glb: "69_wind_sprite_baby.glb", rgba: "69_wind_sprite_baby_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "68_wind_spirit_mother.glb", rgba: "68_wind_spirit_mother_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "69_wind_sprite_baby.glb", rgba: "69_wind_sprite_baby_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "71_altar_bamboo_bell_curb.glb", rgba: "71_altar_bamboo_bell_curb_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "71_altar_bell.glb", rgba: "71_altar_bell_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "73_giant_bamboo_boss_turtle.glb", rgba: "73_giant_bamboo_boss_turtle_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
@@ -623,6 +624,8 @@ struct LoadedProp {
     /// Middle and radius of the ball around it.
     ball: (V, f32),
     rgba_tex: Option<rl::Texture2D>,
+    /// The same with its eyes shut.
+    shut_tex: Option<rl::Texture2D>,
     mat_class: f32,
     casts_shadow: bool,
     writes_gbuf: bool,
@@ -649,6 +652,8 @@ pub struct PropInstance {
     cull_radius: f32,
     /// It may leave its place: its shadow must not be painted onto the ground for good.
     loose: bool,
+    /// Its eyes are shut.
+    shut: bool,
 }
 
 impl PropInstance {
@@ -669,13 +674,13 @@ impl PropInstance {
 
 impl From<&PropPlacement> for PropInstance {
     fn from(p: &PropPlacement) -> Self {
-        Self { kind: p.kind, pos: V::new(p.x, p.y, p.z), xform: p.matrix(), tint: p.tint, moss: p.moss, cull_radius: p.cull_radius, loose: false }
+        Self { kind: p.kind, pos: V::new(p.x, p.y, p.z), xform: p.matrix(), tint: p.tint, moss: p.moss, cull_radius: p.cull_radius, loose: false, shut: false }
     }
 }
 
 impl From<Posed> for PropInstance {
     fn from(p: Posed) -> Self {
-        Self { kind: p.kind, pos: p.frame.at, xform: p.matrix(), tint: p.tint, moss: 0.0, cull_radius: p.cull, loose: p.kind.moves() }
+        Self { kind: p.kind, pos: p.frame.at, xform: p.matrix(), tint: p.tint, moss: 0.0, cull_radius: p.cull, loose: p.kind.moves(), shut: p.shut }
     }
 }
 
@@ -767,9 +772,13 @@ pub struct DecodedProp {
     packed: crate::gpu::Packed,
     broad: bool,
     baked: Option<BakedPixels>,
+    shut: Option<BakedPixels>,
 }
 
 /// The valley needs no meshes or textures from the gorge, even on the loading thread.
+/// The mother of the winds sleeps for most of the chapter: `tools/scene/shut_eyes.py` paints this from her own picture.
+const SHUT_EYES: &str = "scene/props/68_wind_spirit_mother_asleep_rgba.png";
+
 pub fn decode_tripo_assets() -> Option<Vec<DecodedProp>> {
     decode_props(PROP_PHYSICS[..CH1_PROP_COUNT].iter().map(|spec| spec.kind))
 }
@@ -782,13 +791,17 @@ pub fn decode_props(kinds: impl IntoIterator<Item = PropKind>) -> Option<Vec<Dec
     let read = jobs::all(indices.len(), |at| {
         let i = indices[at];
         let file = std::fs::read(assets::find(&format!("scene/props/{}", PROP_SPECS[i].glb))?).ok()?;
-        let shape = glb::read(&file)?;
+        let mut shape = glb::read(&file)?;
+        if PROP_SPECS[i].glb.starts_with("71_altar_bamboo") {
+            shape = shape.moved(super::gorge_scene::bend_curb);
+        }
         let broad = shape.longest_side() > SMALL_SIDE;
         Some(DecodedProp {
             idx: i,
             packed: shape.pack(),
             broad,
             baked: read_baked_pixels(&format!("scene/props/{}", PROP_SPECS[i].rgba)),
+            shut: (i == PropKind::WindMother as usize).then(|| read_baked_pixels(SHUT_EYES)).flatten(),
         })
     });
     read.into_iter().collect()
@@ -803,6 +816,7 @@ fn upload_decoded_prop(decoded: DecodedProp) -> LoadedProp {
         mesh,
         ball: ((low + high) * 0.5, (high - low).length() * 0.5),
         rgba_tex: decoded.baked.and_then(upload_baked_pixels),
+        shut_tex: decoded.shut.and_then(upload_baked_pixels),
         mat_class: spec.mat_class,
         casts_shadow: spec.casts_shadow,
         writes_gbuf: spec.writes_gbuf,
@@ -831,7 +845,7 @@ fn upload_baked_pixels(mut pixels: BakedPixels) -> Option<rl::Texture2D> {
 
 impl Drop for LoadedProp {
     fn drop(&mut self) {
-        if let Some(tex) = self.rgba_tex {
+        for tex in [self.rgba_tex, self.shut_tex].into_iter().flatten() {
             unsafe { rl::UnloadTexture(tex) };
         }
     }
@@ -865,6 +879,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
             moss: 0.0,
             cull_radius: cull,
             loose: kind.moves(),
+            shut: false,
         });
     };
 
@@ -898,6 +913,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         moss: 0.0,
         cull_radius: 3.5,
         loose: true,
+        shut: false,
     });
 
     // West Gorge Boulder (`12_rolling_counterweight_stone`): tumbles about its own centre along its heading
@@ -917,6 +933,7 @@ fn populate_dynamic_instances(out: &mut Vec<PropInstance>, _hero: &Hero, story: 
         moss: 0.0,
         cull_radius: 3.2,
         loose: true,
+        shut: false,
     });
 }
 
@@ -1373,7 +1390,8 @@ impl GouacheBuilder {
                 Err(self)
             }
             _ => {
-                if self.props.as_ref().is_some_and(|p| !p.is_empty()) {
+                // The other chapters say themselves what stands where: see `stand`.
+                if self.props.as_ref().is_some_and(|p| !p.is_empty()) && chapter::current() == Chapter::Valley {
                     self.instances = build_ch1_instances();
                 }
                 Ok(GouachePipeline {
@@ -1410,7 +1428,12 @@ impl GouachePipeline {
     }
 
     pub fn new() -> Self {
-        let mut builder = Self::begin_build(decode_tripo_assets());
+        Self::with(decode_tripo_assets())
+    }
+
+    /// With these models, all in one go.
+    pub fn with(props: Option<Vec<DecodedProp>>) -> Self {
+        let mut builder = Self::begin_build(props);
         loop {
             match builder.step(10_000.0) {
                 Ok(g) => return g,
@@ -1482,23 +1505,34 @@ impl GouachePipeline {
         }
     }
 
+    /// Puts everything that never moves where it belongs, instead of what stood there.
+    pub fn stand(&mut self, all: &[PropPlacement]) {
+        self.instances = all.iter().map(PropInstance::from).collect();
+    }
+
+    /// Puts everything that moves where it is just now, instead of where it was.
+    pub fn pose(&mut self, all: impl Iterator<Item = Posed>) {
+        self.dynamic_instances.clear();
+        self.dynamic_instances.extend(all.map(PropInstance::from));
+    }
+
     /// Computes texel-snapped directional shadow matrix and picks 2 nearest lit lanterns.
     pub fn prepare_frame(&mut self, focus: V, story: &Story) {
-        self.ensure_targets();
-        let sun = sun_dir();
-        self.light_vp = build_snapped_light_vp(focus, sun);
-
         let ws = world_spec();
-        let mut best: [(f32, [f32; 4]); 2] = [(f32::INFINITY, [0.0; 4]), (f32::INFINITY, [0.0; 4])];
-        for idx in 0..LANTERN_COUNT {
-            let glow = story.lantern_glow[idx];
-            if glow <= 0.02 {
-                continue;
-            }
+        let lit = (0..LANTERN_COUNT).map(|idx| {
             let l = ws.lanterns[idx];
-            let ly = terrain(l.x, l.z) + if idx % 2 == 0 { 1.13 } else { 1.02 };
-            let d2 = (l.x - focus.x).powi(2) + (l.z - focus.z).powi(2);
-            let entry = [l.x, ly, l.z, glow];
+            [l.x, terrain(l.x, l.z) + if idx % 2 == 0 { 1.13 } else { 1.02 }, l.z, story.lantern_glow[idx]]
+        });
+        self.light(focus, lit);
+    }
+
+    /// The same with the flames of any chapter, each as `[x, y, z, glow]`.
+    pub fn light(&mut self, focus: V, flames: impl Iterator<Item = [f32; 4]>) {
+        self.ensure_targets();
+        self.light_vp = build_snapped_light_vp(focus, sun_dir());
+        let mut best: [(f32, [f32; 4]); 2] = [(f32::INFINITY, [0.0; 4]), (f32::INFINITY, [0.0; 4])];
+        for entry in flames.filter(|flame| flame[3] > 0.02) {
+            let d2 = (entry[0] - focus.x).powi(2) + (entry[2] - focus.z).powi(2);
             if d2 < best[0].0 {
                 best[1] = best[0];
                 best[0] = (d2, entry);
@@ -1559,22 +1593,27 @@ impl GouachePipeline {
             let on_mountain = (hero.x - MOUNTAIN_AXIS.0).hypot(hero.z - MOUNTAIN_AXIS.1) < 125.0;
             return Veil { strength: 1.0, land: 1.0, wide: if on_mountain { 1.0 } else { 0.0 }, ground, ..Default::default() };
         }
+        let hidden = self.props_hide(hero_feet, hero_center, cam_pos);
+        Veil { strength: if hidden { 1.0 } else { 0.0 }, ground, ..Default::default() }
+    }
+
+    /// Whether any prop stands between the camera and Hero.
+    pub fn props_hide(&self, hero_feet: f32, hero_center: V, cam_pos: V) -> bool {
         let to_hero = hero_center - cam_pos;
         let hero_dist = to_hero.length();
         if hero_dist < 1.0 {
-            return Veil { ground, ..Default::default() };
+            return false;
         }
         let (middle, half) = (hero_center - to_hero * 0.5, hero_dist * 0.5);
         let mut props = self.instances.iter().chain(&self.dynamic_instances);
-        let hidden = props.any(|ins| {
+        props.any(|ins| {
             // Nothing farther off than this can stand in the way, however wide its crown.
             let far = half + 4.0 + ins.cull_radius;
             if (ins.pos.x - middle.x).powi(2) + (ins.pos.z - middle.z).powi(2) > far * far {
                 return false;
             }
             ins.hides_hero(hero_feet, cam_pos, to_hero)
-        });
-        Veil { strength: if hidden { 1.0 } else { 0.0 }, ground, ..Default::default() }
+        })
     }
 
     /// PASS 2: Screen-space G-Buffer (world normal + linear depth) for delicate gouache micro-silhouettes.
@@ -1761,7 +1800,7 @@ impl GouachePipeline {
         prop.set(name, value);
         let more = if asset.is_water() { asset.ball.1 } else { ins.moss };
         prop.set(c"uBaseCol", [ins.tint[0], ins.tint[1], ins.tint[2], more]);
-        let paint = asset.rgba_tex.map(|t| t.id);
+        let paint = asset.shut_tex.filter(|_| ins.shut).or(asset.rgba_tex).map(|t| t.id);
         let painted = if asset.broad { 2.0 } else { 1.0 };
         prop.set(c"uParams", [asset.mat_class, if paint.is_some() { painted } else { 0.0 }, cam_target.x, cam_target.z]);
         prop.draw_at(&asset.mesh, ins.xform, paint.unwrap_or_else(|| unsafe { rl::rlGetTextureIdDefault() }));
@@ -1818,7 +1857,7 @@ impl Drop for GouachePipeline {
 
 /// Runs `draw` with the usual blend, except that the picture's alpha keeps the share of the scene that is still seen
 /// through what is drawn.
-fn see_through(draw: impl FnOnce()) {
+pub fn see_through(draw: impl FnOnce()) {
     let (over, under, add) = (rl::RL_SRC_ALPHA as i32, rl::RL_ONE_MINUS_SRC_ALPHA as i32, rl::RL_FUNC_ADD as i32);
     unsafe {
         rl::rlSetBlendFactorsSeparate(over, under, rl::RL_ZERO as i32, under, add, add);

@@ -399,7 +399,7 @@ impl Garden {
         focus: V,
         player: [f32; 3],
         opening: &Opening,
-        works: &Works,
+        works: Option<&Works>,
     ) {
         let t = &self.textures;
         let paints = [
@@ -440,7 +440,7 @@ impl Garden {
         // Nearest first, and the creeks before their beds: what is hidden is never painted.
         chunks.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
         let waters: Vec<&Mesh> = chunks.iter().filter_map(|chunk| chunk.water.as_ref()).filter(|water| sight.sees(water, WAVES)).collect();
-        let brook: Vec<_> = self.brook.in_sight(works).collect();
+        let brook: Vec<_> = works.into_iter().flat_map(|works| self.brook.in_sight(works)).collect();
         if !(waters.is_empty() && brook.is_empty()) {
             ready(&lite.water);
             waters.iter().for_each(|water| lite.water.draw(water));

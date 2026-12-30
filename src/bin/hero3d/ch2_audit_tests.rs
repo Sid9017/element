@@ -132,7 +132,7 @@ fn roads_join_bend_and_rise_as_they_should() {
                     for &next in nodes {
                         let level = (next.0 - here.0).hypot(next.1 - here.1);
                         let grade = (next.2 - here.2).abs() / level;
-                        if grade > 0.65 {
+                        if grade > super::wpe::ROAD_GRADE {
                             bad.push(format!("{}: grade {grade:.2} up to {next:?}", plan.name));
                         }
                         if plan.role == Role::Main && level > 10.5 {

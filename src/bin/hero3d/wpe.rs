@@ -11,10 +11,14 @@
 //!    never vanish into thin air;
 //! 8. What happens when two moving things meet (`contact`), are thrown, blown or bounced. Game code reads the result and
 //!    never works out a collision of its own.
+//! 9. How land and water lie: how steep a road, a bank and a stream may be, which way and how fast water runs, how it
+//!    comes over an edge, and how far rock and water keep from each other. Whatever builds a scene asks here.
 //!
 //! Full agent-readable specification: `docs/WPE.md`.
 
 use super::{
+    chapter::{self, Chapter},
+    garden::gorge_land,
     pool::{BODY_AT, MOTHER_DRAFT},
     scene::{
         corridor_clearance, sanctuary_crown_pillar_pos, scene, smooth, terrain, water_level_at, Rng, CURB_HALF_WIDTH, CURB_RADIUS,
@@ -2099,11 +2103,19 @@ pub struct ResolvedLayout {
     pub audit: WpeAuditReport,
 }
 
+/// The ground of the chapter at work.
+fn land(x: f32, z: f32) -> f32 {
+    match chapter::current() {
+        Chapter::Valley => terrain(x, z),
+        Chapter::Gorge => gorge_land::ground(x, z),
+    }
+}
+
 /// Evaluate exact downhill direction (`-∇terrain`) at `(x, z)` and local slope magnitude.
 pub fn terrain_gradient(x: f32, z: f32) -> (f32, f32, f32) {
     let eps = 0.45;
-    let gx = (terrain(x + eps, z) - terrain(x - eps, z)) / (2.0 * eps);
-    let gz = (terrain(x, z + eps) - terrain(x, z - eps)) / (2.0 * eps);
+    let gx = (land(x + eps, z) - land(x - eps, z)) / (2.0 * eps);
+    let gz = (land(x, z + eps) - land(x, z - eps)) / (2.0 * eps);
     let mag = gx.hypot(gz);
     (gx, gz, mag)
 }
@@ -2126,7 +2138,7 @@ pub fn floating_gap(p: &PropPlacement) -> f32 {
     let spec = prop_spec(p.kind);
     let scale_xz = p.scale[0].max(p.scale[2]);
     let yaw = p.rot[1];
-    let above_ground = |(wx, wz): (f32, f32)| p.y + p.leans[0] * wx + p.leans[1] * wz - terrain(p.x + wx, p.z + wz);
+    let above_ground = |(wx, wz): (f32, f32)| p.y + p.leans[0] * wx + p.leans[1] * wz - land(p.x + wx, p.z + wz);
     match spec.grounding {
         GroundingRule::FootprintGrounded { radius, .. } => {
             let r = radius * scale_xz;
@@ -2144,7 +2156,7 @@ pub fn floating_gap(p: &PropPlacement) -> f32 {
             ..
         } => {
             let r = collar_radius * scale_xz;
-            let mut max_gap = (p.y + collar_local_y * p.scale[1]) - terrain(p.x, p.z);
+            let mut max_gap = (p.y + collar_local_y * p.scale[1]) - land(p.x, p.z);
             for k in 0..8 {
                 let a = k as f32 * TAU / 8.0;
                 let lx = a.cos() * r;
@@ -2152,7 +2164,7 @@ pub fn floating_gap(p: &PropPlacement) -> f32 {
                 // Local +z is the front cliff-draping root apron; back & sides sit at `collar_local_y`.
                 let local_y = if lz > r * 0.35 { front_root_y } else { collar_local_y };
                 let (wx, wz) = rotate_y(lx, lz, yaw);
-                let t = terrain(p.x + wx, p.z + wz);
+                let t = land(p.x + wx, p.z + wz);
                 max_gap = max_gap.max((p.y + local_y * p.scale[1]) - t);
             }
             max_gap
@@ -2179,7 +2191,7 @@ pub fn floating_gap(p: &PropPlacement) -> f32 {
             };
             for &(lx, lz) in feet {
                 let (wx, wz) = rotate_y(lx, lz, yaw);
-                max_gap = max_gap.max(p.y - terrain(p.x + wx, p.z + wz));
+                max_gap = max_gap.max(p.y - land(p.x + wx, p.z + wz));
             }
             max_gap
         }
@@ -2187,7 +2199,7 @@ pub fn floating_gap(p: &PropPlacement) -> f32 {
             if let Some(wl) = water_level_at(p.x, p.z) {
                 (p.y - (wl - draft)).abs() - 0.05
             } else {
-                p.y - terrain(p.x, p.z)
+                p.y - land(p.x, p.z)
             }
         }
         GroundingRule::BridgeSpan { .. } | GroundingRule::DynamicSimulated => 0.0,
@@ -4195,6 +4207,164 @@ impl Throw {
     }
 }
 
+// ----------------------------------------------------------------------------------------------------------------------
+// How land and water lie (docs/WPE.md 5.3 and 9.2)
+// ----------------------------------------------------------------------------------------------------------------------
+
+/// The steepest road, in metres of height per metre: 30 degrees, at which loose dry earth just stays where it is.
+#[cfg(test)]
+pub const ROAD_GRADE: f32 = 0.58;
+/// So far the ground that is drawn may lie off the ground he walks on, in the middle of a road.
+pub const ROAD_GAP: f32 = 0.12;
+/// Roots hold earth up to 45 degrees; beyond that there is bare rock.
+pub const TURF_GRADE: f32 = 1.0;
+/// The ground round still water stands at least so much higher: the sheet never ends in the air.
+pub const SHORE: f32 = 0.05;
+/// Between a sheet of water and whatever it runs over there is at least so much room: more than its ripples rise.
+#[cfg(test)]
+pub const WATER_GAP: f32 = 0.03;
+/// Where it falls it keeps farther off: the rock behind it is rough.
+pub const FALL_GAP: f32 = 0.10;
+
+/// Water that runs over rock and over its edge as a thin sheet.
+pub struct Stream;
+
+impl Stream {
+    /// How deep the sheet is where it leaves the rock.
+    pub const SHEET: f32 = 0.03;
+    /// How far its surface sinks per metre on the way there. By Manning (`n = 0.035`, 5 cm deep) it runs at 0.73 m/s then,
+    /// just as fast as it leaves the edge.
+    pub const GRADE: f32 = 0.035;
+    /// It clings to the rock it comes down: however high the fall, it never gets farther away from the edge than this.
+    pub const CLINGS: f32 = 0.30;
+    /// Broken into drops it falls no faster.
+    pub const FASTEST: f32 = 9.0;
+
+    /// Metres a second at the edge: there water runs exactly as fast as a wave in it.
+    pub fn brink() -> f32 {
+        (GRAVITY * Self::SHEET).sqrt()
+    }
+
+    /// How far before the edge it is, `down` metres below it.
+    pub fn out(down: f32) -> f32 {
+        let free = Self::brink() * (2.0 * down.max(0.0) / GRAVITY).sqrt();
+        free / (1.0 + free / Self::CLINGS)
+    }
+
+    /// How fast it is there.
+    pub fn pace(down: f32) -> f32 {
+        (Self::brink().powi(2) + 2.0 * GRAVITY * down.max(0.0)).sqrt().min(Self::FASTEST)
+    }
+
+    /// The pace of a whole fall, as the eye takes it: its height by the time it takes.
+    pub fn mean_pace(high: f32) -> f32 {
+        const STEPS: usize = 32;
+        let step = high / STEPS as f32;
+        high / (0..STEPS).map(|k| step / Self::pace((k as f32 + 0.5) * step)).sum::<f32>()
+    }
+}
+
+/// Which way water between `a` and `b`, each `(x, z, height)`, runs, and how fast in a bed that deep. It only ever runs
+/// downhill, and on the level it stands.
+pub fn runs(a: (f32, f32, f32), b: (f32, f32, f32), deep: f32) -> Option<((f32, f32), f32)> {
+    let (from, to) = if a.2 >= b.2 { (a, b) } else { (b, a) };
+    let (dx, dz) = (to.0 - from.0, to.1 - from.1);
+    let long = dx.hypot(dz);
+    let grade = (from.2 - to.2) / long.max(1e-3);
+    // A stony bed, by Manning
+    (grade > 0.002 && long > 0.1).then(|| ((dx / long, dz / long), (deep.powf(2.0 / 3.0) * grade.sqrt() / 0.035).min(2.0)))
+}
+
+/// Whether turf covers ground that steep; `help` is how much steeper than usual it may be where steps hold it.
+pub fn is_turf(steep: f32, help: f32) -> bool {
+    steep - help < TURF_GRADE
+}
+
+/// The first of these points of a sheet of water, `(x, height, z)`, that lies less than `gap` over the `ground`: there rock would
+/// come through it.
+#[cfg(test)]
+pub fn breaks_through(water: impl IntoIterator<Item = (f32, f32, f32)>, gap: f32, ground: impl Fn(f32, f32) -> f32) -> Option<(f32, f32, f32)> {
+    water.into_iter().find(|&(x, y, z)| ground(x, z) > y - gap)
+}
+
+/// A layer of cool mist on the ground, a little heavier than the air it lies in (docs/WPE.md 5.4 and 9.2).
+pub struct Mist;
+
+/// What a body of one form does to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stir {
+    /// Which share of its own speed the mist round it takes on.
+    pub drags: f32,
+    /// So far beyond its skin it is felt.
+    pub reach: f32,
+    /// Up to this height over the paving.
+    pub over: f32,
+    /// Metres a second it blows out to all sides.
+    pub blows: f32,
+    /// Share of the mist it dries up in a second.
+    pub dries: f32,
+}
+
+impl Mist {
+    /// How deep it lies: to the middle of Hero, who is 0.72 m high.
+    pub const DEPTH: f32 = 0.40;
+    /// What is left of gravity in air: the mist is 1 % heavier.
+    pub const PULL: f32 = GRAVITY * 0.01;
+    /// Seconds after which its eddies have used up two thirds of a movement: about as long as one of them takes to turn over.
+    pub const TIRES: f32 = 1.1;
+    /// Seconds in which she breathes out as much as is missing. Real mist would take minutes.
+    pub const RETURNS: f32 = 5.0;
+    /// Seconds in which it takes on the speed of what pushes it: it has next to no mass.
+    pub const GIVES: f32 = 0.045;
+    /// So much more than his own size stays free round Hero.
+    pub const CLEAR: f32 = 0.10;
+    /// How fast a frog that swells draws it in, right before its mouth.
+    pub const GASP: f32 = 1.6;
+    /// Where the wind over the altar rises: how wide its eye is, and how fast the mist runs round it.
+    pub const EYE: f32 = 1.25;
+    pub const SPIN: f32 = 2.4;
+
+    /// How fast it closes a gap: like water behind a dam that has gone, but with next to no gravity.
+    pub fn spreads(deep: f32) -> f32 {
+        (Self::PULL * deep.max(0.0)).sqrt()
+    }
+
+    pub fn stirs(form: super::sim::Form) -> Stir {
+        use super::sim::Form;
+        let plain = Stir { drags: 0.60, reach: 0.45, over: Self::DEPTH, blows: 0.0, dries: 0.0 };
+        match form {
+            Form::Ink => plain,
+            // Smooth and low, it slips through and leaves a narrow track.
+            Form::Water => Stir { drags: 0.35, reach: 0.25, ..plain },
+            // It is wind itself, and hovers over what it blows away.
+            Form::Wind => Stir { drags: 0.90, reach: 1.60, over: 1.6, blows: 2.2, dries: 0.0 },
+            Form::Fire => Stir { reach: 0.90, blows: 0.5, dries: 3.0, ..plain },
+            Form::Earth => Stir { drags: 0.70, reach: 0.55, ..plain },
+        }
+    }
+
+    /// How fast the air leaves from under a body that lands with that share of the hardest blow.
+    pub fn ring(form: super::sim::Form, hard: f32) -> f32 {
+        use super::sim::Form;
+        hard * match form {
+            Form::Earth => 5.2,
+            Form::Wind => 4.6,
+            Form::Ink | Form::Fire => 3.8,
+            Form::Water => 3.0,
+        }
+    }
+
+    /// Where the front of such a ring is after `age` seconds: the same air fills a longer and longer front, so `v r` stays.
+    pub fn front(pace: f32, age: f32) -> f32 {
+        const FROM: f32 = 0.45;
+        (FROM * FROM + 2.0 * pace * FROM * age).sqrt()
+    }
+
+    pub fn front_pace(pace: f32, age: f32) -> f32 {
+        pace * 0.45 / Self::front(pace, age)
+    }
+}
+
 /// How a model of the layer `DynamicBody` moves. Something new without an answer fails a test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -4406,6 +4576,57 @@ mod tests {
 
     /// Every model of the layer `DynamicBody` is either known to `contact` or says why not, and what is still to do is
     /// written down for whoever comes next.
+    #[test]
+    fn water_comes_over_an_edge_as_it_must() {
+        assert!((Stream::brink() - 0.755).abs() < 0.01);
+        let (mut out, mut pace) = (0.0, 0.0);
+        for k in 1..=240 {
+            let down = k as f32 * 0.1;
+            let (o, p) = (Stream::out(down), Stream::pace(down));
+            assert!(o > out && o < Stream::CLINGS, "it only ever gets farther out, but clings: {o} at {down}");
+            assert!(p >= pace && p <= Stream::FASTEST);
+            (out, pace) = (o, p);
+        }
+        // Half a metre down it falls almost straight.
+        let lean = (Stream::out(0.55) - Stream::out(0.45)) / 0.1;
+        assert!(lean < 0.12, "{lean}");
+        assert!(Stream::mean_pace(24.0) > Stream::mean_pace(10.0) && Stream::mean_pace(24.0) < Stream::FASTEST);
+    }
+
+    #[test]
+    fn mist_spreads_slowly_and_gives_way_as_the_forms_do() {
+        let pace = Mist::spreads(Mist::DEPTH);
+        assert!((0.2..0.4).contains(&pace), "a gap closes at a walking snail's pace, not at once: {pace}");
+        // Hero is 0.72 m high: his eyes stay above it.
+        assert!(Mist::DEPTH < 0.45);
+        let [ink, water, wind, fire, earth] = [Form::Ink, Form::Water, Form::Wind, Form::Fire, Form::Earth].map(Mist::stirs);
+        assert!(wind.reach > 2.0 * ink.reach && wind.blows > 1.0 && water.reach < ink.reach && water.drags < ink.drags);
+        assert!(fire.dries > 0.0 && [ink, water, wind, earth].iter().all(|s| s.dries == 0.0), "only fire dries it up");
+        assert!(Mist::ring(Form::Earth, 1.0) > Mist::ring(Form::Ink, 1.0) && Mist::ring(Form::Ink, 0.0) == 0.0);
+        let (near, far) = (0.1, 0.8);
+        let flux = |age: f32| Mist::front(3.8, age) * Mist::front_pace(3.8, age);
+        assert!((flux(near) - flux(far)).abs() < 1e-3 && Mist::front(3.8, far) > Mist::front(3.8, near));
+    }
+
+    #[test]
+    fn water_runs_downhill_and_stands_on_the_level() {
+        let (low, high) = ((3.0, 4.0, 1.0), (0.0, 0.0, 1.25));
+        for (a, b) in [(low, high), (high, low)] {
+            let ((x, z), pace) = runs(a, b, 0.2).expect("it is steep enough");
+            assert!((x - 0.6).abs() < 1e-5 && (z - 0.8).abs() < 1e-5, "towards the lower end, whichever comes first");
+            assert!((1.5..=2.0).contains(&pace));
+        }
+        assert!(runs(low, (0.0, 0.0, 1.0), 0.2).is_none());
+        assert!(runs((0.0, 0.0, 1.1), (5.0, 0.0, 1.0), 0.05).unwrap().1 < runs((0.0, 0.0, 1.3), (5.0, 0.0, 1.0), 0.05).unwrap().1);
+    }
+
+    #[test]
+    fn rock_in_the_water_is_found() {
+        let sheet = [(0.0, 1.0, 0.0), (1.0, 1.0, 0.0), (2.0, 1.0, 0.0)];
+        assert_eq!(breaks_through(sheet, WATER_GAP, |_, _| 0.9), None);
+        assert_eq!(breaks_through(sheet, WATER_GAP, |x, _| if x > 1.5 { 0.98 } else { 0.0 }), Some(sheet[2]), "too near is through");
+    }
+
     #[test]
     fn every_dynamic_model_says_how_it_moves() {
         let spec = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/WPE.md")).unwrap();

@@ -231,6 +231,44 @@ impl Environment {
         env
     }
 
+    /// Where no ground gets wet or burns, and no water gives way: the gorge has that in its own rules. Its window lies
+    /// beyond every map, so that no shader finds anything in it. Only the grass is bent, and the breeze blows.
+    pub fn apart() -> Self {
+        Self {
+            origin: [1.0e6; 2],
+            sites: Vec::new(),
+            shelter: Vec::new(),
+            waters: Vec::new(),
+            damping: Vec::new(),
+            cells: Vec::new(),
+            dry: [true; N],
+            air: Air([Vec::new(), Vec::new()]),
+            air_before: Air([Vec::new(), Vec::new()]),
+            rng: Rng(0x93affa13),
+            breeze_min_quiet: 0.,
+            breeze_age: 0.,
+            breeze_dur: 0.,
+            breeze_strength: 0.,
+            breeze_dir: [-0.88, -0.47],
+            breeze_active: false,
+            breeze_just_started: false,
+            breeze_level: 0.,
+            breeze_enabled: false,
+            water_flow: 0.45,
+            elapsed: 0.,
+            sim_time: 0.,
+            wet_feet: 0.,
+            samples: vec![[0; 4]; CELLS],
+            tread: Tread::new(),
+            bodies: Vec::new(),
+        }
+    }
+
+    /// How strongly the breeze blows, `0..1`, where the rules of another chapter say so.
+    pub fn set_breeze(&mut self, level: f32) {
+        self.breeze_level = level;
+    }
+
     pub fn origin(&self) -> [f32; 2] {
         self.origin
     }

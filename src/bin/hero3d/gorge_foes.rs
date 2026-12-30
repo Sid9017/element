@@ -155,8 +155,8 @@ pub const THIRD: usize = 6;
 const ROUND: f32 = 3.2;
 const SWELLS: f32 = 1.0;
 const BLOWS: f32 = 1.2;
-const GUST: f32 = 4.9;
-const GUST_REACH: f32 = 7.0;
+pub const GUST: f32 = 4.9;
+pub const GUST_REACH: f32 = 7.0;
 pub const FLAT: f32 = 5.5;
 
 #[derive(Clone, Copy, Debug)]

@@ -28,6 +28,8 @@ use std::f32::consts::TAU;
 
 #[path = "lite.rs"]
 mod lite;
+#[path = "gorge_land.rs"]
+pub mod gorge_land;
 #[path = "shrine.rs"]
 mod shrine;
 #[path = "verge_shapes.rs"]
@@ -69,6 +71,19 @@ pub enum Haste {
     /// Nothing at once, as clouds hide the valley. There is nothing else to draw, so more comes in with each picture.
     Hidden,
 }
+
+/// What the land of a chapter is made of, chunk by chunk.
+#[derive(Clone, Copy)]
+struct Plan {
+    /// Whether anybody ever sees the chunk `(cx, cz)`.
+    shows: fn(i32, i32) -> bool,
+    /// Works it out, given the unlock mask and whether the models are there.
+    draft: fn(i32, i32, u8, bool) -> ChunkDraft,
+    /// The bits of the unlock mask that change what stands in it.
+    unlocks: fn(i32, i32) -> u8,
+}
+
+const VALLEY: Plan = Plan { shows: is_chunk_rendered, draft: draft_chunk, unlocks: unlocks_in_chunk };
 
 /// True when chunk `(cx, cz)` touches the rendered corridor envelope around designed paths.
 pub fn is_chunk_rendered(cx: i32, cz: i32) -> bool {
@@ -183,6 +198,7 @@ enum Look {
 }
 
 pub struct Garden {
+    plan: Plan,
     far_horizon: Vec<Mesh>,
     /// Landmarks, in tiles.
     props: Vec<Mesh>,
@@ -283,14 +299,14 @@ pub fn drawn_ground(x: f32, z: f32) -> f32 {
 }
 
 /// Tells the points of one chunk where the ground around them is higher or lower than they are.
-fn shape(spots: &mut [Spot], [x0, z0]: [f32; 2]) {
+fn shape(spots: &mut [Spot], [x0, z0]: [f32; 2], ground: impl Fn(f32, f32) -> f32) {
     const RIM: usize = 3;
     const WIDE: usize = SAMPLES + 2 * RIM;
     let inner = RIM..RIM + SAMPLES;
     let heights: Vec<f32> = (0..WIDE * WIDE)
         .map(|k| match (k % WIDE, k / WIDE) {
             (i, j) if inner.contains(&i) && inner.contains(&j) => spots[(j - RIM) * SAMPLES + i - RIM].at.y,
-            (i, j) => terrain(x0 + (i as f32 - RIM as f32) * CHUNK_STEP, z0 + (j as f32 - RIM as f32) * CHUNK_STEP),
+            (i, j) => ground(x0 + (i as f32 - RIM as f32) * CHUNK_STEP, z0 + (j as f32 - RIM as f32) * CHUNK_STEP),
         })
         .collect();
     // Each time the mean of a point and its neighbours. A step is hardly wider than one cell: told from the bare
@@ -475,7 +491,7 @@ fn draft_chunk(cx: i32, cz: i32, unlocked_mask: u8, models: bool) -> ChunkDraft 
     let mut spots: Vec<Spot> = (0..SAMPLES * SAMPLES)
         .map(|k| Spot::at(x0 + (k % SAMPLES) as f32 * CHUNK_STEP, z0 + (k / SAMPLES) as f32 * CHUNK_STEP))
         .collect();
-    shape(&mut spots, [x0, z0]);
+    shape(&mut spots, [x0, z0], terrain);
     spots.iter().for_each(|spot| spot.lay(&mut ground));
     ground.knit(SAMPLES, |_, _| true);
     let meadow = PlotMap::survey([x0, z0], |i, j| {
@@ -561,6 +577,7 @@ fn distance_to_chunk(at: V, kx: i32, kz: i32) -> f32 {
 
 /// Pure-CPU preloaded garden data (safe to build on a background thread while loading animates at 60 FPS).
 pub struct PreloadedGarden {
+    plan: Plan,
     far_tiles: std::collections::VecDeque<Packed>,
     prop_tiles: std::collections::VecDeque<Packed>,
     textures: Pictures,
@@ -572,6 +589,7 @@ pub struct PreloadedGarden {
 /// Incremental main-thread builder for `Garden`: uploads meshes & terrain textures within a per-frame
 /// budget and compiles at most 1 shader per frame so the loading Hero never stutters.
 pub struct GardenBuilder {
+    plan: Plan,
     far_pending: std::collections::VecDeque<Packed>,
     prop_pending: std::collections::VecDeque<Packed>,
     far_horizon: Vec<Mesh>,
@@ -591,6 +609,7 @@ pub struct GardenBuilder {
 impl GardenBuilder {
     pub fn new(pre: PreloadedGarden) -> Self {
         Self {
+            plan: pre.plan,
             far_pending: pre.far_tiles,
             prop_pending: pre.prop_tiles,
             far_horizon: Vec::new(),
@@ -695,6 +714,7 @@ impl GardenBuilder {
         };
 
         Ok(Garden {
+            plan: self.plan,
             far_horizon: self.far_horizon,
             props: self.props,
             chunks: HashMap::with_capacity(MAX_CACHED_CHUNKS),
@@ -721,7 +741,7 @@ impl Garden {
         let prop_tiles: std::collections::VecDeque<Packed> = props_tri.pack_tiles(CHUNK_SIZE).into();
         let (textures, terrain_means) = TerrainTextures::decode();
         let meadow = Meadow::preload_cpu();
-        PreloadedGarden { far_tiles, prop_tiles, textures, terrain_means, meadow, use_tripo_props }
+        PreloadedGarden { plan: VALLEY, far_tiles, prop_tiles, textures, terrain_means, meadow, use_tripo_props }
     }
 
     pub fn begin_build(pre: PreloadedGarden) -> GardenBuilder {
@@ -756,7 +776,7 @@ impl Garden {
             for dx in -radius..=radius {
                 let kx = cx + dx;
                 let kz = cz + dz;
-                if is_chunk_rendered(kx, kz) {
+                if (self.plan.shows)(kx, kz) {
                     needed.push((dx * dx + dz * dz, kx, kz));
                 }
             }
@@ -766,7 +786,7 @@ impl Garden {
         if !jobs::THREADS && self.chunks.is_empty() {
             // Without other cores each chunk holds up the picture, and so does its grass. All that is near gets ready
             // before the first one.
-            let drafts = jobs::all(needed.len(), |k| draft_chunk(needed[k].1, needed[k].2, unlocked_mask, self.models));
+            let drafts = jobs::all(needed.len(), |k| (self.plan.draft)(needed[k].1, needed[k].2, unlocked_mask, self.models));
             for (&(_, kx, kz), draft) in needed.iter().zip(drafts) {
                 self.chunks.insert((kx, kz), draft.upload(self.frame_tick));
             }
@@ -780,7 +800,7 @@ impl Garden {
             let missing = match self.chunks.get_mut(&key) {
                 Some(ch) => {
                     ch.last_used = self.frame_tick;
-                    if (ch.unlocked_mask ^ unlocked_mask) & unlocks_in_chunk(kx, kz) == 0 {
+                    if (ch.unlocked_mask ^ unlocked_mask) & (self.plan.unlocks)(kx, kz) == 0 {
                         continue;
                     }
                     false
@@ -791,8 +811,8 @@ impl Garden {
             let at_once = haste == Haste::Still || (haste == Haste::Seen && missing && in_picture);
             self.is_ready &= at_once || !(missing && in_picture);
             if at_once || self.drafts.len() < if haste == Haste::Hidden { DRAFTS_UNSEEN } else { DRAFTS } {
-                let models = self.models;
-                self.drafts.entry(key).or_insert_with(|| Job::start(move || draft_chunk(kx, kz, unlocked_mask, models)));
+                let (models, draft) = (self.models, self.plan.draft);
+                self.drafts.entry(key).or_insert_with(|| Job::start(move || draft(kx, kz, unlocked_mask, models)));
             }
             if at_once {
                 urgent.push(key);
@@ -866,7 +886,7 @@ impl Garden {
         cam_target: V,
         gouache: &super::gouache::GouachePipeline,
         veil: Veil,
-        works: &Works,
+        works: Option<&Works>,
     ) {
         let (x, z) = (cam_target.x, cam_target.z);
         let [grid_x, grid_z] = env.origin();
@@ -915,7 +935,7 @@ impl Garden {
         // 2. Active near high-res chunks, then the far horizon silhouette (entire 576×512m world + +116m snow summit!)
         self.draw_ground(light, &sight, cam_target, GROUND_VIEW);
         // 3. The water that Hero has let loose
-        self.brook.in_sight(works).for_each(|(mesh, at)| light.draw_at(mesh, at, 0));
+        works.into_iter().flat_map(|works| self.brook.in_sight(works)).for_each(|(mesh, at)| light.draw_at(mesh, at, 0));
     }
 
     /// Every hand-painted surface the world shader mixes.

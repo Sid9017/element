@@ -111,6 +111,14 @@ impl Triangles {
         self.corners.chunks_exact(3).map(|t| [0, 1, 2].map(|k| self.points[t[k] as usize]))
     }
 
+    /// Puts every point and its normal elsewhere.
+    pub fn moved(mut self, place: impl Fn(Vector3, Vector3) -> (Vector3, Vector3)) -> Self {
+        for (point, normal) in self.points.iter_mut().zip(&mut self.roots) {
+            (*point, *normal) = place(*point, *normal);
+        }
+        self
+    }
+
     /// The longest side of any triangle.
     pub fn longest_side(&self) -> f32 {
         let far = |a: u16, b: u16| (self.points[a as usize] - self.points[b as usize]).length();

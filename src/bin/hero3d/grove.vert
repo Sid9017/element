@@ -10,6 +10,7 @@
 //      -0.30 = matte gnarled tree bark & mossy roots/logs
 //      -0.40 = layered painterly leaf-cluster canopy (with gentle wind sway!)
 //      -0.50 = plain matte paint: petals, toadstools, cut wood
+//      -0.54 = cut stone in its own colour: the slabs of the altar
 // The blades that grow on the ground have a shader of their own: `meadow.vert`.
 in vec3 vertexPosition;
 in vec4 vertexColor;      // a = how far below the vertex its object stands: (1 - a) * 16 m

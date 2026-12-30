@@ -1904,6 +1904,7 @@
       "category": "critter",
       "mesh": "props/68_wind_spirit_mother.glb",
       "texture": "props/68_wind_spirit_mother_rgba.png",
+      "texture_asleep": "props/68_wind_spirit_mother_asleep_rgba.png",
       "tris": 4798,
       "default_material": "wind_cloud_mint",
       "supports_moss": false,

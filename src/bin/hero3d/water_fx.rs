@@ -89,6 +89,91 @@ fn foam_disc(m: &mut Triangles, center: V, rx: f32, rz: f32, phase: f32) {
     m.lit(d, n, col, [0., 1.]);
 }
 
+/// Waterfalls that come over the edge of a rock and down its face. `Falls` of the gorge are all of this kind.
+pub struct Falls {
+    /// Each with the pace of its pattern.
+    curtains: Vec<(Mesh, f32)>,
+    foam: Vec<Mesh>,
+    mat: Material,
+}
+
+/// The course of one of them, from its spring to its pool: the middle of the water and half its width as a vector. And its foam:
+/// the middle, and how far it reaches both ways.
+pub struct Fall {
+    pub course: Vec<(V, V)>,
+    pub foam: [(V, V, V); 3],
+    /// Metres a second, as `wpe::Stream` has it for that height.
+    pub pace: f32,
+}
+
+impl Fall {
+    fn draft(&self, phase: f32) -> (Triangles, Triangles) {
+        let way = &self.course;
+        // The pattern runs evenly over its whole length.
+        let mut gone = vec![0.0];
+        way.windows(2).for_each(|p| gone.push(gone[gone.len() - 1] + (p[1].0 - p[0].0).length()));
+        let all = gone[gone.len() - 1];
+        let rungs: Vec<Rung> = way
+            .iter()
+            .enumerate()
+            .map(|(k, &(at, side))| {
+                let along = (way[(k + 1).min(way.len() - 1)].0 - way[k.saturating_sub(1)].0).normalize();
+                let across = way[way.len() - 1].1.normalize();
+                // Up while it lies on the rock, and out from the wall where it falls
+                Rung { at, side, normal: along.cross(across), v: gone[k] / all }
+            })
+            .collect();
+        let mut curtain = Triangles::default();
+        strip(&mut curtain, &rungs, phase);
+        let mut foam = Triangles::default();
+        for (k, &(at, long, deep)) in self.foam.iter().enumerate() {
+            let col = Color::new(255, 255, 255, ((phase + 0.3 * k as f32).fract() * 255.0) as u8);
+            let corner = |u: f32, v: f32| (at + long * (2.0 * u - 1.0) + deep * (2.0 * v - 1.0) + V::new(0.0, 0.006 * k as f32, 0.0), [u, v]);
+            for (at, uv) in [corner(0., 0.), corner(1., 0.), corner(1., 1.), corner(0., 0.), corner(1., 1.), corner(0., 1.)] {
+                foam.lit(at, V::new(0.0, 1.0, 0.0), col, uv);
+            }
+        }
+        (curtain, foam)
+    }
+}
+
+impl Falls {
+    /// Needs the window.
+    pub fn new(all: impl Iterator<Item = Fall>) -> Self {
+        // `waterfall.frag` lays its pattern 4.8 times over the whole length and moves it by 3 at the pace 1.
+        let pattern = |fall: &Fall| fall.pace * 4.8 / 3.0 / fall.course.windows(2).map(|p| (p[1].0 - p[0].0).length()).sum::<f32>();
+        let (curtains, foam) = all
+            .enumerate()
+            .map(|(k, fall)| (pattern(&fall), fall.draft(0.2 + 0.15 * k as f32)))
+            .map(|(pace, (c, f))| ((c.pack().upload(), pace), f.pack().upload()))
+            .unzip();
+        Self { curtains, foam, mat: Material::new(include_str!("waterfall.vert"), include_str!("waterfall.frag")) }
+    }
+
+    pub fn draw(&self, time: f32, cam_pos: V) {
+        let sight = Frustum::current();
+        unsafe {
+            flush();
+            rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
+            rl::rlDisableDepthMask();
+        }
+        self.mat.set(c"camPos", [cam_pos.x, cam_pos.y, cam_pos.z, 0.0]);
+        if quality::lite() {
+            self.mat.bind_texture_slot(c"uNoise", 1, grain());
+        }
+        let falling = self.curtains.iter().map(|(mesh, pace)| (mesh, [time, *pace, 0.92, 0.0]));
+        for (mesh, run) in falling.chain(self.foam.iter().map(|mesh| (mesh, [time, 0.8, 0.9, 1.0]))).filter(|(mesh, _)| sight.sees(mesh, 0.5)) {
+            self.mat.set(c"timeFlow", run);
+            self.mat.draw_at(mesh, Matrix::identity(), 0);
+        }
+        unsafe {
+            flush();
+            rl::rlEnableDepthMask();
+            rl::EndBlendMode();
+        }
+    }
+}
+
 /// The way of the western current, as `(x, z)`: round the southern side of the dock, whatever is left of the sluice, and
 /// square into the paddles of the wheel.
 pub const CURRENT: [(f32, f32); 9] = [(-122.0, 12.2), (-121.95, 13.3), (-120.9, 14.3), (-119.0, 14.2), (-117.1, 13.35), (-115.3, 12.3), (-113.9, 11.0), (-112.7, 9.3), (-111.4, 7.65)];

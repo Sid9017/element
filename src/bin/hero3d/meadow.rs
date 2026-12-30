@@ -174,11 +174,20 @@ impl PlotMap {
                 for deck in decks.iter().filter(|p| p.contains_xz(x, z, 0.4)) {
                     spot.length = spot.length.min((deck.top_y - deck.thickness - y - 0.1).max(0.0));
                 }
-                // As `groundLight` in `grove.frag`: hollows are darker than crests.
-                let light = 1.0 + if relief < 0.0 { 0.80 * relief } else { 0.40 * relief };
-                spots.push((y, spot, smooth(-0.14, 0.34, sun) * light));
+                spots.push((y, spot, Self::light(sun, relief)));
             }
         }
+        Self::of(corner, spots)
+    }
+
+    /// How light the grass is where the sun meets the ground that squarely. As `groundLight` in `grove.frag`: hollows are
+    /// darker than crests.
+    pub fn light(sun: f32, relief: f32) -> f32 {
+        smooth(-0.14, 0.34, sun) * (1.0 + if relief < 0.0 { 0.80 * relief } else { 0.40 * relief })
+    }
+
+    /// The same from the height, the growth and the light of each point. `None` when nothing grows in the whole chunk.
+    pub fn of(corner: [f32; 2], spots: Vec<(f32, Growth, f32)>) -> Option<Self> {
         if spots.iter().all(|s| s.1.length < 0.03) {
             return None;
         }

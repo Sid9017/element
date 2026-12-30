@@ -143,8 +143,13 @@ vec3 creek(vec2 p, float t, float depth) {
     float riverFlow = mix(clamp(waterFlow.x, 0.12, 1.0), 0.72, isUpper);
     riverFlow = mix(riverFlow, 0.35, isSanctuary);
 
-    float n1 = noise(p * 1.85 + vec2(t * 0.22, -t * 0.16));
-    float n2 = noise(p * 3.45 - vec2(t * 0.25, t * 0.20));
+    // Water in a bed with a slope carries its pattern along: `wpe::runs`. All other water comes in white.
+    vec2 from = p;
+    if (pigment.b < 0.6) {
+        from -= (pigment.rg * 2.0 - 1.0) * (pigment.b * 4.0 * t);
+    }
+    float n1 = noise(from * 1.85 + vec2(t * 0.22, -t * 0.16));
+    float n2 = noise(from * 3.45 - vec2(t * 0.25, t * 0.20));
     float sunVis = softShadow(0.0022, vec2(n1 - 0.5, n2 - 0.5) * 0.12); // the edge of a shadow sways on the waves
     vec2 refractP = p + vec2(n1 - 0.5, n2 - 0.5) * 0.14;
 
@@ -161,8 +166,8 @@ vec3 creek(vec2 p, float t, float depth) {
     vec3 col = mix(waterBody, mix(bedCol, waterBody, 0.44), clamp(bedVis, 0.20, 0.82));
     col = mix(col, mix(vec3(0.38, 0.90, 0.94), vec3(0.68, 0.96, 0.99), 1.0 - smoothstep(0.0, 0.55, depth)), isSanctuary * 0.52);
 
-    float poolA = noise(vec2(p.x * 1.15 + n1 * 0.55, p.y * 2.35 - t * 0.12 * (0.4 + riverFlow)));
-    float poolB = noise(vec2(p.x * 2.05 - n2 * 0.40, p.y * 3.85 + t * 0.08 * (0.4 + riverFlow)));
+    float poolA = noise(vec2(from.x * 1.15 + n1 * 0.55, from.y * 2.35 - t * 0.12 * (0.4 + riverFlow)));
+    float poolB = noise(vec2(from.x * 2.05 - n2 * 0.40, from.y * 3.85 + t * 0.08 * (0.4 + riverFlow)));
     float causticBand = smoothstep(0.56, 0.82, poolA * 0.62 + poolB * 0.38);
     float brightGlint = smoothstep(0.72, 0.90, poolA * 0.55 + poolB * 0.45);
     col += vec3(0.20, 0.40, 0.42) * causticBand * mix(0.32, 0.95, sunVis) * 0.50;
@@ -223,6 +228,13 @@ vec3 shadeGouacheProp(vec3 baseCol, float matId, float aux, vec3 N, vec3 pos, fl
     // High-altitude snow dusting automatically caps stone & pine props above +82m!
     float snowCap = smoothstep(80.0, 92.0, pos.y) * smoothstep(0.45, 0.82, N.y);
 
+    if (matId < -0.525) {
+        // Cut stone: broad dry strokes over an even tone, no pattern of its own.
+        float stroke = fbm(vec2(pos.x * 1.9 + pos.z * 0.7, pos.z * 3.4 - pos.x * 1.1) + pos.y * 1.7);
+        float brush = dot(sampleDualPlanar(uTexSnowIce, pos.xz * 0.21), vec3(0.333));
+        vec3 cut = baseCol * (0.86 + 0.20 * stroke) * (0.90 + 0.14 * brush);
+        return cut * (lightCol * mix(0.62, 1.0, clamp(aux, 0.0, 1.0)) + lanternGlow);
+    }
     if (matId < -0.45) {
         float grain = 0.90 + 0.20 * noise(pos.xz * 9.0 + pos.y * 7.0);
         return baseCol * grain * (lightCol * mix(0.66, 1.0, clamp(aux, 0.0, 1.0)) + lanternGlow);

@@ -81,11 +81,13 @@ pub struct Posed {
     pub tint: [f32; 3],
     /// Radius of a ball that holds all of it.
     pub cull: f32,
+    /// Whether it is painted with its eyes shut, if there is such a picture of it.
+    pub shut: bool,
 }
 
 impl Posed {
     pub fn new(kind: PropKind, frame: Frame, cull: f32) -> Self {
-        Self { kind, frame, scale: V::new(1.0, 1.0, 1.0), tint: [1.0; 3], cull }
+        Self { kind, frame, scale: V::new(1.0, 1.0, 1.0), tint: [1.0; 3], cull, shut: false }
     }
 
     pub fn sized(self, x: f32, y: f32, z: f32) -> Self {
@@ -94,6 +96,10 @@ impl Posed {
 
     pub fn tinted(self, tint: [f32; 3]) -> Self {
         Self { tint, ..self }
+    }
+
+    pub fn eyes_shut(self, shut: bool) -> Self {
+        Self { shut, ..self }
     }
 
     /// Where a point of this model is in the world, however it is stretched.

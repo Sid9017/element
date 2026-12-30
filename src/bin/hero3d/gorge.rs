@@ -7,6 +7,8 @@ use super::{
     garden::{rgb, tint},
     gorge_cast as cast,
     gorge_foes::{self as foes, CAGES},
+    gorge_paint::Painted,
+    gorge_scene::where_it_waits,
     gorge_story::Shot,
     gorge_tale::{self as tale, count},
     gorge_tour::Tour,
@@ -14,7 +16,7 @@ use super::{
     gorge_works::{self as works, lift, TRACKS},
     gorge_world::{level, span, wedge, Greybox, BRIDGE_FALLS, GATE, GATE_OPENS, LATCHES, LATCH_STRIPS},
     hydro_surge::{OPENING, PONDS},
-    input::Controls,
+    input::{ActionInput, Controls},
     moisture_bloom::{crowns, fern_line, pads, Kind, DRINK, SOAKED, TRAIL, UNROLL},
     save::Save,
     seep_flume::{slits, way},
@@ -25,7 +27,7 @@ use super::{
     world_spec::{smooth, SPRITE_TOTAL},
     world_spec_ch2::{gorge, leaf_sag, project, DeckLayer, How, Role, Step, CEILINGS, LEAVES, P, RIDES, STRETCHES},
 };
-use raylib_sys::{self as rl, Color, Vector3 as V};
+use raylib_sys::{self as rl, Camera3D, Color, Vector3 as V};
 use std::f32::consts::TAU;
 
 pub fn run(actor: &Actor, controls: &mut Controls, capture: Option<&str>, frames: usize, speed: usize) {
@@ -49,15 +51,28 @@ pub fn run(actor: &Actor, controls: &mut Controls, capture: Option<&str>, frames
     if let Ok(scene) = std::env::var("HERO_STORY") {
         world.stage(&scene);
     }
-    if std::env::var("HERO_FORM").as_deref() == Ok("water") {
-        world.hero.switch_form(Form::Water, true);
-    }
-    if let Some(path) = capture {
-        for _ in 0..frames {
-            let action = tour.as_mut().and_then(|t| t.next(&world, 1.0 / 60.0)).unwrap_or_default();
-            world.step(1.0 / 60.0, action, |_| {});
+    match std::env::var("HERO_FORM").as_deref() {
+        Ok("water") => world.hero.switch_form(Form::Water, true),
+        Ok("wind") => {
+            world.hero.unlocked_forms = 3;
+            world.hero.switch_form(Form::Wind, true)
         }
-        draw(&world, actor, wide);
+        _ => {}
+    }
+    // `ELEMENT_LOOK=plain` shows the roads as slabs and everything on them in plain shapes, as the rules see them.
+    let mut painted = (std::env::var("ELEMENT_LOOK").as_deref() != Ok("plain")).then(Painted::new);
+    if let Some(path) = capture {
+        // `HERO_WALK=x,z` keeps the pad pushed that way until the picture is taken.
+        let walks = std::env::var("HERO_WALK").ok().and_then(|way| {
+            let (x, z) = way.split_once(',')?;
+            Some(ActionInput { move_x: x.parse().ok()?, move_y: z.parse().ok()?, ..Default::default() })
+        }).unwrap_or_default();
+        for _ in 0..frames {
+            let action = tour.as_mut().and_then(|t| t.next(&world, 1.0 / 60.0)).unwrap_or(walks);
+            world.step(1.0 / 60.0, action, |_| {});
+            painted.iter_mut().for_each(|p| p.step(1.0 / 60.0, &world));
+        }
+        draw(&world, actor, wide, painted.as_mut(), true);
         unsafe {
             super::gpu::flush();
             let file = std::ffi::CString::new(path).unwrap();
@@ -99,7 +114,8 @@ pub fn run(actor: &Actor, controls: &mut Controls, capture: Option<&str>, frames
             // Over the map the pad points at the picture, not into the gorge.
             None => world.step(dt, if world.travel.open { raw } else { align_input(raw) }, |_| {}),
         }
-        draw(&world, actor, wide);
+        painted.iter_mut().for_each(|p| p.step(dt, &world));
+        draw(&world, actor, wide, painted.as_mut(), false);
         unsafe { rl::EndDrawing() };
         // What counts is on the disk at once, everything else every few seconds.
         since += dt;
@@ -245,7 +261,7 @@ fn band(a: P, b: P, half: f32, color: Color) {
 }
 
 /// Paints the frame; the caller ends it.
-fn draw(world: &Greybox, actor: &Actor, wide: bool) {
+fn draw(world: &Greybox, actor: &Actor, wide: bool, painted: Option<&mut Painted>, still: bool) {
     let hero = &world.hero;
     let map = gorge();
     unsafe {
@@ -259,6 +275,23 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool) {
         let tilt = if world.cling.is_some() { 0.55 } else { 0.0 };
         let view = View::of_tilted([x, y + ahead * (1.0 - shot.share), z], toward(zoom, shot.zoom), toward(tilt, shot.tilt), w / h);
         let cam = view.camera(0.0);
+        // During a scene the camera may be far from him.
+        let focus = if shot.share > 0.5 { shot.at } else { (hero.x, hero.z, hero.floor()) };
+        if let Some(painted) = painted {
+            let hidden = |middle: V, eye: V| {
+                let sight = (eye - middle).normalize();
+                let over = |l: &DeckLayer| {
+                    let up = (l.a.2 + (l.b.2 - l.a.2) * 0.5 - middle.y) / sight.y;
+                    (0.8..40.0).contains(&up) && l.at(middle.x + sight.x * up, middle.z + sight.z * up).1 < 0.5
+                };
+                map.layers.iter().filter(|l| l.mover.is_none() && l.open(hero.unlocked_platforms)).any(over)
+            };
+            painted.draw(world, actor, &view, focus, hidden, still.then_some(()), |_| {
+                furnish(world, focus, true);
+                ceilings(world);
+            });
+            return over_the_picture(world, &cam, w, h);
+        }
         rl::BeginDrawing();
         rl::ClearBackground(rgb(0xD5E4E2));
         rl::BeginMode3D(cam);
@@ -279,8 +312,6 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool) {
             })
         };
         let reach = if wide { 90.0 } else { 45.0 };
-        // During a scene the camera may be far from him.
-        let focus = if shot.share > 0.5 { shot.at } else { (hero.x, hero.z, hero.floor()) };
         let reach = if shot.share > 0.0 { 70.0 } else { reach };
         let near = |l: &DeckLayer| l.at(focus.0, focus.1).1 < reach && (l.unlock == 0 || matches!(STRETCHES[l.stretch].role, Role::Shortcut(_)) && hero.unlocked_platforms & (1 << l.unlock) != 0);
         let shown = (0..map.layers.len()).filter(|&k| near(&map.layers[k]));
@@ -294,7 +325,7 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool) {
         for &(a, b, half) in map.waters() {
             band(a, b, half, rgb(0x3FB4D6).alpha(0.55));
         }
-        furnish(world, focus);
+        furnish(world, focus, false);
         let shadow = if world.cling.is_some() || world.climb.is_some() { map.support_below(hero.x, hero.z, hero.floor() - 0.5, 0).0 } else { hero.floor() };
         let sole = V::new(hero.x, shadow + 0.04, hero.z);
         rl::DrawCylinderEx(sole, sole + V::new(0.0, 0.01, 0.0), 0.34, 0.34, 18, rgb(0x22302C).alpha(0.35));
@@ -304,11 +335,7 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool) {
         super::gpu::flush();
         rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
         rl::rlDisableDepthMask();
-        for (k, &(a, b, half)) in CEILINGS.iter().enumerate() {
-            let wet = world.damp(k) > 0.0;
-            let veil = if in_the_way(world, k) { 0.25 } else { 1.0 };
-            band(a, b, half, if wet { rgb(0x2BC4C9).alpha(0.38 * veil) } else { rgb(0x9A9D96).alpha(0.45 * veil) });
-        }
+        ceilings(world);
         for &k in &glass {
             slab(k, 0.0, 0.20);
         }
@@ -316,13 +343,27 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool) {
         rl::rlEnableDepthMask();
         rl::EndBlendMode();
         rl::EndMode3D();
-        draw_map(world, w, h);
-        count(world, &cam, w, h);
-        draw_clouds(&world.travel.clouds, w, h);
-        let mist = world.story.mist();
-        if mist > 0.0 {
-            rl::DrawRectangle(0, 0, w as i32, h as i32, rgb(0xD5E4E2).alpha(mist));
-        }
+        over_the_picture(world, &cam, w, h);
+    }
+}
+
+/// The map, the count, and the mist between two scenes.
+fn over_the_picture(world: &Greybox, cam: &Camera3D, w: f32, h: f32) {
+    draw_map(world, w, h);
+    count(world, cam, w, h);
+    draw_clouds(&world.travel.clouds, w, h);
+    let mist = world.story.mist();
+    if mist > 0.0 {
+        unsafe { rl::DrawRectangle(0, 0, w as i32, h as i32, rgb(0xD5E4E2).alpha(mist)) };
+    }
+}
+
+/// The wet undersides he may hang from.
+fn ceilings(world: &Greybox) {
+    for (k, &(a, b, half)) in CEILINGS.iter().enumerate() {
+        let wet = world.damp(k) > 0.0;
+        let veil = if in_the_way(world, k) { 0.25 } else { 1.0 };
+        band(a, b, half, if wet { rgb(0x2BC4C9).alpha(0.38 * veil) } else { rgb(0x9A9D96).alpha(0.45 * veil) });
     }
 }
 
@@ -394,27 +435,13 @@ pub(super) fn sign(at: V, time: f32, form: Option<Form>) {
     }
 }
 
-fn fall(f: &Face, world: &Greybox) {
+/// A waterfall. Where the world is `painted` the water is there already, and only what is in it is drawn.
+fn fall(f: &Face, world: &Greybox, painted: bool) {
     let time = world.time;
-    let edge = |x: f32, h: f32| at(f.place(x, h)) + V::new(f.into.0 * 0.5, 0.0, f.into.1 * 0.5);
+    if !painted {
+        fall_water(f, time);
+    }
     let high = f.high();
-    sheet([edge(-f.half, 0.0), edge(f.half, 0.0), edge(f.half, high), edge(-f.half, high)], rgb(0x4FB6DC).alpha(0.62));
-    // Streaks that run down
-    for k in 0..(f.half * 5.0) as usize {
-        let x = -f.half + 0.2 + k as f32 * 0.4;
-        let pace = 6.0 + 2.5 * (k as f32 * 1.7).sin();
-        for n in 0..(high / 4.0).ceil() as usize {
-            let h = (n as f32 * 4.0 + k as f32 * 1.37 - time * pace).rem_euclid(high);
-            let (a, b) = (edge(x, h), edge(x, (h + 1.3).min(high)));
-            let near = V::new(-f.into.0 * 0.04, 0.0, -f.into.1 * 0.04);
-            let side = V::new(f.along().0 * 0.05, 0.0, f.along().1 * 0.05);
-            sheet([a - side + near, a + side + near, b + side + near, b - side + near], rgb(0xE8FAFF).alpha(0.75));
-        }
-    }
-    for k in 0..9 {
-        let x = -f.half + f.half * 2.0 * (k as f32 + 0.5) / 9.0;
-        flat::ball(at(f.place(x, 0.1)) + up(0.15 * (time * 6.0 + k as f32).sin().abs()), 0.32, rgb(0xF3FCFF));
-    }
     for &(x, h) in &f.rocks {
         flat::egg(at(f.place(x, h)), 0.8, 0.62, rgb(0x6F7A70));
         flat::egg(at(f.place(x, h)) + up(0.22), 0.62, 0.42, rgb(0x7E9A62));
@@ -445,8 +472,14 @@ fn fall(f: &Face, world: &Greybox) {
         None => {
             // White water gives it away.
             let p = time.rem_euclid(f.logs) / WARNING;
-            for k in 0..5 {
+            for k in 0..if painted { 0 } else { 5 } {
                 flat::ball(at(f.place(x + (k as f32 - 2.0) * 0.3, high - 0.3 - 0.9 * p)), 0.20 + 0.16 * p, rgb(0xFFFFFF));
+            }
+            // Spray leaps where it comes over the edge.
+            for k in 0..if painted { 22 } else { 0 } {
+                let (a, u) = ((k as f32 * 2.4).sin(), (time * 2.2 + k as f32 * 0.37).fract());
+                let q = f.place(x + a * (0.75 + 0.35 * u), high + 0.35 * p + (0.9 * u - 1.7 * u * u) * (0.4 + 0.6 * p));
+                flat::ball(at(q), (0.05 + 0.07 * p) * (1.15 - u), rgb(0xF7FFFF).alpha(0.9 * (1.0 - u * u)));
             }
         }
         _ => {}
@@ -480,14 +513,37 @@ fn fall(f: &Face, world: &Greybox) {
     }
 }
 
+/// A sheet of water with streaks that run down it.
+fn fall_water(f: &Face, time: f32) {
+    let edge = |x: f32, h: f32| at(f.place(x, h)) + V::new(f.into.0 * 0.5, 0.0, f.into.1 * 0.5);
+    let high = f.high();
+    sheet([edge(-f.half, 0.0), edge(f.half, 0.0), edge(f.half, high), edge(-f.half, high)], rgb(0x4FB6DC).alpha(0.62));
+    // Streaks that run down
+    for k in 0..(f.half * 5.0) as usize {
+        let x = -f.half + 0.2 + k as f32 * 0.4;
+        let pace = 6.0 + 2.5 * (k as f32 * 1.7).sin();
+        for n in 0..(high / 4.0).ceil() as usize {
+            let h = (n as f32 * 4.0 + k as f32 * 1.37 - time * pace).rem_euclid(high);
+            let (a, b) = (edge(x, h), edge(x, (h + 1.3).min(high)));
+            let near = V::new(-f.into.0 * 0.04, 0.0, -f.into.1 * 0.04);
+            let side = V::new(f.along().0 * 0.05, 0.0, f.along().1 * 0.05);
+            sheet([a - side + near, a + side + near, b + side + near, b - side + near], rgb(0xE8FAFF).alpha(0.75));
+        }
+    }
+    for k in 0..9 {
+        let x = -f.half + f.half * 2.0 * (k as f32 + 0.5) / 9.0;
+        flat::ball(at(f.place(x, 0.1)) + up(0.15 * (time * 6.0 + k as f32).sin().abs()), 0.32, rgb(0xF3FCFF));
+    }
+}
+
 /// He is on foot lower down and not beneath that ceiling: all it does is to hide him.
 fn in_the_way(world: &Greybox, ceiling: usize) -> bool {
     let ((a, b, half), h) = (CEILINGS[ceiling], world.here());
     world.cling.is_none() && h.2 < a.2 - 2.0 && project(a, b, h.0, h.1).1 > half + 0.5
 }
 
-/// The mechanisms, creatures and finds.
-fn furnish(world: &Greybox, focus: P) {
+/// The mechanisms, creatures and finds. Where the world is `painted`, all that `gorge_scene` has models for is left out.
+fn furnish(world: &Greybox, focus: P, painted: bool) {
     let (hero, map, time) = (&world.hero, gorge(), world.time);
     let here = world.here();
     let close = |p: P, reach: f32| level(p, here) < reach && (p.2 - here.2).abs() < 1.2;
@@ -497,7 +553,7 @@ fn furnish(world: &Greybox, focus: P) {
         disc(at(*p) + up(0.02), 0.24, 0.01, rgb(0x3C9CC8).alpha(0.4 * t / TRAIL));
     }
     for f in faces().iter().filter(|f| seen(f.foot)) {
-        fall(f, world);
+        fall(f, world, painted);
         if close(f.foot, 3.0) && !water && world.climb.is_none() {
             sign(at(f.foot), time, Some(Form::Water));
         }
@@ -511,7 +567,7 @@ fn furnish(world: &Greybox, focus: P) {
             Kind::Moss => {
                 let wet = (world.moisture.wet[k] / SOAKED * 4.0).min(1.0);
                 let tall = (0.10 + 0.22 * wet) * (1.0 - press);
-                unsafe { rl::DrawCylinderEx(p + up(0.01), p + up(0.01 + tall), 1.2, 0.95, 24, blend(0x8C7A48, 0x2FA24C, wet)) };
+                if !painted { unsafe { rl::DrawCylinderEx(p + up(0.01), p + up(0.01 + tall), 1.2, 0.95, 24, blend(0x8C7A48, 0x2FA24C, wet)) } };
                 if wet > 0.0 {
                     for n in 0..5 {
                         let a = n as f32 * 1.3 + 0.4;
@@ -668,7 +724,7 @@ fn furnish(world: &Greybox, focus: P) {
         }
     }
     draw_works(world, &seen, &close);
-    cast::draw(world, &seen);
+    cast::draw(world, &seen, painted);
     for (k, &ring) in LATCHES.iter().enumerate().filter(|(_, r)| seen(**r)) {
         let t = world.latches[k];
         let swing = if t > 0.0 { 0.7 * (t * 16.0).sin() * (1.0 - t) } else { 0.05 * (time * 1.4).sin() };
@@ -732,9 +788,11 @@ fn furnish(world: &Greybox, focus: P) {
             sign(at(d.foot), time, Some(Form::Water));
         }
     }
-    tale::draw(world, &seen, &close);
+    tale::draw(world, &seen, &close, painted);
     let lesson = world.story.intimate() > 0.2;
-    for ride in RIDES.iter().filter(|_| !lesson).filter(|r| seen(r.way[0]) || seen(r.way[r.way.len() - 1])) {
+    // Painted, the line shows only to him who can take it: across the whole picture it would be nothing but a bar.
+    let shows = |way: &[P]| !painted || level(way[0], here) < 9.0;
+    for ride in RIDES.iter().filter(|r| !lesson && shows(r.way)).filter(|r| seen(r.way[0]) || seen(r.way[r.way.len() - 1])) {
         flat::peg(at(ride.way[0]) + up(0.02), at(ride.way[0]) + up(1.0), 0.16, 0.16, 8, rgb(0xB98B52));
         for w in ride.way.windows(2) {
             flat::peg(at(w[0]) + up(0.05), at(w[1]) + up(0.05), 0.07, 0.07, 6, rgb(0xB98B52));
@@ -755,7 +813,7 @@ fn furnish(world: &Greybox, focus: P) {
         let a = k as f32 * 2.4;
         match station.what {
             // Bellflowers, out of his reach
-            Step::Prop(_) => {
+            Step::Prop(_) if !painted => {
                 let p = at(map.verge(k));
                 flat::peg(p - up(0.5), p, 0.22, 0.46, 9, rgb(0x868C82));
                 for n in 0..5 {
@@ -768,26 +826,19 @@ fn furnish(world: &Greybox, focus: P) {
             }
             Step::Sprite(n) if world.sprites & 1 << (n - 1) == 0 => {
                 let free = world.is_free(n);
-                // Two hover beyond the cliff until the wind turns.
-                let far = match n {
-                    11 if !free => 1.0,
-                    // Blown in from beyond the brink
-                    15 if world.works.side_gate < works::BROUGHT => 1.0 - smooth(0.3, works::BROUGHT, world.works.side_gate),
-                    _ => 0.0,
-                };
-                let beyond = if n == 15 { V::new(-1.5 * far, 1.6 * far, -8.0 * far) } else { V::new(5.5 * far, 0.6 * far, 3.0 * far) };
-                // Two sit in cages of their own a few steps away.
-                let caged = CAGES.iter().find(|c| c.0 == n && !free);
-                let p = at(caged.map_or(station.at, |c| c.1)) + beyond + up(1.0 + 0.12 * (time * 2.0 + a).sin());
-                flat::ball(p, 0.32, rgb(if free || matches!(n, 11 | 15) { 0xA8EBD2 } else { 0x8FA8A0 }));
-                if !free && caged.is_none() && !matches!(n, 11 | 15) {
+                let caged = CAGES.iter().any(|c| c.0 == n && !free);
+                let p = where_it_waits(world, n) + up(1.0 + 0.12 * (time * 2.0 + a).sin());
+                if !painted {
+                    flat::ball(p, 0.32, rgb(if free || matches!(n, 11 | 15) { 0xA8EBD2 } else { 0x8FA8A0 }));
+                }
+                if !free && !caged && !matches!(n, 11 | 15) {
                     for i in 0..6 {
                         let a = i as f32 * TAU / 6.0;
                         let q = V::new(a.cos() * 0.5, 0.0, a.sin() * 0.5);
                         flat::peg(p + q - up(0.5), p + q * 0.5 + up(0.6), 0.04, 0.04, 5, rgb(0x8A6436));
                     }
                 }
-                if matches!(n, 5 | 10 | 14) {
+                if matches!(n, 5 | 10 | 14) && !painted {
                     flat::peg(p + up(0.28), p + up(0.5), 0.16, 0.24, 7, rgb(0xE9B93A));
                 }
             }
@@ -797,9 +848,11 @@ fn furnish(world: &Greybox, focus: P) {
                 if !lit && level(LAMPS[n as usize], here) < REACH && world.story.scene.is_none() {
                     sign(p, time, None);
                 }
-                flat::peg(p, p + up(0.9), 0.2, 0.16, 6, rgb(0x7B807A));
-                flat::ball(p + up(1.1), 0.24, rgb(if lit { 0xFFD66B } else { 0x9AA09A }));
-                if lit {
+                if !painted {
+                    flat::peg(p, p + up(0.9), 0.2, 0.16, 6, rgb(0x7B807A));
+                    flat::ball(p + up(1.1), 0.24, rgb(if lit { 0xFFD66B } else { 0x9AA09A }));
+                }
+                if lit && !painted {
                     // Warm light round the flame, and on the ground
                     flat::ball(p + up(1.1), 0.44 + 0.04 * (time * 5.0).sin(), rgb(0xFFE08A).alpha(0.38));
                     disc(p + up(0.05), 0.62, 0.01, rgb(0xFFE9A8).alpha(0.30));

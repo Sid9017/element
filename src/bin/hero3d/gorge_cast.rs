@@ -6,6 +6,7 @@ use super::{
     gorge::{at, blend, disc, sheet, sign, up},
     gorge_cairns::{self as cairns, CAIRNS, FENCE, FLAT, RADII},
     gorge_foes::{self as foes, Big, Frog, Shell, Turtle, CAGES, DAZED, FIRST, PILLARS, RACE, SECOND},
+    gorge_scene::is_frog_modelled,
     gorge_trail::{self as trail, GATES, MOUTHS, SLOPES, SWEEPERS},
     gorge_works as works,
     gorge_world::{level, Greybox},
@@ -57,13 +58,13 @@ fn streaks(middle: V, face: (f32, f32), wide: f32) {
 }
 
 /// Everybody, and what they throw. `seen` says what is near enough to be drawn.
-pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool) {
+pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, painted: bool) {
     let (all, time, here) = (&world.foes, world.time, world.here());
     for (k, t) in all.turtles.iter().enumerate().filter(|(_, t)| seen(t.at)) {
         turtle(t, time + k as f32, level(t.at, here) < 1.6 && (t.at.2 - here.2).abs() < 1.0);
     }
     for (k, f) in all.frogs.iter().enumerate().filter(|(k, f)| all.is_there(*k) && seen(f.at)) {
-        frog(f, k == SECOND && all.summit.beat >= 1, if k >= FIRST { 1.25 } else { 1.0 }, time + k as f32);
+        frog(f, k == SECOND && all.summit.beat >= 1, if k >= FIRST { 1.25 } else { 1.0 }, time + k as f32, painted && is_frog_modelled(world, k));
     }
     if seen(foes::COURT) {
         court(world);
@@ -96,7 +97,7 @@ pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool) {
             pebble(r);
         }
     }
-    draw_trail(world, seen);
+    draw_trail(world, seen, painted);
     if seen(FENCE.0) {
         fence(world);
     }
@@ -189,7 +190,8 @@ fn turtle(t: &Shell, time: f32, near: bool) {
     }
 }
 
-fn frog(f: &Frog, on_its_back: bool, size: f32, time: f32) {
+/// Of one that is `modelled` only its breath is drawn.
+fn frog(f: &Frog, on_its_back: bool, size: f32, time: f32, modelled: bool) {
     let foot = at(f.at);
     if on_its_back {
         flat::egg(foot + up(0.34 * size), 0.72 * size, 0.36 * size, rgb(0xDDE6A8));
@@ -204,8 +206,10 @@ fn frog(f: &Frog, on_its_back: bool, size: f32, time: f32) {
     // Flat it fills up again little by little.
     let full = if lies { 0.28 + 0.72 * smooth(1.2, 0.0, f.flat) } else { 1.0 + 0.04 * (time * 3.0).sin() };
     let (wide, tall) = (size * (0.62 + 0.26 * puff + 0.28 * (1.0 - full).max(0.0)), size * (0.44 + 0.22 * puff) * full);
-    flat::egg(foot + up(tall), wide, tall, blend(0x7FB04A, 0xB7D977, puff));
-    for side in [-1.0, 1.0] {
+    if !modelled {
+        flat::egg(foot + up(tall), wide, tall, blend(0x7FB04A, 0xB7D977, puff));
+    }
+    for side in if modelled { &[][..] } else { &[-1.0, 1.0] } {
         let eye = foot + turned(f.face, 0.30 * size, side * 0.28 * size, tall * 1.85);
         flat::ball(eye, 0.15 * size, rgb(0x9CC860));
         flat::ball(eye + turned(f.face, 0.10, 0.0, 0.04), 0.08 * size, rgb(0x20261C));
@@ -214,7 +218,9 @@ fn frog(f: &Frog, on_its_back: bool, size: f32, time: f32) {
     }
     let mouth = foot + turned(f.face, wide * 0.95, 0.0, tall * 0.95);
     if f.blows() {
-        flat::ball(mouth, 0.16 * size, rgb(0x5A2E2A));
+        if !modelled {
+            flat::ball(mouth, 0.16 * size, rgb(0x5A2E2A));
+        }
         for n in 0..14 {
             let u = (time * 1.5 + n as f32 / 14.0).fract();
             let aside = ((n * 5 % 9) as f32 / 4.0 - 1.0) * (0.3 + 0.12 * 6.5 * u);
@@ -368,7 +374,7 @@ fn pebble(r: &cairns::Rock) {
 }
 
 /// Gates, arms, winds and the heaps the stones come from.
-fn draw_trail(world: &Greybox, seen: &impl Fn(P) -> bool) {
+fn draw_trail(world: &Greybox, seen: &impl Fn(P) -> bool, painted: bool) {
     let (t, time) = (&world.trail, world.trail.time);
     for (k, g) in GATES.iter().enumerate().filter(|(_, g)| seen(g.at)) {
         let state = &t.gates[k];
@@ -450,13 +456,18 @@ fn draw_trail(world: &Greybox, seen: &impl Fn(P) -> bool) {
         for heap in s.heaps() {
             for (n, (ahead, aside, high)) in [(0.24, 0.0, 0.2), (-0.16, 0.24, 0.2), (-0.16, -0.24, 0.2), (0.0, 0.0, 0.62)].into_iter().enumerate() {
                 let jump = 0.07 * shake * (time * 50.0 + n as f32 * 2.0).sin();
+                if painted {
+                    continue;
+                }
                 flat::egg(at(heap) + turned(s.way, ahead, aside, high + jump), 0.36, 0.27, rgb(if n % 2 == 0 { 0x8C918C } else { 0xA0A59C }));
             }
             if shake > 0.0 {
                 dust(at(heap), (-s.way.0, -s.way.1), time, 0.9);
             }
         }
-        t.slopes[k].rocks.iter().for_each(pebble);
+        if !painted {
+            t.slopes[k].rocks.iter().for_each(pebble);
+        }
     }
 }
 

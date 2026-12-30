@@ -24,6 +24,9 @@ mod gorge_cairns;
 mod gorge_cast;
 #[allow(dead_code)]
 mod gorge_motion;
+mod gorge_mist;
+mod gorge_paint;
+mod gorge_scene;
 mod gorge_pilot;
 mod gorge_tour;
 mod gorge_foes;
@@ -185,7 +188,7 @@ fn draw(
                 garden.lay_ground_depth(hero, cam.position, cam.target, veil);
             }
             gouache.draw_tripo_props(cam.position, cam.target, hero, veil, hero.time);
-            garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil, &story.encounters.works);
+            garden.draw(hero, env, view_h * w / h, view_h, cam.position, cam.target, gouache, veil, Some(&story.encounters.works));
             story.draw(hero, cam.target, use_tripo);
             water_fx.draw(hero, cam.position, env.water_flow, use_tripo.then_some(&story.encounters.works));
             gouache.draw_living_water(cam.position, cam.target, hero, veil, hero.time);

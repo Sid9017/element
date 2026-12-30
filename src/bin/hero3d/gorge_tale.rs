@@ -30,20 +30,22 @@ fn sprite(p: V, n: u8, size: f32) {
     [-0.10, 0.10].into_iter().for_each(|x| flat::ball(p + V::new(x + 0.05, 0.05, 0.28) * size, 0.05 * size, rgb(0x20302C)));
 }
 
-pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32) -> bool) {
+pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32) -> bool, painted: bool) {
     let (story, time) = (&world.story, world.time);
     // Up from where it was found, in a widening spiral of down
     for f in story.flights.iter().filter(|f| f.t < RISES) {
         let u = smooth(0.0, RISES, f.t);
         let p = at(f.from) + V::new((f.t * 9.0).cos() * 0.6 * u, 1.0 + 3.6 * u, (f.t * 9.0).sin() * 0.6 * u);
-        sprite(p, f.sprite, 1.0);
+        if !painted {
+            sprite(p, f.sprite, 1.0);
+        }
         for k in 1..9 {
             let t = (f.t - 0.05 * k as f32).max(0.0);
             let u = smooth(0.0, RISES, t);
             flat::ball(at(f.from) + V::new((t * 9.0).cos() * 0.6 * u, 1.0 + 3.6 * u, (t * 9.0).sin() * 0.6 * u), 0.12 - 0.012 * k as f32, rgb(0xF6FBF2).alpha(0.9 - 0.09 * k as f32));
         }
     }
-    if world.blessed && !story.cleared && world.sprites & 1 << 14 != 0 && seen(nest(15)) {
+    if !painted && world.blessed && !story.cleared && world.sprites & 1 << 14 != 0 && seen(nest(15)) {
         // The one of the gate flies ahead from wind to wind.
         let next = DRAUGHTS.iter().filter(|d| d.needs == Needs::Blessing).find(|d| d.foot.1 < world.here().1 - 1.0);
         let p = next.map_or(V::new(8.0, 28.2, -22.5), |d| V::new(d.foot.0, d.top - 1.6, d.foot.1));
@@ -81,6 +83,13 @@ pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32) 
         }
     }
     if !seen(ALTAR) {
+        return;
+    }
+    if painted {
+        // All else is in `gorge_scene`.
+        if story.column(world.blessed) > 0.1 && close(ALTAR, 3.2) && story.scene.is_none() {
+            sign(at(ALTAR) + V::new(0.0, 0.0, 1.0), time, None);
+        }
         return;
     }
     let home = story.counted(world.sprites);
