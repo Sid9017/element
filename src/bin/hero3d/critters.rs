@@ -205,6 +205,57 @@ fn foot(stride: f32) -> (f32, f32) {
     (2.0 * smooth(0.0, 1.0, q) - 1.0, (PI * q).sin())
 }
 
+/// How something with the shell, the head and the legs of a beetle holds itself.
+#[derive(Clone, Copy)]
+pub struct Gait {
+    pub size: f32,
+    pub tint: [f32; 3],
+    /// How far head and legs are drawn in, and how far it lies on its back, `0..1`.
+    pub tucked: f32,
+    pub flip: f32,
+    /// How far it is into the round of its steps, and how far one takes it: ahead, and round.
+    pub stride: f32,
+    pub reach: [f32; 2],
+    /// It rocks on its back, or trembles on its feet; it turns its head; it holds it low; it leans as it slides.
+    pub rocks: f32,
+    pub looks: f32,
+    pub bows: f32,
+    pub skids: f32,
+}
+
+impl Default for Gait {
+    fn default() -> Self {
+        Self { size: 1.0, tint: [1.0; 3], tucked: 0.0, flip: 0.0, stride: 0.0, reach: [0.0; 2], rocks: 0.0, looks: 0.0, bows: 0.0, skids: 0.0 }
+    }
+}
+
+/// Shell, head and both sets of legs, standing on `stand` and looking along its z.
+pub fn shelled(stand: Frame, g: &Gait) -> [Posed; 4] {
+    let (s, shut) = (g.size, g.tucked);
+    let hop = 0.22 * (PI * g.flip).sin();
+    let sunk = if g.flip > 0.001 {
+        stand.at_point([0.0, (SHELL_MID + hop - BELLY * shut * (1.0 - g.flip)) * s, 0.0]).rolled(PI * g.flip + g.rocks).at_point([0.0, -SHELL_MID * s, 0.0])
+    } else {
+        stand.at_point([0.0, -BELLY * shut * s, 0.0]).rolled(g.rocks)
+    };
+    let walks = ((g.reach[0] / STEP).abs() + (g.reach[1] / STEP_ROUND).abs()).min(1.0) * (1.0 - shut);
+    let (sway, bob) = ((TAU * g.stride).sin() * walks, (2.0 * TAU * g.stride).cos() * walks);
+    let body = sunk.at_point([0.0, 0.012 * bob + 0.02 * g.skids, 0.0]).rolled(0.035 * sway + 0.06 * g.skids);
+    let shell = Posed::new(PropKind::BeetleShell, body, 0.9 * s).sized(s, s, s).tinted(g.tint);
+    let small = (1.0 - 0.30 * shut) * s;
+    let neck = body.at_point([HEAD[0] * s, HEAD[1] * s, (HEAD[2] - HEAD_IN * shut) * s]).yawed(g.looks).pitched(0.05 * (TAU * g.stride + 0.8).sin() * walks + HEAD_BOWS * shut + g.bows);
+    let head = Posed::new(PropKind::BeetleHead, neck.at_point(HEAD.map(|v| -v * small)), 0.6 * s).sized(small, small, small).tinted(g.tint);
+    let legs = [(PropKind::BeetleLegsA, g.stride), (PropKind::BeetleLegsB, g.stride + 0.5)].map(|(kind, stride)| {
+        let (ahead, high) = foot(stride);
+        let long = (1.0 - STEP_HIGH / HIP * high * walks) * (1.0 - 0.62 * shut);
+        let reach = 0.5 * g.reach[0] * ahead * (1.0 - shut);
+        let legs = sunk.yawed(0.5 * g.reach[1] * ahead * (1.0 - shut)).at_point([0.0, HIP * s * (1.0 - long), reach * s]);
+        let near = (1.0 - 0.32 * shut) * s;
+        Posed::new(kind, legs.sheared(-reach / (HIP * long)), 0.7 * s).sized(near, long * s, near).tinted(g.tint)
+    });
+    [shell, head, legs[0], legs[1]]
+}
+
 fn beetle(b: &BeetleState, t: f32) -> impl Iterator<Item = Posed> {
     let shut = smooth(0.0, 1.0, b.tucked);
     let flipped = smooth(0.0, 1.0, b.flip);

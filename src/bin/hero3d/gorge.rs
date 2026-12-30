@@ -443,7 +443,7 @@ fn fall(f: &Face, world: &Greybox, painted: bool) {
         fall_water(f, time);
     }
     let high = f.high();
-    for &(x, h) in &f.rocks {
+    for &(x, h) in f.rocks.iter().filter(|_| !painted) {
         flat::egg(at(f.place(x, h)), 0.8, 0.62, rgb(0x6F7A70));
         flat::egg(at(f.place(x, h)) + up(0.22), 0.62, 0.42, rgb(0x7E9A62));
     }
@@ -466,7 +466,7 @@ fn fall(f: &Face, world: &Greybox, painted: bool) {
     }
     let (x, h) = f.log(time);
     match h {
-        Some(h) if h > 0.0 => {
+        Some(h) if h > 0.0 && !painted => {
             let (a, b) = (at(f.place(x - 0.75, h)), at(f.place(x + 0.75, h)));
             flat::peg(a, b, 0.26, 0.26, 10, rgb(0xB99A4E));
         }
@@ -494,6 +494,9 @@ fn fall(f: &Face, world: &Greybox, painted: bool) {
         // Before it spits it curls up and glows.
         let curl = (f.curl(k, time) / CURLS).min(1.0);
         let curl = if curl < 1.0 { curl } else { 0.0 };
+        if painted {
+            continue;
+        }
         flat::egg(p, 0.42 - 0.10 * curl, 0.30 + 0.10 * curl, blend(0xC05A44, 0xFF9A5C, curl));
         for side in [-1.0, 1.0] {
             flat::ball(p + V::new(side * (0.34 - 0.14 * curl), 0.12 - 0.20 * curl, 0.2), 0.16, rgb(0xD98465));
@@ -588,14 +591,14 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
             }
             Kind::Board => {
                 let (ax, az) = pad.to.map_or((0.0, -1.0), |to| ((to.0 - pad.at.0) / level(pad.at, to), (to.1 - pad.at.1) / level(pad.at, to)));
-                for side in [-0.5, -0.17, 0.17, 0.5] {
+                for side in [-0.5, -0.17, 0.17, 0.5].into_iter().filter(|_| !painted) {
                     let q = p + V::new(-az * side, 0.0, ax * side);
                     flat::peg(q + V::new(-ax * 1.3, 0.08, -az * 1.3), q + V::new(ax * 1.3, 0.55 * (1.0 - press), az * 1.3), 0.14, 0.12, 8, rgb(0x6FAE5C));
                 }
             }
         }
     }
-    for (k, &(_, c)) in crowns().iter().enumerate().filter(|(_, c)| seen(c.1)) {
+    for (k, &(_, c)) in crowns().iter().enumerate().filter(|(_, c)| !painted && seen(c.1)) {
         cast::crown(at(c), world.moisture.crowns[k], time + k as f32);
     }
     for (k, l) in map.links.iter().enumerate().filter(|(_, l)| seen(l.from)) {

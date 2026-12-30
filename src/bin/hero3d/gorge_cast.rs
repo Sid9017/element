@@ -61,23 +61,23 @@ fn streaks(middle: V, face: (f32, f32), wide: f32) {
 pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, painted: bool) {
     let (all, time, here) = (&world.foes, world.time, world.here());
     for (k, t) in all.turtles.iter().enumerate().filter(|(_, t)| seen(t.at)) {
-        turtle(t, time + k as f32, level(t.at, here) < 1.6 && (t.at.2 - here.2).abs() < 1.0);
+        turtle(t, time + k as f32, level(t.at, here) < 1.6 && (t.at.2 - here.2).abs() < 1.0, painted);
     }
     for (k, f) in all.frogs.iter().enumerate().filter(|(k, f)| all.is_there(*k) && seen(f.at)) {
         frog(f, k == SECOND && all.summit.beat >= 1, if k >= FIRST { 1.25 } else { 1.0 }, time + k as f32, painted && is_frog_modelled(world, k));
     }
     if seen(foes::COURT) {
-        court(world);
+        court(world, painted);
     }
     if seen(foes::SAIL) {
         summit_sail(world);
     }
-    for (k, g) in foes::guides(all.has_won_summit()).into_iter().enumerate().filter(|(_, g)| seen(*g)) {
+    for (k, g) in foes::guides(all.has_won_summit()).into_iter().enumerate().filter(|(_, g)| !painted && seen(*g)) {
         let (x, y) = foes::sway(k, time);
         crown(at(g) + V::new(x, y, 0.0), world.guides[k], time + k as f32);
     }
     for (k, &(n, p)) in CAGES.iter().enumerate().filter(|(_, c)| seen(c.1)) {
-        if all.cages[k] && !(painted && k == 0) {
+        if all.cages[k] && !painted {
             cage(at(p), n == 2);
         }
     }
@@ -125,9 +125,12 @@ pub fn draw(world: &Greybox, seen: &impl Fn(P) -> bool, painted: bool) {
     }
 }
 
-fn turtle(t: &Shell, time: f32, near: bool) {
+fn turtle(t: &Shell, time: f32, near: bool, painted: bool) {
     let foot = at(t.at);
     let shell = |c: V, tall: f32, turn: f32| {
+        if painted {
+            return;
+        }
         flat::egg(c, 0.55, tall, rgb(0x55743F));
         // Bright scutes, so that one sees it turn
         ring(6, 0.36, turn).for_each(|q| flat::ball(c + q + up(tall * 0.62), 0.12, rgb(0x8FAE58)));
@@ -137,9 +140,11 @@ fn turtle(t: &Shell, time: f32, near: bool) {
         Turtle::Lies(s) => {
             // Belly up; shortly before it gets up it rocks.
             let rock = if s > 4.5 { 0.16 * (time * 26.0).sin() } else { 0.04 * (time * 5.0).sin() };
-            flat::egg(foot + up(0.26), 0.55, 0.26, rgb(0x55743F));
-            flat::egg(foot + V::new(rock, 0.40, 0.0), 0.44, 0.16, rgb(0xE8D9A0));
-            for (n, q) in ring(4, 0.34, TAU / 8.0).enumerate() {
+            if !painted {
+                flat::egg(foot + up(0.26), 0.55, 0.26, rgb(0x55743F));
+                flat::egg(foot + V::new(rock, 0.40, 0.0), 0.44, 0.16, rgb(0xE8D9A0));
+            }
+            for (n, q) in ring(4, 0.34, TAU / 8.0).enumerate().filter(|_| !painted) {
                 let kick = 0.10 * (time * 9.0 + n as f32 * 1.7).sin();
                 flat::peg(foot + q + up(0.42), foot + q * 1.35 + V::new(kick, 0.72, kick), 0.08, 0.06, 6, rgb(0x7B8F56));
             }
@@ -166,14 +171,16 @@ fn turtle(t: &Shell, time: f32, near: bool) {
             };
             let turn = t.face.1.atan2(t.face.0);
             shell(foot + turned(t.face, 0.0, shake, 0.34 - low * 0.4), 0.44, turn);
-            for (n, (ahead, aside)) in [(0.34, 0.36), (0.34, -0.36), (-0.34, 0.36), (-0.34, -0.36)].into_iter().enumerate() {
+            for (n, (ahead, aside)) in [(0.34, 0.36), (0.34, -0.36), (-0.34, 0.36), (-0.34, -0.36)].into_iter().enumerate().filter(|_| !painted) {
                 let step = 0.12 * (time * pace + if n % 3 == 0 { 0.0 } else { TAU * 0.5 }).sin();
                 flat::ball(foot + turned(t.face, ahead + step, aside, 0.10), 0.13, rgb(0x7B8F56));
             }
             // Head down before it charges
             let head = foot + turned(t.face, 0.60, shake, 0.42 - low * 1.6);
-            flat::ball(head, 0.20, rgb(0x93A766));
-            [-0.10, 0.10].into_iter().for_each(|s| flat::ball(head + turned(t.face, 0.13, s, 0.09), 0.055, rgb(0x20261C)));
+            if !painted {
+                flat::ball(head, 0.20, rgb(0x93A766));
+            }
+            [-0.10, 0.10].into_iter().filter(|_| !painted).for_each(|s| flat::ball(head + turned(t.face, 0.13, s, 0.09), 0.055, rgb(0x20261C)));
             match mode {
                 Turtle::Paws(s) => {
                     dust(foot, t.face, time, 0.8);
@@ -237,9 +244,9 @@ fn frog(f: &Frog, on_its_back: bool, size: f32, time: f32, modelled: bool) {
 }
 
 /// The bamboo guard with whatever shells he still wears, the brittle pillars round him and the race across his court.
-fn court(world: &Greybox) {
+fn court(world: &Greybox, painted: bool) {
     let (g, time, here) = (&world.foes.guard, world.time, world.here());
-    for (k, &p) in PILLARS.iter().enumerate() {
+    for (k, &p) in PILLARS.iter().enumerate().filter(|_| !painted) {
         for (n, q) in ring(4, 0.20, k as f32).enumerate() {
             let high = if g.pillars[k] { 2.7 + 0.2 * (n % 3) as f32 } else { 0.25 + 0.12 * (n % 3) as f32 };
             flat::peg(at(p) + q, at(p) + q + up(high), 0.15, 0.14, 8, rgb(if n % 2 == 0 { 0xD8B968 } else { BAMBOO }));
@@ -250,12 +257,14 @@ fn court(world: &Greybox) {
     let side = V::new(-along.z, 0.0, along.x) * 0.55;
     let runs = world.foes.runs();
     let lift = up(0.05);
-    sheet([a - side + lift, a + side + lift, b + side + lift, b - side + lift], if runs { rgb(0x3FB4D6) } else { rgb(0x8B8F80) });
-    for n in 0..if runs { 14 } else { 0 } {
+    if !painted {
+        sheet([a - side + lift, a + side + lift, b + side + lift, b - side + lift], if runs { rgb(0x3FB4D6) } else { rgb(0x8B8F80) });
+    }
+    for n in 0..if runs && !painted { 14 } else { 0 } {
         let u = (time * 0.9 + n as f32 / 14.0).fract();
         flat::ball(a + (b - a) * u + side * (0.8 * (n as f32 * 1.7).sin()) + up(0.08), 0.13, rgb(0xEEFBFF));
     }
-    if runs && level(RACE[0], here) < 5.0 && world.under_way.is_none() {
+    if g.beat == 2 && level(RACE[0], here) < 5.0 && world.under_way.is_none() {
         sign(a, time, Some(Form::Water));
     }
     let (mut foot, mut turn, mut sunk) = (at(g.at), g.face.1.atan2(g.face.0), 0.0);
@@ -263,7 +272,7 @@ fn court(world: &Greybox) {
     match g.mode {
         Big::Beaten(s) if s > 1.6 => return,
         Big::Beaten(s) => {
-            foot = foot + turned(g.face, 3.4 * s, 0.0, 0.0);
+            foot = if painted { super::gorge_herd::rolls_off(world, s) } else { foot + turned(g.face, 3.4 * s, 0.0, 0.0) };
             turn += 9.0 * s;
             sunk = 1.6 * smooth(0.9, 1.6, s);
             (0..9).for_each(|n| flat::ball(foot + turned(g.face, 0.0, 1.2 * (n as f32 * 1.9).sin(), 0.2 + 0.8 * (time * 7.0 + n as f32).sin().abs()), 0.2, rgb(0xEEFBFF)));
@@ -278,9 +287,11 @@ fn court(world: &Greybox) {
         _ => 1.0,
     };
     let c = foot + turned(g.face, 0.0, shake, 0.72 * squat - sunk);
-    flat::egg(c, 0.86, 0.74 * squat, rgb(0x7A3F33));
+    if !painted {
+        flat::egg(c, 0.86, 0.74 * squat, rgb(0x7A3F33));
+    }
     // One coat of bamboo inside the other; each that comes off falls outwards.
-    for (k, (r, high, color)) in [(1.22, 0.78, 0xD8B968), (1.06, 0.96, 0xB9934A), (0.92, 1.12, 0x8FA257)].into_iter().enumerate() {
+    for (k, (r, high, color)) in [(1.22, 0.78, 0xD8B968), (1.06, 0.96, 0xB9934A), (0.92, 1.12, 0x8FA257)].into_iter().enumerate().filter(|_| !painted) {
         let off = k < g.beat as usize;
         let t = g.shed[k];
         if off && t > 1.1 || matches!(g.mode, Big::Beaten(_)) && !off {
@@ -298,8 +309,10 @@ fn court(world: &Greybox) {
         }
     }
     let head = foot + turned(g.face, 0.95, shake, 0.70 * squat - sunk - if matches!(g.mode, Big::Paws(_)) { 0.22 } else { 0.0 });
-    flat::ball(head, 0.36, rgb(0x9A5A44));
-    for s in [-0.17, 0.17] {
+    if !painted {
+        flat::ball(head, 0.36, rgb(0x9A5A44));
+    }
+    for s in [-0.17, 0.17].into_iter().filter(|_| !painted) {
         let eye = head + turned(g.face, 0.26, s, 0.14);
         flat::ball(eye, if matches!(g.mode, Big::Sleeps) { 0.04 } else { 0.10 }, rgb(if matches!(g.mode, Big::Paws(_) | Big::Charges(_)) { 0xFFB03A } else { 0xF6F0DC }));
         flat::peg(head + turned(g.face, 0.2, s, 0.2), head + turned(g.face, 0.55, s * 2.2, 0.45), 0.08, 0.02, 6, rgb(0xE8D9A0));

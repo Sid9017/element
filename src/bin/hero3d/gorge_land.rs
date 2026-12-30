@@ -8,7 +8,7 @@
 //! what comes between him and the camera ask the same lattice.
 use super::{noise, shape, smooth, ChunkDraft, Garden, Plan, Pictures, PreloadedGarden, Spot, TerrainTextures, CHUNK_SIZE, CHUNK_STEP, SAMPLES};
 use crate::{
-    gorge_rig::{is_planked, is_spanned, CATCHES, SPOUT},
+    gorge_rig::{ditch, is_planked, is_spanned, CATCHES, SPOUT},
     gorge_works::{DIALS, EAST, PLUG},
     gorge_world::ALTAR,
     gouache::sun_dir,
@@ -254,6 +254,8 @@ fn hollow(x: f32, z: f32, clear: f32) -> f32 {
     let (dial, off) = (DIALS[EAST], CATCHES[1].0);
     let level = dial.2 + 1.3 * (project(dial, off, x, z).1 - 0.75).min((x - dial.0).hypot(z - dial.1) - 1.45).max(0.0);
     let niche = if (x - dial.0).hypot(z - dial.1) < 5.0 { niche.min(level) } else { niche };
+    // Room for the canes that are let into the court of bamboo
+    let niche = ditch(x, z).map_or(niche, |(out, bottom)| niche.min(bottom - 0.27 + 1.1 * (out - 0.75).max(0.0)));
     let cut = gorge().links.iter().filter(|l| l.how == How::Bridge).fold(niche, |most, l| {
         let out = project(l.from, l.to, x, z).1;
         // It falls off steeply from the round end of either road.
@@ -284,13 +286,15 @@ fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
         y += (y.min(most) - y) * smooth(0.3, 1.1, clear);
     }
     y = y.min(hollow(x, z, clear));
+    // Where a cane leads into a pool or out of it the shore stands open for it.
+    let opens = ditch(x, z).is_some_and(|d| d.0 < 0.95);
     for pool in pools() {
         let (level, out) = pool.at(x, z);
         // Where a road is still on its way down to it nobody digs a bed.
         if out < 1.8 && (pool.dug || (-1.6..if out < 0.10 && clear < 0.0 { 0.40 } else { 1.6 }).contains(&(road - level))) {
             let bed = level - 0.60 * smooth(0.10, -1.1, out);
             // Whatever lies round it stands higher than the water.
-            y = if out < 0.10 { y.min(bed) } else if pool.dug && clear < 0.05 { y } else { y.max(level + SHORE + 0.07) };
+            y = if out < 0.10 { y.min(bed) } else if pool.dug && (clear < 0.05 || opens) { y } else { y.max(level + SHORE + 0.07) };
             // Beside one that was dug the ground comes down to its shore.
             if pool.dug && clear > 0.0 && out >= 0.10 {
                 y = y.min(level + SHORE + 0.07 + 2.0 * (out - 0.10));
@@ -874,7 +878,9 @@ mod tests {
                     for (x, z, _) in [a, b] {
                         let (x, z) = (x + c * (half + 0.95), z + s * (half + 0.95));
                         let (level, out) = pool.at(x, z);
-                        if (0.85..1.1).contains(&out) && ground(x, z) < level + SHORE {
+                        // Where a cane goes through the shore, the cane holds the water.
+                        let opens = ditch(x, z).is_some_and(|d| d.0 < 1.75);
+                        if (0.85..1.1).contains(&out) && !opens && ground(x, z) < level + SHORE {
                             open.push((x, z, level, ground(x, z)));
                         }
                     }

@@ -24,6 +24,7 @@ mod gorge_cairns;
 mod gorge_cast;
 #[allow(dead_code)]
 mod gorge_motion;
+mod gorge_herd;
 mod gorge_mist;
 mod gorge_paint;
 mod gorge_rig;

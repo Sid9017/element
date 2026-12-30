@@ -330,9 +330,9 @@ impl Foes {
         self.guard.beat >= 3
     }
 
-    /// The race carries water as soon as his second shell is off.
+    /// The race carries water as soon as his second shell is off, and from then on for good.
     pub fn runs(&self) -> bool {
-        self.guard.beat == 2
+        self.guard.beat >= 2
     }
 
     /// Whether frog `k` takes part now.

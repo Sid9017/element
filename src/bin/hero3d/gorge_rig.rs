@@ -9,14 +9,16 @@ use super::{
     gorge::{at, up},
     gorge_cairns::FENCE,
     gorge_foes::{road, CAGES},
+    gorge_herd::{bent, slices},
     gorge_scene::{put, stone, stroke, FOAM},
     gorge_works::{self as works, lift, BRIDGE_BALL, DIALS, DIAL_TURNS, EAST, PLUG, TRACKS},
     gorge_world::{level, wedge, Greybox, BRIDGE_FALLS},
+    moisture_bloom::{pads, Kind},
     pose::{Frame, Posed},
     seep_flume::way,
     springboard,
     world_spec::smooth,
-    world_spec_ch2::{gorge, How, Link, LIFTS, P},
+    world_spec_ch2::{gorge, project, How, Link, LIFTS, P},
     wpe::{PropKind, PropPlacement},
 };
 use raylib_sys::Vector3 as V;
@@ -34,7 +36,7 @@ fn along(at: V, (x, z): (f32, f32)) -> Frame {
 
 /// Eight canes in a ring, one in the middle, and a rope in two halves round them.
 const CANES: u8 = 8;
-const HEART: u8 = 9;
+pub const HEART: u8 = 9;
 const ROPES: [u8; 2] = [10, 11];
 /// How tall a cane is, and how far out its outer foot, over which it tips.
 const CANE: f32 = 0.93;
@@ -46,7 +48,7 @@ const GONE: f32 = 2.7;
 
 /// A bundle, `since` seconds after it burst: the rope lets go, the canes tip over outwards one after the other, lie for a while
 /// and sink into the ground. `full` is the cane in the middle.
-fn bundle(foot: Frame, [wide, tall, deep]: [f32; 3], since: Option<f32>, full: bool) -> Vec<Posed> {
+pub fn bundle(foot: Frame, [wide, tall, deep]: [f32; 3], since: Option<f32>, full: bool) -> Vec<Posed> {
     let t = since.unwrap_or(0.0);
     if t >= GONE {
         return Vec::new();
@@ -103,6 +105,13 @@ fn cage(world: &Greybox) -> Vec<Posed> {
     bundle(Frame::upright(at(p), 0.3), [1.75, 0.92, 1.75], burst, false)
 }
 
+/// Bamboo keeps the water of the race in its spring until the second coat of the guard flies off.
+fn race_gate(world: &Greybox) -> Vec<Posed> {
+    let g = &world.foes.guard;
+    let [a, b] = DITCHES[0].map(at);
+    bundle(along(a + (b - a) * 0.20 - up(0.12), (b.x - a.x, b.z - a.z)), [1.0, 0.85, 1.35], (g.beat >= 2).then_some(g.shed[1]), true)
+}
+
 /// What stops up the lower channel until the ball falls on it from the bridge.
 fn plug(world: &Greybox) -> Vec<Posed> {
     let since = world.works.balls[BRIDGE_BALL].home - 0.86;
@@ -123,6 +132,9 @@ pub const SPANS: [(P, P, f32); 3] = [
 
 /// Whether bamboo carries the road at `(x, z)`, and no rock is wanted there.
 pub fn is_spanned(x: f32, z: f32, y: f32) -> bool {
+    if ditch(x, z).is_some_and(|(out, bottom)| out < 1.7 && (y - bottom).abs() < 1.0) {
+        return true;
+    }
     SPANS.iter().any(|&(a, b, half)| {
         let (dx, dz) = (b.0 - a.0, b.1 - a.1);
         let long = dx.hypot(dz);
@@ -223,15 +235,19 @@ fn flumes() -> &'static [Posed] {
 fn lay_flumes() -> Vec<Posed> {
     let mut all = Vec::new();
     for l in gorge().links.iter().filter(|l| l.how == How::Flume) {
-        lay(&mut all, at(l.from), at(l.to), FLUME, &[]);
+        lay(&mut all, at(l.from), at(l.to), (FLUME, FLUME), &[]);
     }
     let [a, b] = SPOUT.map(at);
-    lay(&mut all, a, b, 2.4, &[]);
+    lay(&mut all, a, b, (2.4, 2.4), &[]);
+    for [a, b] in DITCHES {
+        // Flat ones: their rims hardly stand out over the ground.
+        lay(&mut all, at(a), at(b), (4.7, 1.7), &[]);
+    }
     all
 }
 
-/// One flume from `a` to `b`, `size` metres to the metre of the model across. Canes hold up its joints and these places besides.
-fn lay(all: &mut Vec<Posed>, a: V, b: V, size: f32, props: &[f32]) {
+/// One flume from `a` to `b`, `(across, up)` metres to the metre of the model. Canes hold up its joints and these places besides.
+fn lay(all: &mut Vec<Posed>, a: V, b: V, (size, tall): (f32, f32), props: &[f32]) {
     {
         let (long, x) = ((b - a).length(), (b - a).normalize());
         let z = x.cross(V::new(0.0, 1.0, 0.0)).normalize();
@@ -239,16 +255,16 @@ fn lay(all: &mut Vec<Posed>, a: V, b: V, size: f32, props: &[f32]) {
         let count = (long / 4.0).round().max(1.0);
         let each = long / count;
         for n in 0..count as usize {
-            let middle = a + x * (each * (n as f32 + 0.5)) - y * (TROUGH * size + 0.03);
+            let middle = a + x * (each * (n as f32 + 0.5)) - y * (TROUGH * tall + 0.03);
             // Every other one lies the other way round.
             let turn = if n % 2 == 0 { 1.0 } else { -1.0 };
             let frame = Frame { at: middle, x: x * turn, y, z: z * turn };
-            all.push(Posed::new(PropKind::BambooFlume, frame, 3.0).sized(each * 1.04, size, size));
+            all.push(Posed::new(PropKind::BambooFlume, frame, 3.0).sized(each * 1.04, tall, size));
         }
         for u in (1..count as usize).map(|n| n as f32 / count).chain(props.iter().copied()) {
-            let joint = a + x * (long * u) - y * (TROUGH * size);
+            let joint = a + x * (long * u) - y * (TROUGH * tall);
             for side in [-1.0_f32, 1.0] {
-                let top = joint + z * (side * 0.124 * size) + up(0.05 * size);
+                let top = joint + z * (side * 0.124 * size) + up(0.05 * tall);
                 let foot = top + z * (side * 0.35);
                 let foot = V::new(foot.x, ground(foot.x, foot.z) - 0.25, foot.z);
                 if top.y - foot.y < 0.9 {
@@ -283,11 +299,35 @@ const LANDS: [[P; 2]; 2] = [[(104.85, 63.35, 19.45), (106.95, 65.2, 19.85)], [(-
 /// The spring of the east comes out of the hill here, falls into the first of the pools below, and runs through a split cane to
 /// the dial.
 const SPRING: P = (101.4, 61.3, 23.15);
+/// The same for the race.
+const RACE_SOURCE: P = (116.8, -59.9, 74.05);
 pub const SPOUT: [P; 2] = [(102.25, 64.65, 20.40), (104.55, 65.33, 20.14)];
 
 /// Pools that exist only to catch water that comes down beside the roads, with their half width: that of the spring in the
 /// east, what its dial lets run off, and the spring behind the bamboo below the bridge.
-pub const CATCHES: [(P, f32); 3] = [((101.4, 64.15, 20.60), 0.95), ((104.85, 63.3, 19.70), 0.75), ((PLUG.0, PLUG.1 - 0.35, PLUG.2), 0.80)];
+pub const CATCHES: [(P, f32); 5] = [
+    ((101.4, 64.15, 20.60), 0.95),
+    ((104.85, 63.3, 19.70), 0.75),
+    ((PLUG.0, PLUG.1 - 0.35, PLUG.2), 0.80),
+    // Beside the court of bamboo: the spring of the race, and the pool it runs into
+    (RACE_SPRING, 0.85),
+    (RACE_POOL, 1.45),
+];
+
+/// The race through the court of bamboo begins at a spring behind it and ends in a pool, into which the guard rolls.
+const RACE_SPRING: P = (117.0, -57.9, 72.50);
+pub const RACE_POOL: P = (106.6, -43.85, 72.05);
+/// Split canes let into the ground: from the spring to the inlet, and across the court. The bottom inside them lies a little
+/// below the road.
+pub const DITCHES: [[P; 2]; 2] = [[(117.20, -57.1, 72.12), (118.55, -52.45, 71.87)], [(118.95, -52.44, 71.86), (107.9, -44.75, 71.80)]];
+/// Whether such a cane lies at `(x, z)`: how far beside its middle, and how high its bottom is.
+pub fn ditch(x: f32, z: f32) -> Option<(f32, f32)> {
+    let each = DITCHES.iter().map(|&[a, b]| {
+        let (u, out) = project(a, b, x, z);
+        (out, a.2 + (b.2 - a.2) * u)
+    });
+    each.min_by(|p, q| p.0.total_cmp(&q.0)).filter(|d| d.0 < 3.0)
+}
 
 /// Whether water leaves the dial `k` just now.
 fn pours(world: &Greybox, k: usize) -> bool {
@@ -352,8 +392,6 @@ pub fn ball(world: &Greybox, k: usize) -> P {
 
 // -------------------------------------------------------------------------------------------------------------- board
 
-/// The springboard is cut into so many slices along its canes.
-pub const SLICES: usize = 10;
 /// How large it is made, and where the logs under it lie, on both sides of its middle.
 const BOARD_LONG: f32 = 3.4;
 const RESTS: f32 = 0.36;
@@ -362,24 +400,31 @@ const BOARD_STANDS: f32 = 0.20;
 
 /// How far a point of it lies higher than at rest, `u` along its canes, while its middle is bent down by `sag`. Beyond the logs
 /// its ends rise.
-fn bent(u: f32, sag: f32) -> f32 {
+fn sprung(u: f32, sag: f32) -> f32 {
     let u = u.abs();
     if u < RESTS { -sag * (1.0 - (u / RESTS).powi(2)) } else { sag * 0.7 / RESTS * (u - RESTS) }
 }
 
 /// The board, bent as it swings. It shines up when it is bent down farthest, the more the more it holds.
-fn board(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
+fn board(world: &Greybox) -> Vec<Posed> {
     let (b, l) = (&world.works.board, lift(works::BOARD));
-    let (frame, sag) = (along(at(l.from) + up(BOARD_STANDS), way(l)), b.sag());
     let shine = if b.is_ripe() { 0.10 + 0.10 * b.charge as f32 } else { 0.0 };
-    (0..SLICES).map(move |k| {
-        let [from, to] = [k, k + 1].map(|n| n as f32 / SLICES as f32 - 0.5);
-        let (low, high) = (bent(from, sag), bent(to, sag));
-        // Sheared, not turned: so its cut faces stay upright and meet those of the next slice.
-        let slope = (high - low) / ((to - from) * BOARD_LONG);
-        let up = V::new(0.0, 1.0, 0.0);
-        let mine = Frame { at: frame.at + up * (low - slope * from * BOARD_LONG), x: frame.x + up * slope, ..frame };
-        Posed::new(PropKind::BambooRamp, mine, 2.4).piece(k as u8).sized(BOARD_LONG, BOARD_LONG, BOARD_LONG).tinted([1.0 + shine, 1.0 + shine, 1.0 + 0.5 * shine])
+    lay_board(at(l.from) + up(BOARD_STANDS), way(l), b.sag(), shine)
+}
+
+fn lay_board(foot: V, to: (f32, f32), sag: f32, shine: f32) -> Vec<Posed> {
+    let whole = Posed::new(PropKind::BambooRamp, along(foot, to), 2.4).sized(BOARD_LONG, BOARD_LONG, BOARD_LONG);
+    bent(whole.tinted([1.0 + shine, 1.0 + shine, 1.0 + 0.5 * shine]), slices(PropKind::BambooRamp).unwrap(), |u| sprung(u, sag))
+}
+
+/// The boards that throw him as soon as he jumps. They are let into the road, so that he stands on them on the level of the road.
+fn boards(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
+    pads().iter().enumerate().filter(|(_, p)| p.kind == Kind::Board).flat_map(|(k, pad)| {
+        let to = pad.to.unwrap_or((pad.at.0, pad.at.1 - 1.0, 0.0));
+        let d = level(pad.at, to).max(0.1);
+        let t = world.moisture.pressed[k];
+        let press = 0.30 * (-5.0 * t).exp() * (t * 22.0).cos();
+        lay_board(at(pad.at) - up(0.31), ((to.0 - pad.at.0) / d, (to.1 - pad.at.1) / d), press, 0.0)
     })
 }
 
@@ -422,7 +467,7 @@ fn balls(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
 pub fn moving(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
     let bridges = gorge().links.iter().enumerate().filter(|(_, l)| l.how == How::Bridge);
     let bridges = bridges.flat_map(move |(k, l)| drawbridge(world, k, l).into_iter().chain(peg(world, k, l)));
-    fence(world).into_iter().chain(cage(world)).chain(plug(world)).chain(bridges).chain(flumes().iter().copied()).chain(dials(world)).chain(pillars(world)).chain(balls(world)).chain(board(world))
+    fence(world).into_iter().chain(cage(world)).chain(plug(world)).chain(race_gate(world)).chain(bridges).chain(flumes().iter().copied()).chain(dials(world)).chain(pillars(world)).chain(balls(world)).chain(board(world)).chain(boards(world))
 }
 
 pub fn standing() -> Vec<PropPlacement> {
@@ -433,8 +478,10 @@ pub fn standing() -> Vec<PropPlacement> {
         all.push(put(PropKind::MossyBoulder, under.point([x * BOARD_LONG, -0.10, z * BOARD_LONG]), n as f32 * 1.9, [0.46, 0.34, 0.46]));
     }
     // The spring comes out between these stones.
-    for (dx, dz, up_there, turn, size) in [(-0.85, 0.05, -0.75, 0.4, 0.95), (0.85, -0.05, -0.80, 2.1, 1.0), (0.05, -0.75, -0.25, 4.0, 1.05)] {
-        all.push(put(PropKind::MossyBoulder, at(SPRING) + V::new(dx, up_there, dz), turn, [size; 3]));
+    for (spring, size) in [(SPRING, 1.0), (RACE_SOURCE, 0.72)] {
+        for (dx, dz, up_there, turn, each) in [(-0.85, 0.05, -0.75, 0.4, 0.95), (0.85, -0.05, -0.80, 2.1, 1.0), (0.05, -0.75, -0.25, 4.0, 1.05)] {
+            all.push(put(PropKind::MossyBoulder, at(spring) + V::new(dx, up_there, dz) * size, turn, [size * each; 3]));
+        }
     }
     all
 }
@@ -469,7 +516,7 @@ fn jet(from: V, v: V, floor: f32, wide: f32, time: f32, eye: V) {
 }
 
 /// Rings that widen where water comes down.
-fn splash(p: V, wide: f32, time: f32, eye: V) {
+pub fn splash(p: V, wide: f32, time: f32, eye: V) {
     for n in 0..3 {
         let u = (time * 0.9 + n as f32 / 3.0).fract();
         let points: Vec<V> = (0..=20)
@@ -483,7 +530,7 @@ fn splash(p: V, wide: f32, time: f32, eye: V) {
 }
 
 /// Water that runs in a flume from `a` to `b`, `size` times as wide as in the great ones.
-fn run(a: V, b: V, size: f32, time: f32, eye: V) {
+pub fn run(a: V, b: V, size: f32, time: f32, eye: V) {
     let long = (b - a).length();
     let side = V::new(a.z - b.z, 0.0, b.x - a.x).normalize() * size;
     for (n, &(aside, wide, colour, alpha)) in [(0.0, 0.42, DEEP, 0.62), (-0.14, 0.17, SHALLOW, 0.55), (0.16, 0.15, SHALLOW, 0.5)].iter().enumerate() {
@@ -520,6 +567,26 @@ pub fn water(world: &Greybox, eye: V) {
         let long = (2.0 * (from.y - to.y) / 9.8).sqrt();
         jet(from, V::new(to.x - from.x, 0.0, to.z - from.z) * (1.0 / long), to.y, 0.42, time, eye);
         run(at(SPOUT[0]), at(SPOUT[1]), 0.5, time, eye);
+    }
+    if seen(RACE_SOURCE) {
+        let (from, pool) = (at(RACE_SOURCE), RACE_SPRING);
+        let to = V::new(pool.0, pool.2 - 0.25, pool.1 - 0.15);
+        let long = (2.0 * (from.y - to.y) / 9.8).sqrt();
+        jet(from, V::new(to.x - from.x, 0.0, to.z - from.z) * (1.0 / long), to.y, 0.30, time, eye);
+        if world.foes.runs() {
+            // It shoots into the dry canes behind the splinters, and runs for good.
+            let gone = (world.foes.guard.shed[1] - 0.25) * 9.0;
+            for [a, b] in DITCHES.map(|d| d.map(at)) {
+                let long = (b - a).length();
+                let share = if a == at(DITCHES[0][0]) { gone / long } else { (gone - 4.7) / long };
+                if share > 0.05 {
+                    run(a, a + (b - a) * share.min(1.0), 1.35, time, eye);
+                }
+            }
+            if gone > 16.0 {
+                splash(at(RACE_POOL) + V::new(0.75, -0.24, -0.55), 0.55, time, eye);
+            }
+        }
     }
     for (k, &p) in DIALS.iter().enumerate().filter(|(k, p)| seen(**p) && pours(world, *k)) {
         let way = world.works.dials[k].at as usize;
@@ -672,6 +739,9 @@ mod tests {
         let foot = (0..LIFTS).map(|n| lift(n).from).find(|p| level(*p, DIALS[EAST]) < 4.0 && lift(works::BOARD).from != *p).unwrap();
         assert!(level(LANDS[EAST][1], foot) < 0.5 * PILLAR_WIDE, "the water does not reach the pillar");
         assert!(is_water(CATCHES[0].0 .0, CATCHES[0].0 .1 - 0.25, CATCHES[0].0 .2), "the spring falls beside its pool");
+        // The race runs downhill all the way from its spring into its pool.
+        let way = [CATCHES[3].0, DITCHES[0][0], DITCHES[0][1], DITCHES[1][0], DITCHES[1][1]];
+        assert!(way.windows(2).all(|w| w[0].2 >= w[1].2 - 0.001) && level(DITCHES[1][1], RACE_POOL) < 1.45 + 0.5);
         for (p, half) in CATCHES {
             assert!(clear_of_roads(p.0, p.1) > half - 0.2 || p.2 == PLUG.2, "a pool lies in the road at {p:?}");
         }
@@ -683,18 +753,19 @@ mod tests {
         within(Chapter::Gorge, || {
             let mut world = Greybox::new();
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/scene/props").join(prop_spec(PropKind::BambooRamp).glb);
-            let slices = glb::pieces(&std::fs::read(file).unwrap()).unwrap()[0].as_ref().unwrap().sliced(-0.5, 0.5, SLICES);
+            let count = slices(PropKind::BambooRamp).unwrap();
+            let cut = glb::pieces(&std::fs::read(file).unwrap()).unwrap()[0].as_ref().unwrap().sliced(-0.5, 0.5, count);
             for n in 0..60 {
                 world.works.board.step(1.0 / 60.0, n > 5);
-                let posed: Vec<Posed> = board(&world).collect();
+                let posed: Vec<Posed> = board(&world);
                 let deck = lift(works::BOARD).from.2 + world.works.risen(works::BOARD);
-                let top = [SLICES / 2 - 1, SLICES / 2]
+                let top = [count / 2 - 1, count / 2]
                     .iter()
-                    .flat_map(|&k| slices[k].as_ref().unwrap().points().iter().map(|p| posed[k].point([p.x, p.y, p.z]).y).collect::<Vec<_>>())
+                    .flat_map(|&k| cut[k].as_ref().unwrap().points().iter().map(|p| posed[k].point([p.x, p.y, p.z]).y).collect::<Vec<_>>())
                     .fold(f32::MIN, f32::max);
                 assert!((top - deck).abs() < 0.10, "his feet are {:.2} m off the canes", deck - top);
-                for k in 1..SLICES {
-                    let x = k as f32 / SLICES as f32 - 0.5;
+                for k in 1..count {
+                    let x = k as f32 / count as f32 - 0.5;
                     let (a, b) = (posed[k - 1].point([x, 0.1, 0.2]), posed[k].point([x, 0.1, 0.2]));
                     assert!((a - b).length() < 1e-4, "slices {} and {k} part", k - 1);
                 }

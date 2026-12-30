@@ -12,6 +12,7 @@ use super::{
     gorge::{at, up},
     gorge_cairns::RADII,
     gorge_foes::{FIRST, SECOND},
+    gorge_herd as herd,
     gorge_rig as rig,
     gorge_story::{Scene, MOTHER, PUPIL, RISES},
     gorge_trail::{heart, SLOPES},
@@ -164,7 +165,7 @@ fn child(p: V, n: u8, yaw: f32, lean: f32, time: f32, size: f32) -> impl Iterato
 }
 
 /// Towards the camera, so that one sees its face.
-fn to_camera() -> f32 {
+pub fn to_camera() -> f32 {
     CAMERA_SIDE.0.atan2(CAMERA_SIDE.1)
 }
 
@@ -309,7 +310,7 @@ fn frogs(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
 pub fn moving(world: &Greybox, focus: P, reach: f32) -> impl Iterator<Item = Posed> + '_ {
     let near = move |p: &Posed| (p.frame.at.x - focus.0).hypot(p.frame.at.z - focus.1) < reach;
     let altar = std::iter::once(mother(world)).chain(bells(world));
-    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).filter(near)
+    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).chain(herd::moving(world)).filter(near)
 }
 
 /// The flames of the lanterns, `[x, y, z, glow]`.

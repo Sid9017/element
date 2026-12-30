@@ -6,6 +6,7 @@ use super::{
     garden::{gorge_land, Garden, Haste},
     gorge::at,
     gorge_mist::{self, Mist},
+    gorge_herd as herd,
     gorge_rig as rig,
     gorge_scene as scene,
     gorge_world::Greybox,
@@ -38,7 +39,7 @@ pub struct Painted {
 impl Painted {
     /// Needs the window. The heavy part is done on other cores.
     pub fn new() -> Self {
-        let props = Job::start(|| decode_props(scene::KINDS));
+        let props = Job::start(|| decode_props(scene::KINDS.into_iter().chain(herd::KINDS)));
         let stands = Job::start(scene::standing);
         let garden = Garden::from_preloaded(Garden::preload_gorge());
         let mut gouache = GouachePipeline::with(props.take());
@@ -112,6 +113,7 @@ impl Painted {
             rl::rlDisableBackfaceCulling();
             scene::wind(world, cam.position);
             rig::water(world, cam.position);
+            herd::water(world, cam.position);
             flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();
