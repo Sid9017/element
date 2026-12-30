@@ -31,12 +31,12 @@ use raylib_sys::{self as rl, Color, Vector3 as V};
 use std::f32::consts::{PI, TAU};
 
 /// Everything that is loaded for it.
-pub const KINDS: [PropKind; 31] = [
+pub const KINDS: [PropKind; 32] = [
     PropKind::WindMother, PropKind::WindSprite, PropKind::SpriteCrown, PropKind::AltarCurb, PropKind::AltarBell, PropKind::ShrineLantern,
     PropKind::WindToad, PropKind::ElasticMossPad, PropKind::Bellflower, PropKind::BambooClump, PropKind::CanopyTree, PropKind::CliffTree,
     PropKind::GreenPine, PropKind::DustedPine, PropKind::SnowPine, PropKind::MossyBoulder, PropKind::SnowBoulder, PropKind::CliffButtress,
     PropKind::RiverPebble, PropKind::FernBush, PropKind::HedgeShrub, PropKind::Wildflower, PropKind::GrassTuft, PropKind::MossVines, PropKind::LilyPad,
-    PropKind::BambooViaduct, PropKind::BrittleBamboo, PropKind::Drawbridge, PropKind::BambooFlume, PropKind::DiverterDisc, PropKind::HydraulicPillar,
+    PropKind::BambooViaduct, PropKind::BrittleBamboo, PropKind::Drawbridge, PropKind::BambooFlume, PropKind::DiverterDisc, PropKind::HydraulicPillar, PropKind::BambooRamp,
 ];
 
 // ------------------------------------------------------------------------------------------------------------ the altar

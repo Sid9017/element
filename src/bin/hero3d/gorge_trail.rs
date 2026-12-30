@@ -68,12 +68,14 @@ pub struct Sweeper {
     pub turns: f32,
 }
 
-pub const SWEEPERS: [Sweeper; 4] = [
+pub const SWEEPERS: [Sweeper; 5] = [
     Sweeper { at: (8.25, 63.0, 4.0), way: (-0.5039, -0.8638), reach: 2.4, arms: 1, turns: 1.7 },
     Sweeper { at: (132.16, 9.79, 34.0), way: (-0.4961, -0.8682), reach: 1.65, arms: 2, turns: 1.9 },
     // In the wind before the court of bamboo
     Sweeper { at: (124.75, -34.16, 72.0), way: (-0.8321, -0.5547), reach: 1.85, arms: 1, turns: 1.9 },
     Sweeper { at: (-44.6, -23.5, 52.0), way: (-0.9899, -0.1414), reach: 1.85, arms: 2, turns: -2.3 },
+    // Between the ball and the springboard
+    Sweeper { at: (109.55, 84.22, 16.0), way: (-0.8682, -0.4961), reach: 1.75, arms: 1, turns: 1.8 },
 ];
 /// The one that stands in the wind of the mouth with that number.
 pub const WINDY: (usize, usize) = (2, 1);

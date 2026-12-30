@@ -96,6 +96,54 @@ impl Triangles {
         (!mine.corners.is_empty()).then_some(mine)
     }
 
+    /// Cut across its x into `count` slices of the same length from `from` to `to`, so that something long can bend: each slice is
+    /// posed on its own. What lies beyond the ends belongs to the outermost.
+    pub fn sliced(&self, from: f32, to: f32, count: usize) -> Vec<Option<Self>> {
+        type Corner = (Vector3, Vector3, [f32; 2]);
+        let mix = |a: Corner, b: Corner, u: f32| (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u, [0, 1].map(|c| a.2[c] + (b.2[c] - a.2[c]) * u));
+        // The part of a flat piece on that side of the cut at `x`
+        let part = |all: &[Corner], x: f32, side: f32| -> Vec<Corner> {
+            let mut kept = Vec::new();
+            for (k, &a) in all.iter().enumerate() {
+                let b = all[(k + 1) % all.len()];
+                let (p, q) = ((a.0.x - x) * side, (b.0.x - x) * side);
+                if p >= 0.0 {
+                    kept.push(a);
+                }
+                if p * q < 0.0 {
+                    kept.push(mix(a, b, p / (p - q)));
+                }
+            }
+            kept
+        };
+        let cut = |k: usize| from + (to - from) * k as f32 / count as f32;
+        (0..count)
+            .map(|k| {
+                let (mut points, mut normals, mut uv, mut corners) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                for t in self.corners.chunks_exact(3) {
+                    let mut piece: Vec<Corner> = t.iter().map(|&i| i as usize).map(|i| (self.points[i], self.roots[i], self.uv[i])).collect();
+                    if k > 0 {
+                        piece = part(&piece, cut(k), 1.0);
+                    }
+                    if k + 1 < count {
+                        piece = part(&piece, cut(k + 1), -1.0);
+                    }
+                    let first = points.len() as u16;
+                    if piece.len() < 3 {
+                        continue;
+                    }
+                    for (p, n, t) in &piece {
+                        points.push(*p);
+                        normals.push(*n);
+                        uv.push(*t);
+                    }
+                    corners.extend((1..piece.len() as u16 - 1).flat_map(|i| [first, first + i, first + i + 1]));
+                }
+                Self::joined(points, normals, uv, corners).filter(|slice| !slice.corners.is_empty())
+            })
+            .collect()
+    }
+
     /// Where the points of the joined triangles lie, to pick some of these later.
     pub fn sheet(&self) -> Sheet {
         assert_eq!(self.shared, self.points.len(), "all of them have to be joined");

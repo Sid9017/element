@@ -32,6 +32,8 @@ pub const GATE_OPENS: f32 = 0.65;
 /// surfaces they hang from.
 pub const LATCHES: [P; 3] = [(-75.0, 63.2, -1.5), (-79.5, 67.0, -1.5), (159.0, -13.0, 55.7)];
 pub const LATCH_STRIPS: [usize; 3] = [0, 1, UNDER_LEAVES + 4];
+/// Seconds after the ball has left the bridge in which it breaks the bamboo below.
+const SPRING_RUNS: f32 = 0.86;
 /// The shale gate and the middle of the altar.
 pub const GATE: P = (-43.0, -11.0, 42.0);
 pub const ALTAR: P = (0.0, 42.0, 4.0);
@@ -635,7 +637,13 @@ impl Greybox {
             }
         }
         let wind = self.sail == TO_BASKET && self.sail_turns >= TURN;
+        let stopped = self.works.balls[works::BRIDGE_BALL].home < SPRING_RUNS;
         let answer = self.works.step(dt, &hand, self.latches[1] >= LATCH_SWINGS, wind, play);
+        if stopped && self.works.balls[works::BRIDGE_BALL].home >= SPRING_RUNS {
+            // No way leads on through the bamboo, but the spring behind it brings up light.
+            self.foes.pay(foes::PAID_SPRING, 12);
+            play(Sfx::MotePickup);
+        }
         if let Some((x, z)) = answer.thrown {
             (self.hero.x, self.hero.z) = (self.hero.x + x, self.hero.z + z);
         }
@@ -790,9 +798,17 @@ impl Greybox {
             self.surge.charge = 0.0;
         }
         let spring = self.springs(here).filter(|_| grounded && action.jump_pressed);
+        // From the board he jumps by its rules alone.
+        let off_board = (grounded && action.jump_pressed && self.works.board.is_under_him()).then(|| self.works.board.jump());
+        let jump_pressed = action.jump_pressed && off_board.is_none();
         let frog = grounded && action.jump_pressed && spring.is_none() && self.foes.frogs.iter().any(|f| f.flat > 0.0 && level(f.at, here) < 1.2 && (f.at.2 - here.2).abs() < 0.6);
         let falling = self.hero.vy;
-        self.hero.step(dt, ActionInput { restart_pressed: false, pause_pressed: false, ..action }, &mut *play);
+        self.hero.step(dt, ActionInput { restart_pressed: false, pause_pressed: false, jump_pressed, ..action }, &mut *play);
+        if self.works.board.waits() && !grounded && steer.0.hypot(steer.1) < 0.5 {
+            // Straight up and down again
+            let board = works::lift(works::BOARD).from;
+            (self.hero.vx, self.hero.vz) = ((board.0 - self.hero.x) * 3.0, (board.1 - self.hero.z) * 3.0);
+        }
         self.keep_out_of_cracks(here, dt, steer);
         self.keep_off(here);
         self.run_into_wedge(play);
@@ -804,7 +820,20 @@ impl Greybox {
         let landed = !grounded && self.hero.height <= 0.0;
         // Whoever holds the button springs on from pad to pad.
         let again = self.springs(now).filter(|_| landed && falling < -3.0 && action.jump_held);
-        if let Some(k) = spring.or(again) {
+        if let Some(leap) = off_board {
+            self.leap(leap.speed);
+            // Between two jumps the button does nothing in the air: whoever is too early loses nothing.
+            self.hero.jumps = leap.over as u8;
+            if leap.over {
+                let (ax, az) = way(works::lift(works::BOARD));
+                (self.hero.vx, self.hero.vz) = (ax * 4.84, az * 4.84);
+            }
+            let stored = self.works.board.charge;
+            play(if leap.good { Sfx::SquishBoing } else { Sfx::Jump });
+            if leap.good {
+                play(Sfx::PadTone(if leap.over { 4 } else { 2 * (stored - 1) }));
+            }
+        } else if let Some(k) = spring.or(again) {
             let pad = &pads()[k];
             self.moisture.pressed[k] = 0.0;
             self.leap(pad.spring);

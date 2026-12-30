@@ -659,7 +659,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
                 }
                 debug_assert!(t <= UNROLL);
             }
-            How::Lock | How::Pillar | How::Basket => draw_lift(world, map.lifts.iter().position(|&n| n == k).unwrap(), close(l.from, 2.6), painted),
+            How::Vault | How::Pillar | How::Basket => draw_lift(world, map.lifts.iter().position(|&n| n == k).unwrap(), close(l.from, 2.6), painted),
             _ => {}
         }
     }
@@ -885,35 +885,11 @@ fn draw_lift(world: &Greybox, n: usize, close: bool, painted: bool) {
             }
             handle(world, works::CALL, if all.lifts[n].called { 1.0 } else { 0.0 }, all.lifts[n].t < 0.5);
         }
-        How::Lock => {
-            // Two chambers of water, and the raft on top
-            if risen > 0.02 {
-                unsafe { rl::DrawCylinderEx(a, p, 1.85, 1.85, 24, rgb(0x4DB4D8).alpha(0.75)) };
-            }
-            for n in 0..7 {
-                let x = (n as f32 - 3.0) * 0.5;
-                let half = (1.8_f32.powi(2) - x * x).max(0.1).sqrt();
-                flat::peg(p + V::new(x, 0.02, -half), p + V::new(x, 0.02, half), 0.24, 0.24, 8, rgb(0xA47B45));
-            }
-            let lock = &all.lock;
-            // Two marks on the wall show how high it will go.
-            let post = a + V::new(-1.9, 0.0, -1.3);
-            flat::peg(post - up(0.4), post + up(4.2), 0.20, 0.17, 7, rgb(0x868C82));
-            for h in [1.9, 3.8] {
-                flat::peg(post + V::new(-0.28, h, 0.12), post + V::new(0.28, h, 0.12), 0.07, 0.07, 6, if risen >= h - 0.05 { rgb(0x4DB4D8) } else { rgb(0xF1F4EC) });
-            }
-            for (gate, open) in [(works::LOW, lock.low_open), (works::HIGH, lock.high_open)] {
-                handle(world, (gate.0, gate.1, gate.2 + if gate == works::HIGH { risen } else { 0.0 }), if open { 1.0 } else { 0.0 }, true);
-            }
-            handle(world, works::LOW_FROM_ABOVE, if lock.low_open { 1.0 } else { 0.0 }, risen > 0.1);
-            // The lower gate, and what runs out under it
-            let side = at(works::LOW) + V::new(1.0, 0.0, 0.8);
-            flat::peg(side + up(if lock.low_open { 1.2 } else { 0.1 }), side + up(if lock.low_open { 2.2 } else { 1.1 }), 0.45, 0.45, 4, rgb(0x8A6436));
-            if lock.low_open && (lock.level > 0.0 || all.has_lock_water() && lock.high_open) {
-                (0..8).for_each(|n| {
-                    let u = (time * 1.6 + n as f32 / 8.0).fract();
-                    flat::ball(side + V::new(0.4 + 1.6 * u, 0.3 - 1.8 * u * u, 0.5 * (n as f32).sin()), 0.2, rgb(0xEEFBFF));
-                });
+        How::Vault => {
+            for side in [-0.9, -0.45, 0.0, 0.45, 0.9].into_iter().filter(|_| !painted) {
+                let (q, end) = (V::new(side, -0.12, 0.0), V::new(0.0, 0.30, 1.7));
+                flat::peg(p + q, a + q + end, 0.14, 0.14, 7, rgb(0x6FAE5C));
+                flat::peg(p + q, a + q + V::new(end.x, end.y, -end.z), 0.14, 0.14, 7, rgb(0x6FAE5C));
             }
         }
         _ => {
@@ -983,7 +959,7 @@ fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32
             let out = c + V::new(a.cos() * 1.0, 0.2, a.sin() * 1.0);
             let end = match (k, dial.at) {
                 (works::WEST, 1) => V::new(-76.6, -5.9, 63.7),
-                (works::EAST, 1) => at(works::HIGH) + V::new(-0.8, 0.2, -0.8),
+                (works::EAST, 1) => V::new(107.2, 19.9, 65.1),
                 _ => out + V::new(a.cos() * 1.5, -6.0, a.sin() * 1.5),
             };
             flat::peg(out, end, 0.16, if dial.flows() { 0.34 } else { 0.05 }, 9, rgb(0x6CC9E6).alpha(0.75));

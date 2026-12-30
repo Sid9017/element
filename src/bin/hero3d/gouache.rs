@@ -803,6 +803,10 @@ pub fn decode_props(kinds: impl IntoIterator<Item = PropKind>) -> Option<Vec<Dec
         if PROP_SPECS[i].glb.starts_with("71_altar_bamboo") {
             shapes = shapes.into_iter().map(|shape| Some(shape?.moved(super::gorge_scene::bend_curb))).collect();
         }
+        if i == PropKind::BambooRamp as usize {
+            // It bends: `gorge_rig` poses it slice by slice.
+            shapes = shapes[0].as_ref()?.sliced(-0.5, 0.5, super::gorge_rig::SLICES);
+        }
         let broad = shapes.iter().flatten().any(|shape| shape.longest_side() > SMALL_SIDE);
         Some(DecodedProp {
             idx: i,

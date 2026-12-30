@@ -280,6 +280,8 @@ pub struct Foes {
 const PAID_FROG: u32 = 8;
 const PAID_JELLY: u32 = 16;
 const PAID_GUARD: u32 = 40;
+/// The spring below the bridge of the east wing.
+pub const PAID_SPRING: u32 = 43;
 
 impl Foes {
     pub fn new() -> Self {
@@ -307,7 +309,7 @@ impl Foes {
         }
     }
 
-    fn pay(&mut self, who: u32, dust: u16) {
+    pub fn pay(&mut self, who: u32, dust: u16) {
         if self.paid & 1 << who == 0 {
             self.paid |= 1 << who;
             self.dust += dust;

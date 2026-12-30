@@ -8,8 +8,8 @@
 //! what comes between him and the camera ask the same lattice.
 use super::{noise, shape, smooth, ChunkDraft, Garden, Plan, Pictures, PreloadedGarden, Spot, TerrainTextures, CHUNK_SIZE, CHUNK_STEP, SAMPLES};
 use crate::{
-    gorge_rig::{is_planked, is_spanned, CATCHES},
-    gorge_works::PLUG,
+    gorge_rig::{is_planked, is_spanned, CATCHES, SPOUT},
+    gorge_works::{DIALS, EAST, PLUG},
     gorge_world::ALTAR,
     gouache::sun_dir,
     gpu::{Packed, Triangles},
@@ -250,6 +250,10 @@ fn channel(x: f32, z: f32) -> Option<(f32, f32)> {
 fn hollow(x: f32, z: f32, clear: f32) -> f32 {
     let (px, pz) = (x - PLUG.0, z - PLUG.1);
     let niche = if px.abs() < 1.35 && (-1.25..2.6).contains(&pz) { PLUG.2 } else { f32::INFINITY };
+    // Round the dial of the east, and from there to where its water runs off
+    let (dial, off) = (DIALS[EAST], CATCHES[1].0);
+    let level = dial.2 + 1.3 * (project(dial, off, x, z).1 - 0.75).min((x - dial.0).hypot(z - dial.1) - 1.45).max(0.0);
+    let niche = if (x - dial.0).hypot(z - dial.1) < 5.0 { niche.min(level) } else { niche };
     let cut = gorge().links.iter().filter(|l| l.how == How::Bridge).fold(niche, |most, l| {
         let out = project(l.from, l.to, x, z).1;
         // It falls off steeply from the round end of either road.
@@ -259,7 +263,9 @@ fn hollow(x: f32, z: f32, clear: f32) -> f32 {
     if clear < 0.0 {
         return cut;
     }
-    gorge().links.iter().filter(|l| l.how == How::Flume).fold(cut, |most, l| {
+    let (u, out) = project(SPOUT[0], SPOUT[1], x, z);
+    let spout = if out < 1.6 { SPOUT[0].2 + (SPOUT[1].2 - SPOUT[0].2) * u - 0.30 + 0.9 * (out - 0.5).max(0.0) } else { f32::INFINITY };
+    gorge().links.iter().filter(|l| l.how == How::Flume).fold(cut.min(spout), |most, l| {
         let (u, out) = project(l.from, l.to, x, z);
         let line = l.from.2 + (l.to.2 - l.from.2) * u;
         if out < 5.0 { most.min(line - 0.85 * smooth(0.0, 0.10, u) + 0.9 * (out - 1.2).max(0.0)) } else { most }
@@ -284,10 +290,10 @@ fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
         if out < 1.8 && (pool.dug || (-1.6..if out < 0.10 && clear < 0.0 { 0.40 } else { 1.6 }).contains(&(road - level))) {
             let bed = level - 0.60 * smooth(0.10, -1.1, out);
             // Whatever lies round it stands higher than the water.
-            y = if out < 0.10 { y.min(bed) } else { y.max(level + SHORE + 0.07) };
+            y = if out < 0.10 { y.min(bed) } else if pool.dug && clear < 0.05 { y } else { y.max(level + SHORE + 0.07) };
             // Beside one that was dug the ground comes down to its shore.
             if pool.dug && clear > 0.0 && out >= 0.10 {
-                y = y.min(level + SHORE + 0.07 + 1.1 * (out - 0.10));
+                y = y.min(level + SHORE + 0.07 + 2.0 * (out - 0.10));
             }
         }
     }

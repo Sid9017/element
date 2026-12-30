@@ -43,8 +43,8 @@ pub enum How {
     Flume,
     /// M05 冲栓断桥
     Bridge,
-    /// M02 双级船闸
-    Lock,
+    /// M02 蓄力竹跳板
+    Vault,
     /// M03 水力柱
     Pillar,
     /// M14 旱蕨桥
@@ -69,13 +69,13 @@ impl How {
     /// Once used it stays: a bridge that has come down, a fern that has unrolled.
     #[cfg(test)]
     pub fn stays(self) -> bool {
-        matches!(self, Self::Bridge | Self::Fern | Self::Lock)
+        matches!(self, Self::Bridge | Self::Fern)
     }
 
     /// Hero may drop back down the same way.
     #[cfg(test)]
     pub fn falls_back(self) -> bool {
-        matches!(self, Self::Moss | Self::Falls | Self::Pillar | Self::Frog | Self::Wind | Self::Basket)
+        matches!(self, Self::Moss | Self::Falls | Self::Vault | Self::Pillar | Self::Frog | Self::Wind | Self::Basket)
     }
 }
 
@@ -169,8 +169,9 @@ pub const STRETCHES: &[Stretch] = &[
         Walk(&[(132.0, 95.0, 16.0)]), Walk(&[(125.0, 93.0, 16.0)]),
     ]),
     main("E-02", 2.1, (125.0, 93.0, 16.0), &[
-        Lamp(1), Walk(&[(120.0, 90.0, 16.0)]), Mark("M21石"), Walk(&[(113.0, 87.0, 16.0)]), Walk(&[(106.0, 83.0, 16.0)]), Mark("M04"),
-        Walk(&[(103.0, 76.0, 16.0)]), Mark("M02"), Hop(Lock, (103.0, 69.0, 19.8)), Walk(&[(108.0, 65.0, 19.8)]), Mark("M03"),
+        Lamp(1), Walk(&[(120.0, 90.0, 16.0)]), Mark("M21石"), Walk(&[(113.0, 87.0, 16.0)]), Mark("P06"),
+        Walk(&[(106.0, 83.0, 16.0), (103.0, 76.0, 16.0)]), Mark("M02"), Hop(Vault, (103.0, 69.0, 19.8)), Walk(&[(106.4, 66.28, 19.8)]), Mark("M04"),
+        Walk(&[(108.0, 65.0, 19.8)]), Mark("M03"),
         Hop(Pillar, (110.0, 61.0, 24.0)), Walk(&[(114.0, 57.0, 24.0)]), Mark("M14"), Hop(Fern, (121.0, 56.0, 24.0)), Sprite(3),
         Walk(&[(126.0, 51.0, 25.0)]), Prop(2), Walk(&[(125.0, 44.0, 26.0)]), Mark("M22甲"),
     ]),
@@ -490,7 +491,7 @@ impl Gorge {
         for n in 0..map.links.len() {
             let l = map.links[n];
             let hw = match l.how {
-                How::Lock => 1.9,
+                How::Vault => 1.25,
                 How::Pillar => 1.15,
                 How::Basket => 1.2,
                 _ => continue,

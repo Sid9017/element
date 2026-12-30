@@ -68,6 +68,7 @@ mod seep_flume;
 mod sim;
 #[path = "../../sound.rs"]
 mod sound;
+mod springboard;
 mod story;
 mod tread;
 mod vfx;

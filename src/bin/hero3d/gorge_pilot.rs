@@ -343,21 +343,14 @@ fn swing_under(w: &Greybox, strip: usize, (ox, oz): (f32, f32)) -> ActionInput {
     ActionInput { jump_pressed: low && w.hero.jumps > 0, ..if outside || low { towards(w, a) } else { hold() } }
 }
 
-/// Onto the raft with all three of its conditions met, and up.
-fn lock(w: &Greybox, l: &Link) -> ActionInput {
-    let (lock, here) = (&w.works.lock, w.here());
-    let on = w.stands() && level(here, l.from) < 2.0 && (here.2 - l.from.2 - lock.level).abs() < 0.3;
-    let pull = |at: P| if level(here, at) > 1.0 { walk(w, at) } else { press() };
+/// Three jumps in a row off the board, each when it is bent down farthest. The last one carries him over the edge.
+fn vault(w: &Greybox, l: &Link) -> ActionInput {
+    let board = &w.works.board;
     match () {
-        _ if on && lock.level >= works::LOCK_FULL - 0.02 => leap_off(w, l, 1.45),
-        _ if on && lock.level > 0.1 => hold(),
-        // Down with it first, if he has not come along
-        _ if lock.level > 0.1 => if lock.low_open { hold() } else { pull(works::LOW) },
-        // With both gates open the water only runs through.
-        _ if lock.low_open && lock.high_open || !lock.low_open && !lock.high_open => if !on || level(here, works::HIGH) > 1.55 { walk(w, l.from) } else { press() },
-        _ if lock.low_open => pull(works::LOW),
-        _ if level(here, l.from) > 0.6 => walk(w, l.from),
-        _ => hold(),
+        _ if !w.stands() && board.waits() => hold(),
+        _ if !w.stands() => fly(w, l.to),
+        _ if !board.is_under_him() || level(w.here(), l.from) > 0.6 => walk(w, l.from),
+        _ => ActionInput { jump_pressed: board.off_beat().abs() < 0.03, ..hold() },
     }
 }
 
@@ -443,7 +436,7 @@ fn over(w: &Greybox, k: usize, l: &Link) -> Option<ActionInput> {
         match l.how {
             // Landed near the edge of the place he wanted to get to
             _ if (here.2 - l.to.2).abs() < 0.5 && (l.from.2 - l.to.2).abs() > 1.0 && level(here, l.to) < 4.0 => walk(w, l.to),
-            How::Lock => lock(w, l),
+            How::Vault => vault(w, l),
             How::Frog if !w.foes.is_flat(l.from) => stomp(w, l.from, 1.0),
             How::Pillar | How::Basket if here.2 > l.from.2 + 0.3 => if risen > l.to.2 - l.from.2 - 0.05 { leap_off(w, l, 0.75) } else { hold() },
             How::Pillar | How::Basket if risen > 0.1 => hold(),
@@ -478,6 +471,7 @@ fn over(w: &Greybox, k: usize, l: &Link) -> Option<ActionInput> {
             How::Frog if here.2 < l.from.2 + 2.0 && w.hero.vy < 7.0 && level(here, l.from) < 1.6 => towards(w, l.from),
             How::Wind if here.2 < l.to.2 + 0.7 && level(here, l.to) > 1.8 => towards(w, draught()),
             How::Glide => ActionInput { jump_held: here.2 < l.to.2 + 1.2, ..towards(w, l.to) },
+            How::Vault => vault(w, l),
             // From under one leaf to the underside of the next
             How::Leaf if here.2 < l.to.2 - 0.7 && leaf_at(l.to).is_some() => ActionInput { jump_pressed: here.2 < l.to.2 - 1.5 && w.hero.jumps > 0, ..towards(w, l.to) },
             _ => fly(w, l.to),
@@ -681,8 +675,6 @@ impl Pilot {
                     // At the foot of a fall or the mouth of a flume the water takes him before he is quite there.
                     let near = match steps.get(self.step + 1..).and_then(|s| s.iter().find(|s| matches!(s, Step::Hop(..) | Step::Walk(_)))) {
                         Some(Step::Hop(How::Falls | How::Flume, _)) if self.node + 1 == nodes.len() => 1.5,
-                        // The raft is still upstairs: its shaft stands where he wants to go.
-                        Some(Step::Hop(How::Lock, _)) if self.node + 1 == nodes.len() && w.works.lock.level > 0.1 => 2.9,
                         // The guard waits in the middle of his court.
                         _ if goal == COURT && !w.foes.has_won_court() => 5.0,
                         // A frog sits there.

@@ -6,6 +6,7 @@ use super::{
     hydro_surge::PONDS,
     sim::Form,
     sound::Sfx,
+    springboard::{self, Springboard},
     waterfall_climb::faces,
     world_spec::smooth,
     wpe::{self, DynamicClass, Mover},
@@ -46,7 +47,7 @@ pub struct Hand {
 // ---------------------------------------------------------------------------------------------------------------- M04
 
 /// East over the bridge, west over the skylight. The first quarter turn sends the water where it is needed.
-pub const DIALS: [P; 2] = [(105.1, 83.7, 16.0), (-76.0, 62.0, 4.5)];
+pub const DIALS: [P; 2] = [(105.3, 65.5, 19.8), (-76.0, 62.0, 4.5)];
 pub const EAST: usize = 0;
 pub const WEST: usize = 1;
 /// The dial turns, and then the water takes its time to get there.
@@ -70,22 +71,10 @@ impl Dial {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------- M02
+// --------------------------------------------------------------------------------------------------------------- M02
 
-/// The handle of the lower gate on the bank, that of the upper gate within reach from the raft, and one more for the
-/// lower gate up on the landing, which brings the raft back.
-pub const LOW: P = (104.9, 78.2, 16.0);
-pub const HIGH: P = (102.0, 75.0, 16.0);
-pub const LOW_FROM_ABOVE: P = (104.2, 68.6, 19.8);
-/// Two chambers of 1.9 m, 1.6 s each.
-pub const LOCK_FULL: f32 = 3.8;
-const LOCK_RISES: f32 = 1.9 / 1.6;
-
-pub struct Lock {
-    pub low_open: bool,
-    pub high_open: bool,
-    pub level: f32,
-}
+/// Which of the lifts is the board that throws him up to the dial.
+pub const BOARD: usize = 0;
 
 // ---------------------------------------------------------------------------------------------------------- M03, M19
 
@@ -110,7 +99,7 @@ pub const CALL: P = (-58.3, -28.2, 68.0);
 /// Whether water drives the pillar `n`.
 pub fn runs(world: &super::gorge_world::Greybox, n: usize) -> bool {
     match STRETCHES[lift(n).stretch].name {
-        "E-02" => world.works.mill,
+        "E-02" => world.works.dials[EAST].flows(),
         "W-02" => world.latches[1] >= super::gorge_world::LATCH_SWINGS,
         _ => true,
     }
@@ -272,9 +261,7 @@ pub fn rings() -> [(P, f32); 6] {
 pub struct Works {
     pub time: f32,
     pub dials: [Dial; 2],
-    pub lock: Lock,
-    /// The upper chamber was full once: the wheel of the pillar behind it turns.
-    pub mill: bool,
+    pub board: Springboard,
     pub lifts: Vec<Lift>,
     pub balls: [Ball; 3],
     /// Seconds something heavy lies on each scale, and whether its latch has sprung for good.
@@ -319,8 +306,7 @@ impl Works {
         Self {
             time: 0.0,
             dials: [Dial { at: 0, since: 9.0 }; 2],
-            lock: Lock { low_open: true, high_open: false, level: 0.0 },
-            mill: false,
+            board: Springboard::default(),
             lifts: (0..LIFTS).map(|_| Lift { t: 0.0, wait: 0.0, empty: 0.0, called: false }).collect(),
             balls: [0.0; 3].map(|s| Ball { s, v: 0.0, home: 0.0 }),
             weight: [0.0; 3],
@@ -349,19 +335,15 @@ impl Works {
     pub fn risen(&self, n: usize) -> f32 {
         let l = lift(n);
         match l.how {
-            How::Lock => self.lock.level,
+            How::Vault => springboard::LIES - self.board.sag(),
             How::Pillar => (l.to.2 - l.from.2) * smooth(0.0, 1.0, self.lifts[n].t),
             _ => (l.to.2 - l.from.2) * self.lifts[n].t,
         }
     }
 
-    /// Whether the stopper below the bridge is broken: only then has the lock water.
+    /// Whether the stopper below the bridge is broken, and the spring behind it runs.
     pub fn is_unplugged(&self) -> bool {
         self.balls[BRIDGE_BALL].home > 0.9
-    }
-
-    pub fn has_lock_water(&self) -> bool {
-        self.is_unplugged() && self.dials[EAST].flows()
     }
 
     /// Seconds the arch over the ravine stays wet.
@@ -424,13 +406,7 @@ impl Works {
                 return Some(());
             }
         }
-        // On the raft the nearer handle is that of the upper gate.
-        let high = level((HIGH.0, HIGH.1, 0.0), (h.here.0, h.here.1, 0.0)) < 1.7 && (h.here.2 - HIGH.2 - self.lock.level).abs() < 0.8;
-        if high && h.mover == Some(LEAVES) {
-            self.lock.high_open = !self.lock.high_open;
-        } else if near(LOW, 1.5) || near(LOW_FROM_ABOVE, 1.5) {
-            self.lock.low_open = !self.lock.low_open;
-        } else if near(CALL, 1.5) {
+        if near(CALL, 1.5) {
             self.lifts[LIFTS - 1].called = true;
         } else if near(SIDE_GATE, 1.6) && self.side_gate == 0.0 {
             if self.sprung[GATE_SCALE] {
@@ -459,7 +435,7 @@ impl Works {
         for d in &mut self.dials {
             d.since += dt;
         }
-        self.fill_lock(dt);
+        self.board.step(dt, h.stands && h.mover == Some(LEAVES + BOARD));
         self.raise(dt, h, north, wind);
         self.roll(dt, h, play);
         for (k, scale) in SCALES.iter().enumerate() {
@@ -478,26 +454,16 @@ impl Works {
         self.meet_jellies(dt, h, play)
     }
 
-    fn fill_lock(&mut self, dt: f32) {
-        let water = self.has_lock_water();
-        let lock = &mut self.lock;
-        if lock.low_open {
-            lock.level = (lock.level - 2.0 * LOCK_RISES * dt).max(0.0);
-        } else if lock.high_open && water {
-            lock.level = (lock.level + LOCK_RISES * dt).min(LOCK_FULL);
-        }
-        self.mill |= lock.level >= LOCK_FULL - 0.02;
-    }
-
     fn raise(&mut self, dt: f32, h: &Hand, north: bool, wind: bool) {
+        let east = self.dials[EAST].flows();
         for (n, l) in self.lifts.iter_mut().enumerate() {
             let link = lift(n);
             let basket = link.how == How::Basket;
             let runs = match link.how {
-                How::Lock => continue,
+                How::Vault => continue,
                 How::Basket => wind,
                 _ => match STRETCHES[link.stretch].name {
-                    "E-02" => self.mill,
+                    "E-02" => east,
                     "W-02" => north,
                     _ => true,
                 },
@@ -568,13 +534,13 @@ impl Works {
         for (k, b) in self.balls.iter().enumerate().filter(|(_, b)| b.home == 0.0) {
             wpe::contact(&mut him, &mut ball_at(TRACKS[k].at(b.s).0, (0.0, 0.0)), 0.0);
         }
-        for n in 0..LIFTS {
+        for n in (0..LIFTS).filter(|&n| n != BOARD) {
             let (l, up) = (lift(n), self.risen(n));
             let (foot, height) = match l.how {
                 How::Basket => (l.from.2 + up - 0.9, 0.28),
                 _ => (l.from.2 - 0.3, up - 0.32),
             };
-            let radius = if l.how == How::Lock { 1.8 } else { 1.05 };
+            let radius = 1.05;
             if height > 0.27 {
                 let mut shaft = Mover { class: DynamicClass::Rooted, x: l.from.0, z: l.from.1, y: foot, vx: 0.0, vz: 0.0, radius, height: height + wpe::GRAZE };
                 // From below the basket his head does not count.
@@ -731,13 +697,14 @@ impl Works {
     pub fn open_all(&mut self) {
         self.balls[BRIDGE_BALL] = Ball { s: TRACKS[BRIDGE_BALL].length(), v: 0.0, home: 9.0 };
         self.balls[CAVE_BALL] = Ball { s: TRACKS[CAVE_BALL].length(), v: 0.0, home: 9.0 };
-        (self.mill, self.sprung, self.doors, self.rounds, self.side_gate) = (true, [true, false, true], [DOOR_SINKS; 2], ROUNDS, 9.0);
+        (self.sprung, self.doors, self.rounds, self.side_gate) = ([true, false, true], [DOOR_SINKS; 2], ROUNDS, 9.0);
     }
 
     /// Whatever lasts, as numbers in a row.
     pub fn to_text(&self) -> String {
         let bit = |b: bool| b as u8 as f32;
-        let mut all = vec![self.dials[0].at as f32, self.dials[1].at as f32, bit(self.lock.low_open), bit(self.lock.high_open), self.lock.level, bit(self.mill)];
+        // The four zeros were the lock that stood where the board is now: journeys from then can still be read.
+        let mut all = vec![self.dials[0].at as f32, self.dials[1].at as f32, 0.0, 0.0, 0.0, 0.0];
         all.extend(self.balls.iter().flat_map(|b| [b.s, bit(b.home > 0.0)]));
         all.extend(self.sprung.map(bit));
         all.extend([bit(self.side_gate > 0.0), self.rounds as f32, self.sails[0].0 as f32, self.sails[1].0 as f32]);
@@ -750,13 +717,11 @@ impl Works {
     pub fn from_text(text: &str) -> Self {
         let mut w = Self::new();
         let all: Vec<f32> = text.split(' ').filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
-        let &[east, west, low, high, level, mill, a, a_home, b, b_home, c, _, ravine, cave, gate, side, rounds, left, right, summit, hall, crowned] = &all[..] else {
+        let &[east, west, _, _, _, _, a, a_home, b, b_home, c, _, ravine, cave, gate, side, rounds, left, right, summit, hall, crowned] = &all[..] else {
             return w;
         };
         let is = |v: f32| v > 0.5;
         w.dials = [east, west].map(|v| Dial { at: v as u8 % 4, since: 9.0 });
-        w.lock = Lock { low_open: is(low), high_open: is(high), level: level.clamp(0.0, LOCK_FULL) };
-        w.mill = is(mill);
         for (k, (s, home)) in [(a, is(a_home)), (b, is(b_home)), (c, false)].into_iter().enumerate() {
             let long = TRACKS[k].length();
             w.balls[k] = Ball { s: if home { long } else { s.clamp(0.0, long - 0.03) }, v: 0.0, home: if home { 9.0 } else { 0.0 } };
@@ -802,29 +767,25 @@ mod tests {
 
     const FAR: P = (0.0, 0.0, 0.0);
 
+    /// The pillar beside the dial rises only while the dial sends it the water of the spring.
     #[test]
-    fn the_lock_fills_only_when_all_three_agree() {
-        // Stopper, dial, lower gate shut, upper gate open: any one missing, and the raft stays down.
-        for missing in 0..5 {
+    fn the_dial_drives_the_pillar_beside_it() {
+        let n = (0..LIFTS).find(|&n| lift(n).how == How::Pillar && STRETCHES[lift(n).stretch].name == "E-02").unwrap();
+        for at in 0..4 {
             let mut w = Works::new();
-            w.balls[BRIDGE_BALL].home = if missing == 0 { 0.0 } else { 9.0 };
-            w.dials[EAST] = Dial { at: if missing == 1 { 2 } else { 1 }, since: 9.0 };
-            w.lock.low_open = missing == 2;
-            w.lock.high_open = missing != 3;
-            run(&mut w, &hand(FAR), 3.3);
-            assert_eq!(w.lock.level > 3.75, missing == 4, "without {missing}: {} m", w.lock.level);
-            assert_eq!(w.mill, missing == 4);
+            w.dials[EAST] = Dial { at, since: 9.0 };
+            run(&mut w, &Hand { mover: Some(LEAVES + n), ..hand(lift(n).from) }, 2.6);
+            assert_eq!(w.risen(n) > 4.1, at == 1, "at {at}: {} m", w.risen(n));
         }
     }
 
+    /// What was saved while a lock stood there still opens, and whatever it said about the lock is passed over.
     #[test]
-    fn the_raft_comes_back_and_the_wheel_keeps_turning() {
-        let mut w = Works::new();
-        (w.lock.level, w.lock.low_open) = (LOCK_FULL, false);
-        run(&mut w, &hand(FAR), 0.1);
-        w.press(&Hand { here: LOW_FROM_ABOVE, ..hand(FAR) }, &mut |_| {}).unwrap();
-        run(&mut w, &hand(FAR), 2.0);
-        assert!(w.lock.level == 0.0 && w.mill);
+    fn journeys_from_before_the_board_can_be_read() {
+        let old = "1.00 1.00 0.00 1.00 3.80 1.00 4.02 1.00 8.25 0.00 0.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 0.00 0.00 0.00";
+        let w = Works::from_text(old);
+        assert!(w.dials[EAST].flows() && w.dials[WEST].flows() && w.is_unplugged() && w.sprung[RAVINE]);
+        assert!(w.risen(BOARD) < 0.62, "he can step onto the board");
     }
 
     #[test]
@@ -893,7 +854,6 @@ mod tests {
         let mut w = Works::new();
         w.open_all();
         w.dials[EAST] = Dial { at: 1, since: 9.0 };
-        (w.lock.low_open, w.lock.level) = (false, 1.9);
         w.sails[1].0 = 3;
         w.balls[SUMMIT_BALL].s = 2.5;
         w.crowned = true;
