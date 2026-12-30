@@ -223,6 +223,86 @@
         0.34
       ],
       "desc": "绿芽精灵 NPC"
+    },
+    {
+      "id": "wind_cloud_mint",
+      "class": "actor",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "风母与风灵幼体的轻盈云身"
+    },
+    {
+      "id": "bamboo_chitin_shell",
+      "class": "actor",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "巨竹甲与石虾的硬壳"
+    },
+    {
+      "id": "dew_jelly_mantle",
+      "class": "actor",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "悬顶蛸湿软的胶质伞身"
+    },
+    {
+      "id": "bamboo_honey",
+      "class": "wood",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "苍竹、熟竹与藤扎竹木机关"
+    },
+    {
+      "id": "dew_leaf_green",
+      "class": "foliage",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "受风轻摆的风铃草"
+    },
+    {
+      "id": "spring_moss_pad",
+      "class": "moss",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "饱水后蓄力回弹的吸水苔垫"
+    },
+    {
+      "id": "dewdrop_bud_white",
+      "class": "petal",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "露珠花苞的白瓣与玉绿花萼"
+    },
+    {
+      "id": "leaf_support_rib",
+      "class": "foliage",
+      "albedo": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "desc": "滴露叶、蓄水叶斗和巨蕨的承重叶脉"
     }
   ]
 }

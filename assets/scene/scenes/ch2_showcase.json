@@ -1,0 +1,1085 @@
+{
+  "version": 3,
+  "name": "chapter2_wind_gorge_model_showcase",
+  "sun_dir": [
+    -0.56,
+    0.74,
+    -0.37
+  ],
+  "shore_sdf_texture": "materials/textures/shore_sdf.png",
+  "lantern_lights": [],
+  "instance_count": 51,
+  "instances": [
+    {
+      "gorge_id": 68,
+      "asset": "gizmodel_68_wind_spirit_mother",
+      "material": "wind_cloud_mint",
+      "pos": [
+        -3.13,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.74,
+        0.74,
+        0.74
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 69,
+      "asset": "gizmodel_69_wind_sprite_baby",
+      "material": "wind_cloud_mint",
+      "pos": [
+        -1.97,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.74,
+        0.74,
+        0.74
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 70,
+      "asset": "tripo_58_golden_sprite_crown",
+      "material": "petal_blossom_pink",
+      "pos": [
+        -0.81,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        2.661871,
+        2.661871,
+        2.661871
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 71,
+      "asset": "gizmodel_71_altar_bamboo_bell_curb",
+      "material": "stone_slab_grey",
+      "pos": [
+        0.19,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.72,
+        0.72,
+        0.72
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 71,
+      "asset": "gizmodel_71_altar_bell",
+      "material": "bamboo_honey",
+      "pos": [
+        0.74,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.23,
+        0.23,
+        0.23
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 72,
+      "asset": "tripo_31_mossy_shell_beetle",
+      "material": "moss_velvet",
+      "pos": [
+        1.51,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.69,
+        0.69,
+        0.69
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 72,
+      "asset": "tripo_31_mossy_shell_beetle_head",
+      "material": "moss_velvet",
+      "pos": [
+        1.51,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.69,
+        0.69,
+        0.69
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 72,
+      "asset": "tripo_31_mossy_shell_beetle_legs_a",
+      "material": "wood_bark_warm",
+      "pos": [
+        1.51,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.69,
+        0.69,
+        0.69
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 72,
+      "asset": "tripo_31_mossy_shell_beetle_legs_b",
+      "material": "wood_bark_warm",
+      "pos": [
+        1.51,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.69,
+        0.69,
+        0.69
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 73,
+      "asset": "gizmodel_73_giant_bamboo_boss_turtle",
+      "material": "bamboo_chitin_shell",
+      "pos": [
+        2.67,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.74,
+        0.74,
+        0.74
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 74,
+      "asset": "gizmodel_67_wind_puff_moss_toad",
+      "material": "moss_velvet",
+      "pos": [
+        3.83,
+        0,
+        -2.825
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.61309,
+        0.61309,
+        0.61309
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 75,
+      "asset": "gizmodel_75_ceiling_dew_jellyfish",
+      "material": "dew_jelly_mantle",
+      "pos": [
+        -3.13,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.74,
+        0.74,
+        0.74
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 76,
+      "asset": "gizmodel_76_stalactite_matriarch_jellyfish",
+      "material": "dew_jelly_mantle",
+      "pos": [
+        -1.97,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.74,
+        0.74,
+        0.74
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 77,
+      "asset": "gizmodel_77_dandelion_rotor_bug",
+      "material": "petal_blossom_pink",
+      "pos": [
+        -0.81,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.594855,
+        0.594855,
+        0.594855
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 78,
+      "asset": "gizmodel_78_torrent_snap_shrimp",
+      "material": "bamboo_chitin_shell",
+      "pos": [
+        0.35,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.74,
+        0.74,
+        0.74
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 79,
+      "asset": "gizmodel_79_south_wide_cavern_arch",
+      "material": "stone_slab_grey",
+      "pos": [
+        1.51,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 80,
+      "asset": "gizmodel_80_skylight_cavern_arch",
+      "material": "stone_slab_grey",
+      "pos": [
+        2.67,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 81,
+      "asset": "gizmodel_81_corner_cavern_arch",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.83,
+        0,
+        -1.835
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 82,
+      "asset": "gizmodel_82_slatted_bamboo_viaduct",
+      "material": "bamboo_honey",
+      "pos": [
+        -3.13,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 83,
+      "asset": "gizmodel_83_wind_carved_overpass_arch",
+      "material": "stone_slab_grey",
+      "pos": [
+        -1.97,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 84,
+      "asset": "gizmodel_84_horizontal_dew_leaf",
+      "material": "leaf_support_rib",
+      "pos": [
+        -0.81,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 85,
+      "asset": "gizmodel_85_arched_dew_leaf",
+      "material": "leaf_support_rib",
+      "pos": [
+        0.35,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 86,
+      "asset": "gizmodel_86_water_scoop_leaf",
+      "material": "leaf_support_rib",
+      "pos": [
+        1.51,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 87,
+      "asset": "gizmodel_87_vine_stone_ceiling_latch",
+      "material": "stone_slab_grey",
+      "pos": [
+        2.67,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 88,
+      "asset": "gizmodel_88_stalactite_chime_trio",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.83,
+        0,
+        -0.845
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 89,
+      "asset": "gizmodel_89_brittle_bamboo_bundle",
+      "material": "bamboo_honey",
+      "pos": [
+        -3.13,
+        0,
+        0.145
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 90,
+      "asset": "gizmodel_90_water_diverter_turntable",
+      "material": "stone_slab_grey",
+      "pos": [
+        -1.97,
+        0,
+        0.145
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 91,
+      "asset": "gizmodel_91_two_stage_water_lock",
+      "material": "stone_slab_grey",
+      "pos": [
+        -0.81,
+        0,
+        0.145
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 92,
+      "asset": "gizmodel_92_hydraulic_pillar_platform",
+      "material": "stone_slab_grey",
+      "pos": [
+        0.35,
+        0,
+        0.145
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 93,
+      "asset": "gizmodel_93_wedge_timber_drawbridge",
+      "material": "wood_timber_warm",
+      "pos": [
+        1.51,
+        0,
+        0.145
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 94,
+      "asset": "gizmodel_94_hollow_bamboo_flume",
+      "material": "bamboo_honey",
+      "pos": [
+        2.67,
+        0,
+        0.145
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 95,
+      "asset": "tripo_24_wet_fissure",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.58,
+        0,
+        -0.025
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.172944,
+        0.172944,
+        0.172944
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 95,
+      "asset": "tripo_42_layered_cliff_buttress",
+      "material": "stone_slab_grey",
+      "pos": [
+        4.08,
+        0,
+        -0.025
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.118234,
+        0.118234,
+        0.118234
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 95,
+      "asset": "tripo_07_boulder",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.83,
+        0,
+        0.405
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.206053,
+        0.206053,
+        0.206053
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 96,
+      "asset": "gizmodel_96_curled_giant_fern_bridge",
+      "material": "leaf_support_rib",
+      "pos": [
+        -3.13,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 97,
+      "asset": "gizmodel_97_elastic_moss_pad",
+      "material": "spring_moss_pad",
+      "pos": [
+        -1.97,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 98,
+      "asset": "tripo_08_basin",
+      "material": "stone_slab_grey",
+      "pos": [
+        -0.81,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.533657,
+        0.533657,
+        0.533657
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 98,
+      "asset": "tripo_19_lily_pad",
+      "material": "lily_pad_green",
+      "pos": [
+        -0.97,
+        0.16,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.329025,
+        0.329025,
+        0.329025
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 98,
+      "asset": "tripo_33_floaty_burr_bud",
+      "material": "petal_blossom_pink",
+      "pos": [
+        -0.7,
+        0.16,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.401003,
+        0.401003,
+        0.401003
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 99,
+      "asset": "gizmodel_99_eccentric_banana_sail",
+      "material": "bamboo_honey",
+      "pos": [
+        0.35,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 100,
+      "asset": "gizmodel_100_shale_wind_sluice_gate",
+      "material": "stone_slab_grey",
+      "pos": [
+        1.51,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 101,
+      "asset": "gizmodel_101_bamboo_stone_wind_chimes",
+      "material": "bamboo_honey",
+      "pos": [
+        2.51,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.72,
+        0.72,
+        0.72
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 101,
+      "asset": "gizmodel_101_hanging_chime",
+      "material": "bamboo_honey",
+      "pos": [
+        3.06,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.23,
+        0.23,
+        0.23
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 102,
+      "asset": "gizmodel_102_wind_rotor_wicker_basket",
+      "material": "wood_timber_warm",
+      "pos": [
+        3.83,
+        0,
+        1.135
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 103,
+      "asset": "gizmodel_103_stone_counterweight_scale",
+      "material": "wood_timber_warm",
+      "pos": [
+        -3.13,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 104,
+      "asset": "gizmodel_104_bamboo_spring_ramp",
+      "material": "bamboo_honey",
+      "pos": [
+        -1.97,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 105,
+      "asset": "gizmodel_105_golden_bellflower_clump",
+      "material": "dew_leaf_green",
+      "pos": [
+        -0.81,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 106,
+      "asset": "gizmodel_106_dewdrop_blossom_bud",
+      "material": "dewdrop_bud_white",
+      "pos": [
+        0.35,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 107,
+      "asset": "gizmodel_107_stacked_cairn_marker",
+      "material": "stone_slab_grey",
+      "pos": [
+        1.51,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 108,
+      "asset": "gizmodel_108_emerald_bamboo_clump",
+      "material": "bamboo_honey",
+      "pos": [
+        2.67,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.82,
+        0.82,
+        0.82
+      ],
+      "moss": 0.0
+    },
+    {
+      "gorge_id": 109,
+      "asset": "tripo_01_arch",
+      "material": "stone_slab_grey",
+      "pos": [
+        3.83,
+        0,
+        2.125
+      ],
+      "rot_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.215789,
+        0.215789,
+        0.215789
+      ],
+      "moss": 0.0
+    }
+  ]
+}

@@ -17,6 +17,8 @@ mod encounters;
 mod flat;
 mod garden;
 mod glb;
+#[allow(dead_code)]
+mod gorge_motion;
 mod gouache;
 mod gpu;
 mod hud;

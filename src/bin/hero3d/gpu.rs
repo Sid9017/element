@@ -157,14 +157,16 @@ impl Triangles {
         tiles.into_values().map(|tile| tile.weld().slim()).collect()
     }
 
-    #[cfg(test)]
     pub fn points(&self) -> &[Vector3] {
         &self.points
     }
 
-    #[cfg(test)]
     pub fn normals(&self) -> &[Vector3] {
         &self.roots
+    }
+
+    pub fn corners(&self) -> &[u16] {
+        &self.corners
     }
 
     #[cfg(not(target_os = "emscripten"))]

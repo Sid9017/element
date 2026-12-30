@@ -297,8 +297,9 @@ def look_outward(low, diag):
     low.data.update()
 
 
-def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
-    """Reduces `high`, bakes its colours and nooks into one texture, and writes both files."""
+def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size, tidy=None, untangle=None, repaint=None):
+    """Reduces `high`, bakes its colours and nooks into one texture, and writes both files. `tidy` may mend the reduced mesh
+    before it is unwrapped, `untangle` its paint layout after, and `repaint` the baked colours."""
     pts = points_of(high)
     diag = max(float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))), 0.5)
     low = high.copy()
@@ -347,6 +348,8 @@ def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
     bpy.ops.mesh.delete_loose()
     bpy.ops.object.mode_set(mode="OBJECT")
     low.data.validate(verbose=False)
+    if tidy:
+        tidy(low)
 
     if not sound:
         look_outward(low, diag)
@@ -356,6 +359,8 @@ def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.015)
     bpy.ops.object.mode_set(mode="OBJECT")
     low.data.validate(verbose=False)
+    if untangle:
+        untangle(low)
 
     # The normals the raw model came with no longer fit its reduced shape, and would win over what is worked out here.
     bpy.ops.mesh.customdata_custom_splitnormals_clear()
@@ -418,6 +423,8 @@ def make_game_mesh(scene, asset_id, high, out_dir, target_tris, tex_size):
     if asset_id in WATERY:
         baked = alb_arr[:, :, :3].any(axis=2)
         alb_arr[baked, :3] = watery(alb_arr[baked, :3])
+    if repaint:
+        repaint(low, high, alb_arr)
     rgba_arr = alb_arr.copy()
     rgba_arr[:, :, 3] = np.clip(ao_arr, 0.0, 1.0)
 

@@ -23,7 +23,7 @@ use super::{
     view::{drawn_back, set_clip_planes},
     works,
     world_spec::{world_spec, HIGHEST_GROUND, MOUNTAIN_AXIS},
-    wpe::{ch1_layout, PropKind, PropPlacement, PROP_COUNT},
+    wpe::{ch1_layout, PropKind, PropPlacement, CH1_PROP_COUNT, PROP_COUNT, PROP_PHYSICS},
 };
 use raylib_sys::{self as rl, Camera3D, Matrix, Vector3 as V};
 use std::ffi::CStr;
@@ -578,6 +578,44 @@ const PROP_SPECS: [PropAssetSpec; PROP_COUNT] = [
     PropAssetSpec { glb: "27_wooden_waterwheel_mill_forks.glb", rgba: "27_wooden_waterwheel_mill_forks_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "66_spiky_pinecone_roller.glb", rgba: "66_spiky_pinecone_roller_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
     PropAssetSpec { glb: "67_wind_puff_moss_toad.glb", rgba: "67_wind_puff_moss_toad_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "68_wind_spirit_mother.glb", rgba: "68_wind_spirit_mother_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "69_wind_sprite_baby.glb", rgba: "69_wind_sprite_baby_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "71_altar_bamboo_bell_curb.glb", rgba: "71_altar_bamboo_bell_curb_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "71_altar_bell.glb", rgba: "71_altar_bell_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "73_giant_bamboo_boss_turtle.glb", rgba: "73_giant_bamboo_boss_turtle_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "75_ceiling_dew_jellyfish.glb", rgba: "75_ceiling_dew_jellyfish_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "76_stalactite_matriarch_jellyfish.glb", rgba: "76_stalactite_matriarch_jellyfish_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "78_torrent_snap_shrimp.glb", rgba: "78_torrent_snap_shrimp_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "79_south_wide_cavern_arch.glb", rgba: "79_south_wide_cavern_arch_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "80_skylight_cavern_arch.glb", rgba: "80_skylight_cavern_arch_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "81_corner_cavern_arch.glb", rgba: "81_corner_cavern_arch_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "82_slatted_bamboo_viaduct.glb", rgba: "82_slatted_bamboo_viaduct_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "83_wind_carved_overpass_arch.glb", rgba: "83_wind_carved_overpass_arch_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "84_horizontal_dew_leaf.glb", rgba: "84_horizontal_dew_leaf_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "85_arched_dew_leaf.glb", rgba: "85_arched_dew_leaf_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "86_water_scoop_leaf.glb", rgba: "86_water_scoop_leaf_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "87_vine_stone_ceiling_latch.glb", rgba: "87_vine_stone_ceiling_latch_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "88_stalactite_chime_trio.glb", rgba: "88_stalactite_chime_trio_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "89_brittle_bamboo_bundle.glb", rgba: "89_brittle_bamboo_bundle_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "90_water_diverter_turntable.glb", rgba: "90_water_diverter_turntable_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "91_two_stage_water_lock.glb", rgba: "91_two_stage_water_lock_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "92_hydraulic_pillar_platform.glb", rgba: "92_hydraulic_pillar_platform_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "93_wedge_timber_drawbridge.glb", rgba: "93_wedge_timber_drawbridge_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "94_hollow_bamboo_flume.glb", rgba: "94_hollow_bamboo_flume_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "96_curled_giant_fern_bridge.glb", rgba: "96_curled_giant_fern_bridge_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "97_elastic_moss_pad.glb", rgba: "97_elastic_moss_pad_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "99_eccentric_banana_sail.glb", rgba: "99_eccentric_banana_sail_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "100_shale_wind_sluice_gate.glb", rgba: "100_shale_wind_sluice_gate_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "101_bamboo_stone_wind_chimes.glb", rgba: "101_bamboo_stone_wind_chimes_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "101_hanging_chime.glb", rgba: "101_hanging_chime_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "102_wind_rotor_wicker_basket.glb", rgba: "102_wind_rotor_wicker_basket_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "103_stone_counterweight_scale.glb", rgba: "103_stone_counterweight_scale_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "104_bamboo_spring_ramp.glb", rgba: "104_bamboo_spring_ramp_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "105_golden_bellflower_clump.glb", rgba: "105_golden_bellflower_clump_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "106_dewdrop_blossom_bud.glb", rgba: "106_dewdrop_blossom_bud_rgba.png", mat_class: 2.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "107_stacked_cairn_marker.glb", rgba: "107_stacked_cairn_marker_rgba.png", mat_class: 0.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "108_emerald_bamboo_clump.glb", rgba: "108_emerald_bamboo_clump_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
+    PropAssetSpec { glb: "77_dandelion_rotor_bug.glb", rgba: "77_dandelion_rotor_bug_rgba.png", mat_class: 1.0, casts_shadow: true, writes_gbuf: true },
 ];
 
 struct LoadedProp {
@@ -731,9 +769,18 @@ pub struct DecodedProp {
     baked: Option<BakedPixels>,
 }
 
-/// Pure-CPU parallel decode + depot vertex packing of all Tripo GLBs and baked RGBA textures.
+/// The valley needs no meshes or textures from the gorge, even on the loading thread.
 pub fn decode_tripo_assets() -> Option<Vec<DecodedProp>> {
-    let read = jobs::all(PROP_COUNT, |i| {
+    decode_props(PROP_PHYSICS[..CH1_PROP_COUNT].iter().map(|spec| spec.kind))
+}
+
+/// Keep the global indices even when a chapter needs only a few pieces from an earlier one.
+pub fn decode_props(kinds: impl IntoIterator<Item = PropKind>) -> Option<Vec<DecodedProp>> {
+    let mut indices: Vec<_> = kinds.into_iter().map(|kind| kind as usize).collect();
+    indices.sort_unstable();
+    indices.dedup();
+    let read = jobs::all(indices.len(), |at| {
+        let i = indices[at];
         let file = std::fs::read(assets::find(&format!("scene/props/{}", PROP_SPECS[i].glb))?).ok()?;
         let shape = glb::read(&file)?;
         let broad = shape.longest_side() > SMALL_SIDE;
@@ -1182,7 +1229,7 @@ pub struct GouachePipeline {
     rt_w: i32,
     rt_h: i32,
     quad: Mesh,
-    props: Option<Vec<LoadedProp>>,
+    props: Option<Vec<Option<LoadedProp>>>,
     instances: Vec<PropInstance>,
     dynamic_instances: Vec<PropInstance>,
     pub light_vp: Matrix,
@@ -1207,7 +1254,7 @@ pub struct GouacheBuilder {
     post: Option<Material>,
     frost: Option<Material>,
     pending: Option<std::collections::VecDeque<DecodedProp>>,
-    props: Option<Vec<LoadedProp>>,
+    props: Option<Vec<Option<LoadedProp>>>,
     instances: Vec<PropInstance>,
 }
 
@@ -1301,9 +1348,13 @@ impl GouacheBuilder {
                 let start = std::time::Instant::now();
                 let mut uploaded = 0usize;
                 if let Some(q) = self.pending.as_mut() {
-                    let list = self.props.get_or_insert_with(|| Vec::with_capacity(PROP_COUNT));
+                    let list = self.props.get_or_insert_with(|| Vec::with_capacity(q.len()));
                     while let Some(decoded) = q.pop_front() {
-                        list.push(upload_decoded_prop(decoded));
+                        let idx = decoded.idx;
+                        if list.len() <= idx {
+                            list.resize_with(idx + 1, || None);
+                        }
+                        list[idx] = Some(upload_decoded_prop(decoded));
                         uploaded += 1;
                         crate::gpu::begin();
                         // Always upload at least 1 prop, then stop as soon as we hit the per-frame budget
@@ -1464,7 +1515,7 @@ impl GouachePipeline {
         let assets = self.props.as_deref().unwrap_or_default();
         self.instances.iter().chain(&self.dynamic_instances).filter_map(move |ins| {
             let far = reach + ins.cull_radius;
-            let asset = assets.get(ins.kind as usize)?;
+            let asset = assets.get(ins.kind as usize)?.as_ref()?;
             ((ins.pos.x - x).powi(2) + (ins.pos.z - z).powi(2) <= far * far && ins.is_seen(asset, &sight)).then_some((ins, asset))
         })
     }
@@ -1845,6 +1896,20 @@ pub fn terrain_occludes_hero(hero_center: V, cam_pos: V) -> bool {
 mod tests {
     use super::*;
     use crate::scene::RING_CENTER;
+
+    #[test]
+    fn the_valley_loads_only_its_props_and_the_renderer_follows_wpe_order() {
+        assert_eq!(CH1_PROP_COUNT, PropKind::WindToad as usize + 1);
+        assert!(build_ch1_instances().iter().all(|p| (p.kind as usize) < CH1_PROP_COUNT));
+        let mut names = std::collections::HashSet::new();
+        for (i, (asset, spec)) in PROP_SPECS.iter().zip(&PROP_PHYSICS).enumerate() {
+            assert_eq!(i, spec.kind as usize);
+            assert_eq!(asset.glb, spec.glb);
+            assert!(names.insert(asset.glb), "duplicate {}", asset.glb);
+            let name = asset.glb.trim_end_matches(".glb");
+            assert_eq!(asset.rgba, format!("{name}_rgba.png"));
+        }
+    }
 
     #[test]
     fn empty_texture_space_takes_the_colour_of_the_nearest_island() {

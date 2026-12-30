@@ -1,7 +1,7 @@
 {
   "version": 5,
   "generator": "Tripo Studio (H3.0 / H3.5 / P2.0) + Blender 5.1 import_prop.py & build_env.py -> Rust GLES 3.0 Matte Gouache Pipeline",
-  "total_assets": 93,
+  "total_assets": 134,
   "assets": [
     {
       "id": "tripo_01_arch",
@@ -1900,6 +1900,2542 @@
       "description": "东山鼓风苔蟾（本地 gizmodel TripoSG+HY2.1 + Blender 5.1 归一化与 Cycles AO）"
     },
     {
+      "id": "gizmodel_68_wind_spirit_mother",
+      "category": "critter",
+      "mesh": "props/68_wind_spirit_mother.glb",
+      "texture": "props/68_wind_spirit_mother_rgba.png",
+      "tris": 4798,
+      "default_material": "wind_cloud_mint",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.948175,
+        1.0,
+        0.922871
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_68-deca4b",
+        "concept": "concepts/68_wind_spirit_mother.jpg",
+        "glb_bytes": 1422560,
+        "rgba_png_bytes": 1867202
+      },
+      "description": "风灵母",
+      "anchors_m": {
+        "base": [
+          -0.047864,
+          5.9e-05,
+          -0.111476
+        ]
+      },
+      "rig": {
+        "clip": "life",
+        "shape": "mother",
+        "low": 0.86
+      }
+    },
+    {
+      "id": "gizmodel_69_wind_sprite_baby",
+      "category": "critter",
+      "mesh": "props/69_wind_sprite_baby.glb",
+      "texture": "props/69_wind_sprite_baby_rgba.png",
+      "tris": 2400,
+      "default_material": "wind_cloud_mint",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.70524,
+        1.0,
+        0.691592
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_69-4be45b",
+        "concept": "concepts/69_wind_sprite_baby.jpg",
+        "glb_bytes": 1015652,
+        "rgba_png_bytes": 1407865
+      },
+      "description": "飘浮子嗣",
+      "anchors_m": {
+        "base": [
+          0.02473,
+          0.047207,
+          0.019127
+        ]
+      },
+      "rig": {
+        "clip": "life",
+        "shape": "baby",
+        "from": 0.62
+      }
+    },
+    {
+      "id": "gizmodel_71_altar_bamboo_bell_curb",
+      "category": "stone",
+      "mesh": "props/71_altar_bamboo_bell_curb.glb",
+      "texture": "props/71_altar_bamboo_bell_curb_rgba.png",
+      "tris": 3500,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.404523,
+        0.457054
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-091513-gorge_v2_71-303e8b",
+        "concept": "concepts/71_altar_bamboo_bell_curb.jpg",
+        "glb_bytes": 1448288,
+        "rgba_png_bytes": 1897761
+      },
+      "description": "悬坛竹铃环",
+      "anchors_m": {
+        "base": [
+          0.008751,
+          0.011466,
+          -0.028499
+        ]
+      },
+      "rig": {
+        "clip": "bell",
+        "hung": "71_altar_bell",
+        "at": [
+          [
+            -0.196,
+            0.345,
+            -0.076
+          ],
+          [
+            0.191,
+            0.345,
+            -0.085
+          ]
+        ],
+        "scale": [
+          0.125,
+          0.125
+        ],
+        "yaw": [
+          32,
+          -30
+        ],
+        "length": [
+          0.75,
+          0.75
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_71_altar_bell",
+      "category": "wood",
+      "mesh": "props/71_altar_bell.glb",
+      "texture": "props/71_altar_bell_rgba.png",
+      "tris": 1150,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.285198,
+        1.0,
+        0.266024
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074314-gorge_v2_71_bell-85212f",
+        "concept": "concepts/71_altar_bell.jpg",
+        "glb_bytes": 756744,
+        "rgba_png_bytes": 1162915
+      },
+      "description": "悬坛竹铃",
+      "anchors_m": {
+        "suspension": [
+          0.00018,
+          1.0,
+          0.001562
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_73_giant_bamboo_boss_turtle",
+      "category": "critter",
+      "mesh": "props/73_giant_bamboo_boss_turtle.glb",
+      "texture": "props/73_giant_bamboo_boss_turtle_rgba.png",
+      "tris": 4944,
+      "default_material": "bamboo_chitin_shell",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.887571,
+        0.903857,
+        1.0
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011308-gorge_v3_73_body-33ccb4",
+        "concept": "concepts/73_giant_bamboo_boss_turtle.jpg",
+        "glb_bytes": 1429456,
+        "rgba_png_bytes": 1682223,
+        "pieces": {
+          "73_body": "20261230-011308-gorge_v3_73_body-33ccb4",
+          "73_low_in": "20261230-012356-gorge_v3_73_low_in-a42398",
+          "73_mid_in": "20261230-012356-gorge_v3_73_mid_in-8176e1",
+          "73_top_in": "20261230-011308-gorge_v3_73_top_in-46376f"
+        }
+      },
+      "description": "巨竹甲霸主",
+      "anchors_m": {
+        "base": [
+          -0.014239,
+          0.01702,
+          0.043546
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 2.4,
+        "parts": [
+          {
+            "pivot": [
+              0.0,
+              0.79367,
+              -0.02283
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": -130,
+            "shift": [
+              0.64348,
+              -0.68459,
+              0.08937
+            ],
+            "span": [
+              0.0,
+              0.36
+            ],
+            "fade": 0.0,
+            "hop": 0.10725
+          },
+          {
+            "pivot": [
+              0.0,
+              0.56487,
+              -0.00942
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 160,
+            "shift": [
+              -0.87585,
+              -0.3843,
+              0.0
+            ],
+            "span": [
+              0.32,
+              0.68
+            ],
+            "fade": 0.0,
+            "hop": 0.17874
+          },
+          {
+            "pivot": [
+              0.0,
+              0.30838,
+              -0.00048
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "turn": -165,
+            "shift": [
+              0.0,
+              -0.11172,
+              -0.96522
+            ],
+            "span": [
+              0.64,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.23237
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_75_ceiling_dew_jellyfish",
+      "category": "critter",
+      "mesh": "props/75_ceiling_dew_jellyfish.glb",
+      "texture": "props/75_ceiling_dew_jellyfish_rgba.png",
+      "tris": 4700,
+      "default_material": "dew_jelly_mantle",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.941286,
+        1.0,
+        0.920731
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074316-gorge_v2_75-03ed0c",
+        "concept": "concepts/75_ceiling_dew_jellyfish.jpg",
+        "glb_bytes": 1476680,
+        "rgba_png_bytes": 2048486
+      },
+      "description": "滴露悬顶蛸",
+      "anchors_m": {
+        "suspension": [
+          0.043918,
+          0.999684,
+          0.020023
+        ]
+      },
+      "rig": {
+        "clip": "life",
+        "shape": "arms",
+        "sway": 0.05,
+        "from": 0.38
+      }
+    },
+    {
+      "id": "gizmodel_76_stalactite_matriarch_jellyfish",
+      "category": "critter",
+      "mesh": "props/76_stalactite_matriarch_jellyfish.glb",
+      "texture": "props/76_stalactite_matriarch_jellyfish_rgba.png",
+      "tris": 4793,
+      "default_material": "dew_jelly_mantle",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.703803,
+        1.0,
+        0.722604
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074316-gorge_v2_76-9a5a32",
+        "concept": "concepts/76_stalactite_matriarch_jellyfish.jpg",
+        "glb_bytes": 1545656,
+        "rgba_png_bytes": 2132009
+      },
+      "description": "三钟乳母蛸",
+      "anchors_m": {
+        "suspension": [
+          0.007304,
+          1.0,
+          -0.051514
+        ]
+      },
+      "rig": {
+        "clip": "life",
+        "shape": "arms",
+        "sway": 0.05,
+        "from": 0.45
+      }
+    },
+    {
+      "id": "gizmodel_78_torrent_snap_shrimp",
+      "category": "critter",
+      "mesh": "props/78_torrent_snap_shrimp.glb",
+      "texture": "props/78_torrent_snap_shrimp_rgba.png",
+      "tris": 4800,
+      "default_material": "bamboo_chitin_shell",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.566076,
+        0.482245,
+        1.0
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011614-gorge_v3_78_body-a19161",
+        "concept": "concepts/78_torrent_snap_shrimp.jpg",
+        "glb_bytes": 1076088,
+        "rgba_png_bytes": 1329736,
+        "pieces": {
+          "78_body": "20261230-011614-gorge_v3_78_body-a19161",
+          "78_claw": "20261230-011612-gorge_v3_78_claw-ae986e",
+          "78_thumb": "20261230-011612-gorge_v3_78_thumb-c665b0"
+        }
+      },
+      "description": "急流弹石虾",
+      "anchors_m": {
+        "base": [
+          -0.202122,
+          0.04135,
+          -0.092668
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 0.45,
+        "parts": [
+          {
+            "pivot": [
+              0.17359,
+              0.16053,
+              0.4286
+            ],
+            "axis": [
+              0.6156614753256583,
+              0,
+              0.7880107536067219
+            ],
+            "turn": 20,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0,
+            "windup": 1.7
+          },
+          {
+            "pivot": [
+              -0.17359,
+              0.16053,
+              0.4286
+            ],
+            "axis": [
+              -0.6156614753256583,
+              0,
+              0.7880107536067219
+            ],
+            "turn": -20,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0,
+            "windup": 1.7
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_79_south_wide_cavern_arch",
+      "category": "stone",
+      "mesh": "props/79_south_wide_cavern_arch.glb",
+      "texture": "props/79_south_wide_cavern_arch_rgba.png",
+      "tris": 4099,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.612558,
+        0.456003
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074316-gorge_v2_79-1ad173",
+        "concept": "concepts/79_south_wide_cavern_arch.jpg",
+        "glb_bytes": 1707888,
+        "rgba_png_bytes": 2207215
+      },
+      "description": "南敞宽洞",
+      "anchors_m": {
+        "foot_a": [
+          -0.39059,
+          0.004866,
+          0.015055
+        ],
+        "foot_b": [
+          0.368943,
+          0.011598,
+          0.000666
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_80_skylight_cavern_arch",
+      "category": "stone",
+      "mesh": "props/80_skylight_cavern_arch.glb",
+      "texture": "props/80_skylight_cavern_arch_rgba.png",
+      "tris": 4099,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.608916,
+        0.515646
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_80-e68cd5",
+        "concept": "concepts/80_skylight_cavern_arch.jpg",
+        "glb_bytes": 1701328,
+        "rgba_png_bytes": 2196460
+      },
+      "description": "天窗洞拱",
+      "anchors_m": {
+        "foot_a": [
+          -0.401448,
+          0.000433,
+          0.044005
+        ],
+        "foot_b": [
+          0.3766,
+          0.000473,
+          -0.003129
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_81_corner_cavern_arch",
+      "category": "stone",
+      "mesh": "props/81_corner_cavern_arch.glb",
+      "texture": "props/81_corner_cavern_arch_rgba.png",
+      "tris": 4098,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.830138,
+        0.998497
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_81-f03bce",
+        "concept": "concepts/81_corner_cavern_arch.jpg",
+        "glb_bytes": 1756952,
+        "rgba_png_bytes": 2268351
+      },
+      "description": "转角洞拱",
+      "anchors_m": {
+        "foot_a": [
+          -0.345289,
+          0.001087,
+          -0.307351
+        ],
+        "foot_b": [
+          0.3746,
+          0.009333,
+          -0.127882
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_82_slatted_bamboo_viaduct",
+      "category": "wood",
+      "mesh": "props/82_slatted_bamboo_viaduct.glb",
+      "texture": "props/82_slatted_bamboo_viaduct_rgba.png",
+      "tris": 3197,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.21947,
+        0.811827
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_82-473188",
+        "concept": "concepts/82_slatted_bamboo_viaduct.jpg",
+        "glb_bytes": 1802864,
+        "rgba_png_bytes": 2355721
+      },
+      "description": "镂空竹石栈",
+      "anchors_m": {
+        "foot_a": [
+          -0.417718,
+          0.005911,
+          -0.020159
+        ],
+        "foot_b": [
+          0.342879,
+          0.007138,
+          -0.055185
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_83_wind_carved_overpass_arch",
+      "category": "stone",
+      "mesh": "props/83_wind_carved_overpass_arch.glb",
+      "texture": "props/83_wind_carved_overpass_arch_rgba.png",
+      "tris": 4100,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.575276,
+        0.458952
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_83-c24562",
+        "concept": "concepts/83_wind_carved_overpass_arch.jpg",
+        "glb_bytes": 1384172,
+        "rgba_png_bytes": 1759293
+      },
+      "description": "风蚀立交拱",
+      "anchors_m": {
+        "foot_a": [
+          -0.440139,
+          0.000331,
+          0.024003
+        ],
+        "foot_b": [
+          0.439446,
+          0.000187,
+          0.00292
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_84_horizontal_dew_leaf",
+      "category": "foliage",
+      "mesh": "props/84_horizontal_dew_leaf.glb",
+      "texture": "props/84_horizontal_dew_leaf_rgba.png",
+      "tris": 4100,
+      "default_material": "leaf_support_rib",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.067276,
+        0.371948
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074217-gorge_v2_84-5806c1",
+        "concept": "concepts/84_horizontal_dew_leaf.jpg",
+        "glb_bytes": 1145488,
+        "rgba_png_bytes": 1351895
+      },
+      "description": "平伸滴露叶",
+      "anchors_m": {
+        "root": [
+          -0.5,
+          0.049644,
+          -0.06757
+        ],
+        "tip": [
+          0.5,
+          0.063022,
+          -0.072331
+        ]
+      },
+      "rig": {
+        "clip": "leaf",
+        "metres": 4.6,
+        "sag": 1.05,
+        "stop": 1.26,
+        "crown": 0.3
+      }
+    },
+    {
+      "id": "gizmodel_85_arched_dew_leaf",
+      "category": "foliage",
+      "mesh": "props/85_arched_dew_leaf.glb",
+      "texture": "props/85_arched_dew_leaf_rgba.png",
+      "tris": 4400,
+      "default_material": "leaf_support_rib",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.198339,
+        0.325349
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074217-gorge_v2_85-5418d1",
+        "concept": "concepts/85_arched_dew_leaf.jpg",
+        "glb_bytes": 1306948,
+        "rgba_png_bytes": 1559876
+      },
+      "description": "弧拱滴露叶",
+      "anchors_m": {
+        "root": [
+          -0.5,
+          0.012926,
+          0.012378
+        ],
+        "tip": [
+          0.5,
+          0.02839,
+          0.046711
+        ]
+      },
+      "rig": {
+        "clip": "leaf",
+        "metres": 5.4,
+        "sag": 1.45,
+        "stop": 1.74,
+        "crown": 0.6
+      }
+    },
+    {
+      "id": "gizmodel_86_water_scoop_leaf",
+      "category": "foliage",
+      "mesh": "props/86_water_scoop_leaf.glb",
+      "texture": "props/86_water_scoop_leaf_rgba.png",
+      "tris": 4100,
+      "default_material": "leaf_support_rib",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.780198,
+        0.951124
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_86-c10791",
+        "concept": "concepts/86_water_scoop_leaf.jpg",
+        "glb_bytes": 1301516,
+        "rgba_png_bytes": 1702763
+      },
+      "description": "蓄水叶斗",
+      "anchors_m": {
+        "root": [
+          -0.5,
+          0.728683,
+          -0.117849
+        ],
+        "tip": [
+          0.5,
+          0.767654,
+          -0.051846
+        ]
+      },
+      "rig": {
+        "clip": "shape",
+        "shape": "curl",
+        "seconds": 0.9,
+        "angle": -56,
+        "cup": [
+          0.2,
+          0.27,
+          -0.2
+        ],
+        "spine": [
+          [
+            -0.33,
+            0.17
+          ],
+          [
+            -0.31,
+            0.1
+          ],
+          [
+            -0.25,
+            0.05
+          ],
+          [
+            -0.18,
+            0.04
+          ],
+          [
+            -0.11,
+            0.06
+          ],
+          [
+            -0.06,
+            0.11
+          ],
+          [
+            -0.045,
+            0.18
+          ],
+          [
+            -0.04,
+            0.27
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_87_vine_stone_ceiling_latch",
+      "category": "stone",
+      "mesh": "props/87_vine_stone_ceiling_latch.glb",
+      "texture": "props/87_vine_stone_ceiling_latch_rgba.png",
+      "tris": 2397,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.368404,
+        1.0,
+        0.581352
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_87-10509e",
+        "concept": "concepts/87_vine_stone_ceiling_latch.jpg",
+        "glb_bytes": 1642880,
+        "rgba_png_bytes": 2197631
+      },
+      "description": "藤缠石闩",
+      "anchors_m": {
+        "suspension": [
+          -0.009822,
+          0.999754,
+          0.021472
+        ]
+      },
+      "rig": {
+        "clip": "hang",
+        "seconds": 1.5,
+        "strike": 24,
+        "pivot": [
+          -0.08,
+          0.79,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "bend": [
+          0.8,
+          0.72
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_88_stalactite_chime_trio",
+      "category": "stone",
+      "mesh": "props/88_stalactite_chime_trio.glb",
+      "texture": "props/88_stalactite_chime_trio_rgba.png",
+      "tris": 4342,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.99981,
+        0.4445
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011614-gorge_v3_88_big-ecd56b",
+        "concept": "concepts/88_stalactite_chime_trio.jpg",
+        "glb_bytes": 847188,
+        "rgba_png_bytes": 930406,
+        "pieces": {
+          "88_big": "20261230-011614-gorge_v3_88_big-ecd56b",
+          "88_ledge": "20261230-011613-gorge_v3_88_ledge-8c21a6"
+        }
+      },
+      "description": "钟乳石磬组",
+      "anchors_m": {
+        "suspension": [
+          0.011083,
+          0.988565,
+          -0.046281
+        ]
+      },
+      "rig": {
+        "clip": "swing",
+        "seconds": 1.6,
+        "strike": 17,
+        "parts": [
+          {
+            "pivot": [
+              -0.265,
+              0.79,
+              0.01
+            ],
+            "axis": [
+              0.9,
+              0,
+              0.436
+            ],
+            "turn": 1,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.0,
+              0.78,
+              0.02
+            ],
+            "axis": [
+              0.9,
+              0,
+              0.436
+            ],
+            "turn": 1,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.265,
+              0.785,
+              0.0
+            ],
+            "axis": [
+              0.9,
+              0,
+              0.436
+            ],
+            "turn": 1,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_89_brittle_bamboo_bundle",
+      "category": "wood",
+      "mesh": "props/89_brittle_bamboo_bundle.glb",
+      "texture": "props/89_brittle_bamboo_bundle_rgba.png",
+      "tris": 4886,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.962617,
+        0.967867
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011613-gorge_v3_89_cane-2f0018",
+        "concept": "concepts/89_brittle_bamboo_bundle.jpg",
+        "glb_bytes": 940012,
+        "rgba_png_bytes": 1009736,
+        "pieces": {
+          "89_cane": "20261230-011613-gorge_v3_89_cane-2f0018",
+          "89_rope": "20261230-011613-gorge_v3_89_rope-1dbd49"
+        }
+      },
+      "description": "脆竹筒堆",
+      "anchors_m": {
+        "base": [
+          0.007387,
+          0.0,
+          0.066285
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 1.1,
+        "parts": [
+          {
+            "pivot": [
+              0.36957,
+              0.0,
+              0.14787
+            ],
+            "axis": [
+              0.3420201433256687,
+              0,
+              -0.9396926207859084
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.2,
+              0.62
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.18395,
+              0.0,
+              0.34789
+            ],
+            "axis": [
+              0.7431448254773942,
+              0,
+              -0.6691306063588582
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.29000000000000004,
+              0.71
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.18395,
+              0.0,
+              0.34789
+            ],
+            "axis": [
+              0.7431448254773942,
+              0,
+              0.6691306063588582
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.38,
+              0.8
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.36957,
+              0.0,
+              0.14787
+            ],
+            "axis": [
+              0.3420201433256689,
+              0,
+              0.9396926207859083
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.23,
+              0.65
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.36957,
+              0.0,
+              -0.14787
+            ],
+            "axis": [
+              -0.34202014332566866,
+              0,
+              0.9396926207859084
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.32,
+              0.74
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.18395,
+              0.0,
+              -0.34789
+            ],
+            "axis": [
+              -0.7431448254773944,
+              0,
+              0.6691306063588581
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.41000000000000003,
+              0.8300000000000001
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.18395,
+              0.0,
+              -0.34789
+            ],
+            "axis": [
+              -0.7431448254773946,
+              0,
+              -0.6691306063588578
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.26,
+              0.6799999999999999
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.36957,
+              0.0,
+              -0.14787
+            ],
+            "axis": [
+              -0.3420201433256686,
+              0,
+              -0.9396926207859084
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.35,
+              0.77
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.11028,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": -90,
+            "shift": [
+              0.57944,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.52,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.0,
+              0.46449,
+              0.2271
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "turn": 28,
+            "shift": [
+              0.0,
+              -0.33645,
+              0.88785
+            ],
+            "span": [
+              0.0,
+              0.42
+            ],
+            "fade": 0.0,
+            "hop": 0.13084
+          },
+          {
+            "pivot": [
+              0.0,
+              0.46449,
+              -0.2271
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "turn": 28,
+            "shift": [
+              0.0,
+              -0.33645,
+              -0.88785
+            ],
+            "span": [
+              0.0,
+              0.42
+            ],
+            "fade": 0.0,
+            "hop": 0.13084
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_90_water_diverter_turntable",
+      "category": "stone",
+      "mesh": "props/90_water_diverter_turntable.glb",
+      "texture": "props/90_water_diverter_turntable_rgba.png",
+      "tris": 4600,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.907973,
+        0.298024,
+        1.0
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011613-gorge_v3_90_disc-7dc6a7",
+        "concept": "concepts/90_water_diverter_turntable.jpg",
+        "glb_bytes": 927000,
+        "rgba_png_bytes": 1000816,
+        "pieces": {
+          "90_disc": "20261230-011613-gorge_v3_90_disc-7dc6a7",
+          "90_lever": "20261230-011613-gorge_v3_90_lever-a54378",
+          "90_ring": "20261230-011613-gorge_v3_90_ring-4315a4"
+        }
+      },
+      "description": "分水转盘",
+      "anchors_m": {
+        "base": [
+          -0.166041,
+          0.000238,
+          0.349626
+        ]
+      },
+      "rig": {
+        "clip": "step",
+        "seconds": 0.45,
+        "parts": [
+          {
+            "pivot": [
+              0.0,
+              4e-05,
+              -0.04624
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "turn": 90,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_91_two_stage_water_lock",
+      "category": "stone",
+      "mesh": "props/91_two_stage_water_lock.glb",
+      "texture": "props/91_two_stage_water_lock_rgba.png",
+      "tris": 4894,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.793345,
+        0.658842,
+        1.0
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011613-gorge_v3_91_base-1d132b",
+        "concept": "concepts/91_two_stage_water_lock.jpg",
+        "glb_bytes": 1198880,
+        "rgba_png_bytes": 1337857,
+        "pieces": {
+          "91_base": "20261230-011613-gorge_v3_91_base-1d132b",
+          "91_gate": "20261230-011309-gorge_v3_91_gate-70f260"
+        }
+      },
+      "description": "双级船闸",
+      "anchors_m": {
+        "base": [
+          0.014708,
+          0.00548,
+          -0.011402
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 3.2,
+        "parts": [
+          {
+            "pivot": [
+              0.0,
+              0.00033,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 0.0,
+            "shift": [
+              0.0,
+              0.2,
+              0.0
+            ],
+            "span": [
+              0.0,
+              0.5
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.0,
+              0.00033,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 0.0,
+            "shift": [
+              0.0,
+              0.2,
+              0.0
+            ],
+            "span": [
+              0.5,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_92_hydraulic_pillar_platform",
+      "category": "stone",
+      "mesh": "props/92_hydraulic_pillar_platform.glb",
+      "texture": "props/92_hydraulic_pillar_platform_rgba.png",
+      "tris": 4050,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.714341,
+        1.0,
+        0.717704
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074316-gorge_v2_92-72e8c6",
+        "concept": "concepts/92_hydraulic_pillar_platform.jpg",
+        "glb_bytes": 1637832,
+        "rgba_png_bytes": 2044415
+      },
+      "description": "水力石柱台",
+      "anchors_m": {
+        "base": [
+          -0.13918,
+          0.00328,
+          -0.025025
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 1.5,
+        "parts": [
+          {
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 0.0,
+            "shift": [
+              0,
+              -0.55,
+              0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_93_wedge_timber_drawbridge",
+      "category": "wood",
+      "mesh": "props/93_wedge_timber_drawbridge.glb",
+      "texture": "props/93_wedge_timber_drawbridge_rgba.png",
+      "tris": 4116,
+      "default_material": "wood_timber_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.479118,
+        0.433919
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_93-1ee1ad",
+        "concept": "concepts/93_wedge_timber_drawbridge.jpg",
+        "glb_bytes": 1719156,
+        "rgba_png_bytes": 2218193
+      },
+      "description": "木栓断桥",
+      "anchors_m": {
+        "base": [
+          0.197256,
+          0.047774,
+          -0.040544
+        ],
+        "hinge": [
+          -0.49188,
+          0.054956,
+          0.072484
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 0.95,
+        "parts": [
+          {
+            "pivot": [
+              -0.273,
+              0.082,
+              0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 64,
+            "shift": [
+              0,
+              0,
+              0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_94_hollow_bamboo_flume",
+      "category": "wood",
+      "mesh": "props/94_hollow_bamboo_flume.glb",
+      "texture": "props/94_hollow_bamboo_flume_rgba.png",
+      "tris": 2797,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.245446,
+        0.324443
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074317-gorge_v2_94-5fa58f",
+        "concept": "concepts/94_hollow_bamboo_flume.jpg",
+        "glb_bytes": 1185080,
+        "rgba_png_bytes": 1605290
+      },
+      "description": "空心竹渠",
+      "anchors_m": {
+        "foot_a": [
+          -0.310423,
+          0.016999,
+          0.007463
+        ],
+        "foot_b": [
+          0.232152,
+          0.002697,
+          -0.006171
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_96_curled_giant_fern_bridge",
+      "category": "foliage",
+      "mesh": "props/96_curled_giant_fern_bridge.glb",
+      "texture": "props/96_curled_giant_fern_bridge_rgba.png",
+      "tris": 4891,
+      "default_material": "leaf_support_rib",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.088416,
+        0.398841
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074217-gorge_v2_96-c029e2",
+        "concept": "concepts/96_curled_giant_fern_bridge.jpg",
+        "glb_bytes": 2056064,
+        "rgba_png_bytes": 2643989
+      },
+      "description": "旱卷巨蕨",
+      "anchors_m": {
+        "root": [
+          -0.5,
+          0.00316,
+          -0.033323
+        ],
+        "tip": [
+          0.5,
+          0.037454,
+          -0.004559
+        ]
+      },
+      "rig": {
+        "clip": "fern",
+        "metres": 7,
+        "seconds": 1.4,
+        "dry": [
+          1.8,
+          0.66,
+          1.25
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_97_elastic_moss_pad",
+      "category": "moss",
+      "mesh": "props/97_elastic_moss_pad.glb",
+      "texture": "props/97_elastic_moss_pad_rgba.png",
+      "tris": 2288,
+      "default_material": "spring_moss_pad",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.997402,
+        0.389494,
+        1.0
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_97-e94d9c",
+        "concept": "concepts/97_elastic_moss_pad.jpg",
+        "glb_bytes": 1299200,
+        "rgba_png_bytes": 1718980
+      },
+      "description": "吸水苔垫",
+      "anchors_m": {
+        "base": [
+          -0.077376,
+          0.003372,
+          -0.379824
+        ]
+      },
+      "rig": {
+        "clip": "press",
+        "shape": "pad",
+        "seconds": 0.085,
+        "ring": 0.32,
+        "drop": 0.11,
+        "radius": 0.4,
+        "rim": 0.3
+      }
+    },
+    {
+      "id": "gizmodel_99_eccentric_banana_sail",
+      "category": "wood",
+      "mesh": "props/99_eccentric_banana_sail.glb",
+      "texture": "props/99_eccentric_banana_sail_rgba.png",
+      "tris": 4168,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.373478,
+        1.0,
+        0.761344
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_99-9af041",
+        "concept": "concepts/99_eccentric_banana_sail.jpg",
+        "glb_bytes": 1966420,
+        "rgba_png_bytes": 2550669
+      },
+      "description": "偏心芭蕉帆",
+      "anchors_m": {
+        "base": [
+          0.017138,
+          0.093238,
+          -0.01425
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 0.5,
+        "parts": [
+          {
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "turn": 90,
+            "shift": [
+              0,
+              0,
+              0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_100_shale_wind_sluice_gate",
+      "category": "stone",
+      "mesh": "props/100_shale_wind_sluice_gate.glb",
+      "texture": "props/100_shale_wind_sluice_gate_rgba.png",
+      "tris": 4395,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.943521,
+        1.0,
+        0.371545
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-010439-gorge_v3_100_pillar-ac206c",
+        "concept": "concepts/100_shale_wind_sluice_gate.jpg",
+        "glb_bytes": 941036,
+        "rgba_png_bytes": 983844,
+        "pieces": {
+          "100_pillar": "20261230-010439-gorge_v3_100_pillar-ac206c",
+          "100_slab": "20261230-011308-gorge_v3_100_slab-c65b8a"
+        }
+      },
+      "description": "页岩风闸",
+      "anchors_m": {
+        "base": [
+          0.040082,
+          0.004009,
+          -0.046665
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 0.9,
+        "parts": [
+          {
+            "pivot": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 0.0,
+            "shift": [
+              0.0,
+              0.56604,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_101_bamboo_stone_wind_chimes",
+      "category": "wood",
+      "mesh": "props/101_bamboo_stone_wind_chimes.glb",
+      "texture": "props/101_bamboo_stone_wind_chimes_rgba.png",
+      "tris": 2250,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.260388,
+        0.302416
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074314-gorge_v2_101-2f3698",
+        "concept": "concepts/101_bamboo_stone_wind_chimes.jpg",
+        "glb_bytes": 1618512,
+        "rgba_png_bytes": 2110096
+      },
+      "description": "竹石风磬",
+      "anchors_m": {
+        "base": [
+          -0.010863,
+          0.002424,
+          -0.005887
+        ]
+      },
+      "rig": {
+        "clip": "bell",
+        "hung": "101_hanging_chime",
+        "at": [
+          [
+            -0.33,
+            0.02,
+            0
+          ],
+          [
+            0,
+            0.02,
+            0
+          ],
+          [
+            0.31,
+            0.02,
+            0
+          ]
+        ],
+        "scale": [
+          1.36,
+          1.23,
+          0.95
+        ],
+        "length": [
+          3.6,
+          3.2,
+          2.5
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_101_hanging_chime",
+      "category": "wood",
+      "mesh": "props/101_hanging_chime.glb",
+      "texture": "props/101_hanging_chime_rgba.png",
+      "tris": 1800,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.153783,
+        1.0,
+        0.168913
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074314-gorge_v2_101_chime-9aeb6c",
+        "concept": "concepts/101_hanging_chime.jpg",
+        "glb_bytes": 1235544,
+        "rgba_png_bytes": 1721021
+      },
+      "description": "风磬悬筒",
+      "anchors_m": {
+        "suspension": [
+          -0.022756,
+          0.999698,
+          0.002324
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_102_wind_rotor_wicker_basket",
+      "category": "wood",
+      "mesh": "props/102_wind_rotor_wicker_basket.glb",
+      "texture": "props/102_wind_rotor_wicker_basket_rgba.png",
+      "tris": 4800,
+      "default_material": "wood_timber_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.879135,
+        1.0,
+        0.877208
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011613-gorge_v3_102_basket-3dac62",
+        "concept": "concepts/102_wind_rotor_wicker_basket.jpg",
+        "glb_bytes": 1227156,
+        "rgba_png_bytes": 1361709,
+        "pieces": {
+          "102_basket": "20261230-011613-gorge_v3_102_basket-3dac62",
+          "102_rotor": "20261230-011309-gorge_v3_102_rotor-7d31e5"
+        }
+      },
+      "description": "旋翼藤篮",
+      "anchors_m": {
+        "base": [
+          0.030728,
+          0.012797,
+          -0.005813
+        ]
+      },
+      "rig": {
+        "clip": "spin",
+        "seconds": 1.4,
+        "parts": [
+          {
+            "pivot": [
+              -0.01572,
+              0.93499,
+              -0.00641
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "turn": 360,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_103_stone_counterweight_scale",
+      "category": "wood",
+      "mesh": "props/103_stone_counterweight_scale.glb",
+      "texture": "props/103_stone_counterweight_scale_rgba.png",
+      "tris": 3197,
+      "default_material": "wood_timber_warm",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.375156,
+        0.284672
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011308-gorge_v3_103_beam-a893f0",
+        "concept": "concepts/103_stone_counterweight_scale.jpg",
+        "glb_bytes": 859124,
+        "rgba_png_bytes": 983790,
+        "pieces": {
+          "103_beam": "20261230-011308-gorge_v3_103_beam-a893f0",
+          "103_rock": "20261230-011309-gorge_v3_103_rock-709932"
+        }
+      },
+      "description": "双向原石秤",
+      "anchors_m": {
+        "base": [
+          0.0009,
+          0.00466,
+          0.012161
+        ]
+      },
+      "rig": {
+        "clip": "seesaw",
+        "seconds": 0.6,
+        "parts": [
+          {
+            "pivot": [
+              0.0,
+              0.23069,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": -14,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_104_bamboo_spring_ramp",
+      "category": "wood",
+      "mesh": "props/104_bamboo_spring_ramp.glb",
+      "texture": "props/104_bamboo_spring_ramp_rgba.png",
+      "tris": 2600,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        1.0,
+        0.222229,
+        0.679316
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_104-97af1b",
+        "concept": "concepts/104_bamboo_spring_ramp.jpg",
+        "glb_bytes": 1840516,
+        "rgba_png_bytes": 2466017
+      },
+      "description": "苍竹弹板",
+      "anchors_m": {
+        "base": [
+          0.026756,
+          0.020392,
+          0.011286
+        ],
+        "hinge": [
+          -0.484532,
+          0.161635,
+          0.022962
+        ]
+      },
+      "rig": {
+        "clip": "press",
+        "shape": "tip",
+        "seconds": 0.085,
+        "ring": 0.3,
+        "drop": 0.12,
+        "side": 1
+      }
+    },
+    {
+      "id": "gizmodel_105_golden_bellflower_clump",
+      "category": "foliage",
+      "mesh": "props/105_golden_bellflower_clump.glb",
+      "texture": "props/105_golden_bellflower_clump_rgba.png",
+      "tris": 3140,
+      "default_material": "dew_leaf_green",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.896519,
+        1.0,
+        0.851535
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261229-074315-gorge_v2_105-d1df51",
+        "concept": "concepts/105_golden_bellflower_clump.jpg",
+        "glb_bytes": 1950808,
+        "rgba_png_bytes": 2665287
+      },
+      "description": "风铃草",
+      "anchors_m": {
+        "base": [
+          -0.080328,
+          0.005529,
+          -0.040089
+        ]
+      },
+      "rig": {
+        "clip": "flower",
+        "top": 0.95,
+        "power": 1.0,
+        "spread": 9,
+        "angle": 16
+      }
+    },
+    {
+      "id": "gizmodel_106_dewdrop_blossom_bud",
+      "category": "petal",
+      "mesh": "props/106_dewdrop_blossom_bud.glb",
+      "texture": "props/106_dewdrop_blossom_bud_rgba.png",
+      "tris": 4920,
+      "default_material": "dewdrop_bud_white",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.935121,
+        1.0,
+        0.919855
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011613-gorge_v3_106_base-f30621",
+        "concept": "concepts/106_dewdrop_blossom_bud.jpg",
+        "glb_bytes": 980628,
+        "rgba_png_bytes": 1094712,
+        "pieces": {
+          "106_base": "20261230-011613-gorge_v3_106_base-f30621",
+          "106_petal": "20261230-011613-gorge_v3_106_petal-3b96f4"
+        }
+      },
+      "description": "露珠花苞",
+      "anchors_m": {
+        "base": [
+          -0.017043,
+          0.03775,
+          -0.017363
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 2.2,
+        "parts": [
+          {
+            "pivot": [
+              0.0,
+              0.76665,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 0.0,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.0,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.01342,
+              0.14437,
+              0.05009
+            ],
+            "axis": [
+              0.9659258262890683,
+              0,
+              -0.25881904510252074
+            ],
+            "turn": 34,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.5,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.05009,
+              0.14437,
+              0.01342
+            ],
+            "axis": [
+              0.25881904510252074,
+              0,
+              -0.9659258262890683
+            ],
+            "turn": 52,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.42,
+              0.92
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              0.03667,
+              0.14437,
+              -0.03667
+            ],
+            "axis": [
+              -0.7071067811865475,
+              0,
+              -0.7071067811865476
+            ],
+            "turn": 34,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.5,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.01342,
+              0.14437,
+              -0.05009
+            ],
+            "axis": [
+              -0.9659258262890683,
+              0,
+              0.2588190451025208
+            ],
+            "turn": 52,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.42,
+              0.92
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.05009,
+              0.14437,
+              -0.01342
+            ],
+            "axis": [
+              -0.25881904510252063,
+              0,
+              0.9659258262890683
+            ],
+            "turn": 34,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.5,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          },
+          {
+            "pivot": [
+              -0.03667,
+              0.14437,
+              0.03667
+            ],
+            "axis": [
+              0.7071067811865474,
+              0,
+              0.7071067811865477
+            ],
+            "turn": 52,
+            "shift": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "span": [
+              0.42,
+              0.92
+            ],
+            "fade": 0.0,
+            "hop": 0.0
+          }
+        ],
+        "soak": {
+          "part": 1,
+          "base": 0.70442,
+          "end": 0.42,
+          "at": [
+            0.0,
+            0.70442,
+            0.0
+          ],
+          "wide": 1.6,
+          "sink": 0.03889,
+          "wet": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "tint": [
+            0.52,
+            0.74,
+            0.84
+          ],
+          "over": [
+            [
+              0.0,
+              0.70831
+            ],
+            [
+              0.06482,
+              0.69534
+            ],
+            [
+              0.11668,
+              0.64349
+            ],
+            [
+              0.1815,
+              0.57218
+            ],
+            [
+              0.24632,
+              0.4944
+            ],
+            [
+              0.31114,
+              0.37772
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "gizmodel_107_stacked_cairn_marker",
+      "category": "stone",
+      "mesh": "props/107_stacked_cairn_marker.glb",
+      "texture": "props/107_stacked_cairn_marker_rgba.png",
+      "tris": 3491,
+      "default_material": "stone_slab_grey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.571749,
+        1.0,
+        0.558499
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011308-gorge_v3_107_1-b10e64",
+        "concept": "concepts/107_stacked_cairn_marker.jpg",
+        "glb_bytes": 930992,
+        "rgba_png_bytes": 1048424,
+        "pieces": {
+          "107_1": "20261230-011308-gorge_v3_107_1-b10e64",
+          "107_2": "20261230-010439-gorge_v3_107_2-594704",
+          "107_3": "20261230-011308-gorge_v3_107_3-9ba658",
+          "107_4": "20261230-011308-gorge_v3_107_4-9c2cb8",
+          "107_5": "20261230-011308-gorge_v3_107_5-9a433d"
+        }
+      },
+      "description": "叠石路标",
+      "anchors_m": {
+        "base": [
+          0.040746,
+          0.033967,
+          0.03123
+        ]
+      },
+      "rig": {
+        "clip": "once",
+        "seconds": 1.2,
+        "parts": [
+          {
+            "pivot": [
+              0.00832,
+              0.48177,
+              0.0
+            ],
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "turn": 150,
+            "shift": [
+              0.10395,
+              -0.31394,
+              0.66531
+            ],
+            "span": [
+              0.42,
+              1.0
+            ],
+            "fade": 0.0,
+            "hop": 0.15593
+          },
+          {
+            "pivot": [
+              -0.00104,
+              0.68999,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": 175,
+            "shift": [
+              -0.66531,
+              -0.60397,
+              0.10395
+            ],
+            "span": [
+              0.12,
+              0.74
+            ],
+            "fade": 0.0,
+            "hop": 0.14554
+          },
+          {
+            "pivot": [
+              0.02911,
+              0.83573,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": -230,
+            "shift": [
+              0.74847,
+              -0.71625,
+              -0.16633
+            ],
+            "span": [
+              0.04,
+              0.62
+            ],
+            "fade": 0.0,
+            "hop": 0.12475
+          },
+          {
+            "pivot": [
+              0.01767,
+              0.95299,
+              0.0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "turn": -300,
+            "shift": [
+              1.01875,
+              -0.87478,
+              0.12475
+            ],
+            "span": [
+              0.0,
+              0.6
+            ],
+            "fade": 0.0,
+            "hop": 0.08316
+          }
+        ]
+      }
+    },
+    {
+      "id": "gizmodel_108_emerald_bamboo_clump",
+      "category": "wood",
+      "mesh": "props/108_emerald_bamboo_clump.glb",
+      "texture": "props/108_emerald_bamboo_clump_rgba.png",
+      "tris": 4763,
+      "default_material": "bamboo_honey",
+      "supports_moss": true,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.566731,
+        1.0,
+        0.580352
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-034405-gorge_v3_108_foot-172a3b",
+        "concept": "concepts/108_emerald_bamboo_clump.jpg",
+        "glb_bytes": 1070316,
+        "rgba_png_bytes": 1284481,
+        "pieces": {
+          "108_foot": "20261230-034405-gorge_v3_108_foot-172a3b",
+          "108_tuft": "20261230-040559-gorge_v3_108_tuft-ae2b3a"
+        }
+      },
+      "description": "翠竹障景簇",
+      "anchors_m": {
+        "base": [
+          0.01983,
+          0.029223,
+          -0.004897
+        ]
+      },
+      "rig": {
+        "clip": "flower",
+        "top": 1.0,
+        "power": 1.8,
+        "spread": 3,
+        "angle": 8
+      }
+    },
+    {
       "id": "slab_step_a",
       "category": "stone",
       "mesh": "meshes/stone/slab_step_a.glb",
@@ -2170,6 +4706,58 @@
         10.898
       ],
       "description": "7200 簇塞尔达风宽叶法线传递天鹅绒草坪与细密野花（8 组 u16 安全子网格）"
+    },
+    {
+      "id": "gizmodel_77_dandelion_rotor_bug",
+      "category": "critter",
+      "mesh": "props/77_dandelion_rotor_bug.glb",
+      "texture": "props/77_dandelion_rotor_bug_rgba.png",
+      "tris": 4893,
+      "default_material": "petal_blossom_pink",
+      "supports_moss": false,
+      "casts_shadow": true,
+      "bounds_m": [
+        0.848279,
+        1.0,
+        0.714584
+      ],
+      "source": {
+        "provider": "gizmodel",
+        "model": "hunyuan2.1",
+        "task_uuid": "20261230-011614-gorge_v3_77_fluff-f5651c",
+        "concept": "concepts/77_dandelion_rotor_bug.jpg",
+        "glb_bytes": 1500128,
+        "rgba_png_bytes": 2313191
+      },
+      "description": "蒲公英旋翼虫",
+      "anchors_m": {
+        "base": [
+          -0.029873,
+          0.031285,
+          0.002342
+        ]
+      },
+      "rig": {
+        "clip": "life",
+        "shape": "fluff",
+        "centre": [
+          0,
+          0.42,
+          0.01
+        ],
+        "inner": 0.335,
+        "outer": 0.43,
+        "sway": 0.036,
+        "bob": 0.012,
+        "foot": [
+          0.06,
+          0.15
+        ],
+        "cap": [
+          0.77,
+          0.83
+        ]
+      }
     }
   ]
 }

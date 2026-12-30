@@ -214,6 +214,18 @@ mod tests {
             let (tall, off) = if spec.kind == wpe::PropKind::RootCitadel { (15.0, 0.05) } else { (6.0, 0.02) };
             let ((low, high), posed) = (shape.bounds(), matches!(spec.grounding, wpe::GroundingRule::DynamicSimulated));
             assert!((posed || low[1].abs() < off) && high[1] < tall && shape.len() > 150, "{}: {low:?} {high:?}, {} points", spec.glb, shape.len());
+            if spec.kind as usize >= wpe::CH1_PROP_COUNT {
+                // Gorge meshes are normalized before the instance's world scale and animation are applied.
+                let size: [f32; 3] = std::array::from_fn(|i| high[i] - low[i]);
+                assert!(low[1].abs() < off && [0, 2].iter().all(|&i| (low[i] + high[i]).abs() < 2.0 * off), "{}: {low:?} {high:?}", spec.glb);
+                assert!((size.into_iter().fold(0.0, f32::max) - 1.0).abs() < off, "{}: {size:?}", spec.glb);
+                assert!(size.iter().zip(spec.bounds_m).all(|(a, b)| (a - b).abs() < 0.001), "{}: {size:?} vs {:?}", spec.glb, spec.bounds_m);
+                if let wpe::GroundingRule::MeshFeet { feet, .. } = spec.grounding {
+                    for [x, y, z] in feet {
+                        assert!(shape.points().iter().any(|p| (*p - V::new(x, y, z)).length() < 0.001), "{}: missing foot at {x} {y} {z}", spec.glb);
+                    }
+                }
+            }
         }
     }
 }
