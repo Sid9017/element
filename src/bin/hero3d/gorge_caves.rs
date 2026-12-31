@@ -364,7 +364,7 @@ pub fn standing() -> Vec<PropPlacement> {
 const DROPS: [([f32; 3], f32); 3] = [([-0.265, 0.79, 0.01], 0.7), ([0.0, 0.78, 0.02], 0.78), ([0.265, 0.785, 0.0], 0.66)];
 
 /// A stalactite with its root at `root`; upside down it is a stalagmite.
-fn drop_stone(root: V, long: f32, k: usize, stands: bool, wet: bool) -> Posed {
+pub fn drop_stone(root: V, long: f32, k: usize, stands: bool, wet: bool) -> Posed {
     let (hook, tall) = DROPS[k % 3];
     let s = long / tall;
     let frame = Frame::upright(root, k as f32 * 1.9);
@@ -625,7 +625,7 @@ pub fn shade(world: &Greybox, cam: &Camera3D, aspect: f32) {
 }
 
 /// A round spot with a soft rim, lying in the plane of `x` and `y`.
-fn glow(middle: V, x: V, y: V, colour: Color) {
+pub fn glow(middle: V, x: V, y: V, colour: Color) {
     const SIDES: usize = 20;
     let rim = |k: usize| {
         let (s, c) = (k as f32 * TAU / SIDES as f32).sin_cos();
@@ -784,56 +784,59 @@ fn hall(world: &Greybox, time: f32) {
 
 /// The wet stone he can hang from. The roof over it is cut away: only its water is seen, and where he hangs it draws rings.
 fn film(world: &Greybox, cave: usize, time: f32) {
+    CAVES[cave].strips.iter().for_each(|&k| film_on(world, k, time));
+}
+
+/// The same under one strip
+pub fn film_on(world: &Greybox, k: usize, time: f32) {
     let hangs = world.cling.as_ref().map(|c| c.strip);
-    for &k in CAVES[cave].strips {
-        let (a, b, half) = CEILINGS[k];
-        // Dry stone has no film, and from far below one only sees what drips from it.
-        if world.damp(k) <= 0.0 {
-            continue;
+    let (a, b, half) = CEILINGS[k];
+    // Dry stone has no film, and from far below one only sees what drips from it.
+    if world.damp(k) <= 0.0 {
+        return;
+    }
+    let near = smooth(9.0, 4.0, project(a, b, world.hero.x, world.hero.z).1) * if hangs == Some(k) { 1.0 } else { 0.42 };
+    // Half dry it fails him soon: in the last second and a half it flickers and thins out.
+    let left = world.cling.as_ref().filter(|c| c.strip == k).map_or(9.0, |c| c.left).min(world.damp(k));
+    let near = near * smooth(-0.3, 1.5, left) * if left < 1.5 { 0.75 + 0.25 * (time * 22.0).sin() } else { 1.0 };
+    let long = level(a, b);
+    let (ax, az) = ((b.0 - a.0) / long, (b.1 - a.1) / long);
+    let steps = (long / 0.5) as usize;
+    let point = |i: usize, side: f32| {
+        let u = i as f32 / steps as f32;
+        let wave = 0.10 * (i as f32 * 0.9 + side * 3.0).sin();
+        at(a) + V::new(ax * long * u - az * side * (half + wave), 0.02, az * long * u + ax * side * (half + wave))
+    };
+    let tone = |i: usize, side: f32| {
+        let ends = smooth(0.0, 0.10, i as f32 / steps as f32) * smooth(1.0, 0.90, i as f32 / steps as f32);
+        let shimmer = 0.75 + 0.25 * (i as f32 * 0.7 - time * 1.3 + side * 2.0).sin();
+        // It thins out towards both edges, with a brighter line shortly before them.
+        rgb(if side.abs() > 0.7 { 0x9AF0EA } else { 0x3CC4CB }).alpha(near * ends * shimmer * if side.abs() > 0.95 { 0.0 } else if side.abs() > 0.7 { 0.34 } else { 0.15 })
+    };
+    for i in 0..steps {
+        for pair in [-1.0_f32, -0.80, -0.45, 0.45, 0.80, 1.0].windows(2) {
+            let (s, t) = (pair[0], pair[1]);
+            sheet([(point(i, s), tone(i, s)), (point(i + 1, s), tone(i + 1, s)), (point(i + 1, t), tone(i + 1, t)), (point(i, t), tone(i, t))]);
         }
-        let near = smooth(9.0, 4.0, project(a, b, world.hero.x, world.hero.z).1) * if hangs == Some(k) { 1.0 } else { 0.42 };
-        // Half dry it fails him soon: in the last second and a half it flickers and thins out.
-        let left = world.cling.as_ref().filter(|c| c.strip == k).map_or(9.0, |c| c.left);
-        let near = near * smooth(-0.3, 1.5, left) * if left < 1.5 { 0.75 + 0.25 * (time * 22.0).sin() } else { 1.0 };
-        let long = level(a, b);
-        let (ax, az) = ((b.0 - a.0) / long, (b.1 - a.1) / long);
-        let steps = (long / 0.5) as usize;
-        let point = |i: usize, side: f32| {
-            let u = i as f32 / steps as f32;
-            let wave = 0.10 * (i as f32 * 0.9 + side * 3.0).sin();
-            at(a) + V::new(ax * long * u - az * side * (half + wave), 0.02, az * long * u + ax * side * (half + wave))
-        };
-        let tone = |i: usize, side: f32| {
-            let ends = smooth(0.0, 0.10, i as f32 / steps as f32) * smooth(1.0, 0.90, i as f32 / steps as f32);
-            let shimmer = 0.75 + 0.25 * (i as f32 * 0.7 - time * 1.3 + side * 2.0).sin();
-            // It thins out towards both edges, with a brighter line shortly before them.
-            rgb(if side.abs() > 0.7 { 0x9AF0EA } else { 0x3CC4CB }).alpha(near * ends * shimmer * if side.abs() > 0.95 { 0.0 } else if side.abs() > 0.7 { 0.34 } else { 0.15 })
-        };
-        for i in 0..steps {
-            for pair in [-1.0_f32, -0.80, -0.45, 0.45, 0.80, 1.0].windows(2) {
-                let (s, t) = (pair[0], pair[1]);
-                sheet([(point(i, s), tone(i, s)), (point(i + 1, s), tone(i + 1, s)), (point(i + 1, t), tone(i + 1, t)), (point(i, t), tone(i, t))]);
-            }
-        }
-        // What he can do something with up there stands before a faint light.
-        let halo = |p: V, r: f32, a: f32| glow(p, V::new(r, 0.0, 0.0), V::new(0.0, 0.8 * r, -0.6 * r), rgb(0xBFFBF0).alpha(a));
-        for n in (0..LATCHES.len()).filter(|&n| LATCH_STRIPS[n] == k && world.latches[n] == 0.0) {
-            halo(at(LATCHES[n]) - up(0.55), 0.95, 0.34 + 0.08 * (time * 2.2).sin());
-        }
-        for j in (0..works::JELLIES.len()).filter(|&j| works::JELLIES[j].0 == k && world.works.gone[j] <= 0.0) {
-            halo(at(works::jelly(j, world.works.time)) - up(0.2), 0.85, 0.22);
-        }
-        if hangs == Some(k) {
-            glow(V::new(world.hero.x, a.2 + 0.02, world.hero.z), V::new(0.85, 0.0, 0.0), V::new(0.0, 0.0, 0.85), rgb(0x48B8F0).alpha(0.75));
-            for n in 0..3 {
-                let t = (time * 0.8 + n as f32 / 3.0).fract();
-                ring(V::new(world.hero.x, a.2 + 0.03, world.hero.z), 0.35 + 1.25 * t, 0.07, rgb(0xE6FFFC).alpha(0.75 * (1.0 - t)));
-            }
+    }
+    // What he can do something with up there stands before a faint light.
+    let halo = |p: V, r: f32, a: f32| glow(p, V::new(r, 0.0, 0.0), V::new(0.0, 0.8 * r, -0.6 * r), rgb(0xBFFBF0).alpha(a));
+    for n in (0..LATCHES.len()).filter(|&n| LATCH_STRIPS[n] == k && world.latches[n] == 0.0) {
+        halo(at(LATCHES[n]) - up(0.55), 0.95, 0.34 + 0.08 * (time * 2.2).sin());
+    }
+    for j in (0..works::JELLIES.len()).filter(|&j| works::JELLIES[j].0 == k && world.works.gone[j] <= 0.0) {
+        halo(at(works::jelly(j, world.works.time)) - up(0.2), 0.85, 0.22);
+    }
+    if hangs == Some(k) {
+        glow(V::new(world.hero.x, a.2 + 0.02, world.hero.z), V::new(0.85, 0.0, 0.0), V::new(0.0, 0.0, 0.85), rgb(0x48B8F0).alpha(0.75));
+        for n in 0..3 {
+            let t = (time * 0.8 + n as f32 / 3.0).fract();
+            ring(V::new(world.hero.x, a.2 + 0.03, world.hero.z), 0.35 + 1.25 * t, 0.07, rgb(0xE6FFFC).alpha(0.75 * (1.0 - t)));
         }
     }
 }
 
-fn ring(middle: V, r: f32, wide: f32, colour: Color) {
+pub fn ring(middle: V, r: f32, wide: f32, colour: Color) {
     const SIDES: usize = 26;
     let on = |k: usize, r: f32| {
         let (s, c) = (k as f32 * TAU / SIDES as f32).sin_cos();
@@ -847,28 +850,32 @@ fn ring(middle: V, r: f32, wide: f32, colour: Color) {
 /// Beads of water let go of the wet stone, fall, and draw a ring where they hit. In the row of rings on the floor one reads from
 /// below how far the wet stone reaches.
 fn drips(world: &Greybox, cave: usize, time: f32) {
-    for &k in CAVES[cave].strips.iter().filter(|&&k| world.damp(k) > 0.0) {
-        let (a, b, half) = CEILINGS[k];
-        let long = level(a, b);
-        let (ax, az) = ((b.0 - a.0) / long, (b.1 - a.1) / long);
-        let count = (long * 1.7) as usize;
-        for n in 0..count {
-            let (u, side) = ((n as f32 + 0.5) / count as f32, ((n * 7 % 5) as f32 / 2.0 - 1.0) * half * 0.86);
-            let (x, z) = (a.0 + ax * long * u - az * side, a.1 + az * long * u + ax * side);
-            let floor = ground(x, z).max(if cave == 1 { 29.93 * (level((x, z, 0.0), works::MOTHER) < 5.0) as i32 as f32 } else if (x - RIVER.0).abs() < RIVER.1 { BED + 0.2 } else { -90.0 });
-            let t = (time * 0.42 + n as f32 * 0.377).fract();
-            let lasts = (2.0 * (a.2 - floor).max(0.1) / 9.8).sqrt() * 0.42;
-            let grows = 0.45;
-            if t < grows {
-                flat::ball(V::new(x, a.2 - 0.05, z), 0.065 * t / grows, rgb(0xBDF3F2));
-            } else if t < grows + lasts {
-                let s = (t - grows) / 0.42;
-                let y = a.2 - 0.05 - 4.9 * s * s;
-                flat::pill(V::new(x, y, z), 0.045, 0.05, 0.07, rgb(0xBDF3F2).alpha(0.95));
-            } else {
-                let s = ((t - grows - lasts) / 0.22).min(1.0);
-                ring(V::new(x, floor + 0.05, z), 0.08 + 0.34 * s, 0.022, rgb(0xC9F7F4).alpha(0.8 * (1.0 - s)));
-            }
+    let floor = |x: f32, z: f32| ground(x, z).max(if cave == 1 { 29.93 * (level((x, z, 0.0), works::MOTHER) < 5.0) as i32 as f32 } else if (x - RIVER.0).abs() < RIVER.1 { BED + 0.2 } else { -90.0 });
+    CAVES[cave].strips.iter().filter(|&&k| world.damp(k) > 0.0).for_each(|&k| drips_on(k, time, floor));
+}
+
+/// The same from one strip down to `floor`
+pub fn drips_on(k: usize, time: f32, floor: impl Fn(f32, f32) -> f32) {
+    let (a, b, half) = CEILINGS[k];
+    let long = level(a, b);
+    let (ax, az) = ((b.0 - a.0) / long, (b.1 - a.1) / long);
+    let count = (long * 1.7) as usize;
+    for n in 0..count {
+        let (u, side) = ((n as f32 + 0.5) / count as f32, ((n * 7 % 5) as f32 / 2.0 - 1.0) * half * 0.86);
+        let (x, z) = (a.0 + ax * long * u - az * side, a.1 + az * long * u + ax * side);
+        let floor = floor(x, z);
+        let t = (time * 0.42 + n as f32 * 0.377).fract();
+        let lasts = (2.0 * (a.2 - floor).max(0.1) / 9.8).sqrt() * 0.42;
+        let grows = 0.45;
+        if t < grows {
+            flat::ball(V::new(x, a.2 - 0.05, z), 0.065 * t / grows, rgb(0xBDF3F2));
+        } else if t < grows + lasts {
+            let s = (t - grows) / 0.42;
+            let y = a.2 - 0.05 - 4.9 * s * s;
+            flat::pill(V::new(x, y, z), 0.045, 0.05, 0.07, rgb(0xBDF3F2).alpha(0.95));
+        } else {
+            let s = ((t - grows - lasts) / 0.22).min(1.0);
+            ring(V::new(x, floor + 0.05, z), 0.08 + 0.34 * s, 0.022, rgb(0xC9F7F4).alpha(0.8 * (1.0 - s)));
         }
     }
 }

@@ -20,7 +20,7 @@ use super::{
     wpe::{self, Throw},
     wind_draft::{against, Draught, Needs, DRAUGHTS, RIDGE, SAIL, TO_BASKET, TO_SPRITE, TURN},
     world_spec::SPRITE_TOTAL,
-    world_spec_ch2::{gorge, project, leaf_sag, sag_leaf, How, Role, Step, LEAVES, LIFTS, P, RIDES, STRETCHES},
+    world_spec_ch2::{gorge, project, leaf_sag, sag_leaf, How, Role, Step, LEAVES, LIFTS, MOVERS, P, RIDES, STRETCHES},
 };
 
 /// How fast one rides down a shortcut.
@@ -137,6 +137,8 @@ pub struct Greybox {
     aside: P,
     /// Bit `n - 1`: wind sprite `n` is found.
     pub sprites: u16,
+    /// By sprite: how long nothing has held it any more.
+    pub freed: [f32; 16],
     pub lamps: u8,
     /// The last road he stood on, should he ever fall past all of them.
     dry: P,
@@ -149,7 +151,7 @@ impl Greybox {
         hero.unlocked_forms = 2;
         hero.hud_brush_span = 2.0;
         let dry = (hero.x, hero.z, hero.floor());
-        (0..LEAVES + LIFTS).for_each(|k| sag_leaf(k, 0.0));
+        (0..MOVERS).for_each(|k| sag_leaf(k, 0.0));
         Self {
             hero,
             time: 0.0,
@@ -181,6 +183,7 @@ impl Greybox {
             off_ceiling: (0.0, 0),
             aside: (0.0, 0.0, 0.0),
             sprites: 0,
+            freed: [0.0; 16],
             lamps: 0,
             dry,
         }
@@ -698,6 +701,18 @@ impl Greybox {
                 self.hero.base_floor_y -= *y - before;
             }
         }
+        for k in 0..works::SCALES.len() {
+            let pan = LEAVES + LIFTS + k;
+            let (before, on) = (leaf_sag(pan), hand.mover == Some(pan));
+            let now = before + (self.works.pan_goal(k, on) - before) * (1.0 - (-16.0 * dt).exp());
+            sag_leaf(pan, now);
+            if on {
+                self.hero.base_floor_y -= now - before;
+            }
+        }
+        for n in 1..self.freed.len() {
+            self.freed[n] = if self.is_free(n as u8) { self.freed[n] + dt } else { 0.0 };
+        }
         for n in 0..LIFTS {
             let (before, up) = (-leaf_sag(LEAVES + n), self.works.risen(n));
             sag_leaf(LEAVES + n, -up);
@@ -1062,6 +1077,7 @@ impl Greybox {
             self.cairns.open_fence();
         }
         self.latches = [1, 2, 8].map(|k| if done(k) { 1.0 } else { 0.0 });
+        self.freed = [9.0; 16];
         self.gate = if done(3) { GATE_OPENS } else { 0.0 };
         self.sprite_blown_in = done(4);
         self.story = Story::from_bits(number("ch2_story") as u8);

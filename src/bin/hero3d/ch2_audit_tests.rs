@@ -51,9 +51,9 @@ fn the_gorge_holds_what_the_design_lists() {
 
 #[test]
 fn everything_that_moves_has_its_own_number() {
-    use crate::world_spec_ch2::{LEAVES, LIFTS};
+    use crate::world_spec_ch2::MOVERS;
     let movers: Vec<usize> = gorge().layers.iter().filter_map(|l| l.mover).collect();
-    assert_eq!(movers, (0..LEAVES + LIFTS).collect::<Vec<_>>());
+    assert_eq!(movers, (0..MOVERS).collect::<Vec<_>>());
 }
 
 /// Whatever he can reach is of use to him. What is only to be looked at stands where he cannot touch it, and close enough

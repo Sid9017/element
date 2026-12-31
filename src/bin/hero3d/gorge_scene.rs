@@ -18,6 +18,7 @@ use super::{
     gorge_story::{Scene, MOTHER, PUPIL, RISES},
     gorge_trail::{heart, SLOPES},
     gorge_travel::LAMPS,
+    gorge_west as west,
     gorge_world::{level, Greybox, ALTAR},
     gorge_works as works,
     moisture_bloom::{pads, Kind, SOAKED},
@@ -238,6 +239,10 @@ pub fn where_it_waits(world: &Greybox, n: u8) -> V {
         _ => 0.0,
     };
     let beyond = if n == 15 { V::new(-1.5 * far, 1.6 * far, -8.0 * far) } else { V::new(5.5 * far, 0.6 * far, 3.0 * far) };
+    // One sits on the far pan of the scale in the ravine.
+    if n == 9 && !free {
+        return west::far_pan(works::RAVINE);
+    }
     // Two sit in cages of their own a few steps away.
     let caged = super::gorge_foes::CAGES.iter().find(|c| c.0 == n && !free);
     at(caged.map_or(super::gorge_story::nest(n), |c| c.1)) + beyond
@@ -317,7 +322,7 @@ fn frogs(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
 pub fn moving(world: &Greybox, focus: P, reach: f32) -> impl Iterator<Item = Posed> + '_ {
     let near = move |p: &Posed| (p.frame.at.x - focus.0).hypot(p.frame.at.z - focus.1) < reach;
     let altar = std::iter::once(mother(world)).chain(bells(world));
-    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).chain(herd::moving(world)).chain(caves::moving(world)).filter(near)
+    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).chain(herd::moving(world)).chain(caves::moving(world)).chain(west::moving(world)).filter(near)
 }
 
 /// The flames of the lanterns, `[x, y, z, glow]`.
@@ -362,6 +367,7 @@ pub fn standing() -> Vec<PropPlacement> {
     }
     all.extend(rig::standing());
     all.extend(caves::standing());
+    all.extend(west::standing());
     all.extend(growth());
     all
 }

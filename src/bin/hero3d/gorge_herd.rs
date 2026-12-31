@@ -10,6 +10,7 @@ use super::{
     gorge_foes::{self as foes, Big, Shell, Turtle, CAGES, PILLARS},
     gorge_rig::{bundle, splash, HEART, RACE_POOL},
     gorge_scene::{stone, to_camera},
+    gorge_works::BUCKET,
     gorge_world::Greybox,
     moisture_bloom::crowns,
     pose::{Frame, Posed},
@@ -45,6 +46,7 @@ pub fn slices(kind: PropKind) -> Option<usize> {
     let (full, light) = match kind {
         PropKind::BambooRamp => (10, 6),
         PropKind::HorizontalDewLeaf | PropKind::ArchedDewLeaf => (14, 7),
+        PropKind::GiantFernBridge => (super::gorge_west::FRONDS, super::gorge_west::FRONDS),
         _ => return None,
     };
     Some(if quality::lite() { light } else { full })
@@ -64,9 +66,9 @@ const BLADES: [Blade; 2] = [
     Blade { kind: PropKind::ArchedDewLeaf, size: [5.2, 3.0, 9.0], rib: 0.190 },
 ];
 
-/// All leaves, with their numbers.
+/// All leaves with their numbers, but for the bowl that pours: that is one of `gorge_west`.
 fn leaf_layers() -> impl Iterator<Item = (usize, &'static DeckLayer)> {
-    gorge().layers.iter().filter_map(|l| l.mover.filter(|&k| k < LEAVES).map(|k| (k, l)))
+    gorge().layers.iter().filter_map(|l| l.mover.filter(|&k| k < LEAVES && k != BUCKET).map(|k| (k, l)))
 }
 
 /// How far a point `u` along the blade hangs lower than at rest while it gives by `sag` where he stands: nothing at its root, and
@@ -90,21 +92,26 @@ fn leaf(world: &Greybox, k: usize, l: &DeckLayer) -> Vec<Posed> {
     let root = whole.point([-0.47, if k % 2 == 0 { 0.045 } else { 0.012 }, 0.0]);
     let foot = root - frame.x * 0.9;
     let foot = V::new(foot.x, ground(foot.x, foot.z).min(root.y - 0.6) - 0.3, foot.z);
+    all.extend(stalk(root, foot, frame.x));
+    all
+}
+
+/// A stalk in joints from `foot` up to `root`; `ahead` is where the leaf points.
+pub fn stalk(root: V, foot: V, ahead: V) -> Vec<Posed> {
     let joints = ((root.y - foot.y) / 3.2).ceil().max(1.0) as usize;
     let on = |n: usize| {
         let u = n as f32 / joints as f32;
         V::new(foot.x + (root.x - foot.x) * u * u, foot.y + (root.y - foot.y) * u, foot.z + (root.z - foot.z) * u * u)
     };
-    for n in 0..joints {
+    (0..joints).map(|n| {
         let (low, high) = (on(n), on(n + 1));
         let y = (high - low).normalize();
-        let x = (frame.x - y * y.dot(frame.x)).normalize();
+        let x = (ahead - y * y.dot(ahead)).normalize();
         // Thinner towards the leaf
         let thick = 2.1 - 1.0 * (n as f32 + 0.5) / joints as f32;
         let stalk = Frame { at: low, x, y, z: x.cross(y) };
-        all.push(Posed::new(PropKind::BrittleBamboo, stalk, 2.4).piece(HEART).sized(thick, (high - low).length() / 0.92, thick).tinted([0.60, 0.98, 0.48]));
-    }
-    all
+        Posed::new(PropKind::BrittleBamboo, stalk, 2.4).piece(HEART).sized(thick, (high - low).length() / 0.92, thick).tinted([0.60, 0.98, 0.48])
+    }).collect()
 }
 
 // ------------------------------------------------------------------------------------------------------------- the bugs
@@ -392,7 +399,7 @@ mod tests {
                     done += 1;
                 }
             }
-            assert_eq!(done, 2 * LEAVES);
+            assert_eq!(done, 2 * (LEAVES - 1), "all but the bowl");
         });
     }
 

@@ -162,6 +162,9 @@ impl Track {
 
 /// In the ravine, in the wind cave, before the north gate.
 pub const SCALES: [P; 3] = [(-84.0, -37.0, 36.0), (-35.8, -7.1, 42.0), (9.2, 12.6, 16.0)];
+/// How high the pan lies that he steps on, and how far it goes down under something heavy.
+pub const PAN_HIGH: [f32; 3] = [0.40, 0.30, 0.40];
+const PAN_DIPS: [f32; 3] = [0.29, 0.21, 0.29];
 pub const RAVINE: usize = 0;
 pub const CAVE: usize = 1;
 pub const GATE_SCALE: usize = 2;
@@ -181,7 +184,7 @@ pub const BROUGHT: f32 = 1.4;
 
 /// The leaf that pours, counted among the leaves, and where it gives way: over there, seen from its middle.
 pub const BUCKET: usize = 7;
-const BUCKET_TIP: (f32, f32) = (0.41, -0.91);
+pub const BUCKET_TIP: (f32, f32) = (0.41, -0.91);
 const BUCKET_HOLDS: f32 = 0.45;
 const POUR_FALLS: f32 = 0.6;
 
@@ -349,6 +352,11 @@ impl Works {
     /// Seconds the arch over the ravine stays wet.
     pub fn arch_wet(&self) -> f32 {
         if self.poured > POUR_FALLS { (POUR_FALLS + HALF_DRY - self.poured).max(0.0) } else { 0.0 }
+    }
+
+    /// How far down the pan of that scale wants to go; `on` it he stands.
+    pub fn pan_goal(&self, scale: usize, on: bool) -> f32 {
+        if self.is_down(scale) { PAN_DIPS[scale] } else if on { 0.25 * PAN_DIPS[scale] } else { 0.0 }
     }
 
     /// Whether something heavy holds that scale down now.

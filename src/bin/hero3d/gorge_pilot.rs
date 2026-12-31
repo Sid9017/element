@@ -401,6 +401,8 @@ fn over_the_scale(w: &Greybox, l: &Link) -> ActionInput {
             if w.works.arch_wet() > 0.0 { ActionInput { jump_pressed: true, ..towards(w, l.to) } } else { towards(w, Works::tip()) }
         }
         Some(_) => ActionInput { jump_pressed: true, ..hold() },
+        // He has come down on top of the brow: off it, over the court
+        None if w.stands() && (here.2 - arch.2 - 1.1).abs() < 0.5 && level(here, l.from) > 2.0 => push((0.75, 0.66)),
         None if w.stands() && here.2 > arch.2 + 1.0 => swing_under(w, bucket, way(l)),
         // Once more from the ground, should he have missed the pan
         None if w.stands() => stamp(w, l.to),

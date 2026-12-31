@@ -9,6 +9,7 @@
 use super::{noise, shape, smooth, ChunkDraft, Garden, Plan, Pictures, PreloadedGarden, Spot, TerrainTextures, CHUNK_SIZE, CHUNK_STEP, SAMPLES};
 use crate::{
     gorge_caves as caves,
+    gorge_west as west,
     gorge_rig::{ditch, is_planked, is_spanned, CATCHES, SPOUT},
     gorge_works::{DIALS, EAST, PLUG},
     gorge_world::ALTAR,
@@ -76,7 +77,7 @@ fn land() -> &'static Land {
 /// The roads the ground carries: not what moves, what has to be opened first, or hangs between two rocks.
 fn roads() -> &'static [&'static DeckLayer] {
     static ROADS: OnceLock<Vec<&DeckLayer>> = OnceLock::new();
-    ROADS.get_or_init(|| gorge().layers.iter().filter(|l| l.mover.is_none() && l.unlock == 0).collect())
+    ROADS.get_or_init(|| gorge().layers.iter().filter(|l| l.mover.is_none() && l.unlock == 0 && !l.is_brow()).collect())
 }
 
 /// Where a waterfall comes down there is rock behind it and none before it, whichever road reaches in there.
@@ -283,7 +284,7 @@ fn channel(x: f32, z: f32) -> Option<(f32, f32)> {
 }
 
 /// How high the ground may be at most where something else needs the room: under the flumes, which run free from bank to bank, in
-/// the cut that a drawbridge crosses, and in the niche below the bridge where bamboo stops up the lower channel, open to the lower road and up to the ball.
+/// the cut that a drawbridge or a fern crosses, and in the niche below the bridge where bamboo stops up the lower channel, open to the lower road and up to the ball.
 fn hollow(x: f32, z: f32, clear: f32) -> f32 {
     let (px, pz) = (x - PLUG.0, z - PLUG.1);
     let niche = if px.abs() < 1.35 && (-1.25..2.6).contains(&pz) { PLUG.2 } else { f32::INFINITY };
@@ -293,10 +294,12 @@ fn hollow(x: f32, z: f32, clear: f32) -> f32 {
     let niche = if (x - dial.0).hypot(z - dial.1) < 5.0 { niche.min(level) } else { niche };
     // Room for the canes that are let into the court of bamboo
     let niche = ditch(x, z).map_or(niche, |(out, bottom)| niche.min(bottom - 0.27 + 1.1 * (out - 0.75).max(0.0)));
-    let cut = gorge().links.iter().filter(|l| l.how == How::Bridge).fold(niche, |most, l| {
+    let cut = gorge().links.iter().filter(|l| matches!(l.how, How::Bridge | How::Fern)).fold(niche, |most, l| {
         let out = project(l.from, l.to, x, z).1;
         // It falls off steeply from the round end of either road.
         let from_road = [l.from, l.to].map(|p| (x - p.0).hypot(z - p.1) - 2.0).into_iter().fold(f32::INFINITY, f32::min);
+        // Under a fern the ground gives way only where no road needs it.
+        let from_road = if l.how == How::Fern { from_road.min(0.8 * clear) } else { from_road };
         if out < 5.0 && from_road > 0.0 { most.min(l.from.2 - (2.4 * from_road).min(3.2) + 0.9 * (out - 2.2).max(0.0)) } else { most }
     });
     if clear < 0.0 {
@@ -411,7 +414,7 @@ fn growth(x: f32, z: f32, cell: &Cell, steep: f32) -> Growth {
     let wet = pools().iter().map(|pool| pool.at(x, z)).any(|(level, out)| out < edge && (cell.y - level).abs() < 1.5)
         || channel(x, z).is_some_and(|(out, top)| out < 0.45 && (cell.y - top).abs() < 1.0);
     let court = (x - ALTAR.0).hypot(z - ALTAR.1);
-    let wet = wet || is_planked(x, z, cell.y);
+    let wet = wet || is_planked(x, z, cell.y) || west::is_under_a_scale(x, z, cell.y);
     if caves::holds(x, z) || !holds || wet || court < MISTED && (cell.y - ALTAR.2).abs() < 1.0 {
         return bare;
     }
@@ -523,7 +526,7 @@ fn hangs_at(l: &DeckLayer, x: f32, z: f32) -> bool {
         let (y, out) = o.at(x, z);
         o.stretch == l.stretch && out < 0.8 && (0.03..1.3).contains(&(top - y))
     });
-    !paved && !creased && (is_shortcut(l) || (gorge().support_below(x, z, top + 0.1, 0).0 - top).abs() < 0.03)
+    !paved && !creased && (is_shortcut(l) || l.is_brow() || (gorge().support_below(x, z, top + 0.1, 0).0 - top).abs() < 0.03)
 }
 
 /// The road cut into small pieces, row by row from one round end to the other: where their corners lie, and which of them need
@@ -577,6 +580,15 @@ impl Pieces {
             })
         });
         all.wanted = grown;
+        if l.is_brow() {
+            // Weather has gnawed at its edge.
+            all.corners.iter_mut().for_each(|p| {
+                let u = project(l.a, l.b, p.0, p.1).0;
+                let (x, z) = (l.a.0 + dx * u, l.a.1 + dz * u);
+                let share = 0.94 + 0.34 * noise(p.0 * 0.75 + 3.0, p.1 * 0.75) + 0.14 * noise(p.0 * 2.1, p.1 * 2.1 + 6.0);
+                *p = (x + (p.0 - x) * share, z + (p.1 - z) * share);
+            });
+        }
         all.corners.iter_mut().for_each(|p| *p = beside_water(l.at(p.0, p.1).0, p.0, p.1).unwrap_or(*p));
         all
     }
@@ -619,6 +631,22 @@ fn rock(m: &mut Triangles, at: V, normal: V, worn: f32) {
     }
 }
 
+/// The same for a slab. In the light tier it is not one of the paintings of the ground: here it gets their tones, turf and trodden
+/// earth on top and strata down its sides.
+fn shelf(m: &mut Triangles, at: V, normal: V, worn: f32) {
+    if !quality::lite() || worn >= STONE {
+        return rock(m, at, normal, worn);
+    }
+    let mix = |a: [f32; 3], b: [f32; 3], u: f32| [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * u);
+    let broad = noise(at.x * 0.5 + 4.0, at.z * 0.5);
+    let fine = noise(at.x * 2.3, at.z * 2.3 + 9.0);
+    let top = mix(mix([74.0, 118.0, 34.0], [112.0, 152.0, 44.0], broad), [206.0, 164.0, 104.0], smooth(0.38, 0.62, worn + 0.3 * (fine - 0.5)));
+    let band = noise(at.y * 2.6 + 0.5 * broad, 0.12 * (at.x + at.z));
+    let side = mix([112.0, 84.0, 58.0], [140.0, 142.0, 136.0], smooth(0.35, 0.65, band));
+    let [r, g, b] = mix(side, top, smooth(0.55, 0.80, normal.y)).map(|v| (v * (0.92 + 0.16 * fine)).clamp(0.0, 255.0) as u8);
+    m.lit(at, normal, Color::new(r, g, b, 255), [1.0, CUT]);
+}
+
 /// Rock that carries a road over whatever lies below: level on top, broken and narrower underneath. It is made of small pieces;
 /// where water runs there are none.
 fn slab(m: &mut Triangles, l: &DeckLayer) {
@@ -626,9 +654,13 @@ fn slab(m: &mut Triangles, l: &DeckLayer) {
     let top = |(x, z): (f32, f32)| l.at(x, z).0;
     let up = V::new(0.0, 1.0, 0.0);
     // Painted as the ground is: trodden in its middle, turf along its rim, and bare rock wherever it is steep.
-    let worn = |(x, z): (f32, f32)| if caves::holds(x, z) { STONE } else { smooth(0.30, 1.30, -l.at(x, z).1) };
-    let mut put = |corners: &[(V, V, f32)]| corners.iter().for_each(|&(at, normal, worn)| rock(m, at, normal, worn));
-    let deep = |(x, z): (f32, f32)| 0.75 + 0.8 * noise(x * 0.9 + 2.0, z * 0.9);
+    // Where several pieces of road lie on one level all of them are painted alike: no eye can tell which one is on top.
+    let level_with = |x: f32, z: f32| roads().iter().filter(|o| (o.at(x, z).0 - l.at(x, z).0).abs() < 0.05).map(|o| -o.at(x, z).1).fold(-l.at(x, z).1, f32::max);
+    let worn = |(x, z): (f32, f32)| if caves::holds(x, z) { STONE } else if l.is_brow() { 0.0 } else { smooth(0.30, 1.30, level_with(x, z)) };
+    let mut put = |corners: &[(V, V, f32)]| corners.iter().for_each(|&(at, normal, worn)| shelf(m, at, normal, worn));
+    let root = |x: f32, z: f32| if l.is_brow() { west::root(x, z) } else { 0.0 };
+    // A brow is thin at its rim: he hangs right under it.
+    let deep = |(x, z): (f32, f32)| (0.75 + 0.8 * noise(x * 0.9 + 2.0, z * 0.9)) * if l.is_brow() { 0.68 } else { 1.0 } + root(x, z);
     for i in 0..pieces.rows {
         for j in (0..pieces.across).filter(|&j| pieces.there(i, j)) {
             let corner = |di: i32, dj: i32| pieces.corner(i + di, j + dj);
@@ -645,7 +677,13 @@ fn slab(m: &mut Triangles, l: &DeckLayer) {
                 let edge = V::new(q.1 - p.1, 0.0, p.0 - q.0).normalize();
                 let away = V::new((p.0 + q.0) * 0.5 - middle.0, 0.0, (p.1 + q.1) * 0.5 - middle.1);
                 let out = if edge.dot(away) < 0.0 { edge * -1.0 } else { edge };
-                let row = |p: (f32, f32), forth: f32, down: f32, lift: f32| (V::new(p.0, top(p) - 0.012 - down, p.1) + out * forth, (out + up * lift).normalize(), if caves::holds(p.0, p.1) { STONE } else { 0.0 });
+                // Round the ragged edge of a brow each corner has one way out, so that its sides meet there.
+                let outwards = |p: (f32, f32)| {
+                    let u = project(l.a, l.b, p.0, p.1).0;
+                    let from = V::new(p.0 - l.a.0 - (l.b.0 - l.a.0) * u, 0.0, p.1 - l.a.1 - (l.b.1 - l.a.1) * u);
+                    if l.is_brow() && from.length() > 0.1 { from.normalize() } else { out }
+                };
+                let row = |p: (f32, f32), forth: f32, down: f32, lift: f32| { let out = outwards(p); (V::new(p.0, top(p) - 0.012 - down, p.1) + out * forth, (out + up * lift).normalize(), if caves::holds(p.0, p.1) { STONE } else { 0.0 }) };
                 let rows = [[level(p), level(q)], [row(p, 0.08, 0.16, 0.5), row(q, 0.08, 0.16, 0.5)], [row(p, -0.25, deep(p), -0.25), row(q, -0.25, deep(q), -0.25)]];
                 for pair in rows.windows(2) {
                     let [[a, b], [d, c]] = [pair[0], pair[1]];
@@ -939,7 +977,9 @@ mod tests {
                     let (there, _) = gorge().support_below(x + c * CHUNK_STEP, z + s * CHUNK_STEP, y + 0.1, 0);
                     (there - floor).abs() > ROAD_GRADE * CHUNK_STEP + 0.05
                 });
-                if !wet && !paved && !step && !hangs_at(l, x, z) && (ground(x, z) - floor).abs() > ROAD_GAP {
+                // On the pan of a scale he stands higher than the road.
+                let pan = gorge().mover_under(x, z, floor).is_some();
+                if !wet && !paved && !step && !pan && !hangs_at(l, x, z) && (ground(x, z) - floor).abs() > ROAD_GAP {
                     off.push((x, z, floor, ground(x, z)));
                 }
             }

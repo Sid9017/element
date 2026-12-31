@@ -37,6 +37,7 @@ mod gorge_story;
 mod gorge_tale;
 mod gorge_trail;
 mod gorge_travel;
+mod gorge_west;
 mod gorge_works;
 mod gorge_world;
 mod gouache;

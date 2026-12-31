@@ -10,7 +10,11 @@
 //! - where two roads cross, the upper one leaves at least `MIN_HEADROOM` metres over the lower one;
 //! - whatever is still shut or folded up, he gets back to the lantern at the altar on foot (`Role::Back` and falls);
 //! - a fall that must not be climbed is at least 3 m high: two jumps reach 1.95 m, and a foot 0.62 m above it.
-use super::{gorge_caves as caves, world_spec::SurfaceKind};
+use super::{
+    gorge_caves as caves,
+    gorge_works::{PAN_HIGH, SCALES},
+    world_spec::SurfaceKind,
+};
 use std::sync::OnceLock;
 
 /// `(x, z, elevation)`: x grows eastward, z southward, all in metres from the middle of the map.
@@ -326,10 +330,17 @@ pub const CEILINGS: [(P, P, f32); 4] = [
     ((-81.0, 122.0, -1.5), (-94.0, 121.6, -1.5), 2.0),
     ((-103.0, 119.9, -1.5), (-111.0, 120.6, -1.5), 1.6),
     // Over the ravine from the leaf that pours to right above the scale
-    ((-87.6, -29.0, 41.4), (-84.0, -37.0, 41.4), 2.0),
+    ((-87.05, -30.3, 41.4), (-84.0, -37.0, 41.4), 1.75),
     // In the deep hall
     ((67.0, 146.0, 35.5), (57.0, 138.0, 35.5), 4.5),
 ];
+
+/// The brow of rock over that strip, and the arm by which it grows out of the wall in the east: `(from, to, half width)`. It bears
+/// him, but it is no road, and the ground knows nothing of it.
+pub const BROWS: [(P, P, f32); 2] = [((-86.8, -30.9, 42.5), (-84.0, -37.0, 42.5), 1.8), ((-84.0, -37.4, 42.5), (-74.4, -39.6, 41.9), 1.7)];
+
+/// He lets go of the bowl here. So far round it the brow does not bear him: whoever makes for it comes down below it and not on it.
+const LETS_GO: ((f32, f32), f32) = ((-88.57, -26.96), 3.3);
 
 /// Still or slow water, `(from, to, half width, level)`.
 const WATERS: &[(P, P, f32)] = &[
@@ -372,7 +383,7 @@ pub struct DeckLayer {
     /// `0` = always there, otherwise the bit of the unlock mask.
     pub unlock: u8,
     pub surface: SurfaceKind,
-    /// Its number, if it moves: first the leaves that give under him, then the lifts.
+    /// Its number, if it moves: first the leaves that give under him, then the lifts, then the pans of the scales.
     pub mover: Option<usize>,
 }
 
@@ -382,9 +393,13 @@ pub const LEAVES: usize = 11;
 /// The raft of the lock, five pillars of water and the basket.
 pub const LIFTS: usize = 7;
 
+/// The pans of the scales he steps on.
+pub const PANS: usize = 3;
+pub const MOVERS: usize = LEAVES + LIFTS + PANS;
+
 thread_local! {
     /// How far each leaf hangs down now. A lift that has risen hangs up, so to speak: its number is below 0.
-    static SAG: std::cell::Cell<[f32; LEAVES + LIFTS]> = const { std::cell::Cell::new([0.0; LEAVES + LIFTS]) };
+    static SAG: std::cell::Cell<[f32; MOVERS]> = const { std::cell::Cell::new([0.0; MOVERS]) };
 }
 
 pub fn sag_leaf(leaf: usize, down: f32) {
@@ -405,6 +420,11 @@ impl DeckLayer {
     pub fn at(&self, x: f32, z: f32) -> (f32, f32) {
         let (u, d) = project(self.a, self.b, x, z);
         (self.a.2 + (self.b.2 - self.a.2) * u, d - self.hw)
+    }
+
+    /// Whether it is a brow of rock and no road.
+    pub fn is_brow(&self) -> bool {
+        BROWS.iter().any(|b| b.0 == self.a && b.1 == self.b)
     }
 
     /// The same, but under the banks of a river in a cave there is rock and no way.
@@ -530,6 +550,14 @@ impl Gorge {
             map.layers.push(DeckLayer { a: l.from, b: l.from, hw, stretch: l.stretch, unlock: 0, surface: SurfaceKind::Stone, mover: Some(LEAVES + map.lifts.len()) });
             map.lifts.push(n);
         }
+        for (k, &(x, z, y)) in SCALES.iter().enumerate() {
+            let nearest = map.layers.iter().filter(|l| l.mover.is_none() && (l.at(x, z).0 - y).abs() < 0.5).min_by(|a, b| a.at(x, z).1.total_cmp(&b.at(x, z).1));
+            let stretch = nearest.expect("a scale stands beside a road").stretch;
+            let pan = (x, z, y + PAN_HIGH[k]);
+            map.layers.push(DeckLayer { a: pan, b: pan, hw: 0.62, stretch, unlock: 0, surface: SurfaceKind::Stone, mover: Some(LEAVES + LIFTS + k) });
+        }
+        let stretch = STRETCHES.iter().position(|s| s.name == "W-04").expect("the ravine is there");
+        map.layers.extend(BROWS.iter().map(|&(a, b, hw)| DeckLayer { a, b, hw, stretch, unlock: 0, surface: SurfaceKind::Stone, mover: None }));
         map
     }
 
@@ -558,7 +586,8 @@ impl Gorge {
             if let Some(mover) = layer.mover {
                 top -= leaf_sag(mover);
             }
-            if out > EDGE || top > foot_y + STEP_UP || !layer.open(unlocked) {
+            let slips = || layer.is_brow() && (x - LETS_GO.0 .0).hypot(z - LETS_GO.0 .1) < LETS_GO.1;
+            if out > EDGE || top > foot_y + STEP_UP || !layer.open(unlocked) || slips() {
                 continue;
             }
             let away = out + layer.hw;

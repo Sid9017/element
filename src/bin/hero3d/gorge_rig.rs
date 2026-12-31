@@ -18,7 +18,7 @@ use super::{
     seep_flume::way,
     springboard,
     world_spec::smooth,
-    world_spec_ch2::{gorge, project, How, Link, LIFTS, P},
+    world_spec_ch2::{gorge, leaf_sag, project, How, Link, LEAVES, LIFTS, P},
     wpe::{PropKind, PropPlacement},
 };
 use raylib_sys::Vector3 as V;
@@ -384,8 +384,10 @@ pub fn ball(world: &Greybox, k: usize) -> P {
     if k == BRIDGE_BALL && ball.home > 0.0 {
         p.2 = (p.2 - 9.5 * ball.home * ball.home).max(PLUG.2);
         p.1 += 0.5 * ball.home.min(1.0);
-    } else if k == works::CAVE_BALL && ball.home > 0.0 {
-        p.2 -= 0.12;
+    } else if k == works::CAVE_BALL {
+        // Up onto the pan, and down with it
+        let left = TRACKS[k].length() - ball.s;
+        p.2 += smooth(1.35, 0.75, left) * (works::PAN_HIGH[works::CAVE] - leaf_sag(LEAVES + LIFTS + works::CAVE));
     }
     p
 }

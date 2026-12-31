@@ -10,6 +10,7 @@ use super::{
     gorge_herd as herd,
     gorge_rig as rig,
     gorge_scene as scene,
+    gorge_west as west,
     gorge_world::Greybox,
     gouache::{decode_props, GouachePipeline, Veil},
     gpu::flush,
@@ -40,7 +41,7 @@ pub struct Painted {
 impl Painted {
     /// Needs the window. The heavy part is done on other cores.
     pub fn new() -> Self {
-        let props = Job::start(|| decode_props(scene::KINDS.into_iter().chain(herd::KINDS).chain(caves::KINDS)));
+        let props = Job::start(|| decode_props(scene::KINDS.into_iter().chain(herd::KINDS).chain(caves::KINDS).chain(west::KINDS)));
         let stands = Job::start(scene::standing);
         let garden = Garden::from_preloaded(Garden::preload_gorge());
         let mut gouache = GouachePipeline::with(props.take());
@@ -77,7 +78,9 @@ impl Painted {
         let land = gorge_land::hides(middle, cam.position);
         let any = land || hidden(middle, cam.position) || gouache.props_hide(feet, middle, cam.position);
         let share = |on: bool| if on { 1.0 } else { 0.0 };
-        let target = Veil { strength: share(any), land: share(land), ground: hero.floor(), ..Default::default() };
+        // Hanging from the brow he has rock before him down to his feet, and all of it has to open.
+        let under = if world.cling.as_ref().is_some_and(|c| c.strip == west::ARCH) { 2.2 } else { 0.0 };
+        let target = Veil { strength: share(any), land: share(land), ground: hero.floor() - under, ..Default::default() };
         let dt = unsafe { rl::GetFrameTime() };
         self.veil.follow(target, if still.is_some() { 1.0 } else { 1.0 - (-10.0 * dt.max(1.0 / 120.0)).exp() });
         let veil = self.veil;
@@ -119,6 +122,7 @@ impl Painted {
             rig::water(world, cam.position);
             herd::water(world, cam.position);
             caves::water(world, cam.position);
+            west::water(world, cam.position);
             flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();

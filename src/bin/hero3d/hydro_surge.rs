@@ -39,6 +39,16 @@ pub struct Surge {
     pub buds: [Bud; PONDS.len()],
 }
 
+impl Bud {
+    pub fn vx(&self) -> f32 {
+        self.vx
+    }
+
+    pub fn vz(&self) -> f32 {
+        self.vz
+    }
+}
+
 impl Surge {
     pub fn new() -> Self {
         Self { charge: 0.0, rings: vec![], buds: PONDS.map(|(_, _, (x, z), _)| Bud { x, z, vx: 0.0, vz: 0.0, open: 0.0 }) }
