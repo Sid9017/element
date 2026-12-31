@@ -5,6 +5,7 @@ use super::{
     flat,
     garden::{gorge_land, Garden, Haste},
     gorge::at,
+    gorge_caves as caves,
     gorge_mist::{self, Mist},
     gorge_herd as herd,
     gorge_rig as rig,
@@ -39,7 +40,7 @@ pub struct Painted {
 impl Painted {
     /// Needs the window. The heavy part is done on other cores.
     pub fn new() -> Self {
-        let props = Job::start(|| decode_props(scene::KINDS.into_iter().chain(herd::KINDS)));
+        let props = Job::start(|| decode_props(scene::KINDS.into_iter().chain(herd::KINDS).chain(caves::KINDS)));
         let stands = Job::start(scene::standing);
         let garden = Garden::from_preloaded(Garden::preload_gorge());
         let mut gouache = GouachePipeline::with(props.take());
@@ -105,6 +106,9 @@ impl Painted {
             plain(&cam);
             flush();
             rl::EndBlendMode();
+            // He himself is painted after the gloom, so that he always stands out of it.
+            gouache.gloom = if caves::holds(world.eye.0, world.eye.1) { 1.0 } else { 0.0 };
+            caves::shade(world, &cam, w / h);
             actor.draw_loading(hero, cam.position);
             flush();
             self.clouds.draw(&self.mist, gouache, cam.position);
@@ -114,6 +118,7 @@ impl Painted {
             scene::wind(world, cam.position);
             rig::water(world, cam.position);
             herd::water(world, cam.position);
+            caves::water(world, cam.position);
             flush();
             rl::rlEnableDepthMask();
             rl::EndBlendMode();

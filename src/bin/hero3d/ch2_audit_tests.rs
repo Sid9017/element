@@ -323,7 +323,7 @@ fn hero_walks_the_roads_backwards() {
 fn a_road_overhead_is_a_roof() {
     within(Chapter::Gorge, || {
         // Under the bridge of 船闸坪, on the court where the flume ends, and up on that bridge
-        for at in [(103.0, 80.8, 6.0), (106.0, 83.0, 16.0), (2.3, 90.0, -1.6), (-75.0, 64.0, -6.0)] {
+        for at in [(103.0, 80.8, 6.0), (106.0, 83.0, 16.0), (2.3, 90.0, -1.6), (-94.0, 121.6, -6.0)] {
             let mut hero = Hero::new();
             hero.teleport_to_xyz(at.0, at.2 + 0.3, at.1);
             assert!((hero.floor() - at.2).abs() < 0.45, "{at:?}: he stands at {}", hero.floor());
@@ -390,8 +390,8 @@ fn travel(dt: f32, mut tour: Tour, name: &str) -> Greybox {
             let before = place(&world);
             world.step(dt, action, |_| {});
             let leap = span(before, place(&world));
-            // A step up, and as fast as anything carries him
-            assert!(leap < 0.65 + 12.0 * dt, "{name}: he leaps {leap:.1} m from {before:?} to {:?}, {}: {}, {:.1} {:.1}", place(&world), tour.now(), tour.lost(), action.move_x, action.move_y);
+            // A step up, and as fast as anything carries him; into a cave and out of it he goes while the picture is dark.
+            assert!(world.passage.dark() > 0.98 || leap < 0.65 + 12.0 * dt, "{name}: he leaps {leap:.1} m from {before:?} to {:?}, {}: {}, {:.1} {:.1}", place(&world), tour.now(), tour.lost(), action.move_x, action.move_y);
             ticks += 1;
         }
         println!("{:.1} min", ticks as f32 * dt / 60.0);
@@ -1036,7 +1036,7 @@ fn stones_come_down_while_he_is_there() {
             }
         }
         let mut world = Greybox::new();
-        world.put((-114.8, -63.8, 32.0));
+        world.put((56.2, 132.2, 32.0));
         hold(&mut world, 8.0, ActionInput::default());
         assert!(world.trail.slopes[1].rocks.is_empty(), "through the shut door");
     });

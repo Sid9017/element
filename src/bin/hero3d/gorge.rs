@@ -289,7 +289,12 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool, painted: Option<&mut Painted
             };
             painted.draw(world, actor, &view, focus, hidden, still.then_some(()), |_| {
                 furnish(world, focus, true);
-                ceilings(world);
+                // He is painted later: what is only a hint of a ceiling must not cover him.
+                super::gpu::flush();
+                rl::rlDisableDepthMask();
+                ceilings(world, true);
+                super::gpu::flush();
+                rl::rlEnableDepthMask();
             });
             return over_the_picture(world, &cam, w, h);
         }
@@ -336,7 +341,7 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool, painted: Option<&mut Painted
         super::gpu::flush();
         rl::BeginBlendMode(rl::BlendMode::BLEND_ALPHA as i32);
         rl::rlDisableDepthMask();
-        ceilings(world);
+        ceilings(world, false);
         for &k in &glass {
             slab(k, 0.0, 0.20);
         }
@@ -352,6 +357,7 @@ fn draw(world: &Greybox, actor: &Actor, wide: bool, painted: Option<&mut Painted
 fn over_the_picture(world: &Greybox, cam: &Camera3D, w: f32, h: f32) {
     draw_map(world, w, h);
     count(world, cam, w, h);
+    super::gorge_caves::draw_dark(world, cam, w, h);
     draw_clouds(&world.travel.clouds, w, h);
     let mist = world.story.mist();
     if mist > 0.0 {
@@ -360,8 +366,9 @@ fn over_the_picture(world: &Greybox, cam: &Camera3D, w: f32, h: f32) {
 }
 
 /// The wet undersides he may hang from.
-fn ceilings(world: &Greybox) {
-    for (k, &(a, b, half)) in CEILINGS.iter().enumerate() {
+fn ceilings(world: &Greybox, painted: bool) {
+    // Those of the cave have a look of their own.
+    for (k, &(a, b, half)) in CEILINGS.iter().enumerate().filter(|(k, _)| !painted || !super::gorge_caves::is_roof(*k)) {
         let wet = world.damp(k) > 0.0;
         let veil = if in_the_way(world, k) { 0.25 } else { 1.0 };
         band(a, b, half, if wet { rgb(0x2BC4C9).alpha(0.38 * veil) } else { rgb(0x9A9D96).alpha(0.45 * veil) });
@@ -701,7 +708,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
         }
     }
     // What hangs from the ceilings, and the water that drips from the wet ones
-    for (k, &(a, b, half)) in CEILINGS.iter().enumerate().filter(|(k, c)| seen(c.0) && !in_the_way(world, *k)) {
+    for (k, &(a, b, half)) in CEILINGS.iter().enumerate().filter(|(k, c)| seen(c.0) && !(painted && super::gorge_caves::is_roof(*k)) && !in_the_way(world, *k)) {
         // In the last second the drops grow scarce.
         let left = world.cling.as_ref().filter(|c| c.strip == k).map_or(world.damp(k), |c| c.left.min(world.damp(k)));
         let wet = left > 0.0;
@@ -718,7 +725,7 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
             }
         }
     }
-    if world.cling.is_some() {
+    if world.cling.as_ref().is_some_and(|c| !painted || !super::gorge_caves::is_roof(c.strip)) {
         // His water spreads over the rock he hangs from.
         let p = V::new(hero.x, hero.floor(), hero.z);
         flat::peg(p + up(0.42), p + up(0.72), 0.26, 0.62, 16, rgb(0x2E9BE6));
@@ -735,8 +742,10 @@ fn furnish(world: &Greybox, focus: P, painted: bool) {
         let (hung, _, _) = surface(LATCH_STRIPS[k]);
         let knot = V::new(ring.0, hung.2 - 0.05, ring.1);
         let hang = |down: f32, aside: f32| knot + V::new(swing.sin() * down + aside, -swing.cos() * down, 0.0);
-        flat::peg(knot, hang(0.42, 0.0), 0.04, 0.04, 5, rgb(0x8A6436));
-        (0..12).for_each(|n| {
+        if !painted {
+            flat::peg(knot, hang(0.42, 0.0), 0.04, 0.04, 5, rgb(0x8A6436));
+        }
+        (0..if painted { 0 } else { 12 }).for_each(|n| {
             let a = n as f32 * TAU / 12.0;
             flat::ball(hang(0.66 + a.cos() * 0.22, a.sin() * 0.22), 0.075, if t > 0.0 { rgb(0xE8C35A) } else { rgb(0x8F958E) });
         });
@@ -1051,6 +1060,9 @@ fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32
             });
             continue;
         }
+        if painted {
+            continue;
+        }
         let squash = 0.05 * (time * 4.0 + strip as f32).sin();
         flat::egg(at(p), 0.42 + squash, 0.32 - squash, rgb(0x3AA7B8));
         (0..5).for_each(|n| {
@@ -1059,14 +1071,14 @@ fn draw_works(world: &Greybox, seen: &impl Fn(P) -> bool, close: &impl Fn(P, f32
             flat::peg(q, q + V::new(0.08 * (time * 3.0 + a).sin(), -0.45, 0.0), 0.05, 0.02, 5, rgb(0x7FD6DE));
         });
     }
-    if seen(works::MOTHER) {
+    if seen(works::MOTHER) && !painted {
         draw_hall(world);
     }
     if seen(works::BELLS[2]) {
         draw_bells(world);
     }
     draw_rings(world);
-    for (k, &(p, (ax, az), half)) in works::DOORS.iter().enumerate().filter(|(_, d)| seen(d.0)) {
+    for (k, &(p, (ax, az), half)) in works::DOORS.iter().enumerate().filter(|(k, d)| seen(d.0) && !(painted && *k == works::HALL_DOOR)) {
         let sunk = 2.6 * smooth(0.0, works::DOOR_SINKS, all.doors[k]);
         for n in 0..4 {
             let side = (n as f32 - 1.5) * half * 0.5;

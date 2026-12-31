@@ -252,6 +252,8 @@ struct Spot {
     turf: f32,
     /// From `-1` in a hollow or at the foot of a step to `1` on a crest.
     relief: f32,
+    /// How near water is, for the gully beside it: `0` a good metre away, `1` where the ground lies under it.
+    shore: f32,
 }
 
 impl Spot {
@@ -266,6 +268,7 @@ impl Spot {
             worn: world_spec().trodden(x, z),
             turf,
             relief: 0.0,
+            shore: 0.0,
         }
     }
 
@@ -278,7 +281,7 @@ impl Spot {
     /// its colour lacks tells how far turf covers it (red), and whether it lies in a hollow (green) or on a crest.
     fn lay(&self, mesh: &mut Triangles) {
         let but = |share: f32| 255 - (share.clamp(0.0, 1.0) * 255.0).round() as u8;
-        mesh.lit(self.at, self.normal, Color::new(but(self.turf), but(-self.relief), but(self.relief), 255), [self.worn, -0.01]);
+        mesh.lit(self.at, self.normal, Color::new(but(self.turf), but(-self.relief), but(self.relief), 255), [self.worn, -0.01 - 0.01 * self.shore]);
     }
 }
 

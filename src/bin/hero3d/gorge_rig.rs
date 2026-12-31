@@ -121,13 +121,11 @@ fn plug(world: &Greybox) -> Vec<Posed> {
 // ------------------------------------------------------------------------------------------------------------- bridges
 
 /// Where a road crosses over nothing on bamboo: from, to, and half its width. The ends lie on firm ground.
-pub const SPANS: [(P, P, f32); 3] = [
+pub const SPANS: [(P, P, f32); 2] = [
     // The south bridge, over the way he came in
     ((-1.35, 90.05, 4.0), (6.25, 87.75, 4.0), 2.3),
     // Between the dial and the lock
     ((104.95, 80.55, 16.0), (103.1, 76.2, 16.0), 2.1),
-    // Over the skylight of the west wing
-    ((-78.2, 60.9, 4.5), (-73.9, 60.25, 4.5), 1.75),
 ];
 
 /// Whether bamboo carries the road at `(x, z)`, and no rock is wanted there.
@@ -294,8 +292,8 @@ fn groove(k: usize, turns: f32) -> f32 {
 }
 
 /// Where the water of each dial comes down through either gap: into a pool of its own, against the foot of the pillar, and
-/// twice into the brook of the wet cave.
-const LANDS: [[P; 2]; 2] = [[(104.85, 63.35, 19.45), (106.95, 65.2, 19.85)], [(-71.1, 64.56, -5.9), (-77.75, 65.37, -5.9)]];
+/// in the west into a pool on the hill or down through the skylight of the cave.
+const LANDS: [[P; 2]; 2] = [[(104.85, 63.35, 19.45), (106.95, 65.2, 19.85)], [(-72.2, 63.97, 3.45), (-77.75, 65.37, -1.0)]];
 /// The spring of the east comes out of the hill here, falls into the first of the pools below, and runs through a split cane to
 /// the dial.
 const SPRING: P = (101.4, 61.3, 23.15);
@@ -305,13 +303,15 @@ pub const SPOUT: [P; 2] = [(102.25, 64.65, 20.40), (104.55, 65.33, 20.14)];
 
 /// Pools that exist only to catch water that comes down beside the roads, with their half width: that of the spring in the
 /// east, what its dial lets run off, and the spring behind the bamboo below the bridge.
-pub const CATCHES: [(P, f32); 5] = [
+pub const CATCHES: [(P, f32); 6] = [
     ((101.4, 64.15, 20.60), 0.95),
     ((104.85, 63.3, 19.70), 0.75),
     ((PLUG.0, PLUG.1 - 0.35, PLUG.2), 0.80),
     // Beside the court of bamboo: the spring of the race, and the pool it runs into
     (RACE_SPRING, 0.85),
     (RACE_POOL, 1.45),
+    // On the hill over the wet cave
+    ((-72.3, 63.95, 3.70), 0.95),
 ];
 
 /// The race through the court of bamboo begins at a spring behind it and ends in a pool, into which the guard rolls.
@@ -492,7 +492,7 @@ const SHALLOW: u32 = 0x52D9E0;
 const DEEP: u32 = 0x2FA9CF;
 
 /// Water that leaves `from` with `v` metres a second and falls down to the height `floor`, in strands as the brush lays them.
-fn jet(from: V, v: V, floor: f32, wide: f32, time: f32, eye: V) {
+pub fn jet(from: V, v: V, floor: f32, wide: f32, time: f32, eye: V) {
     let fall = from.y - floor;
     let long = (v.y + (v.y * v.y + 2.0 * 9.8 * fall.max(0.05)).sqrt()) / 9.8;
     let side = V::new(-v.z, 0.0, v.x).normalize();
@@ -729,7 +729,9 @@ mod tests {
         }
         for (k, ways) in LANDS.iter().enumerate() {
             for (n, p) in ways.iter().enumerate().filter(|(n, _)| (k, *n) != (EAST, 1)) {
-                assert!(is_water(p.0, p.1, p.2), "dial {k}, gap {n}: dry ground at {p:?}");
+                // Down the shaft it falls on into the pool of the cave.
+                let shaft = level(*p, super::super::gorge_caves::SHAFT) < 1.6 && is_water(super::super::gorge_caves::SKYLIGHT.0, super::super::gorge_caves::SKYLIGHT.1, super::super::gorge_caves::SKYLIGHT.2);
+                assert!(shaft || is_water(p.0, p.1, p.2), "dial {k}, gap {n}: dry ground at {p:?}");
                 // It goes out through the gap and not over the ring beside it.
                 let (d, a) = (DIALS[k], groove(k, n as f32));
                 let off = (p.1 - d.1).atan2(p.0 - d.0) - a;

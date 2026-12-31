@@ -1,7 +1,8 @@
 // Matte Gouache Storybook World Vertex Shader (560m × 520m Chunked LOD + Sliding Clipmap):
 // vertexTexCoord.y (`stream`) encodes surface class:
-//   >  0.0  : Stylized translucent water surface (depth = stream - 1.0)
-//   == -0.01: Ground: meadow, lanes, rock and snow (vertexNormal = true terrain normal, uv.x = how trodden the ground is,
+//   >  0.0  : Stylized translucent water surface (depth = stream - 1.0); uv.x = 1 a brook of the gorge, 2 the same in a cave
+//   -0.01..-0.02: beside the water of the gorge, the nearer the lower
+//   == -0.01: Ground: meadow, lanes, rock and snow (vertexNormal = true terrain normal, uv.x = how trodden the ground is, 2 = bare stone of a cave,
 //             1 - rgb = how far turf covers it however steep it is, whether it lies in a hollow, on a crest)
 //   == -0.04: Slick Alpine Glaze Ice ramp / frost rock
 //   -0.15..-0.55: Sculpted props (vertexNormal = true 3D shading normal, uv.x = base AO / crown weight)

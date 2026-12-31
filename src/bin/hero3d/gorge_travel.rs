@@ -114,7 +114,9 @@ fn near(a: P, b: P, reach: f32) -> bool {
 
 /// Where a place lies on the plan, in metres of the plan: what lies higher moves up a little, so that roads over each
 /// other can be told apart.
-pub fn plan((x, z, y): P) -> (f32, f32) {
+/// A cave is drawn where the mountain is that it lies in.
+pub fn plan(p: P) -> (f32, f32) {
+    let (x, z, y) = super::gorge_caves::outside(p);
     (x, z - 0.16 * y)
 }
 

@@ -22,6 +22,7 @@ mod glb;
 mod gorge;
 mod gorge_cairns;
 mod gorge_cast;
+mod gorge_caves;
 #[allow(dead_code)]
 mod gorge_motion;
 mod gorge_herd;

@@ -136,7 +136,7 @@ pub const SLOPES: [Slope; 3] = [
     // From the altar down to the cairn: here he sees what stones do on a slope.
     Slope { from: (-9.6, 43.75, 3.55), way: (-0.855, 0.518), side: 2.0, door: None },
     // Down towards him on the way to the crown behind the deep hall
-    Slope { from: (-120.6, -70.5, 35.75), way: (0.669, 0.743), side: 1.9, door: Some(1) },
+    Slope { from: (50.4, 125.5, 35.75), way: (0.669, 0.743), side: 1.9, door: Some(1) },
     // Behind him down from the scale
     Slope { from: (-87.9, -39.97, 35.46), way: (-0.804, -0.595), side: 1.7, door: None },
 ];

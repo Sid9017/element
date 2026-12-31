@@ -4408,9 +4408,7 @@ pub const fn motion_of(kind: PropKind) -> Option<Motion> {
         PineconeRoller => Motion::NotYet("松果滚子"),
         WindToad => Motion::NotYet("风蟾蜍"),
         BambooBossTurtle => Motion::Meets(DynamicClass::Rooted),
-        WindMother | WindSprite | AltarBell | CeilingLatch | StalactiteChimes | HangingChime | DandelionBug => Motion::Works,
-        DewJellyfish => Motion::NotYet("小蛸"),
-        MatriarchJellyfish => Motion::NotYet("母蛸"),
+        WindMother | WindSprite | AltarBell | CeilingLatch | StalactiteChimes | HangingChime | DandelionBug | DewJellyfish | MatriarchJellyfish => Motion::Works,
         SnapShrimp => Motion::NotYet("弹石虾"),
         _ => return None,
     })

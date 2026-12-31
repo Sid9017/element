@@ -136,6 +136,53 @@ vec3 computeLanternGlow(vec3 pos, float t) {
     return glow;
 }
 
+// A random value for the whole number `i`
+float chance(vec2 i) {
+#ifdef LITE
+    return texture(uNoise, (i + 0.5) / 256.0).r;
+#else
+    return hash(i);
+#endif
+}
+
+// What lies at the edge of a brook and on its bed: silt, or the stone of a cave (`stone` = 1), with pebbles in it. `strewn` = which
+// share of the places for a pebble has one.
+vec3 shoreBed(vec2 p, float stone, float strewn) {
+    float grain = noise(p * 2.7) * 0.6 + noise(p * 9.0) * 0.4;
+    vec3 bed = mix(mix(vec3(0.50, 0.41, 0.29), vec3(0.68, 0.57, 0.41), grain), mix(vec3(0.38, 0.41, 0.46), vec3(0.58, 0.59, 0.59), grain), stone);
+    vec2 q = p * 2.9 + vec2(noise(p * 1.3), noise(p * 1.3 + 7.0)) * 0.5;
+    vec2 cell = floor(q);
+    float near = 1.0;
+    float which = 0.0;
+    for (int k = 0; k < 9; k++) {
+        vec2 o = cell + vec2(float(k % 3) - 1.0, float(k / 3) - 1.0);
+        float r = chance(o + 41.0);
+        if (r > strewn) {
+            continue;
+        }
+        float a = chance(o + 97.0), b = chance(o + 153.0);
+        vec2 away = q - o - 0.5 - (vec2(a, b) - 0.5) * 0.55;
+        // None is round, and each lies its own way.
+        away = vec2(away.x + (b - 0.5) * away.y, away.y * (1.05 + 0.5 * a));
+        float d = length(away) / (0.17 + 0.27 * fract(r * 13.7 + b));
+        if (d < near) {
+            near = d;
+            which = fract(a * 7.0 + b);
+        }
+    }
+    if (near < 1.0) {
+        vec3 pebble = mix(mix(vec3(0.47, 0.49, 0.50), vec3(0.76, 0.72, 0.64), which), mix(vec3(0.36, 0.40, 0.46), vec3(0.62, 0.63, 0.63), which), stone);
+        pebble *= 1.10 - 0.42 * near * near;
+        bed = mix(pebble, bed * 0.70, smoothstep(0.82, 1.0, near));
+    }
+    return bed;
+}
+
+// How bright the pattern of the water is at `q`, drawn out along its run.
+float ripples(vec2 q, vec2 along) {
+    return noise(q * 3.4) * 0.36 + noise((q + along * 0.17) * 3.4) * 0.32 + noise((q - along * 0.17) * 3.4) * 0.32;
+}
+
 vec3 creek(vec2 p, float t, float depth) {
     float level = world.y - wave.z; // where the water would stand without its waves
     float isUpper = step(8.0, level);
@@ -176,7 +223,7 @@ vec3 creek(vec2 p, float t, float depth) {
 
     float wob = (n1 - 0.5) * 0.055 + wave.z * 0.28;
     float edgeD = depth + wob;
-    if (edgeD < 0.0) {
+    if (edgeD < 0.0 && propAux < 0.5) {
         discard; // past the shoreline
     }
     float edgeFw = clamp(fwidth(edgeD) * 1.3, 0.010, 0.036);
@@ -184,6 +231,35 @@ vec3 creek(vec2 p, float t, float depth) {
     float brokenWave = smoothstep(0.38, 0.68, n2);
     float innerRipple = (1.0 - smoothstep(0.012, 0.045, abs(edgeD - 0.22))) * 0.42 * brokenWave;
     float foam = clamp(shoreRibbon * 0.92 + innerRipple, 0.0, 1.0);
+
+    if (propAux > 0.5) {
+        // A brook of the gorge. Where it is shallow one looks onto its bed, so that it has no edge of its own: it only gets
+        // deeper. The pattern on it is carried along in two layers that take turns, each before it is drawn out too far.
+        float stone = step(1.5, propAux);
+        float d = depth + (noise(p * 2.3 + vec2(t * 0.10, -t * 0.07)) - 0.5) * 0.07 + (noise(p * 7.0) - 0.5) * 0.03 + wave.z * 0.28;
+        if (d < 0.0) {
+            discard;
+        }
+        vec2 run = (pigment.rg * 2.0 - 1.0) * (pigment.b * 4.0);
+        float pace = length(run);
+        vec2 along = run / max(pace, 0.05);
+        float a = fract(t / 2.4), b = fract(a + 0.5);
+        float light = mix(ripples(p - run * (a * 2.4), along), ripples(p - run * (b * 2.4) + 5.3, along), abs(2.0 * a - 1.0));
+        float swell = noise(p * 1.1 + vec2(t * 0.16, t * 0.11));
+        vec3 bed = shoreBed(p + (vec2(light, swell) - 0.5) * 0.10, stone, 0.62) * vec3(0.60, 0.74, 0.76);
+        vec3 body = mix(vec3(0.36, 0.82, 0.82), vec3(0.17, 0.67, 0.78), smoothstep(0.08, 0.60, d + (swell - 0.5) * 0.24));
+        col = mix(bed, body, min(1.0 - exp(-d * 4.6), 0.93));
+        // Broad soft light, and in it a few fine glints
+        col += vec3(0.10, 0.17, 0.17) * (smoothstep(0.42, 0.80, light) - 0.35) * smoothstep(0.02, 0.20, d) * mix(0.35, 1.0, sunVis);
+        col += vec3(0.26, 0.32, 0.30) * smoothstep(0.66, 0.78, light) * smoothstep(0.50, 0.70, noise(p * 4.3 + vec2(-t * 0.31, t * 0.22))) * mix(0.25, 0.8, sunVis);
+        col *= mix(0.74, 1.0, sunVis);
+        // Foam only here and there: a thin hem where the water laps at its shore, and strands where it runs.
+        float laps = smoothstep(0.52, 0.74, noise(p * 1.25 + vec2(-t * 0.13, t * 0.09)));
+        // The hem is as wide where the bed falls off gently as where it is steep.
+        float grade = length(vec2(dFdx(d), dFdy(d))) / max(length(vec4(dFdx(p), dFdy(p))), 1e-4);
+        foam = (1.0 - smoothstep(0.012, 0.055, abs(d - 0.020) / max(grade, 0.10))) * laps * 0.62;
+        foam += smoothstep(0.60, 0.86, light) * smoothstep(0.40, 0.70, swell) * smoothstep(0.12, 0.30, d) * smoothstep(0.10, 0.40, pace) * 0.36;
+    }
 
     float m = mergeInfo.x;
     if (m > 0.001) {
@@ -346,6 +422,50 @@ vec3 groundPaint(vec3 N, out float kind) {
     vec3 rockTinted = mix(cliffTex, cliffTex * vec3(0.82, 0.89, 0.98), smoothstep(56.0, 88.0, world.y) * 0.52);
     groundPig = mix(groundPig, rockTinted, cliffMask);
 
+    // In a cave everything is one bare stone, on the floor as on the walls: no turf, no earth, no moss.
+    float cave = smoothstep(1.5, 2.0, propAux);
+    if (cave > 0.0) {
+        // Limestone as water leaves it: broad washes, soft bands along the walls, runnels of pale lime down them, and a
+        // few dark seams. Nothing in it is laid or hewn.
+        float side = p.x * 0.83 + p.y * 0.56;
+        float steep = smoothstep(0.86, 0.60, slopeY);
+        float wash = fbm(p * 0.55 + world.y * 0.4);
+        float grit = fbm(p * 2.6 + world.y * 1.9);
+        vec3 stone = mix(vec3(0.40, 0.43, 0.48), vec3(0.66, 0.65, 0.62), smoothstep(0.25, 0.78, wash));
+        stone *= 0.84 + 0.30 * grit;
+        float band = noise(vec2(world.y * 2.1 + 1.1 * noise(p * 0.6), 0.07 * side));
+        stone *= mix(1.0, 0.80 + 0.36 * band, steep);
+        float runnel = smoothstep(0.52, 0.82, noise(vec2(side * 1.7, world.y * 0.16 + 5.0)));
+        stone = mix(stone, vec3(0.78, 0.76, 0.70) * (0.86 + 0.22 * grit), runnel * steep * 0.55);
+        float seam = abs(fbm(p * 0.75 + vec2(world.y * 0.35, 9.0)) - 0.5);
+        stone *= 1.0 - 0.26 * smoothstep(0.022, 0.003, seam) * smoothstep(0.50, 0.68, noise(p * 0.8 + 31.0));
+        // On the floor it is worn paler where feet and water go over it, and wet in its hollows.
+        float damp = smoothstep(0.56, 0.74, noise(p * 0.85 + 20.0)) * (1.0 - steep);
+        stone = mix(stone, stone * vec3(0.66, 0.76, 0.84), damp * 0.7);
+#ifndef BAKE
+        stone *= 0.80 + 0.36 * dot(snowTex, vec3(0.333));
+#endif
+        groundPig = mix(groundPig, stone, cave);
+        earthMask *= 1.0 - cave;
+        cliffMask *= 1.0 - cave;
+    }
+
+    // Beside water the ground is a gully: grass or bare rock gives way raggedly to pebbles and silt, and these are wet and dark
+    // where the water begins. `-stream` tells how near it is.
+    float shore = clamp(-stream * 100.0 - 1.0, 0.0, 1.0);
+    if (shore > 0.0) {
+        float off = 1.3 - 1.7 * shore + (noise(p * 1.7 + 3.0) - 0.5) * 0.62 + (noise(p * 5.9) - 0.5) * 0.22;
+        float level = smoothstep(0.55, 0.78, slopeY);
+        float gravel = (1.0 - smoothstep(0.42, 0.62, off)) * level;
+        vec3 bank = shoreBed(p, cave, 0.30 + 0.45 * (1.0 - smoothstep(0.10, 0.60, off)));
+        groundPig = mix(groundPig, bank, gravel * mix(0.94, 0.70, cave));
+        groundPig *= mix(vec3(1.0), vec3(0.60, 0.70, 0.74), 1.0 - smoothstep(0.02, 0.40, off));
+        // The turf throws a little shade over the edge.
+        groundPig *= 1.0 - 0.20 * level * (1.0 - cave) * smoothstep(0.34, 0.50, off) * (1.0 - smoothstep(0.52, 0.66, off));
+        earthMask = max(earthMask, gravel);
+        cliffMask *= 1.0 - gravel;
+    }
+
     // High-altitude hand-painted snow blanket & pale-cyan glacial ice veins
     float snowNoise = noise(p * 0.55) * 0.55 + noise(p * 1.9) * 0.45;
     float snowMask = smoothstep(80.0, 92.0, world.y + (snowNoise - 0.5) * 5.0)
@@ -354,7 +474,7 @@ vec3 groundPaint(vec3 N, out float kind) {
     groundPig = mix(groundPig, snowTex, snowMask);
     groundPig = mix(groundPig, mix(snowTex, vec3(0.74, 0.92, 0.99), 0.38), iceVein * 0.55);
 
-    kind = mix(max(earthMask * 0.5, cliffMask), 0.5, max(snowMask, iceVein));
+    kind = mix(max(earthMask * 0.5, cliffMask), 0.5, max(max(snowMask, iceVein), cave));
     return groundPig;
 }
 

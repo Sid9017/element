@@ -2,6 +2,7 @@
 use super::{
     adhesion::{surface, UNDER_LEAVES},
     gorge_cairns::{ABOVE_FENCE, CAIRNS},
+    gorge_caves as caves,
     gorge_foes::{self as foes, Big, Turtle, CAGES, COURT, FIRST, FROGS, PILLARS, RACE, THIRD},
     gorge_trail::{Sweeper, GATES, MOUTHS, SLOPES, STONE, SWEEPERS, WINDY},
     gorge_works::{self as works, Works, TRACKS},
@@ -361,6 +362,34 @@ fn leap_off(w: &Greybox, l: &Link, edge: f32) -> ActionInput {
     ActionInput { jump_pressed: along > 0.3 && level(here, l.from) > edge, ..towards(w, l.to) }
 }
 
+/// How far beside the line through a door he stands.
+fn off_line(door: P, here: P) -> f32 {
+    let (ax, az) = caves::way_in(door);
+    ((here.0 - door.0) * az - (here.1 - door.1) * ax).abs()
+}
+
+/// Under the wet roof of the cave from bank to bank.
+fn over_the_river(w: &Greybox, l: &Link) -> ActionInput {
+    match &w.cling {
+        Some(_) if level(w.here(), l.to) < 0.6 => ActionInput { jump_pressed: true, ..hold() },
+        Some(_) => hang_towards(w, l.to),
+        None if !w.stands() && (level(w.here(), l.to) < 2.4 || w.here().2 < l.from.2) => hold(),
+        // From the bed of the river there is only the way back, round to where he came in.
+        None if w.stands() && level(w.here(), l.from) > 3.2 => {
+            let (x, z) = (w.hero.x, w.hero.z);
+            walk(w, match () {
+                _ if w.here().2 < l.from.2 - 0.5 && z < 125.8 => (-87.5, 126.5, -9.2),
+                _ if x < -85.0 && z > 124.6 => (-84.9, 128.4, -9.2),
+                _ if x < -79.5 && z > 126.6 => (-79.0, 129.0, -6.0),
+                _ if z > 127.2 => (-77.0, 126.8, -6.0),
+                _ if z > 125.0 => (-77.0, 124.5, -6.0),
+                _ => l.from,
+            })
+        }
+        None => up_from(w, l.from),
+    }
+}
+
 /// Along the wet arch and down onto the scale as ink.
 fn over_the_scale(w: &Greybox, l: &Link) -> ActionInput {
     let bucket = UNDER_LEAVES + works::BUCKET;
@@ -395,7 +424,7 @@ fn stamp(w: &Greybox, pan: P) -> ActionInput {
 /// Over that link, or `None` once he stands at its far end.
 fn over(w: &Greybox, k: usize, l: &Link) -> Option<ActionInput> {
     let here = w.here();
-    if w.stands() && level(here, l.to) < 1.4 && (here.2 - l.to.2).abs() < 0.8 && (l.how != How::Cling || w.works.sprung[works::RAVINE]) {
+    if w.stands() && level(here, l.to) < 1.4 && (here.2 - l.to.2).abs() < 0.8 && (l.how != How::Cling || l.from.2 < 0.0 || w.works.sprung[works::RAVINE]) {
         return (level(here, l.to) > 0.8).then(|| walk(w, l.to));
     }
     if w.is_carried() {
@@ -411,6 +440,19 @@ fn over(w: &Greybox, k: usize, l: &Link) -> Option<ActionInput> {
         let f = &faces()[climb.face];
         let side = ((climb.best_lane(w.time) - climb.across) * 2.0).clamp(-1.0, 1.0);
         return Some(push((f.into.0 + f.along().0 * side, f.into.1 + f.along().1 * side)));
+    }
+    if l.how.is_door() {
+        let (ax, az) = caves::way_in(l.from);
+        return Some(if l.how == How::Shaft || !w.stands() || caves::holds(here.0, here.1) != caves::holds(l.from.0, l.from.1) {
+            hold()
+        } else if off_line(l.from, here) > 0.8 {
+            walk(w, l.from)
+        } else {
+            push((ax, az))
+        });
+    }
+    if l.how == How::Cling && l.from.2 < 0.0 {
+        return Some(over_the_river(w, l));
     }
     if l.how == How::Cling {
         return Some(over_the_scale(w, l));
@@ -460,6 +502,7 @@ fn over(w: &Greybox, k: usize, l: &Link) -> Option<ActionInput> {
             How::Wind => as_form(w, Form::Water, towards(w, draught())),
             How::Glide if w.hero.form != Form::Wind => as_form(w, Form::Wind, hold()),
             How::Glide => ActionInput { jump_pressed: here.1 < -2.4, jump_held: true, ..push((dx, dz)) },
+            How::Mouth | How::Shaft => hold(),
             // Off the edge of a leaf
             How::Leaf | How::Cling => ActionInput { jump_pressed: (here.0 - l.from.0) * dx + (here.1 - l.from.1) * dz > 0.95, ..push((dx, dz)) },
         }
@@ -514,11 +557,12 @@ fn ceiling_pad(k: usize) -> P {
 fn latch(w: &Greybox, k: usize) -> Option<ActionInput> {
     let ring = LATCHES[k];
     let done = w.latches[k] >= LATCH_SWINGS;
+    // From under a leaf, and from the roof over the river, he goes on without touching the ground.
     let leaf = LATCH_STRIPS[k] >= UNDER_LEAVES;
+    let onwards = leaf || k == 0;
     if w.cling.is_some() {
         return match level(w.here(), ring) {
-            // From under a leaf he goes on without touching the ground.
-            _ if done && leaf => None,
+            _ if done && onwards => None,
             _ if done => Some(ActionInput { jump_pressed: true, ..hold() }),
             _ if w.latches[k] > 0.0 => Some(hold()),
             d if d < 0.5 => Some(press()),
@@ -624,7 +668,7 @@ fn work(w: &Greybox, code: &str, at: P) -> Option<ActionInput> {
         "M18" if all.is_shut(works::SUMMIT_DOOR) => Some(if all.struck < 7.9 { hold() } else { push_ball(w, works::SUMMIT_BALL) }),
         "M20" if is(works::SCALES[works::GATE_SCALE]) => if all.sprung[works::GATE_SCALE] { (!w.stands()).then(hold) } else { Some(stamp(w, works::SCALES[works::GATE_SCALE])) },
         "P04" => run_down(w, at),
-        "M10" => LATCHES.iter().position(|&(x, z, _)| level((x, z, 0.0), at) < 1.6 && (at.2 < 0.0 || at.0 > 100.0)).and_then(|k| latch(w, k)),
+        "M10" => LATCHES.iter().position(|&(x, z, _)| level((x, z, 0.0), at) < 7.0 && (at.2 < 0.0 || at.0 > 100.0)).and_then(|k| latch(w, k)),
         "M11" => ring_the_hall(w),
         "M13" if works::has_pond(at) => bring_home(w, 1),
         _ => None,
@@ -692,6 +736,8 @@ impl Pilot {
                         None
                     }
                 }
+                // The dark takes him before he is at the bottom.
+                Step::Drop(to) if w.passage.is_on() || caves::holds(w.hero.x, w.hero.z) != caves::holds(to.0, to.1) => None,
                 Step::Drop(to) => (level(w.here(), to) > 0.35 || !w.stands()).then(|| towards(w, to)),
                 Step::Hop(how, to) => {
                     let from = Self::place(self.stretch, self.step);

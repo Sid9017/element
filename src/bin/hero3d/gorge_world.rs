@@ -3,6 +3,7 @@
 use super::{
     adhesion::{self, Cling, HALF_DRY, UNDER_LEAVES},
     gorge_cairns::Cairns,
+    gorge_caves::{Door, Goes, Passage},
     gorge_foes::{self as foes, Act, Body, Foes},
     gorge_story::{Scene, Story, BEYOND, PUPIL, TURNS},
     gorge_trail::{Trail, SLOPES},
@@ -30,7 +31,7 @@ pub const LATCH_SWINGS: f32 = 0.4;
 pub const GATE_OPENS: f32 = 0.65;
 /// The stone rings under the two halves of the cave's ceiling and under the fifth leaf behind the falls, and the wet
 /// surfaces they hang from.
-pub const LATCHES: [P; 3] = [(-75.0, 63.2, -1.5), (-79.5, 67.0, -1.5), (159.0, -13.0, 55.7)];
+pub const LATCHES: [P; 3] = [(-88.0, 120.9, -1.5), (-109.5, 120.4, -1.5), (159.0, -13.0, 55.7)];
 pub const LATCH_STRIPS: [usize; 3] = [0, 1, UNDER_LEAVES + 4];
 /// Seconds after the ball has left the bridge in which it breaks the bamboo below.
 const SPRING_RUNS: f32 = 0.86;
@@ -116,6 +117,8 @@ pub struct Greybox {
     pub trail: Trail,
     pub story: Story,
     pub travel: Travel,
+    /// On his way through the mouth of a cave
+    pub passage: Passage,
     pub gate: f32,
     pub sail: u8,
     pub sail_turns: f32,
@@ -166,6 +169,7 @@ impl Greybox {
             trail: Trail::new(),
             story: Story::new(),
             travel: Travel::new(),
+            passage: Passage::default(),
             gate: 0.0,
             sail: 0,
             sail_turns: TURN,
@@ -215,7 +219,7 @@ impl Greybox {
                 self.sprites = if scene != "allmap" { 0b0_0011_1111 } else { 0x7FFF };
                 let been = |name: &str| scene == "allmap" || name.starts_with(['H', 'E']) || matches!(name, "坛→东" | "坛→西" | "W-01" | "东翼水脊");
                 self.travel.seen = STRETCHES.iter().enumerate().filter(|(_, s)| been(s.name)).fold(0, |all, (k, _)| all | 1 << k);
-                self.put(if scene == "map" { (-68.0, 65.0, -6.0) } else { landing(0) });
+                self.put(if scene == "map" { (-81.5, 122.0, -6.0) } else { landing(0) });
                 self.travel.open_map(self.here(), self.lamps);
                 if scene == "clouds" {
                     self.travel.clouds.begin(super::crossing::Leap::Lantern(2));
@@ -325,6 +329,12 @@ impl Greybox {
                 (action.move_x, action.move_y, action.jump_pressed) = (0.0, 0.0, false);
             }
         }
+        match self.passage.step(dt) {
+            Goes::Free => {}
+            Goes::Waits => return,
+            Goes::Over(door) => return self.come_out(door),
+            Goes::On(x, z) => action = ActionInput { move_x: x, move_y: z, ..Default::default() },
+        }
         self.go_on(dt, action, &mut play);
         let steer = (action.move_x, action.move_y);
         if let Some((way, t)) = self.under_way {
@@ -396,6 +406,7 @@ impl Greybox {
             self.on_foot(dt, action, &mut play);
         }
         self.meet(dt, action, &mut play);
+        self.passage.begin(self.here(), steer);
         self.find(&mut play);
         self.tell(&mut play);
         // A plain jump does not move the picture.
@@ -408,7 +419,7 @@ impl Greybox {
     /// There is a map as soon as a lantern burns, but not while something carries him or holds him up: he would be torn
     /// out of the middle of it.
     pub fn can_open_map(&self) -> bool {
-        self.lamps != 0 && self.story.scene.is_none() && !self.travel.holds() && !self.thrown.flies() && self.under_way.is_none() && self.climb.is_none() && self.cling.is_none() && self.slide.is_none()
+        self.lamps != 0 && self.story.scene.is_none() && !self.passage.is_on() && !self.travel.holds() && !self.thrown.flies() && self.under_way.is_none() && self.climb.is_none() && self.cling.is_none() && self.slide.is_none()
     }
 
     /// Behind the clouds he is set down at the lantern `n`. Whatever he has done stays; what was in the air around him, and a
@@ -420,6 +431,19 @@ impl Greybox {
         self.moisture.trail.clear();
         self.foes.spits.clear();
         self.works.give_up_trial();
+    }
+
+    /// On the far side of a door, still in the dark. Whoever came down through the skylight falls the rest of the way.
+    fn come_out(&mut self, door: Door) {
+        self.put(door.to);
+        (self.thrown, self.squeeze, self.surge.charge) = (Throw::default(), 0.0, 0.0);
+        self.moisture.trail.clear();
+        if door.shaft {
+            (self.hero.height, self.hero.vy, self.hero.jumps) = (5.2, -2.0, 0);
+        } else {
+            let (ax, az) = door.goes_on();
+            (self.hero.x, self.hero.z) = (door.to.0 - ax * 0.9, door.to.1 - az * 0.9);
+        }
     }
 
     /// Lights the lantern he stands at. Only the first press at each does anything.

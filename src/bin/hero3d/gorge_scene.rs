@@ -11,6 +11,7 @@ use super::{
     },
     gorge::{at, up},
     gorge_cairns::RADII,
+    gorge_caves as caves,
     gorge_foes::{FIRST, SECOND},
     gorge_herd as herd,
     gorge_rig as rig,
@@ -260,6 +261,12 @@ pub fn stone(middle: V, size: f32, way: (f32, f32), turn: f32, k: usize) -> Pose
     /// Half as high as the model of a boulder is, and its half width.
     const MIDDLE: f32 = 0.51;
     const HALF: f32 = 0.77;
+    if caves::holds(middle.x, middle.z) {
+        // No moss grows on the stones of a cave.
+        let s = size / 0.475;
+        let frame = Frame::upright(middle, way.0.atan2(way.1)).pitched(turn).yawed(k as f32 * 1.7).at_point([0.0, -0.365 * 1.24 * s, 0.0]);
+        return Posed::new(PropKind::RollingBoulder, frame, size * 1.3).sized(s, 1.24 * s, s).tinted([1.0, 1.04, 1.10]);
+    }
     let s = size / HALF;
     let frame = Frame::upright(middle, way.0.atan2(way.1)).pitched(turn).yawed(k as f32 * 1.7).at_point([0.0, -MIDDLE * 0.93 * s, 0.0]);
     let light = 0.94 + 0.12 * (k as f32 * 0.618).fract();
@@ -310,7 +317,7 @@ fn frogs(world: &Greybox) -> impl Iterator<Item = Posed> + '_ {
 pub fn moving(world: &Greybox, focus: P, reach: f32) -> impl Iterator<Item = Posed> + '_ {
     let near = move |p: &Posed| (p.frame.at.x - focus.0).hypot(p.frame.at.z - focus.1) < reach;
     let altar = std::iter::once(mother(world)).chain(bells(world));
-    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).chain(herd::moving(world)).filter(near)
+    altar.chain(children(world)).chain(waiting(world)).chain(moss(world)).chain(frogs(world)).chain(stones(world)).chain(rig::moving(world)).chain(herd::moving(world)).chain(caves::moving(world)).filter(near)
 }
 
 /// The flames of the lanterns, `[x, y, z, glow]`.
@@ -354,6 +361,7 @@ pub fn standing() -> Vec<PropPlacement> {
         all.push(put(PropKind::Bellflower, V::new(p.0, y - 0.05, p.1), s.s, [1.05; 3]));
     }
     all.extend(rig::standing());
+    all.extend(caves::standing());
     all.extend(growth());
     all
 }
@@ -377,7 +385,7 @@ fn is_taken(x: f32, z: f32, tall: f32, r: f32) -> bool {
         let (top, out) = l.at(x, z);
         out < r + 0.4 && top > y - 0.6 && top < y + tall + 1.5
     });
-    let leaps = gorge().links.iter().any(|l| {
+    let leaps = gorge().links.iter().filter(|l| !l.how.is_door()).any(|l| {
         let (u, d) = super::world_spec_ch2::project(l.from, l.to, x, z);
         let way = l.from.2 + (l.to.2 - l.from.2) * u;
         d < r + 1.5 && way > y - 1.0 && way < y + tall + 1.0
@@ -411,7 +419,7 @@ fn growth() -> Vec<PropPlacement> {
             let [a, b, pick, size, turn, tone] = std::array::from_fn(|_| rng.next());
             let (x, z) = ((i as f32 + a) * SIDE, (j as f32 + b) * SIDE);
             let clear = clear_of_roads(x, z);
-            if !(0.35..11.0).contains(&clear) {
+            if caves::holds(x, z) || caves::is_mouth(x, z) || !(0.35..11.0).contains(&clear) {
                 continue;
             }
             let y = ground(x, z);

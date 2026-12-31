@@ -1,12 +1,16 @@
 // Creeks and pools in the light tier.
 in vec3 vertexPosition;
-in vec2 vertexTexCoord;    // y = 1 + depth, below 1 past the shoreline
+in vec4 vertexColor;       // in the gorge: which way it runs, and how fast
+in vec2 vertexTexCoord;    // y = 1 + depth, below 1 past the shoreline; x = 1 a brook of the gorge, 2 the same in a cave
 uniform sampler2D uFields;
 uniform vec4 grid;
 uniform vec4 uGridOrigin;
 uniform vec4 mergeInfo;    // how far Hero has melted into the water, his velocity, his radius
 uniform vec4 waterFlow;
 out vec3 world;
+out vec4 carried;          // where its pattern has got to, in two layers that take turns
+out vec4 bed;              // the colour of its bed; a = 0 in the valley, 1 in the gorge
+out vec2 turns;            // which of the two layers is seen; how fast the water runs
 out float depth;
 out float wave;
 out vec4 drift;            // where the two layers of light have wandered to
@@ -29,6 +33,11 @@ void main() {
     }
     p.y += wave;
     float t = player.w;
+    vec2 run = (vertexColor.rg * 2.0 - 1.0) * (vertexColor.b * 4.0);
+    float first = fract(t / 2.4), second = fract(first + 0.5);
+    carried = vec4(p.xz - run * (first * 2.4), p.xz - run * (second * 2.4) + 5.3) * 3.1;
+    turns = vec2(abs(2.0 * first - 1.0), length(run));
+    bed = vec4(vertexTexCoord.x > 1.5 ? vec3(0.29, 0.38, 0.41) : vec3(0.37, 0.39, 0.30), min(vertexTexCoord.x, 1.0));
     drift = creekDrift(vertexPosition, t, waterFlow.x);
     float h = max(0.0, player.z + grid.w - p.y); // he may sit on something above the water
     vec2 away = p.xz - player.xy - vec2(0.41, 0.24) * (grid.z * 0.6 + h);

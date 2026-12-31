@@ -398,7 +398,7 @@ const POST_FS: &str = r#"
 in vec2 vUv;
 uniform sampler2D uSceneColor;
 uniform sampler2D uNormalDepth;
-uniform vec4 uScreenSize; // xy = framebuffer px, z = dpiScale
+uniform vec4 uScreenSize; // xy = framebuffer px, z = dpiScale, w = 1 in a cave
 out vec4 finalColor;
 
 void main() {
@@ -421,7 +421,9 @@ void main() {
     float nEdge = smoothstep(0.58, 1.18, length(nL - nR) + length(nU - nD));
     float line = clamp(dEdge * 0.26 + nEdge * 0.08, 0.0, 0.42);
     line *= scene.a; // outlines fade behind the veil: it leaves only what it lets through
-    col = mix(col, vec3(0.22, 0.26, 0.28), line);
+    // In the gloom of a cave (w) a line is never brighter than what it runs over.
+    vec3 ink = vec3(0.22, 0.26, 0.28);
+    col = mix(col, mix(ink, min(ink, col * 0.6), uScreenSize.w), line);
 
     // Gentle storybook vignette
     vec2 centered = (vUv - 0.5) * vec2(1.0, 0.85);
@@ -1257,6 +1259,8 @@ pub struct GouachePipeline {
     /// The size of the screen all of them are for.
     screen: (i32, i32),
     /// Side of the picture as a share of the screen's: the light tier may paint fewer pixels than there are.
+    /// `1` in a cave: there an outline only darkens.
+    pub gloom: f32,
     pub scale: f32,
     /// Where the view of Hero is cut free in the picture at work.
     pub opening: Opening,
@@ -1423,6 +1427,7 @@ impl GouacheBuilder {
                     spare: Vec::new(),
                     screen: (self.rw, self.rh),
                     scale: 1.0,
+                    gloom: 0.0,
                     opening: Opening::default(),
                     rt_w: self.rw,
                     rt_h: self.rh,
@@ -1846,7 +1851,7 @@ impl GouachePipeline {
                 self.frost.bind_texture_slot(c"uSceneColor", 2, self.rt_scene.texture.id);
                 self.frost.draw(&self.quad);
             } else {
-                self.post.set(c"uScreenSize", [self.rt_w as f32, self.rt_h as f32, dpi_scale, 0.0]);
+                self.post.set(c"uScreenSize", [self.rt_w as f32, self.rt_h as f32, dpi_scale, self.gloom]);
                 self.post.bind_texture_slot(c"uSceneColor", 2, self.rt_scene.texture.id);
                 if let Some(gbuf) = self.rt_gbuf {
                     self.post.bind_texture_slot(c"uNormalDepth", 1, gbuf.texture.id);

@@ -10,7 +10,7 @@
 //! - where two roads cross, the upper one leaves at least `MIN_HEADROOM` metres over the lower one;
 //! - whatever is still shut or folded up, he gets back to the lantern at the altar on foot (`Role::Back` and falls);
 //! - a fall that must not be climbed is at least 3 m high: two jumps reach 1.95 m, and a foot 0.62 m above it.
-use super::world_spec::SurfaceKind;
+use super::{gorge_caves as caves, world_spec::SurfaceKind};
 use std::sync::OnceLock;
 
 /// `(x, z, elevation)`: x grows eastward, z southward, all in metres from the middle of the map.
@@ -63,6 +63,10 @@ pub enum How {
     Basket,
     /// Over the last chasm in the form of wind
     Glide,
+    /// Through a mouth in the rock into a cave, or out of it: `gorge_caves`
+    Mouth,
+    /// Down through a skylight
+    Shaft,
 }
 
 impl How {
@@ -70,6 +74,11 @@ impl How {
     #[cfg(test)]
     pub fn stays(self) -> bool {
         matches!(self, Self::Bridge | Self::Fern)
+    }
+
+    /// He simply walks or falls through; the way itself takes no room in the world.
+    pub fn is_door(self) -> bool {
+        matches!(self, Self::Mouth | Self::Shaft)
     }
 
     /// Hero may drop back down the same way.
@@ -209,10 +218,17 @@ pub const STRETCHES: &[Stretch] = &[
     // Whoever misses the wedge lands on this side of the bridge
     back("飞栓岸坡", 1.6, (88.0, 74.0, 6.0), &[Drop((86.0, 80.5, 2.7)), Walk(&[(84.5, 86.0, 2.65)])]),
     // ------------------------------------------------------------------ 西翼
+    // Into the mountain: the hall lies far from here, and `gorge_caves` says how he gets there and out again.
     main("W-01", 2.0, (-48.0, 57.0, -6.0), &[
-        Walk(&[(-54.0, 59.0, -6.0)]), Mark("M06"), Walk(&[(-61.0, 62.0, -6.0)]), Mark("M15"), Foe(3, 2), Walk(&[(-68.0, 65.0, -6.0)]), Mark("M08"),
-        Walk(&[(-75.0, 64.0, -6.0)]), Mark("M10"), Sprite(6), Walk(&[(-81.0, 67.0, -6.0), (-87.0, 64.0, -6.0)]),
+        Walk(&[(-54.0, 59.0, -6.0)]), Mark("M06"), Walk(&[(-60.5, 62.0, -6.0), (-64.0, 60.5, -6.0)]), Hop(Mouth, (-76.0, 128.4, -6.0)),
+        Walk(&[(-77.0, 124.5, -6.0), (-81.5, 122.0, -6.0)]), Court(2.5), Mark("M15"), Foe(3, 2), Mark("M08"), Mark("M10"),
+        // Under the wet roof over the river
+        Hop(Cling, (-94.0, 121.6, -6.0)), Court(2.6), Sprite(6), Walk(&[(-99.5, 120.5, -6.0)]), Court(3.0), Walk(&[(-106.0, 120.5, -6.0)]), Mark("M08"),
+        Walk(&[(-111.5, 122.5, -6.0), (-113.0, 128.4, -6.0)]), Hop(Mouth, (-87.0, 61.0, -6.0)), Walk(&[(-87.0, 64.0, -6.0)]),
     ]),
+    // Whoever lets go over the river wades back to the bank he came from.
+    back("溪洞暗河", 2.7, (-91.3, 121.4, -6.0), &[Drop((-87.5, 120.0, -9.2)), Walk(&[(-87.5, 126.5, -9.2)])]),
+    back("溪洞上岸坡", 1.9, (-87.5, 126.5, -9.2), &[Walk(&[(-84.9, 128.4, -9.2), (-79.0, 129.0, -6.0), (-77.0, 126.8, -6.0)])]),
     main("W-02", 1.75, (-87.0, 64.0, -6.0), &[
         Walk(&[(-91.0, 65.0, -6.0)]), Mark("M15"), Hop(Moss, (-95.0, 62.0, -2.5)), Hop(Moss, (-94.0, 57.5, 1.0)), Hop(Moss, (-90.0, 55.0, 4.5)),
         Lamp(3), Walk(&[(-84.0, 58.0, 4.5), (-76.0, 62.0, 4.5)]), Mark("M04"), Walk(&[(-70.0, 57.0, 4.5)]), Walk(&[(-67.0, 51.0, 4.5)]), Prop(2),
@@ -220,7 +236,7 @@ pub const STRETCHES: &[Stretch] = &[
         Mark("M14"), Hop(Fern, (-89.0, 36.0, 17.6)), Sprite(7), Walk(&[(-94.0, 33.0, 18.0)]), Mark("M22丙"),
     ]),
     // Through the skylight, whose water he has just turned, to the dry half of the cave
-    side("天窗回洞", 1.8, (-76.0, 62.0, 4.5), &[Drop((-73.0, 66.0, -6.0)), Mark("M08"), Walk(&[(-79.0, 66.0, -6.0)]), Mark("M10")]),
+    side("天窗回洞", 1.8, (-76.0, 62.0, 4.5), &[Drop((-77.6, 65.4, -1.0)), Hop(Shaft, (-99.5, 121.2, -6.0)), Mark("M08"), Walk(&[(-103.5, 119.9, -6.0)]), Mark("M10")]),
     main("W-03", 2.3, (-94.0, 33.0, 18.0), &[
         Walk(&[(-101.0, 31.0, 18.0)]), Mark("M13"), Walk(&[(-106.0, 27.0, 18.0)]), Court(7.0), Foe(2, 1), Walk(&[(-111.0, 18.0, 18.0)]), Mark("M06"),
         Walk(&[(-114.0, 11.0, 18.0)]), Foe(2, 1), Hop(Frog, (-115.0, 5.0, 24.0)), Sprite(8), Mark("M15"), Hop(Moss, (-114.0, 0.0, 28.0)), Prop(2),
@@ -234,9 +250,13 @@ pub const STRETCHES: &[Stretch] = &[
     side("丁的上站", 1.7, (-84.0, -37.0, 36.0), &[Walk(&[(-78.0, -42.0, 36.0)]), Mark("M22丁")]),
     // The bed of the ravine: every leaf lets go above it
     back("秤谷溪床", 2.7, (-114.0, -3.0, 28.0), &[Walk(&[(-108.0, -9.0, 28.0), (-101.0, -19.0, 28.0), (-93.0, -23.5, 28.0), (-86.5, -29.0, 28.0), (-84.0, -34.0, 28.0)])]),
+    // Into the mountain again, to the hall of the matriarch, and out of it a little higher up in the same wall
     main("W-05", 1.9, (-99.5, -47.0, 30.0), &[
-        Walk(&[(-102.5, -49.0, 30.0)]), Mark("M15"), Walk(&[(-109.0, -54.0, 30.0)]), Court(7.5), Foe(3, 2), Guard, Mark("M08"), Mark("M11"), Prop(2),
-        Walk(&[(-112.5, -60.5, 30.0), (-116.5, -66.0, 33.2)]), Mark("P08"), Walk(&[(-121.0, -71.0, 36.0), (-122.5, -73.5, 36.0)]), Court(2.2), Mark("M10"), Sprite(10),
+        Prop(2), Walk(&[(-102.2, -48.4, 30.0), (-102.5, -50.8, 30.0)]), Hop(Mouth, (71.5, 153.0, 30.0)),
+        Walk(&[(71.0, 150.0, 30.0), (68.5, 147.0, 30.0)]), Mark("M15"), Walk(&[(62.0, 142.0, 30.0)]), Court(7.5), Foe(3, 2), Guard, Mark("M08"), Mark("M11"),
+        Walk(&[(58.5, 135.5, 30.0), (54.5, 130.0, 33.2)]), Mark("P08"), Walk(&[(50.0, 125.0, 36.0), (48.5, 122.5, 36.0)]), Court(2.2), Mark("M10"), Sprite(10),
+        Walk(&[(48.5, 120.6, 36.0)]), Hop(Mouth, (-111.5, -50.4, 33.4)), Walk(&[(-111.2, -48.6, 33.4)]),
+        Drop((-107.6, -46.2, 30.0)), Walk(&[(-102.4, -47.8, 30.0)]),
     ]),
     // ------------------------------------------------------------------ 西北翼
     main("N-01", 1.8, (-5.6, 35.6, 4.0), &[
@@ -303,11 +323,12 @@ pub const RIDES: [Ride; 3] = [
 
 /// Wet undersides he may hang from, `(from, to, half width)`.
 pub const CEILINGS: [(P, P, f32); 4] = [
-    ((-61.0, 62.0, -1.5), (-76.0, 63.0, -1.5), 2.0),
-    ((-72.0, 67.5, -1.5), (-81.0, 67.0, -1.5), 1.6),
+    ((-81.0, 122.0, -1.5), (-94.0, 121.6, -1.5), 2.0),
+    ((-103.0, 119.9, -1.5), (-111.0, 120.6, -1.5), 1.6),
     // Over the ravine from the leaf that pours to right above the scale
     ((-87.6, -29.0, 41.4), (-84.0, -37.0, 41.4), 2.0),
-    ((-104.0, -50.0, 35.5), (-114.0, -58.0, 35.5), 4.5),
+    // In the deep hall
+    ((67.0, 146.0, 35.5), (57.0, 138.0, 35.5), 4.5),
 ];
 
 /// Still or slow water, `(from, to, half width, level)`.
@@ -315,15 +336,16 @@ const WATERS: &[(P, P, f32)] = &[
     ((0.0, 104.0, -1.78), (0.0, 104.0, -1.78), 5.2),
     ((0.0, 97.0, -1.78), (3.0, 90.0, -1.40), 1.3),
     ((17.5, 43.8, 0.2), (17.5, 43.8, 0.2), 2.2),
-    ((-54.0, 59.0, -5.8), (-61.0, 62.0, -5.8), 1.0),
-    ((-61.0, 62.0, -5.8), (-68.0, 65.0, -5.8), 1.0),
-    ((-68.0, 65.0, -5.8), (-75.0, 64.0, -5.8), 1.0),
-    ((-75.0, 64.0, -5.8), (-81.0, 67.0, -5.8), 1.0),
+    // The brook that comes out of the cave, its river, and what gathers under its skylight
+    ((-60.5, 62.0, -5.8), (-54.0, 59.0, -5.8), 1.0),
+    ((-64.0, 59.6, -5.8), (-60.5, 62.0, -5.8), 0.9),
+    ((-88.2, 112.0, -9.0), (-88.2, 137.5, -9.0), 1.7),
+    ((-99.5, 121.2, -5.8), (-99.5, 121.2, -5.8), 1.9),
     ((-106.0, 27.0, 18.2), (-106.0, 27.0, 18.2), 5.0),
     ((-108.0, -9.0, 28.2), (-101.0, -19.0, 28.2), 1.2),
     ((-101.0, -19.0, 28.2), (-93.0, -23.5, 28.2), 1.2),
     ((-93.0, -23.5, 28.2), (-86.5, -29.0, 28.2), 1.2),
-    ((-109.0, -54.0, 30.2), (-109.0, -54.0, 30.2), 5.0),
+    ((62.0, 142.0, 30.2), (62.0, 142.0, 30.2), 5.0),
     ((-22.0, 11.5, 18.2), (-22.0, 11.5, 18.2), 1.5),
     ((134.0, -7.0, 34.2), (134.0, -7.0, 34.2), 1.5),
     ((34.0, -89.0, 86.2), (34.0, -89.0, 86.2), 1.5),
@@ -383,6 +405,12 @@ impl DeckLayer {
     pub fn at(&self, x: f32, z: f32) -> (f32, f32) {
         let (u, d) = project(self.a, self.b, x, z);
         (self.a.2 + (self.b.2 - self.a.2) * u, d - self.hw)
+    }
+
+    /// The same, but under the banks of a river in a cave there is rock and no way.
+    pub fn way(&self, x: f32, z: f32) -> (f32, f32) {
+        let (top, out) = self.at(x, z);
+        (top, if top < -6.3 && caves::holds(x, z) { out.max(0.5 - caves::bank(x, z)) } else { out })
     }
 
     pub fn open(&self, unlocked: u8) -> bool {
@@ -447,7 +475,10 @@ impl Gorge {
                 layers.push(DeckLayer { a, b, hw, stretch, unlock, surface, mover: None });
             };
             // Something to stand on even if a mechanism comes first
-            lay(&mut map.layers, here, here, plan.hw);
+            // but nothing that would hang over the river of a cave
+            if plan.role != Role::Back || !caves::holds(here.0, here.1) {
+                lay(&mut map.layers, here, here, plan.hw);
+            }
             for (n, &step) in plan.steps.iter().enumerate() {
                 match step {
                     Walk(nodes) => {
@@ -465,7 +496,7 @@ impl Gorge {
                         if bit != 0 {
                             map.layers.push(DeckLayer { a: here, b: to, hw: 1.4, stretch, unlock: bit, surface: SurfaceKind::WoodBark, mover: None });
                         }
-                        s += far(here, to).hypot(to.2 - here.2);
+                        s += if how.is_door() { 0.0 } else { far(here, to).hypot(to.2 - here.2) };
                         // From the last leaf he hops onto rock.
                         let leaf = (how == How::Leaf || plan.name == "#5★ 瀑后五叶" && how == How::Moss) && !matches!(plan.steps.get(n + 1), Some(Court(_)));
                         lay(&mut map.layers, to, to, if leaf { 1.5 } else { 1.8 });
@@ -563,12 +594,12 @@ impl Gorge {
     /// air along each link. A road overhead is no place to walk.
     pub fn clearance(&self, x: f32, z: f32, sole: f32, unlocked: u8) -> f32 {
         let roads = self.layers.iter().filter(|l| l.open(unlocked)).filter_map(|l| {
-            let (top, out) = l.at(x, z);
+            let (top, out) = l.way(x, z);
             (top <= sole + STEP_UP).then_some(out)
         });
         // While he is on it, or falls back down it
         let below = |l: &Link| if matches!(l.how, How::Leaf | How::Cling) { -3.0 } else { 0.3 };
-        let air = self.links.iter().filter(|l| sole > l.from.2.min(l.to.2) + below(l) && sole < l.from.2.max(l.to.2) + 5.0);
+        let air = self.links.iter().filter(|l| !l.how.is_door() && sole > l.from.2.min(l.to.2) + below(l) && sole < l.from.2.max(l.to.2) + 5.0);
         roads.chain(air.map(|l| project(l.from, l.to, x, z).1 - Link::HALF)).fold(999.0, f32::min)
     }
 

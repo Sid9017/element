@@ -189,8 +189,8 @@ const POUR_FALLS: f32 = 0.6;
 
 pub const HALL: usize = 3;
 /// Three stalactites that ring, and the big jelly that hangs between them.
-pub const CHIMES: [(f32, f32); 3] = [(-105.5, -53.2), (-110.1, -52.8), (-110.8, -57.5)];
-pub const MOTHER: P = (-108.6, -54.5, 30.0);
+pub const CHIMES: [(f32, f32); 3] = [(65.5, 142.8), (60.9, 143.2), (60.2, 138.5)];
+pub const MOTHER: P = (62.4, 141.5, 30.0);
 pub const ROUNDS: u8 = 3;
 /// From the first chime to the third.
 const ONE_BREATH: f32 = 4.0;
@@ -235,7 +235,7 @@ const RINGS_ON: f32 = 8.0;
 pub const TOGETHER: f32 = 6.0;
 
 /// Stone doors across a road: `(where, along the road, half width)`.
-pub const DOORS: [(P, (f32, f32), f32); 2] = [((7.8, -81.2, 96.0), (0.848, -0.53), 1.8), ((-113.9, -62.4, 31.1), (-0.588, -0.809), 2.0)];
+pub const DOORS: [(P, (f32, f32), f32); 2] = [((7.8, -81.2, 96.0), (0.848, -0.53), 1.8), ((57.1, 133.6, 31.1), (-0.588, -0.809), 2.0)];
 pub const SUMMIT_DOOR: usize = 0;
 pub const HALL_DOOR: usize = 1;
 pub const DOOR_SINKS: f32 = 0.8;

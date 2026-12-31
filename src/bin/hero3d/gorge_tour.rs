@@ -1,6 +1,7 @@
 //! Hero finds his own way through the greybox of chapter 2, from the south pool to the last door, without ever being set
 //! down anywhere. The layout tests follow the same tour.
 use super::{
+    gorge_caves::doors,
     gorge_pilot::{be_taught, walk, Pilot},
     gorge_trail::{HEAP, MOUTHS, ROCK, SLOPES, SWEEPERS},
     gorge_world::Greybox,
@@ -25,7 +26,7 @@ impl Lattice {
             let cells = |a: f32, b: f32, side: f32| ((a.min(b) - l.hw) / side).floor() as i32..=((a.max(b) + l.hw) / side).ceil() as i32;
             for i in cells(l.a.0, l.b.0, Self::CELL) {
                 for j in cells(l.a.1, l.b.1, Self::CELL) {
-                    let (y, out) = l.at(i as f32 * Self::CELL, j as f32 * Self::CELL);
+                    let (y, out) = l.way(i as f32 * Self::CELL, j as f32 * Self::CELL);
                     let cell = tops.entry((i, j)).or_default();
                     if out <= 0.0 && !cell.iter().any(|t| (t - y).abs() < 0.02) {
                         cell.push(y);
@@ -65,8 +66,12 @@ impl Lattice {
             }
             for l in &gorge().links {
                 let near = |p: P| (p.0 - x).hypot(p.1 - z) < 1.3 && (p.2 - y).abs() < 0.6;
-                if near(l.from) && use_link(l.how) {
+                // Through a door he simply walks, whichever way.
+                if near(l.from) && (use_link(l.how) || l.how.is_door()) {
                     next.extend(self.spot(l.to));
+                }
+                if near(l.to) && l.how == How::Mouth {
+                    next.extend(self.spot(l.from));
                 }
                 #[cfg(test)]
                 if near(l.to) && (l.how.falls_back() || l.how.stays()) {
@@ -195,7 +200,10 @@ impl Tour {
     fn way(world: &Greybox, goal: P) -> Option<VecDeque<P>> {
         let hero = &world.hero;
         let lattice = Lattice::new(hero.unlocked_platforms);
-        let seen = lattice.reach((hero.x, hero.z, hero.floor()), |_| false);
+        // Close to the rim of a road the lattice may have no spot right under him.
+        let near = [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5), (0.5, 0.5), (-0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)];
+        let start = near.map(|(dx, dz)| (hero.x + dx, hero.z + dz, hero.floor())).into_iter().find(|&p| lattice.spot(p).is_some())?;
+        let seen = lattice.reach(start, |_| false);
         let mut spot = lattice.spot(goal)?;
         seen.get(&spot)?;
         let mut way = VecDeque::from([goal]);
@@ -208,6 +216,15 @@ impl Tour {
         way.retain(|p| {
             *p == goal || !SWEEPERS.iter().any(|s| near(p, s.at, s.reach + 0.9)) && !MOUTHS.iter().any(|m| m.rocks.iter().any(|&(x, z)| near(p, (x, z, m.from.2), ROCK + 0.6))) && !SLOPES.iter().any(|s| s.heaps().iter().any(|&h| near(p, h, HEAP + 0.6)))
         });
+        // Where the way goes on far off, a door lies between: he has to go through it, and not only up to it.
+        let gaps: Vec<usize> = (1..way.len()).filter(|&k| level(way[k - 1], way[k]) > 20.0).collect();
+        for k in gaps.into_iter().rev() {
+            if let Some(d) = doors().iter().filter(|d| !d.shaft).find(|d| level(d.at, way[k - 1]) < 1.6 && level(d.to, way[k]) < 1.6) {
+                let (ax, az) = d.leads();
+                way.insert(k, (d.at.0 + ax * 1.6, d.at.1 + az * 1.6, d.at.2));
+                way.insert(k, d.at);
+            }
+        }
         Some(way)
     }
 
@@ -240,7 +257,8 @@ impl Tour {
                 return None;
             }
             // Nobody moves while a scene plays.
-            if world.story.scene.is_some() {
+            if world.story.scene.is_some() || world.passage.is_on() {
+                self.stuck = 0.0;
                 return Some(ActionInput::default());
             }
             if !self.begun {
@@ -260,7 +278,19 @@ impl Tour {
                         self.todo.pop_front();
                         continue;
                     };
+                    // Knocked off the road he looks for a new way from where he has landed.
+                    if hero.height <= 0.0 && goal.2 > here.2 + 1.2 && !world.is_carried() {
+                        if let Some(anew) = way.back().and_then(|&end| Self::way(world, end)).filter(|anew| anew.front().is_some_and(|p| p.2 < here.2 + 1.2)) {
+                            *way = anew;
+                            return Some(ActionInput::default());
+                        }
+                    }
                     let d = level(here, goal);
+                    // On the far side of a door what lay before it is done.
+                    if d > 20.0 && way.len() > 1 {
+                        way.pop_front();
+                        continue;
+                    }
                     if d < 0.4 && hero.height <= 0.0 {
                         way.pop_front();
                         self.stuck = 0.0;

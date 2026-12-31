@@ -8,6 +8,7 @@
 //! what comes between him and the camera ask the same lattice.
 use super::{noise, shape, smooth, ChunkDraft, Garden, Plan, Pictures, PreloadedGarden, Spot, TerrainTextures, CHUNK_SIZE, CHUNK_STEP, SAMPLES};
 use crate::{
+    gorge_caves as caves,
     gorge_rig::{ditch, is_planked, is_spanned, CATCHES, SPOUT},
     gorge_works::{DIALS, EAST, PLUG},
     gorge_world::ALTAR,
@@ -64,6 +65,9 @@ struct Land {
 
 const PER_CHUNK: usize = SAMPLES - 1;
 
+/// Wear of ground that is bare stone everywhere: `grove.frag` paints the caves by it.
+const STONE: f32 = 2.0;
+
 fn land() -> &'static Land {
     static LAND: OnceLock<Land> = OnceLock::new();
     LAND.get_or_init(Land::survey)
@@ -89,9 +93,17 @@ fn is_cut(top: f32, x: f32, z: f32) -> bool {
 
 /// The ground as the roads alone would have it, and how far outside them it is.
 fn raw(x: f32, z: f32) -> (f32, f32) {
-    let here = || roads().iter().map(|l| (*l, l.at(x, z))).filter(|&(_, (top, _))| !is_cut(top, x, z));
+    // What lies in a cave and what lies outside have nothing to do with each other.
+    let cave = caves::which(x, z);
+    let here = || roads().iter().filter(|l| caves::which(l.a.0, l.a.1) == cave).map(|l| (*l, l.at(x, z))).filter(|&(_, (top, _))| !is_cut(top, x, z));
     let on = || here().filter(|(_, (_, out))| *out <= 0.30);
     let clear = here().fold(f32::INFINITY, |least, (_, (_, out))| least.min(out));
+    if cave == Some(0) {
+        // Its banks are rock down to the river: nothing hangs over it.
+        if let Some(top) = on().filter(|(l, _)| caves::is_dry(l)).map(|(_, (top, _))| top).max_by(f32::total_cmp) {
+            return (top, clear);
+        }
+    }
     if let Some((lowest, (low, _))) = on().min_by(|p, q| p.1 .0.total_cmp(&q.1 .0)) {
         // Pieces that belong to one crossing: the ground is where `Gorge::support_below` finds it.
         let mut best: Option<(&DeckLayer, f32, f32)> = None;
@@ -191,7 +203,24 @@ impl Pool {
             let (u, d) = project(a, b, x, z);
             (a.2 + (b.2 - a.2) * u - SUNK, d - half)
         });
-        each.min_by(|p, q| p.1.total_cmp(&q.1)).expect("it has a piece")
+        let (level, out) = each.min_by(|p, q| p.1.total_cmp(&q.1)).expect("it has a piece");
+        // No water has drawn its bed with a ruler: here it is wider, there narrower.
+        let ragged = 0.62 * (noise(x * 0.43 + 2.0, z * 0.43 - 5.0) - 0.5) + 0.30 * (noise(x * 1.05 - 8.0, z * 1.05) - 0.5);
+        (level, out + ragged * if self.dug { 0.3 } else { 1.0 })
+    }
+
+    /// Which way the water runs there and how fast, in metres a second. A brook runs on gently even where its bed is level, from
+    /// the first end of each piece to the second.
+    fn run(&self, x: f32, z: f32) -> (f32, f32) {
+        const GENTLY: f32 = 0.42;
+        let away = |&&(a, b, half): &&(P, P, f32)| project(a, b, x, z).1 - half;
+        let &(a, b, _) = self.pieces.iter().min_by(|p, q| away(p).total_cmp(&away(q))).expect("it has a piece");
+        let long = (b.0 - a.0).hypot(b.1 - a.1);
+        if long < 2.5 || self.dug {
+            return (0.0, 0.0);
+        }
+        let ((dx, dz), pace) = runs(a, b, 0.15).unwrap_or((((b.0 - a.0) / long, (b.1 - a.1) / long), GENTLY));
+        (dx * pace.max(GENTLY), dz * pace.max(GENTLY))
     }
 }
 
@@ -227,6 +256,14 @@ fn pools() -> &'static [Pool] {
         all.extend(CATCHES.iter().map(|&(p, half)| Pool { pieces: vec![(p, p, half)], dug: true }));
         all
     })
+}
+
+/// How near water is to the ground at the height `y`: from `0` at 1.3 m to `1` where it lies 0.4 m inside the water.
+fn shore(x: f32, z: f32, y: f32) -> f32 {
+    let still = pools().iter().map(|p| p.at(x, z)).filter(|(level, _)| (level - y).abs() < 1.2).map(|(_, out)| out);
+    let above = channel(x, z).filter(|(_, top)| (top - y).abs() < 1.0).map(|(out, _)| out);
+    let out = still.chain(above).fold(f32::INFINITY, f32::min);
+    ((1.3 - out) / 1.7).clamp(0.0, 1.0)
 }
 
 /// Whether water stands or runs at `(x, z)`, at about the height `y`.
@@ -276,6 +313,10 @@ fn hollow(x: f32, z: f32, clear: f32) -> f32 {
 
 /// What becomes of one point: `road` is its height as the roads want it.
 fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
+    if caves::holds(x, z) {
+        let (y, road) = caves::shape(x, z, road, clear, most);
+        return Cell { y: watered(x, z, y, road, clear), clear, worn: STONE, turf: 0.0 };
+    }
     let mut y = road;
     // Beside the road the ground steps up, here as turf and there as bare rock, and goes on rising into hills.
     let rocky = noise(x * 0.17 + 4.0, z * 0.19 - 2.0);
@@ -286,6 +327,15 @@ fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
         y += (y.min(most) - y) * smooth(0.3, 1.1, clear);
     }
     y = y.min(hollow(x, z, clear));
+    y = watered(x, z, caves::shaft(x, z, caves::mouth(x, z, caves::open(x, z, y, clear), clear), clear), road, clear);
+    let ragged = 0.16 * (x * 1.7 + z * 0.9).sin() + 0.14 * (x * 0.8 - z * 2.1).cos();
+    // The roads run on into the mist of the altar, and between them its rim is turf.
+    let worn = smooth(0.35, 1.45, -clear + ragged);
+    Cell { y, clear, worn, turf: smooth(0.62, 0.40, rocky) * smooth(5.0, 1.5, clear) }
+}
+
+/// The ground at the height `y`, with the beds of all pools dug into it and their shores raised.
+fn watered(x: f32, z: f32, mut y: f32, road: f32, clear: f32) -> f32 {
     // Where a cane leads into a pool or out of it the shore stands open for it.
     let opens = ditch(x, z).is_some_and(|d| d.0 < 0.95);
     for pool in pools() {
@@ -304,10 +354,7 @@ fn grown(x: f32, z: f32, road: f32, clear: f32, most: f32) -> Cell {
     if let Some((out, top)) = channel(x, z).filter(|(_, top)| (road - top).abs() < 0.8) {
         y = if out < 0.0 { y.min(top - BED) } else { y.min(top + 0.25 * out) };
     }
-    let ragged = 0.16 * (x * 1.7 + z * 0.9).sin() + 0.14 * (x * 0.8 - z * 2.1).cos();
-    // The roads run on into the mist of the altar, and between them its rim is turf.
-    let worn = smooth(0.35, 1.45, -clear + ragged);
-    Cell { y, clear, worn, turf: smooth(0.62, 0.40, rocky) * smooth(5.0, 1.5, clear) }
+    y
 }
 
 /// Height of the ground as it lies there, whatever leads over it.
@@ -356,14 +403,16 @@ fn unlocks(cx: i32, cz: i32) -> u8 {
 
 /// What grows at a point that lies at `y` and falls by `steep` metres per metre.
 fn growth(x: f32, z: f32, cell: &Cell, steep: f32) -> Growth {
-    let bare = Growth { worn: cell.worn, ..Default::default() };
+    let bare = Growth { worn: cell.worn.min(1.0), ..Default::default() };
     let holds = is_turf(steep, 0.5 * cell.turf);
     let steep = steep - 0.5 * cell.turf;
-    let wet = pools().iter().map(|pool| pool.at(x, z)).any(|(level, out)| out < 0.45 && (cell.y - level).abs() < 1.5)
+    // Grass comes up to the gully beside the water, here nearer and there less near.
+    let edge = 0.30 + 0.45 * noise(x * 1.9, z * 1.9 + 4.0);
+    let wet = pools().iter().map(|pool| pool.at(x, z)).any(|(level, out)| out < edge && (cell.y - level).abs() < 1.5)
         || channel(x, z).is_some_and(|(out, top)| out < 0.45 && (cell.y - top).abs() < 1.0);
     let court = (x - ALTAR.0).hypot(z - ALTAR.1);
     let wet = wet || is_planked(x, z, cell.y);
-    if !holds || wet || court < MISTED && (cell.y - ALTAR.2).abs() < 1.0 {
+    if caves::holds(x, z) || !holds || wet || court < MISTED && (cell.y - ALTAR.2).abs() < 1.0 {
         return bare;
     }
     const LANE: f32 = 0.40;
@@ -398,7 +447,7 @@ fn draft(cx: i32, cz: i32, unlocked_mask: u8, _: bool) -> ChunkDraft {
             let rise = |a: &Cell, b: &Cell| (a.y - b.y) / (2.0 * CHUNK_STEP);
             let (gx, gz) = (rise(land.cell(i + 1, j), land.cell(i - 1, j)), rise(land.cell(i, j + 1), land.cell(i, j - 1)));
             let cell = land.cell(i, j);
-            Spot { at: V::new(x, cell.y, z), normal: V::new(-gx, 1.0, -gz).normalize(), worn: cell.worn, turf: cell.turf, relief: 0.0 }
+            Spot { at: V::new(x, cell.y, z), normal: V::new(-gx, 1.0, -gz).normalize(), worn: cell.worn, turf: cell.turf, relief: 0.0, shore: shore(x, z, cell.y) }
         })
         .collect();
     shape(&mut spots, [x0, z0], ground);
@@ -418,17 +467,17 @@ fn draft(cx: i32, cz: i32, unlocked_mask: u8, _: bool) -> ChunkDraft {
         let wet = |i: usize, j: usize| pool.at(x0 + (i as f32 + 0.5) * CHUNK_STEP, z0 + (j as f32 + 0.5) * CHUNK_STEP).1 < 0.9;
         let cells: Vec<bool> = (0..PER_CHUNK * PER_CHUNK).map(|k| wet(k % PER_CHUNK, k / PER_CHUNK)).collect();
         if cells.contains(&true) {
-            // The shader takes from the colour which way it runs and how fast; white stands.
-            let run = pool.pieces.iter().find_map(|&(a, b, _)| runs(a, b, 0.15));
-            let colour = run.map_or(Color::WHITE, |((x, z), pace)| {
-                let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                Color::new(byte(x * 0.5 + 0.5), byte(z * 0.5 + 0.5), byte(pace * 0.25), 255)
-            });
+            // The shader takes from the colour which way it runs and how fast.
+            let colour = |x: f32, z: f32| {
+                let ((x, z), byte) = (pool.run(x, z), |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                let pace = x.hypot(z).max(1e-3);
+                Color::new(byte(x / pace * 0.5 + 0.5), byte(z / pace * 0.5 + 0.5), byte(pace * 0.25), 255)
+            };
             for spot in &spots {
                 let (level, out) = pool.at(spot.at.x, spot.at.z);
                 // What lies far below or above its bed is another storey of the gorge.
                 let depth = if (level - spot.at.y).abs() < 1.6 && out < 1.4 { (level - spot.at.y).clamp(-0.9, 1.4) } else { -0.9 };
-                sheet.lit(V::new(spot.at.x, level, spot.at.z), V::new(0.0, 1.0, 0.0), colour, [0.0, 1.0 + depth]);
+                sheet.lit(V::new(spot.at.x, level, spot.at.z), V::new(0.0, 1.0, 0.0), colour(spot.at.x, spot.at.z), [if caves::holds(spot.at.x, spot.at.z) { 2.0 } else { 1.0 }, 1.0 + depth]);
             }
             sheet.knit(SAMPLES, |i, j| cells[j * PER_CHUNK + i]);
         }
@@ -441,6 +490,9 @@ fn draft(cx: i32, cz: i32, unlocked_mask: u8, _: bool) -> ChunkDraft {
     }
     for f in faces().iter().filter(|f| home_of(f.foot) == (cx, cz)) {
         chute(&mut verge, f);
+    }
+    for (k, _) in caves::ROOFS.iter().enumerate().filter(|(_, at)| home_of(**at) == (cx, cz)) {
+        eaves(&mut verge, k);
     }
     if (ALTAR.0 / CHUNK_SIZE).floor() as i32 == cx && (ALTAR.1 / CHUNK_SIZE).floor() as i32 == cz {
         curb_stones(&mut verge);
@@ -555,7 +607,12 @@ const SLAB_GAP: f32 = 0.16;
 /// A point of rock that does not belong to the lattice, painted as the ground is. The light tier has a shader of its own for what
 /// stands on the ground, which knows bare stone only.
 fn rock(m: &mut Triangles, at: V, normal: V, worn: f32) {
-    if quality::lite() {
+    if quality::lite() && worn >= STONE {
+        // Bare limestone, in the tones the shader of the ground gives it
+        let wash = smooth(0.25, 0.78, noise(at.x * 0.55 + at.y * 0.4, at.z * 0.55 + at.y * 0.4)) * 0.8 + 0.2 * noise(at.x * 2.6, at.z * 2.6 + at.y * 1.9);
+        let mix = |a: f32, b: f32| ((a + (b - a) * wash) * 255.0) as u8;
+        m.lit(at, normal, Color::new(mix(0.40, 0.66), mix(0.43, 0.65), mix(0.48, 0.62), 255), [1.0, CUT]);
+    } else if quality::lite() {
         m.lit(at, normal, Color::new(0x9A, 0x92, 0x7C, 255), [1.0, -0.20]);
     } else {
         m.lit(at, normal, Color::WHITE, [worn, -0.01]);
@@ -569,7 +626,7 @@ fn slab(m: &mut Triangles, l: &DeckLayer) {
     let top = |(x, z): (f32, f32)| l.at(x, z).0;
     let up = V::new(0.0, 1.0, 0.0);
     // Painted as the ground is: trodden in its middle, turf along its rim, and bare rock wherever it is steep.
-    let worn = |(x, z): (f32, f32)| smooth(0.30, 1.30, -l.at(x, z).1);
+    let worn = |(x, z): (f32, f32)| if caves::holds(x, z) { STONE } else { smooth(0.30, 1.30, -l.at(x, z).1) };
     let mut put = |corners: &[(V, V, f32)]| corners.iter().for_each(|&(at, normal, worn)| rock(m, at, normal, worn));
     let deep = |(x, z): (f32, f32)| 0.75 + 0.8 * noise(x * 0.9 + 2.0, z * 0.9);
     for i in 0..pieces.rows {
@@ -588,12 +645,35 @@ fn slab(m: &mut Triangles, l: &DeckLayer) {
                 let edge = V::new(q.1 - p.1, 0.0, p.0 - q.0).normalize();
                 let away = V::new((p.0 + q.0) * 0.5 - middle.0, 0.0, (p.1 + q.1) * 0.5 - middle.1);
                 let out = if edge.dot(away) < 0.0 { edge * -1.0 } else { edge };
-                let row = |p: (f32, f32), forth: f32, down: f32, lift: f32| (V::new(p.0, top(p) - 0.012 - down, p.1) + out * forth, (out + up * lift).normalize(), 0.0);
+                let row = |p: (f32, f32), forth: f32, down: f32, lift: f32| (V::new(p.0, top(p) - 0.012 - down, p.1) + out * forth, (out + up * lift).normalize(), if caves::holds(p.0, p.1) { STONE } else { 0.0 });
                 let rows = [[level(p), level(q)], [row(p, 0.08, 0.16, 0.5), row(q, 0.08, 0.16, 0.5)], [row(p, -0.25, deep(p), -0.25), row(q, -0.25, deep(q), -0.25)]];
                 for pair in rows.windows(2) {
                     let [[a, b], [d, c]] = [pair[0], pair[1]];
                     put(&[a, b, c, a, c, d]);
                 }
+            }
+        }
+    }
+}
+
+/// What is left of the roof of the cave: a ledge that hangs out of its wall, with a broken edge.
+fn eaves(m: &mut Triangles, cave: usize) {
+    let edge = caves::eaves(cave);
+    // From inside the wall over its top, round its edge and back underneath
+    let rows = |&(x, z, under, thick): &(f32, f32, f32, f32)| {
+        let rough = |k: f32| 0.22 * (noise(x * 2.1 + k * 5.0, k * 3.0) - 0.5);
+        [
+            V::new(x, under + thick + 1.6, z - 5.0), V::new(x, under + thick + 0.35 + rough(1.0), z - 2.0), V::new(x, under + thick + rough(2.0), z - 0.45),
+            V::new(x, under + 0.55 * thick, z + 0.05 + rough(3.0)), V::new(x, under + 0.10, z - 0.08 + rough(4.0)), V::new(x, under, z - 0.5), V::new(x, under + 0.10, z - 5.0),
+        ]
+    };
+    for pair in edge.windows(2) {
+        let (a, b) = (rows(&pair[0]), rows(&pair[1]));
+        for k in 0..a.len() - 1 {
+            for [p, q, r] in [[a[k], a[k + 1], b[k + 1]], [a[k], b[k + 1], b[k]]] {
+                // Outwards: up on its top, towards the camera at its edge, down underneath. It is worn round and has no facets.
+                let out = [V::new(0.0, 1.0, 0.0), V::new(0.0, 1.0, 0.2), V::new(0.0, 0.6, 1.0), V::new(0.0, 0.0, 1.0), V::new(0.0, -1.0, 0.3), V::new(0.0, -1.0, 0.0)][k];
+                [p, q, r].into_iter().for_each(|at| rock(m, at, (out + V::new(0.5 * (noise(at.x * 0.9, at.z) - 0.5), 0.0, 0.0)).normalize(), STONE));
             }
         }
     }

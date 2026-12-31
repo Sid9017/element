@@ -45,7 +45,7 @@ pub fn pads() -> &'static [Pad] {
             Some(Pad { at: l.from, kind, spring, to: Some(l.to) })
         }).collect();
         // Under the two wet halves of the cave, and in the deep hall
-        for (at, spring) in [((-61.0, 62.0, -6.0), 12.6), ((-73.4, 66.4, -6.0), 12.6), ((-104.0, -50.0, 30.0), 14.4)] {
+        for (at, spring) in [((-81.5, 122.0, -6.0), 12.6), ((-103.5, 119.9, -6.0), 12.6), ((67.0, 146.0, 30.0), 14.4)] {
             all.push(Pad { at, kind: Kind::Moss, spring, to: None });
         }
         // The board at the mouth of the flume over the snow
